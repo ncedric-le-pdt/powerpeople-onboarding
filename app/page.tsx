@@ -3,7 +3,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { ShieldCheck, Save, RefreshCw } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import powerPeopleLogo from "@/public/powerpeople-logo.png";
+import PowerPeopleLogo from "@/public/powerpeople-logo.png";
 
 export const metadata: Metadata = {
   title: "PowerPeople – Mitarbeiter-Onboarding",
@@ -38,7 +38,7 @@ export default function HomePage() {
       <main className="flex flex-1 flex-col items-center bg-brand-bg-secondary px-4 sm:px-6 lg:px-8">
         <section className="flex w-full max-w-3xl flex-col items-center py-14 text-center sm:py-20 lg:py-28">
           <Image
-            src={powerPeopleLogo}
+            src={PowerPeopleLogo}
             alt="PowerPeople"
             priority
             className="h-auto w-60 sm:w-72 lg:w-[360px]"
