@@ -14,17 +14,17 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
 
     return (
       <div className="flex flex-col gap-1.5">
-        <label htmlFor={inputId} className="text-sm font-medium text-gray-700">
+        <label htmlFor={inputId} className="text-sm font-medium text-brand-charcoal">
           {label}
         </label>
         <input
           ref={ref}
           id={inputId}
           className={clsx(
-            "rounded-lg border px-4 py-2.5 text-gray-900 outline-none transition focus:ring-2 focus:ring-blue-500/40",
+            "rounded-lg border px-4 py-2.5 text-brand-charcoal outline-none transition focus:ring-2 focus:ring-brand-pink/30",
             error
               ? "border-red-400 focus:border-red-500"
-              : "border-gray-300 focus:border-blue-500",
+              : "border-brand-border focus:border-brand-pink",
             className,
           )}
           aria-invalid={error ? true : undefined}

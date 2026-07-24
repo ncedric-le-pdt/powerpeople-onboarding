@@ -13,11 +13,11 @@ export function Button({
   return (
     <button
       className={clsx(
-        "inline-flex items-center justify-center rounded-lg px-6 py-3 font-semibold transition disabled:cursor-not-allowed disabled:opacity-60",
+        "inline-flex items-center justify-center rounded-lg px-6 py-3 font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
         variant === "primary" &&
-          "bg-blue-600 text-white hover:bg-blue-700",
+          "bg-brand-pink text-white hover:bg-brand-pink-hover",
         variant === "secondary" &&
-          "bg-white text-blue-700 ring-1 ring-inset ring-blue-200 hover:bg-blue-50",
+          "bg-white text-brand-pink ring-1 ring-inset ring-brand-pink/30 hover:bg-brand-pink/5",
         className,
       )}
       {...props}

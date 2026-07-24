@@ -22,21 +22,27 @@ export function StartForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-5" noValidate>
       <Input
-        label="Email"
+        label="E-Mail-Adresse"
         type="email"
         autoComplete="email"
+        placeholder="name@beispiel.de"
         error={errors.email?.message}
         {...register("email")}
       />
       <Input
-        label="Phone Number"
+        label="Telefonnummer"
         type="tel"
         autoComplete="tel"
+        placeholder="+49 123 456789"
         error={errors.phone?.message}
         {...register("phone")}
       />
-      <Button type="submit" disabled={isSubmitting} className="mt-2 w-full">
-        Continue
+      <Button
+        type="submit"
+        disabled={isSubmitting}
+        className="mt-2 w-full sm:w-auto sm:self-center"
+      >
+        Weiter
       </Button>
     </form>
   );

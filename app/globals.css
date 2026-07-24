@@ -10,6 +10,15 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* PowerPeople brand */
+  --color-brand-pink: #e40046;
+  --color-brand-pink-hover: #c9003e;
+  --color-brand-charcoal: #44444f;
+  --color-brand-bg: #ffffff;
+  --color-brand-bg-secondary: #f7f7f8;
+  --color-brand-border: #e5e5e7;
+  --color-brand-muted: #6b6b74;
 }
 
 @media (prefers-color-scheme: dark) {
