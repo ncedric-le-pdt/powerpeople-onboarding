@@ -16,15 +16,17 @@ type OnboardingShellProps = {
 // OnboardingProgress's compact summary is the only navigation shown.
 export function OnboardingShell({ currentStep, children }: OnboardingShellProps) {
   return (
-    <main className="flex flex-1 flex-col items-center gap-6 bg-brand-bg-secondary px-4 py-10 sm:gap-8 sm:px-6 sm:py-16 lg:px-8">
+    <main className="flex flex-1 flex-col items-center gap-8 bg-brand-bg-secondary px-4 pt-6 pb-12 sm:gap-10 sm:px-6 sm:pt-8 sm:pb-16 lg:gap-12 lg:px-8 lg:pt-10 lg:pb-20">
       <OnboardingHeader />
 
-      <div className="w-full max-w-3xl">
+      <div className="w-full max-w-7xl">
         <OnboardingProgress currentStep={currentStep} />
 
-        <div className="mt-6 grid grid-cols-1 gap-8 md:grid-cols-[200px_1fr] sm:mt-8">
+        <div className="mt-8 grid grid-cols-1 gap-10 sm:mt-10 md:grid-cols-[300px_1fr] lg:mt-12 lg:gap-12">
           <OnboardingStepList currentStepNumber={currentStep.number} />
-          <Card>{children}</Card>
+          <Card className="flex flex-col justify-center p-8 sm:min-h-[420px] sm:p-10 lg:min-h-[480px]">
+            {children}
+          </Card>
         </div>
       </div>
     </main>

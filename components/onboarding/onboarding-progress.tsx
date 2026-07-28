@@ -17,17 +17,17 @@ export function OnboardingProgress({ currentStep }: OnboardingProgressProps) {
 
   return (
     <div className="w-full">
-      <p className="text-sm font-medium text-brand-charcoal">
+      <p className="text-base font-medium text-brand-charcoal sm:text-lg">
         Schritt {currentStep.number} von {TOTAL_ONBOARDING_STEPS}
       </p>
-      <p className="mt-0.5 text-sm text-brand-muted">{currentStep.title}</p>
+      <p className="mt-1 text-sm text-brand-muted sm:text-base">{currentStep.title}</p>
       <div
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percentage}
         aria-valuetext={`Schritt ${currentStep.number} von ${TOTAL_ONBOARDING_STEPS}`}
-        className="mt-3 h-2 w-full overflow-hidden rounded-full bg-brand-border"
+        className="mt-4 h-3 w-full overflow-hidden rounded-full bg-brand-border"
       >
         <div
           className="h-full rounded-full bg-brand-pink transition-all"

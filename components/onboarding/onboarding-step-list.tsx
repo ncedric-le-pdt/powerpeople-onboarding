@@ -18,7 +18,7 @@ type OnboardingStepListProps = {
 export function OnboardingStepList({ currentStepNumber }: OnboardingStepListProps) {
   return (
     <nav aria-label="Onboarding-Fortschritt" className="hidden md:block">
-      <ol className="flex flex-col gap-4">
+      <ol className="flex flex-col gap-5 lg:gap-6">
         {ONBOARDING_STEPS.map((step) => {
           const state = getStepState(step.number, currentStepNumber);
           const isActive = state === "active";
@@ -32,7 +32,7 @@ export function OnboardingStepList({ currentStepNumber }: OnboardingStepListProp
               >
                 <span
                   className={clsx(
-                    "flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+                    "flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold",
                     isCompleted && "bg-brand-pink text-white",
                     isActive && "bg-brand-pink text-white",
                     state === "upcoming" &&
@@ -47,7 +47,7 @@ export function OnboardingStepList({ currentStepNumber }: OnboardingStepListProp
                 </span>
                 <span
                   className={clsx(
-                    "text-sm",
+                    "text-base",
                     isActive && "font-semibold text-brand-charcoal",
                     isCompleted && "text-brand-charcoal",
                     state === "upcoming" && "text-brand-muted",
