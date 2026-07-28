@@ -1,12 +1,16 @@
 "use client";
 
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { startFormSchema, type StartFormValues } from "@/lib/validation/start-form";
+import { startOnboardingAction } from "@/app/start/actions";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 
 export function StartForm() {
+  const [serverError, setServerError] = useState<string | null>(null);
+
   const {
     register,
     handleSubmit,
@@ -15,8 +19,12 @@ export function StartForm() {
     resolver: zodResolver(startFormSchema),
   });
 
-  const onSubmit = (data: StartFormValues) => {
-    console.log(data);
+  const onSubmit = async (data: StartFormValues) => {
+    setServerError(null);
+    const result = await startOnboardingAction(data);
+    if (result?.error) {
+      setServerError(result.error);
+    }
   };
 
   return (
@@ -37,6 +45,11 @@ export function StartForm() {
         error={errors.phone?.message}
         {...register("phone")}
       />
+      {serverError && (
+        <p role="alert" className="text-sm text-red-600">
+          {serverError}
+        </p>
+      )}
       <Button
         type="submit"
         disabled={isSubmitting}
