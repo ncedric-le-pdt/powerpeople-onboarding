@@ -1,0 +1,95 @@
+export type OnboardingStep = {
+  id: string;
+  number: number;
+  title: string;
+  shortTitle: string;
+};
+
+// Central source of truth for wizard step order, ids, and labels. Every
+// component (progress bar, step list, welcome step) reads from this list
+// instead of hardcoding step names or counts, so the wizard can be
+// reordered or relabeled here without touching component code.
+//
+// Grouping matches the columns already defined in
+// supabase/migrations/20260724140000_create_applicant_onboarding_schema.sql
+// (applicant_profiles): personal data + current status → "personal-data";
+// address → "address"; employment preferences + tax/employment
+// classification → "employment"; bank details + health insurance →
+// "bank-tax"; the separate applicant_documents table → "documents".
+// Emergency contact, residence/work permission, and the declaration
+// fields aren't assigned to a specific step yet — that mapping is decided
+// when each step's real form is implemented, not in this ticket.
+export const ONBOARDING_STEPS: OnboardingStep[] = [
+  {
+    id: "welcome",
+    number: 1,
+    title: "Willkommen",
+    shortTitle: "Start",
+  },
+  {
+    id: "personal-data",
+    number: 2,
+    title: "Persönliche Angaben",
+    shortTitle: "Persönlich",
+  },
+  {
+    id: "address",
+    number: 3,
+    title: "Adresse und Kontakt",
+    shortTitle: "Adresse",
+  },
+  {
+    id: "employment",
+    number: 4,
+    title: "Beschäftigungsangaben",
+    shortTitle: "Beschäftigung",
+  },
+  {
+    id: "bank-tax",
+    number: 5,
+    title: "Bank- und Steuerangaben",
+    shortTitle: "Bank & Steuer",
+  },
+  {
+    id: "documents",
+    number: 6,
+    title: "Dokumente",
+    shortTitle: "Dokumente",
+  },
+  {
+    id: "review",
+    number: 7,
+    title: "Prüfen und absenden",
+    shortTitle: "Abschluss",
+  },
+];
+
+export const TOTAL_ONBOARDING_STEPS = ONBOARDING_STEPS.length;
+
+export function getStepByNumber(number: number): OnboardingStep | undefined {
+  return ONBOARDING_STEPS.find((step) => step.number === number);
+}
+
+export function getStepById(id: string): OnboardingStep | undefined {
+  return ONBOARDING_STEPS.find((step) => step.id === id);
+}
+
+export type StepState = "completed" | "active" | "upcoming";
+
+export function getStepState(stepNumber: number, currentStepNumber: number): StepState {
+  if (stepNumber < currentStepNumber) return "completed";
+  if (stepNumber === currentStepNumber) return "active";
+  return "upcoming";
+}
+
+// 0% at the first step (nothing done yet), 100% once the last step is
+// reached — not a fraction of "steps visited so far", which would never
+// actually reach 100%.
+export function getProgressPercentage(currentStepNumber: number): number {
+  if (TOTAL_ONBOARDING_STEPS <= 1) return 100;
+  const clamped = Math.min(
+    Math.max(currentStepNumber, 1),
+    TOTAL_ONBOARDING_STEPS,
+  );
+  return Math.round(((clamped - 1) / (TOTAL_ONBOARDING_STEPS - 1)) * 100);
+}

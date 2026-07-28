@@ -4,6 +4,9 @@ import Link from "next/link";
 import { z } from "zod";
 import { Card } from "@/components/ui/card";
 import { verifyApplicantSession } from "@/lib/applicants/session-verification";
+import { OnboardingShell } from "@/components/onboarding/onboarding-shell";
+import { WelcomeStep } from "@/components/onboarding/welcome-step";
+import { ONBOARDING_STEPS, getStepByNumber } from "@/lib/onboarding/steps";
 
 export const metadata: Metadata = {
   title: "Onboarding | PowerPeople",
@@ -37,24 +40,6 @@ function DeniedAccess() {
   );
 }
 
-// Temporary placeholder for a verified session. The full onboarding wizard
-// (loading and rendering the questionnaire) is not implemented yet.
-function OnboardingPlaceholder() {
-  return (
-    <main className="flex flex-1 flex-col items-center justify-center gap-6 bg-brand-bg-secondary px-4 py-10 sm:px-6 sm:py-16 lg:px-8">
-      <Card className="w-full max-w-md text-center">
-        <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">
-          Sitzung erstellt
-        </h1>
-        <p className="mt-2 text-sm text-brand-muted">
-          Ihre Onboarding-Sitzung wurde erfolgreich angelegt. Der weitere
-          Ablauf folgt in Kürze.
-        </p>
-      </Card>
-    </main>
-  );
-}
-
 export default async function OnboardingSessionPage({
   params,
 }: {
@@ -83,5 +68,15 @@ export default async function OnboardingSessionPage({
     return <DeniedAccess />;
   }
 
-  return <OnboardingPlaceholder />;
+  // Only "welcome" has a real step component today (Ticket 5.1). Steps
+  // 2+ get their own routes under /onboarding/[resumeTokenId]/{stepId}
+  // as they're built — this page keeps rendering step 1 regardless of
+  // result.currentStep until there's more than one step to choose from.
+  const activeStep = getStepByNumber(result.currentStep) ?? ONBOARDING_STEPS[0];
+
+  return (
+    <OnboardingShell currentStep={activeStep}>
+      <WelcomeStep />
+    </OnboardingShell>
+  );
 }
