@@ -1,6 +1,10 @@
 import "server-only";
+import { cache } from "react";
+import { cookies } from "next/headers";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hashResumeToken } from "@/lib/applicants/tokens";
+
+const RESUME_TOKEN_COOKIE_NAME = "pp_onboarding_v1";
 
 export type VerifyApplicantSessionResult =
   | {
@@ -56,3 +60,28 @@ export async function verifyApplicantSession(
     currentStep: data.current_step,
   };
 }
+
+/**
+ * Request-scoped session loader for use across a layout and the page(s)
+ * it wraps. Reads the HttpOnly cookie internally (callers never see the
+ * raw token) and calls `verifyApplicantSession()` unchanged.
+ *
+ * Wrapped in React's `cache()` so that within a single request, calling
+ * this from both `app/onboarding/[resumeTokenId]/layout.tsx` and the
+ * active page underneath it results in exactly one Supabase query, not
+ * two — `cache()` dedupes by argument identity for the lifetime of one
+ * render pass. See Ticket 5.2 for the reasoning behind still having each
+ * page re-check the result rather than trusting the layout alone.
+ */
+export const getVerifiedApplicantSession = cache(
+  async (resumeTokenId: string): Promise<VerifyApplicantSessionResult> => {
+    const cookieStore = await cookies();
+    const rawToken = cookieStore.get(RESUME_TOKEN_COOKIE_NAME)?.value;
+
+    if (!rawToken) {
+      return { valid: false };
+    }
+
+    return verifyApplicantSession(resumeTokenId, rawToken);
+  },
+);

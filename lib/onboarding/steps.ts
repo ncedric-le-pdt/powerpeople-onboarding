@@ -76,10 +76,34 @@ export function getStepById(id: string): OnboardingStep | undefined {
 
 export type StepState = "completed" | "active" | "upcoming";
 
-export function getStepState(stepNumber: number, currentStepNumber: number): StepState {
-  if (stepNumber < currentStepNumber) return "completed";
-  if (stepNumber === currentStepNumber) return "active";
-  return "upcoming";
+// "Active" is which page the applicant is currently looking at (derived
+// from the route, e.g. the personal-data page always shows step 2 as
+// active).
+//
+// current_step's one consistent definition: the highest onboarding step
+// the applicant has SUCCESSFULLY COMPLETED. A successful personal-data
+// save sets it to at least 2 (greatest(current_step, 2)) — meaning step
+// 2 itself is done, not merely "reached". Real form steps are therefore
+// "completed" whenever stepNumber <= current_step (inclusive) — this is
+// what makes a saved step correctly show as completed later, e.g. from
+// a future address route once current_step is 2.
+//
+// Step 1 (welcome) is the one exception: it's purely informational, has
+// no save action, and current_step never reflects anything about it. So
+// welcome is treated separately — completed once the applicant has
+// navigated to any later route, regardless of current_step.
+export function getStepDisplayState(
+  stepNumber: number,
+  activeStepNumber: number,
+  furthestReachedStepNumber: number,
+): StepState {
+  if (stepNumber === activeStepNumber) return "active";
+
+  if (stepNumber === 1) {
+    return activeStepNumber > 1 ? "completed" : "upcoming";
+  }
+
+  return stepNumber <= furthestReachedStepNumber ? "completed" : "upcoming";
 }
 
 // 0% at the first step (nothing done yet), 100% once the last step is

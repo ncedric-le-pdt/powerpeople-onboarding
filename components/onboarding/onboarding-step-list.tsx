@@ -1,9 +1,10 @@
 import { Check } from "lucide-react";
 import { clsx } from "clsx";
-import { ONBOARDING_STEPS, getStepState } from "@/lib/onboarding/steps";
+import { ONBOARDING_STEPS, getStepDisplayState } from "@/lib/onboarding/steps";
 
 type OnboardingStepListProps = {
-  currentStepNumber: number;
+  activeStepNumber: number;
+  furthestReachedStepNumber: number;
 };
 
 // Full step-by-step overview. Desktop-only by design — a seven-item
@@ -15,12 +16,19 @@ type OnboardingStepListProps = {
 // alone: completed steps additionally get a check icon, and the active
 // step additionally gets aria-current="step" plus bold text — someone
 // who can't perceive color still gets the same information.
-export function OnboardingStepList({ currentStepNumber }: OnboardingStepListProps) {
+export function OnboardingStepList({
+  activeStepNumber,
+  furthestReachedStepNumber,
+}: OnboardingStepListProps) {
   return (
     <nav aria-label="Onboarding-Fortschritt" className="hidden md:block">
       <ol className="flex flex-col gap-5 lg:gap-6">
         {ONBOARDING_STEPS.map((step) => {
-          const state = getStepState(step.number, currentStepNumber);
+          const state = getStepDisplayState(
+            step.number,
+            activeStepNumber,
+            furthestReachedStepNumber,
+          );
           const isActive = state === "active";
           const isCompleted = state === "completed";
 
