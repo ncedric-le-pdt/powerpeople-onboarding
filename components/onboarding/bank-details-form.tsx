@@ -67,6 +67,14 @@ export function BankDetailsForm({
         {...register("iban")}
       />
 
+      <Input
+        label="Steuer-ID"
+        required
+        error={errors.taxId?.message}
+        disabled={isSubmitting}
+        {...register("taxId")}
+      />
+
       {serverError && (
         <p role="alert" className="text-sm text-red-600">
           {serverError}

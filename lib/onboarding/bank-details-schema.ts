@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { requiredText } from "@/lib/onboarding/form-validators";
 import { normalizeIban, isValidIban } from "@/lib/utils/iban";
+import { normalizeTaxId, isValidTaxId } from "@/lib/utils/tax-id";
 
 const MAX_ACCOUNT_HOLDER_LENGTH = 100;
 
@@ -23,6 +24,18 @@ export const bankDetailsSchema = z.object({
     .refine((normalized) => isValidIban(normalized), {
       message: "Bitte geben Sie eine gültige IBAN ein.",
     }),
+  // Same normalize-then-validate approach as iban, reusing
+  // normalizeTaxId/isValidTaxId from lib/utils/tax-id.ts rather than
+  // duplicating the checksum logic here.
+  taxId: z
+    .string()
+    .transform((value) => normalizeTaxId(value))
+    .refine((normalized) => normalized.length > 0, {
+      message: "Bitte geben Sie Ihre Steuer-ID ein.",
+    })
+    .refine((normalized) => isValidTaxId(normalized), {
+      message: "Bitte geben Sie eine gültige Steuer-ID ein.",
+    }),
 });
 
 // Deliberately a flat object of plain strings — matches what the HTML
@@ -36,18 +49,21 @@ export type BankDetailsFormValues = z.infer<typeof bankDetailsSchema>;
 export type BankDetailsPayload = {
   accountHolder: string;
   iban: string;
+  taxId: string;
 };
 
-// Both fields are required, so there is no empty-to-null conversion to
+// All fields are required, so there is no empty-to-null conversion to
 // perform here (unlike toPersonalDataPayload/toAddressPayload, which
 // each handle at least one optional field) — the schema's transform
-// already normalized the IBAN, so this is a pure passthrough. No
-// additional transformation happens outside the validation layer.
+// already normalized both iban and taxId, so this is a pure
+// passthrough. No additional transformation happens outside the
+// validation layer.
 export function toBankDetailsPayload(
   values: BankDetailsFormValues,
 ): BankDetailsPayload {
   return {
     accountHolder: values.accountHolder,
     iban: values.iban,
+    taxId: values.taxId,
   };
 }

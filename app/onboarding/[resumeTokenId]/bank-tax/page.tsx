@@ -37,6 +37,7 @@ export default async function BankTaxPage({
   const initialValues: BankDetailsFormValues = {
     accountHolder: draft?.accountHolder ?? "",
     iban: draft?.iban ?? "",
+    taxId: draft?.taxId ?? "",
   };
 
   return (
