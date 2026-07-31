@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { COUNTRY_NAMES } from "@/lib/data/country-utils";
 import { GENDER_VALUES, MARITAL_STATUS_VALUES } from "@/lib/onboarding/personal-data-options";
+import { optionalText, optionalFromSet } from "@/lib/onboarding/form-validators";
 
 const MAX_NAME_LENGTH = 100;
 const MAX_TEXT_LENGTH = 100;
@@ -47,32 +48,6 @@ function requiredName(message: string) {
       NAME_PATTERN,
       "Bitte verwenden Sie nur Buchstaben, Leerzeichen, Bindestriche und Apostrophe.",
     );
-}
-
-// Free-text optional field: trimmed and length-limited, no fixed
-// vocabulary. placeOfBirth stays free text per Ticket 5.2.1's scope.
-function optionalText(maxLength: number) {
-  return z
-    .string()
-    .trim()
-    .max(maxLength, `Bitte geben Sie höchstens ${maxLength} Zeichen ein.`);
-}
-
-// Controlled-choice optional field: empty string (nothing selected) is
-// always allowed; any non-empty value must be one of the canonical
-// option values. This is the chosen backward-compatibility strategy
-// (Ticket 5.2.1): a value that predates the current option list is
-// never silently accepted and re-saved as-is — the applicant must
-// consciously pick a supported value before the step can be saved
-// again. The UI layer (personal-data-form.tsx) is responsible for
-// still *displaying* an unrecognized stored value rather than hiding
-// it, so nothing is silently deleted on load; only the save path
-// enforces the canonical set.
-function optionalFromSet(allowedValues: Set<string>, message: string) {
-  return z
-    .string()
-    .trim()
-    .refine((value) => value === "" || allowedValues.has(value), message);
 }
 
 export const personalDataSchema = z.object({

@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { PersonalDataPayload } from "@/lib/onboarding/personal-data-schema";
+import type { AddressPayload } from "@/lib/onboarding/address-schema";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -90,6 +91,112 @@ export async function savePersonalData(
 
   if (error) {
     console.error("Failed to save personal data", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true };
+}
+
+export type AddressDraft = {
+  email: string | null;
+  street: string | null;
+  houseNumber: string | null;
+  addressAddition: string | null;
+  postalCode: string | null;
+  city: string | null;
+  country: string | null;
+  contactPhone: string | null;
+};
+
+/**
+ * Loads only the address/contact columns for one applicant, plus the
+ * read-only intake email from `applicants` (see the Ticket 5.3 migration
+ * for why email lives only there and is never duplicated). Never returns
+ * the full applicant_profiles row — no personal-data/employment/bank/
+ * tax/health-insurance/emergency-contact/permit/declaration fields, and
+ * definitely no token hash or other security columns.
+ *
+ * The two tables are queried in parallel since neither depends on the
+ * other's result.
+ */
+export async function loadAddressDraft(
+  applicantId: string,
+): Promise<AddressDraft | null> {
+  const supabase = createAdminClient();
+
+  const [profileResult, applicantResult] = await Promise.all([
+    supabase
+      .from("applicant_profiles")
+      .select(
+        "street, house_number, address_addition, postal_code, city, country, contact_phone",
+      )
+      .eq("applicant_id", applicantId)
+      .maybeSingle(),
+    supabase.from("applicants").select("email").eq("id", applicantId).maybeSingle(),
+  ]);
+
+  if (profileResult.error) {
+    console.error("Failed to load address draft", {
+      code: profileResult.error.code ?? "UNKNOWN",
+    });
+    return null;
+  }
+
+  if (applicantResult.error) {
+    console.error("Failed to load address draft", {
+      code: applicantResult.error.code ?? "UNKNOWN",
+    });
+    return null;
+  }
+
+  if (!profileResult.data) {
+    return null;
+  }
+
+  return {
+    email: applicantResult.data?.email ?? null,
+    street: profileResult.data.street,
+    houseNumber: profileResult.data.house_number,
+    addressAddition: profileResult.data.address_addition,
+    postalCode: profileResult.data.postal_code,
+    city: profileResult.data.city,
+    country: profileResult.data.country,
+    contactPhone: profileResult.data.contact_phone,
+  };
+}
+
+export type SaveAddressResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Saves the address draft via the `update_address` database function
+ * (SECURITY DEFINER, atomic) rather than a direct table UPDATE — see the
+ * migration for the full privilege reasoning. `applicantId` must already
+ * be the server-verified id; this function trusts its caller on that
+ * (the Server Action is what performs the actual verification).
+ */
+export async function saveAddress(
+  applicantId: string,
+  payload: AddressPayload,
+): Promise<SaveAddressResult> {
+  const supabase = createAdminClient();
+
+  const { error } = await supabase.rpc("update_address", {
+    p_applicant_id: applicantId,
+    p_street: payload.street,
+    p_house_number: payload.houseNumber,
+    p_address_addition: payload.addressAddition,
+    p_postal_code: payload.postalCode,
+    p_city: payload.city,
+    p_country: payload.country,
+    p_contact_phone: payload.contactPhone,
+  });
+
+  if (error) {
+    console.error("Failed to save address", {
       code: error.code ?? "UNKNOWN",
     });
     return { success: false, error: GENERIC_ERROR_MESSAGE };
