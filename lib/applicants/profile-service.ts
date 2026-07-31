@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { PersonalDataPayload } from "@/lib/onboarding/personal-data-schema";
 import type { AddressPayload } from "@/lib/onboarding/address-schema";
+import type { BankDetailsPayload } from "@/lib/onboarding/bank-details-schema";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -197,6 +198,84 @@ export async function saveAddress(
 
   if (error) {
     console.error("Failed to save address", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true };
+}
+
+export type BankDetailsDraft = {
+  accountHolder: string | null;
+  iban: string | null;
+};
+
+/**
+ * Loads only the bank-details columns for one applicant. Never returns
+ * the full applicant_profiles row — no personal-data/address/
+ * employment/tax/health-insurance/emergency-contact/permit/declaration
+ * fields, and definitely no token hash or other security columns.
+ *
+ * The database is assumed to already hold normalized values (the Zod
+ * schema normalizes the IBAN before it is ever saved) — this function
+ * performs no further normalization or validation of its own.
+ */
+export async function loadBankDetailsDraft(
+  applicantId: string,
+): Promise<BankDetailsDraft | null> {
+  const supabase = createAdminClient();
+
+  const { data, error } = await supabase
+    .from("applicant_profiles")
+    .select("account_holder, iban")
+    .eq("applicant_id", applicantId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Failed to load bank details draft", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return null;
+  }
+
+  if (!data) {
+    return null;
+  }
+
+  return {
+    accountHolder: data.account_holder,
+    iban: data.iban,
+  };
+}
+
+export type SaveBankDetailsResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Saves the bank-details draft via the `update_bank_details` database
+ * function (SECURITY DEFINER, atomic) rather than a direct table UPDATE —
+ * see the migration for the full privilege reasoning. `applicantId` must
+ * already be the server-verified id; this function trusts its caller on
+ * that (the Server Action is what performs the actual verification). The
+ * payload has already been normalized by the Zod schema — this function
+ * persists it exactly as given, with no further transformation.
+ */
+export async function saveBankDetails(
+  applicantId: string,
+  payload: BankDetailsPayload,
+): Promise<SaveBankDetailsResult> {
+  const supabase = createAdminClient();
+
+  const { error } = await supabase.rpc("update_bank_details", {
+    p_applicant_id: applicantId,
+    p_account_holder: payload.accountHolder,
+    p_iban: payload.iban,
+  });
+
+  if (error) {
+    console.error("Failed to save bank details", {
       code: error.code ?? "UNKNOWN",
     });
     return { success: false, error: GENERIC_ERROR_MESSAGE };
