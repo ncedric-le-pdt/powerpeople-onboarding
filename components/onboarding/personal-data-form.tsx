@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -55,8 +56,8 @@ export function PersonalDataForm({
   resumeTokenId,
   initialValues,
 }: PersonalDataFormProps) {
+  const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
-  const [saveSuccess, setSaveSuccess] = useState(false);
 
   const genderOptions = useMemo(
     () => withUnknownValueFallback(GENDER_OPTIONS, initialValues.gender, fallbackSelectOption),
@@ -102,13 +103,12 @@ export function PersonalDataForm({
 
   const onSubmit = async (data: PersonalDataFormValues) => {
     setServerError(null);
-    setSaveSuccess(false);
     const result = await savePersonalDataAction(resumeTokenId, data);
     if (!result.success) {
       setServerError(result.error);
       return;
     }
-    setSaveSuccess(true);
+    router.push(`/onboarding/${resumeTokenId}/address`);
   };
 
   return (
@@ -223,11 +223,6 @@ export function PersonalDataForm({
           {serverError}
         </p>
       )}
-      {saveSuccess && (
-        <p role="status" className="text-sm text-green-700">
-          Ihre Angaben wurden gespeichert.
-        </p>
-      )}
 
       <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Link
@@ -237,7 +232,7 @@ export function PersonalDataForm({
           Zurück
         </Link>
         <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
-          Speichern
+          Speichern und weiter
         </Button>
       </div>
     </form>

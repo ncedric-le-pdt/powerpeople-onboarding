@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { PersonalDataPayload } from "@/lib/onboarding/personal-data-schema";
 import type { AddressPayload } from "@/lib/onboarding/address-schema";
 import type { BankDetailsPayload } from "@/lib/onboarding/bank-details-schema";
+import type { EmploymentPayload } from "@/lib/onboarding/employment-schema";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -279,6 +280,104 @@ export async function saveBankDetails(
 
   if (error) {
     console.error("Failed to save bank details", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true };
+}
+
+export type EmploymentDraft = {
+  currentStatus: string | null;
+  otherCurrentStatus: string | null;
+  preferredEmploymentType: string | null;
+  desiredStartDate: string | null;
+  weeklyHours: string | null;
+  employmentPriority: string | null;
+};
+
+/**
+ * Loads only the employment columns for one applicant. Never returns
+ * the full applicant_profiles row — no personal-data/address/bank/tax/
+ * health-insurance/emergency-contact/permit/declaration fields, and
+ * definitely no token hash or other security columns.
+ *
+ * weeklyHours is converted to a string here (String(data.weekly_hours))
+ * so it can be used directly as a form default value — Supabase may
+ * return a Postgres numeric column as a number or a string depending on
+ * runtime behavior, and the form layer always wants a string. This is
+ * a representation conversion only, not a business validation: no
+ * range/format checking happens here, and no comma/dot normalization
+ * is applied (the database already holds PostgreSQL's canonical
+ * numeric representation).
+ */
+export async function loadEmploymentDraft(
+  applicantId: string,
+): Promise<EmploymentDraft | null> {
+  const supabase = createAdminClient();
+
+  const { data, error } = await supabase
+    .from("applicant_profiles")
+    .select(
+      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority",
+    )
+    .eq("applicant_id", applicantId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Failed to load employment draft", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return null;
+  }
+
+  if (!data) {
+    return null;
+  }
+
+  return {
+    currentStatus: data.current_status,
+    otherCurrentStatus: data.other_current_status,
+    preferredEmploymentType: data.preferred_employment_type,
+    desiredStartDate: data.desired_start_date,
+    weeklyHours: data.weekly_hours === null ? null : String(data.weekly_hours),
+    employmentPriority: data.employment_priority,
+  };
+}
+
+export type SaveEmploymentResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Saves the employment draft via the `update_employment` database
+ * function (SECURITY DEFINER, atomic) rather than a direct table UPDATE —
+ * see the migration for the full privilege reasoning. `applicantId` must
+ * already be the server-verified id; this function trusts its caller on
+ * that (the Server Action is what performs the actual verification). The
+ * payload has already been validated and normalized by employmentSchema
+ * and toEmploymentPayload() — this function persists it exactly as
+ * given, with no further validation or transformation.
+ */
+export async function saveEmployment(
+  applicantId: string,
+  payload: EmploymentPayload,
+): Promise<SaveEmploymentResult> {
+  const supabase = createAdminClient();
+
+  const { error } = await supabase.rpc("update_employment", {
+    p_applicant_id: applicantId,
+    p_current_status: payload.currentStatus,
+    p_other_current_status: payload.otherCurrentStatus,
+    p_preferred_employment_type: payload.preferredEmploymentType,
+    p_desired_start_date: payload.desiredStartDate,
+    p_weekly_hours: payload.weeklyHours,
+    p_employment_priority: payload.employmentPriority,
+  });
+
+  if (error) {
+    console.error("Failed to save employment", {
       code: error.code ?? "UNKNOWN",
     });
     return { success: false, error: GENERIC_ERROR_MESSAGE };

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { addressSchema, type AddressFormValues } from "@/lib/onboarding/address-schema";
@@ -40,8 +41,8 @@ function fallbackComboboxOption(value: string) {
 }
 
 export function AddressForm({ resumeTokenId, email, initialValues }: AddressFormProps) {
+  const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
-  const [saveSuccess, setSaveSuccess] = useState(false);
 
   const countryOptions = useMemo(
     () =>
@@ -65,13 +66,12 @@ export function AddressForm({ resumeTokenId, email, initialValues }: AddressForm
 
   const onSubmit = async (data: AddressFormValues) => {
     setServerError(null);
-    setSaveSuccess(false);
     const result = await saveAddressAction(resumeTokenId, data);
     if (!result.success) {
       setServerError(result.error);
       return;
     }
-    setSaveSuccess(true);
+    router.push(`/onboarding/${resumeTokenId}/employment`);
   };
 
   return (
@@ -170,11 +170,6 @@ export function AddressForm({ resumeTokenId, email, initialValues }: AddressForm
           {serverError}
         </p>
       )}
-      {saveSuccess && (
-        <p role="status" className="text-sm text-green-700">
-          Ihre Angaben wurden gespeichert.
-        </p>
-      )}
 
       <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Link
@@ -184,7 +179,7 @@ export function AddressForm({ resumeTokenId, email, initialValues }: AddressForm
           Zurück
         </Link>
         <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
-          Speichern
+          Speichern und weiter
         </Button>
       </div>
     </form>

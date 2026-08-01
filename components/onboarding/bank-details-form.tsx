@@ -88,7 +88,7 @@ export function BankDetailsForm({
 
       <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Link
-          href={`/onboarding/${resumeTokenId}/address`}
+          href={`/onboarding/${resumeTokenId}/employment`}
           className="text-center text-sm font-medium text-brand-pink outline-none hover:text-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
         >
           Zurück
