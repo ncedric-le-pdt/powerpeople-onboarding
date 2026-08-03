@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useForm, useWatch, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -44,6 +45,7 @@ function fallbackSelectOption(value: string): SelectOption {
 }
 
 export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalInfoFormProps) {
+  const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
@@ -114,6 +116,7 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
       return;
     }
     setSaveSuccess(true);
+    router.push(`/onboarding/${resumeTokenId}/documents`);
   };
 
   return (
@@ -264,7 +267,7 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
           Zurück
         </Link>
         <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
-          Speichern
+          Speichern und weiter
         </Button>
       </div>
     </form>

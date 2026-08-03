@@ -1,0 +1,473 @@
+"use client";
+
+import { useId, useState } from "react";
+import { clsx } from "clsx";
+import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
+import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
+import {
+  prepareDocumentUploadAction,
+  confirmDocumentUploadAction,
+  confirmDocumentReplacementAction,
+  supersedeDocumentAction,
+  createDocumentDownloadUrlAction,
+} from "@/app/onboarding/[resumeTokenId]/documents/actions";
+import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
+import { Button } from "@/components/ui/button";
+
+// Same generic wording used across every profile-service/document-service
+// caller — duplicated here (not imported) because this is a client
+// component and the server-only modules that define it cannot be
+// bundled into the browser.
+const GENERIC_ERROR_MESSAGE =
+  "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
+
+// Client-side convenience validation only — mirrors the limits enforced
+// server-side (prepare_document_upload / document-service.ts). The RPC
+// and bucket configuration remain the authoritative enforcement layer;
+// this only saves the applicant a round trip for an obviously invalid
+// file.
+const ALLOWED_MIME_TYPES = ["application/pdf", "image/jpeg", "image/png"] as const;
+type AllowedMimeType = (typeof ALLOWED_MIME_TYPES)[number];
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+
+function isAllowedMimeType(type: string): type is AllowedMimeType {
+  return (ALLOWED_MIME_TYPES as readonly string[]).includes(type);
+}
+
+const DOCUMENT_BUCKET = "applicant-documents";
+
+const REPLACEABLE_STATUSES = new Set(["uploaded", "rejected"]);
+const REMOVABLE_STATUSES = new Set(["pending_upload", "uploaded", "rejected"]);
+const DOWNLOADABLE_STATUSES = new Set(["uploaded", "verified", "rejected"]);
+
+const DEFINITIONS_BY_TYPE = new Map(
+  DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition]),
+);
+
+function statusLabel(status: ClientDocumentRecord["status"]): string {
+  switch (status) {
+    case "pending_upload":
+      return "Upload noch nicht bestätigt";
+    case "uploaded":
+      return "Hochgeladen";
+    case "verified":
+      return "Geprüft";
+    case "rejected":
+      return "Abgelehnt";
+    case "superseded":
+      return "Ersetzt";
+  }
+}
+
+function validateFileLocally(file: File): string | null {
+  if (file.size <= 0) {
+    return "Die ausgewählte Datei ist leer.";
+  }
+  if (!isAllowedMimeType(file.type)) {
+    return "Dieser Dateityp wird nicht unterstützt. Bitte wählen Sie eine PDF-, JPEG- oder PNG-Datei.";
+  }
+  if (file.size > MAX_FILE_SIZE_BYTES) {
+    return "Die Datei ist zu groß. Die maximale Dateigröße beträgt 10 MB.";
+  }
+  return null;
+}
+
+/**
+ * Uploads directly to the signed-upload endpoint via XMLHttpRequest so
+ * `upload.onprogress` can drive a real percentage — the installed
+ * @supabase/storage-js version's uploadToSignedUrl() has no progress
+ * callback of its own. This request shape (PUT, multipart form with the
+ * file under an empty field name, `x-upsert` header) is not invented: it
+ * mirrors uploadToSignedUrl's own implementation exactly (verified
+ * against the installed SDK source and against a live signed-upload
+ * call), and it still goes through the exact same short-lived,
+ * server-issued signed path + token — no service-role credential is
+ * ever used or exposed here, and no bytes pass through a Server Action.
+ */
+function uploadFileWithProgress(
+  path: string,
+  token: string,
+  file: File,
+  onProgress: (percent: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (!supabaseUrl) {
+      reject(new Error("Missing NEXT_PUBLIC_SUPABASE_URL"));
+      return;
+    }
+
+    const url = `${supabaseUrl}/storage/v1/object/upload/sign/${DOCUMENT_BUCKET}/${path}?token=${encodeURIComponent(token)}`;
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("x-upsert", "false");
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(new Error(`Upload failed with status ${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Upload network error"));
+
+    const formData = new FormData();
+    formData.append("cacheControl", "3600");
+    formData.append("", file);
+    xhr.send(formData);
+  });
+}
+
+type UploadPhase = "idle" | "uploading" | "confirming" | "success" | "error";
+
+function uploadPhaseLabel(phase: UploadPhase): string {
+  switch (phase) {
+    case "uploading":
+      return "Wird hochgeladen …";
+    case "confirming":
+      return "Upload wird bestätigt …";
+    case "success":
+      return "Erfolgreich hochgeladen";
+    case "error":
+      return "Upload fehlgeschlagen";
+    default:
+      return "Bereit";
+  }
+}
+
+export type DocumentUploadRowProps = {
+  resumeTokenId: string;
+  requirement: DocumentRequirementRecord;
+  activeDocuments: ClientDocumentRecord[];
+  onDocumentsChanged: () => void;
+};
+
+export function DocumentUploadRow({
+  resumeTokenId,
+  requirement,
+  activeDocuments,
+  onDocumentsChanged,
+}: DocumentUploadRowProps) {
+  const definition = DEFINITIONS_BY_TYPE.get(requirement.documentType);
+  const label = definition?.label ?? "Dokument";
+  const description = definition?.description ?? null;
+
+  const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [lastConfirmedId, setLastConfirmedId] = useState<string | null>(null);
+
+  const [busyDocumentId, setBusyDocumentId] = useState<string | null>(null);
+  const [rowErrors, setRowErrors] = useState<Record<string, string | null>>({});
+
+  const newFileInputId = useId();
+  const replaceInputIdPrefix = useId();
+
+  // Once the newly confirmed document actually appears in the
+  // server-refreshed activeDocuments list, the transient local "success"
+  // indicator retires — derived at render time (not via an effect that
+  // would call setState just to mirror a prop) since the persistent list
+  // itself is now the source of truth for what's uploaded.
+  const uploadConfirmedAndVisible =
+    lastConfirmedId !== null && activeDocuments.some((doc) => doc.id === lastConfirmedId);
+  const displayedUploadPhase: UploadPhase =
+    uploadPhase === "success" && uploadConfirmedAndVisible ? "idle" : uploadPhase;
+
+  const isUploadBusy = displayedUploadPhase === "uploading" || displayedUploadPhase === "confirming";
+  const isRowBusy = isUploadBusy || busyDocumentId !== null;
+
+  async function handleFileSelected(
+    file: File,
+    mode: "new" | "replace",
+    replacedDocumentId?: string,
+  ) {
+    setUploadError(null);
+
+    const localError = validateFileLocally(file);
+    if (localError || !isAllowedMimeType(file.type)) {
+      setUploadPhase("error");
+      setUploadError(localError ?? GENERIC_ERROR_MESSAGE);
+      return;
+    }
+
+    setUploadPhase("uploading");
+    setUploadProgress(0);
+
+    const prepared = await prepareDocumentUploadAction(resumeTokenId, {
+      requirementId: requirement.id,
+      originalFilename: file.name,
+      mimeType: file.type,
+      fileSize: file.size,
+      replacedDocumentId: mode === "replace" ? (replacedDocumentId ?? null) : null,
+    });
+
+    if (!prepared.success) {
+      setUploadPhase("error");
+      setUploadError(prepared.error);
+      return;
+    }
+
+    try {
+      await uploadFileWithProgress(prepared.path, prepared.token, file, setUploadProgress);
+    } catch {
+      setUploadPhase("error");
+      setUploadError(GENERIC_ERROR_MESSAGE);
+      return;
+    }
+
+    setUploadPhase("confirming");
+
+    const confirmed =
+      mode === "replace" && replacedDocumentId
+        ? await confirmDocumentReplacementAction(resumeTokenId, {
+            newDocumentId: prepared.documentId,
+            replacedDocumentId,
+          })
+        : await confirmDocumentUploadAction(resumeTokenId, {
+            documentId: prepared.documentId,
+          });
+
+    if (!confirmed.success) {
+      setUploadPhase("error");
+      setUploadError(confirmed.error);
+      return;
+    }
+
+    setUploadPhase("success");
+    setLastConfirmedId(prepared.documentId);
+    onDocumentsChanged();
+  }
+
+  function handleNewFileInputChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    void handleFileSelected(file, "new");
+  }
+
+  function handleReplaceInputChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+    documentId: string,
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    void handleFileSelected(file, "replace", documentId);
+  }
+
+  async function handleRemove(documentId: string) {
+    if (!window.confirm("Möchten Sie diese Datei wirklich entfernen?")) {
+      return;
+    }
+
+    setRowErrors((prev) => ({ ...prev, [documentId]: null }));
+    setBusyDocumentId(documentId);
+    const result = await supersedeDocumentAction(resumeTokenId, { documentId });
+    setBusyDocumentId(null);
+
+    if (!result.success) {
+      setRowErrors((prev) => ({ ...prev, [documentId]: result.error }));
+      return;
+    }
+
+    onDocumentsChanged();
+  }
+
+  async function handleDownload(documentId: string) {
+    setRowErrors((prev) => ({ ...prev, [documentId]: null }));
+    setBusyDocumentId(documentId);
+
+    // Opened synchronously, inside the click handler's own user-gesture
+    // window, before the `await` below — some browsers (Safari
+    // reliably, Chrome under some conditions) block a window.open() that
+    // happens only after an async gap, since browser "user activation"
+    // does not extend across it. Redirecting this already-open blank tab
+    // once the signed URL arrives avoids that.
+    const downloadTab = window.open("", "_blank", "noopener,noreferrer");
+
+    const result = await createDocumentDownloadUrlAction(resumeTokenId, { documentId });
+    setBusyDocumentId(null);
+
+    if (!result.success) {
+      downloadTab?.close();
+      setRowErrors((prev) => ({ ...prev, [documentId]: result.error }));
+      return;
+    }
+
+    // Never persisted in state beyond this immediate use.
+    if (downloadTab) {
+      downloadTab.location.assign(result.signedUrl);
+    } else {
+      window.location.assign(result.signedUrl);
+    }
+  }
+
+  const canUploadNew = activeDocuments.length < requirement.maxFiles;
+
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-brand-border p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="font-semibold text-brand-charcoal">{label}</h3>
+          {description && <p className="mt-0.5 text-sm text-brand-muted">{description}</p>}
+        </div>
+        <span
+          className={clsx(
+            "shrink-0 rounded-full px-3 py-1 text-xs font-medium",
+            requirement.isRequired
+              ? "bg-brand-pink/10 text-brand-pink"
+              : "bg-brand-border/60 text-brand-muted",
+          )}
+        >
+          {requirement.isRequired ? "Erforderlich" : "Optional"}
+        </span>
+      </div>
+
+      {requirement.documentType === "infection_protection_instruction" && (
+        <p className="text-sm italic text-brand-muted">
+          Der Link zur Durchführung der Infektionsschutzbelehrung wird noch ergänzt.
+        </p>
+      )}
+
+      <p className="text-xs text-brand-muted">
+        {requirement.maxFiles === 1
+          ? "Maximal 1 Datei"
+          : `Maximal ${requirement.maxFiles} Dateien`}
+      </p>
+
+      {activeDocuments.length === 0 && (
+        <p className="text-sm text-brand-muted">
+          {requirement.isRequired ? "Noch nicht hochgeladen." : "Keine Datei hochgeladen."}
+        </p>
+      )}
+
+      {activeDocuments.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {activeDocuments.map((document) => {
+            const replaceInputId = `${replaceInputIdPrefix}-${document.id}`;
+            return (
+              <li
+                key={document.id}
+                className="flex flex-col gap-2 rounded-lg bg-brand-bg-secondary p-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-brand-charcoal">
+                    {document.originalFilename}
+                  </p>
+                  <p className="text-xs text-brand-muted">{statusLabel(document.status)}</p>
+                  {document.status === "rejected" && document.rejectionReason && (
+                    <p className="text-xs text-brand-muted">
+                      Grund: {document.rejectionReason}
+                    </p>
+                  )}
+                  {rowErrors[document.id] && (
+                    <p role="alert" className="text-xs text-red-600">
+                      {rowErrors[document.id]}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {DOWNLOADABLE_STATUSES.has(document.status) && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="px-3 py-1.5 text-xs"
+                      disabled={isRowBusy}
+                      aria-busy={busyDocumentId === document.id}
+                      onClick={() => handleDownload(document.id)}
+                    >
+                      Herunterladen
+                    </Button>
+                  )}
+
+                  {REPLACEABLE_STATUSES.has(document.status) && (
+                    <div>
+                      <label
+                        htmlFor={replaceInputId}
+                        className={clsx(
+                          "inline-flex cursor-pointer items-center justify-center rounded-lg px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ring-brand-pink/30 outline-none transition hover:bg-brand-pink/5 focus-visible:ring-2 focus-visible:ring-brand-pink",
+                          isRowBusy && "pointer-events-none opacity-60",
+                        )}
+                      >
+                        {`${label} ersetzen`}
+                      </label>
+                      <input
+                        id={replaceInputId}
+                        type="file"
+                        accept="application/pdf,image/jpeg,image/png"
+                        className="sr-only"
+                        disabled={isRowBusy}
+                        onChange={(event) => handleReplaceInputChange(event, document.id)}
+                      />
+                    </div>
+                  )}
+
+                  {REMOVABLE_STATUSES.has(document.status) && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="px-3 py-1.5 text-xs"
+                      disabled={isRowBusy}
+                      aria-busy={busyDocumentId === document.id}
+                      onClick={() => handleRemove(document.id)}
+                    >
+                      Entfernen
+                    </Button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {canUploadNew && (
+        <div>
+          <label
+            htmlFor={newFileInputId}
+            className={clsx(
+              "inline-flex cursor-pointer items-center justify-center rounded-lg bg-brand-pink px-4 py-2 text-sm font-semibold text-white outline-none transition hover:bg-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2",
+              isRowBusy && "pointer-events-none opacity-60",
+            )}
+          >
+            {`${label} auswählen`}
+          </label>
+          <input
+            id={newFileInputId}
+            type="file"
+            accept="application/pdf,image/jpeg,image/png"
+            className="sr-only"
+            disabled={isRowBusy}
+            onChange={handleNewFileInputChange}
+          />
+        </div>
+      )}
+
+      {displayedUploadPhase !== "idle" && (
+        <div role="status" className="flex flex-col gap-1">
+          <p className="text-sm text-brand-charcoal">{uploadPhaseLabel(displayedUploadPhase)}</p>
+          {isUploadBusy && (
+            <>
+              <progress value={uploadProgress} max={100} className="h-2 w-full" />
+              <span className="text-xs text-brand-muted">{uploadProgress}% hochgeladen</span>
+            </>
+          )}
+        </div>
+      )}
+
+      {uploadError && (
+        <p role="alert" className="text-sm text-red-600">
+          {uploadError}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,22 @@
+-- Adds the "pending_upload" value to document_status_enum (Ticket 5.8.1).
+--
+-- The existing document_status_enum (uploaded, verified, rejected,
+-- superseded) has no state for a document row that has been reserved
+-- (path generated, row inserted) but whose browser upload to Storage has
+-- not yet been confirmed. pending_upload fills that gap.
+--
+-- This is deliberately its own migration, isolated from the Documents
+-- foundation migration that follows it: PostgreSQL does not allow a
+-- newly-added enum value to be referenced (e.g. cast as
+-- 'pending_upload'::document_status_enum inside a function body) within
+-- the same transaction that added it via ALTER TYPE ... ADD VALUE. Since
+-- Supabase migrations run each file as a single transaction, the enum
+-- addition must be committed here first before any later migration's
+-- functions can safely reference the new value.
+--
+-- No existing enum value is renamed or removed. Placed immediately
+-- before 'uploaded' for readable ordering only — enum ordering carries
+-- no comparison semantics for this column, nothing in the application
+-- relies on document_status_enum's relative value ordering.
+
+alter type public.document_status_enum add value 'pending_upload' before 'uploaded';
