@@ -87,12 +87,7 @@ export function DocumentsForm({
       return;
     }
 
-    // Option B (see Ticket 5.8.6 report): the Review page does not exist
-    // yet, so navigation there is deliberately deferred to the Review
-    // integration ticket rather than sending applicants to a guaranteed
-    // 404. completeDocumentsStepAction is still fully exercised here —
-    // current_step advances to 7 exactly as it will once Review exists.
-    router.refresh();
+    router.push(`/onboarding/${resumeTokenId}/review`);
   }
 
   return (
@@ -150,7 +145,7 @@ export function DocumentsForm({
           disabled={isCompleting}
           className="w-full sm:w-auto"
         >
-          Speichern
+          Speichern und weiter
         </Button>
       </div>
     </div>

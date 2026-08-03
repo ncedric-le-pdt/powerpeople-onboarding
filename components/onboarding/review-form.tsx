@@ -1,0 +1,483 @@
+"use client";
+
+import { useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useForm, type UseFormRegisterReturn } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  createReviewSchema,
+  type ReviewFormValues,
+} from "@/lib/onboarding/review-schema";
+import {
+  PRIVACY_NOTICE_URL,
+  TERMS_AND_CONDITIONS_URL,
+  LEGAL_PLACEHOLDERS_ACTIVE,
+} from "@/lib/config/onboarding-legal";
+import { submitReviewAction } from "@/app/onboarding/[resumeTokenId]/review/actions";
+import { createDocumentDownloadUrlAction } from "@/app/onboarding/[resumeTokenId]/documents/actions";
+import type { ReviewDraft } from "@/lib/applicants/review-service";
+import type {
+  ApplicantDocumentRecord,
+  ApplicantDocumentStatus,
+  DocumentCompletion,
+  DocumentRequirementRecord,
+} from "@/lib/applicants/document-service";
+import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
+import { ReviewSection } from "@/components/onboarding/review-section";
+import { ReviewRow } from "@/components/onboarding/review-row";
+import { Button } from "@/components/ui/button";
+
+// storagePath embeds the applicant's raw UUID
+// ('applicants/' || applicant_id || ...', see the documents migrations)
+// and must never reach the browser — documents/page.tsx already strips
+// it for the exact same reason (see ClientDocumentRecord there). Review
+// needs the same treatment, so this file defines its own client-safe
+// draft shape instead of using ReviewDraft verbatim as originally
+// specified; see the ticket report for this deviation.
+export type ReviewFormDocument = Omit<ApplicantDocumentRecord, "storagePath">;
+
+export type ReviewFormDraft = Omit<ReviewDraft, "documents"> & {
+  documents: {
+    requirements: DocumentRequirementRecord[];
+    documents: ReviewFormDocument[];
+    completion: DocumentCompletion;
+  };
+};
+
+type ReviewFormProps = {
+  resumeTokenId: string;
+  draft: ReviewFormDraft;
+};
+
+// Same literal string used by submitReviewAction (Ticket 5.9.3) — see
+// that ticket's report for why it differs from the codebase's usual
+// GENERIC_ERROR_MESSAGE. Not actually referenced here (submitReviewAction
+// already returns it on failure), kept only as a readability anchor for
+// the fallback branch below in case the action ever returns an empty
+// error string.
+const FALLBACK_ERROR_MESSAGE =
+  "Die Angaben konnten nicht gespeichert werden. Bitte versuchen Sie es erneut.";
+
+const ACTIVE_STATUSES = new Set<ApplicantDocumentStatus>([
+  "pending_upload",
+  "uploaded",
+  "verified",
+  "rejected",
+]);
+const DOWNLOADABLE_STATUSES = new Set<ApplicantDocumentStatus>(["uploaded", "verified", "rejected"]);
+
+const DEFINITIONS_BY_TYPE = new Map(
+  DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition]),
+);
+
+function documentTypeLabel(documentType: string): string {
+  return DEFINITIONS_BY_TYPE.get(documentType)?.label ?? documentType;
+}
+
+// Per this ticket's exact spec. Note: this differs from
+// document-upload-row.tsx's own statusLabel() for "pending_upload"
+// ("Upload noch nicht bestätigt" there vs. "Upload ausstehend" here) —
+// see the ticket report for this wording discrepancy between the two
+// tickets' instructions.
+function documentStatusLabel(status: ApplicantDocumentStatus): string {
+  switch (status) {
+    case "pending_upload":
+      return "Upload ausstehend";
+    case "uploaded":
+      return "Hochgeladen";
+    case "verified":
+      return "Geprüft";
+    case "rejected":
+      return "Abgelehnt";
+    case "superseded":
+      return "Ersetzt";
+  }
+}
+
+// submittedAt is a full timestamptz (unlike the date-only values
+// review-service.ts formats with deterministic string-splitting), so a
+// Date object is safe here — there's a real time-of-day component to
+// render, not just a calendar date at risk of timezone-shifting.
+function formatSubmittedAt(value: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat("de-DE", {
+    dateStyle: "long",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function LegalLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="rounded text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+    >
+      {children}
+    </a>
+  );
+}
+
+function DeclarationField({
+  id,
+  label,
+  error,
+  disabled,
+  registration,
+}: {
+  id: string;
+  label: ReactNode;
+  error?: string;
+  disabled: boolean;
+  registration: UseFormRegisterReturn;
+}) {
+  const errorId = `${id}-error`;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          id={id}
+          disabled={disabled}
+          aria-required="true"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-brand-border text-brand-pink outline-none focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+          {...registration}
+        />
+        <label htmlFor={id} className="text-sm text-brand-charcoal">
+          {label}
+        </label>
+      </div>
+      {error && (
+        <p id={errorId} className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function DocumentRequirementSummary({
+  requirement,
+  documents,
+  onDownload,
+  downloadingId,
+  downloadErrors,
+}: {
+  requirement: DocumentRequirementRecord;
+  documents: ReviewFormDocument[];
+  onDownload: (documentId: string) => void;
+  downloadingId: string | null;
+  downloadErrors: Record<string, string | null>;
+}) {
+  return (
+    <div className="rounded-lg border border-brand-border p-3 sm:p-4">
+      <p className="font-medium text-brand-charcoal">{documentTypeLabel(requirement.documentType)}</p>
+      {documents.length === 0 ? (
+        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Kein Dokument hochgeladen.
+        </p>
+      ) : (
+        <ul className="mt-2 flex flex-col gap-3">
+          {documents.map((document) => (
+            <li key={document.id} className="flex flex-col gap-1 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 break-words text-brand-charcoal">
+                  {document.originalFilename}
+                </span>
+                <span className="shrink-0 text-brand-muted">
+                  {documentStatusLabel(document.status)}
+                </span>
+              </div>
+              {document.status === "rejected" && document.rejectionReason && (
+                <p className="text-sm text-red-600">
+                  Ablehnungsgrund: {document.rejectionReason}
+                </p>
+              )}
+              {DOWNLOADABLE_STATUSES.has(document.status) && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => onDownload(document.id)}
+                    disabled={downloadingId === document.id}
+                    className="text-sm font-medium text-brand-pink outline-none hover:text-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Herunterladen
+                  </button>
+                  {downloadErrors[document.id] && (
+                    <p role="alert" className="mt-1 text-sm text-red-600">
+                      {downloadErrors[document.id]}
+                    </p>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
+  const router = useRouter();
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string | null>>({});
+
+  const isSubmittedState = draft.applicant.status === "submitted";
+  const isFinalState = draft.applicant.status === "completed" || draft.applicant.status === "archived";
+  const isReadOnly = isSubmittedState || isFinalState;
+
+  const reviewSchema = useMemo(
+    () => createReviewSchema(draft.hasQualifyingDocument),
+    [draft.hasQualifyingDocument],
+  );
+
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<ReviewFormValues>({
+    resolver: zodResolver(reviewSchema),
+    defaultValues: {
+      informationCorrect: draft.declarations.informationCorrect,
+      privacyNoticeAcknowledged: draft.declarations.privacyNoticeAcknowledged,
+      documentAuthenticityConfirmed: draft.hasQualifyingDocument
+        ? draft.declarations.documentAuthenticityConfirmed
+        : false,
+      requiredConsentGiven: draft.declarations.requiredConsentGiven ?? false,
+    },
+  });
+
+  const onSubmit = async (values: ReviewFormValues) => {
+    setServerError(null);
+    const result = await submitReviewAction(resumeTokenId, values);
+    if (!result.success) {
+      setServerError(result.error || FALLBACK_ERROR_MESSAGE);
+      return;
+    }
+    // Never fabricate the submitted state from this response — refresh
+    // re-runs the Server Component, which re-loads ReviewDraft from the
+    // database (draft.applicant.status is what actually flips the UI to
+    // the confirmation state below).
+    router.refresh();
+  };
+
+  async function handleDownload(documentId: string) {
+    setDownloadErrors((prev) => ({ ...prev, [documentId]: null }));
+    setDownloadingId(documentId);
+
+    // Opened synchronously, inside this click handler's own user-gesture
+    // window — same reasoning as document-upload-row.tsx's
+    // handleDownload (some browsers block a post-await window.open()).
+    const downloadTab = window.open("", "_blank", "noopener,noreferrer");
+
+    const result = await createDocumentDownloadUrlAction(resumeTokenId, { documentId });
+    setDownloadingId(null);
+
+    if (!result.success) {
+      downloadTab?.close();
+      setDownloadErrors((prev) => ({ ...prev, [documentId]: result.error }));
+      return;
+    }
+
+    if (downloadTab) {
+      downloadTab.location.assign(result.signedUrl);
+    } else {
+      window.location.assign(result.signedUrl);
+    }
+  }
+
+  const requiredRequirements = draft.documents.requirements.filter((requirement) => requirement.isRequired);
+  const optionalRequirements = draft.documents.requirements.filter((requirement) => !requirement.isRequired);
+
+  function activeDocumentsFor(requirementId: string): ReviewFormDocument[] {
+    return draft.documents.documents.filter(
+      (document) => document.requirementId === requirementId && ACTIVE_STATUSES.has(document.status),
+    );
+  }
+
+  const formattedSubmittedAt = formatSubmittedAt(draft.applicant.submittedAt);
+
+  const privacyLabel = (
+    <>
+      Ich habe die <LegalLink href={PRIVACY_NOTICE_URL}>Datenschutzerklärung</LegalLink> gemäß DSGVO
+      gelesen und stimme der Verarbeitung meiner personenbezogenen Daten zu.
+    </>
+  );
+  const termsLabel = (
+    <>
+      Ich akzeptiere die{" "}
+      <LegalLink href={TERMS_AND_CONDITIONS_URL}>Allgemeinen Geschäftsbedingungen</LegalLink> der Power
+      People GmbH.
+    </>
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">Prüfen und absenden</h1>
+
+      {isSubmittedState && (
+        <div className="rounded-xl border border-brand-border bg-brand-bg-secondary p-4 sm:p-5">
+          <p className="text-sm font-medium text-brand-charcoal">
+            Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt.
+          </p>
+          <p className="mt-2 text-sm text-brand-muted">
+            Das PowerPeople-Team prüft Ihre Angaben und meldet sich bei Ihnen, falls noch
+            Informationen oder Dokumente benötigt werden.
+          </p>
+          {formattedSubmittedAt && (
+            <p className="mt-2 text-sm text-brand-muted">Eingereicht am {formattedSubmittedAt} Uhr.</p>
+          )}
+        </div>
+      )}
+
+      {isFinalState && (
+        <div className="rounded-xl border border-brand-border bg-brand-bg-secondary p-4 sm:p-5">
+          <p className="text-sm font-medium text-brand-charcoal">
+            Ihre Angaben wurden bereits übermittelt und werden derzeit bearbeitet.
+          </p>
+        </div>
+      )}
+
+      {draft.sections.map((section) => (
+        <ReviewSection
+          key={section.id}
+          title={section.title}
+          editHref={section.editHref}
+          editable={!isReadOnly}
+        >
+          <dl className="divide-y divide-brand-border">
+            {section.rows.map((row) => (
+              <ReviewRow key={row.label} label={row.label} value={row.value} />
+            ))}
+          </dl>
+        </ReviewSection>
+      ))}
+
+      <ReviewSection
+        title="Dokumente"
+        editHref={`/onboarding/${resumeTokenId}/documents`}
+        editable={!isReadOnly}
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-brand-muted">
+            {draft.documents.completion.completedRequiredCount} von{" "}
+            {draft.documents.completion.requiredCount} erforderlichen Dokumenten hochgeladen.
+          </p>
+          {!draft.documents.completion.isComplete && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Fehlende Dokumente können Sie auch später nachreichen.
+            </p>
+          )}
+
+          <div className="flex flex-col gap-3">
+            <h3 className="text-sm font-semibold text-brand-charcoal">Erforderliche Dokumente</h3>
+            {requiredRequirements.map((requirement) => (
+              <DocumentRequirementSummary
+                key={requirement.id}
+                requirement={requirement}
+                documents={activeDocumentsFor(requirement.id)}
+                onDownload={handleDownload}
+                downloadingId={downloadingId}
+                downloadErrors={downloadErrors}
+              />
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <h3 className="text-sm font-semibold text-brand-charcoal">Optionale Dokumente</h3>
+            {optionalRequirements.map((requirement) => (
+              <DocumentRequirementSummary
+                key={requirement.id}
+                requirement={requirement}
+                documents={activeDocumentsFor(requirement.id)}
+                onDownload={handleDownload}
+                downloadingId={downloadingId}
+                downloadErrors={downloadErrors}
+              />
+            ))}
+          </div>
+        </div>
+      </ReviewSection>
+
+      {!isReadOnly && (
+        <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-5">
+          <DeclarationField
+            id="informationCorrect"
+            label="Ich bestätige, dass meine Angaben vollständig und richtig sind."
+            error={errors.informationCorrect?.message}
+            disabled={isSubmitting}
+            registration={register("informationCorrect")}
+          />
+
+          {draft.hasQualifyingDocument && (
+            <DeclarationField
+              id="documentAuthenticityConfirmed"
+              label="Ich bestätige, dass die von mir hochgeladenen Dokumente vollständig und unverfälscht sind."
+              error={errors.documentAuthenticityConfirmed?.message}
+              disabled={isSubmitting}
+              registration={register("documentAuthenticityConfirmed")}
+            />
+          )}
+
+          <section className="flex flex-col gap-4 rounded-xl border border-brand-border p-4 sm:p-5">
+            <div>
+              <h2 className="text-base font-semibold text-brand-charcoal">Datenschutz &amp; AGB</h2>
+              <p className="mt-1 text-sm text-brand-muted">
+                Bitte lies und bestätige die folgenden Bedingungen.
+              </p>
+            </div>
+
+            {LEGAL_PLACEHOLDERS_ACTIVE && (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                Die hinterlegten Datenschutz- und AGB-Links sind vorübergehende Platzhalter.
+              </p>
+            )}
+
+            <DeclarationField
+              id="privacyNoticeAcknowledged"
+              label={privacyLabel}
+              error={errors.privacyNoticeAcknowledged?.message}
+              disabled={isSubmitting}
+              registration={register("privacyNoticeAcknowledged")}
+            />
+
+            <DeclarationField
+              id="requiredConsentGiven"
+              label={termsLabel}
+              error={errors.requiredConsentGiven?.message}
+              disabled={isSubmitting}
+              registration={register("requiredConsentGiven")}
+            />
+          </section>
+
+          {serverError && (
+            <p role="alert" className="text-sm text-red-600">
+              {serverError}
+            </p>
+          )}
+
+          <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <Link
+              href={`/onboarding/${resumeTokenId}/documents`}
+              className="text-center text-sm font-medium text-brand-pink outline-none hover:text-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+            >
+              Zurück
+            </Link>
+            <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
+              {isSubmitting ? "Wird übermittelt …" : "Angaben verbindlich absenden"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}

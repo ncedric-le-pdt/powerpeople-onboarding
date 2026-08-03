@@ -33,7 +33,7 @@ export function OnboardingShell({
       <div className="w-full max-w-7xl">
         <OnboardingProgress currentStep={currentStep} />
 
-        <div className="mt-8 grid grid-cols-1 gap-10 sm:mt-10 md:grid-cols-[300px_1fr] lg:mt-12 lg:gap-12">
+        <div className="mt-8 grid grid-cols-1 gap-10 sm:mt-10 md:grid-cols-[300px_minmax(0,1fr)] lg:mt-12 lg:gap-12">
           <OnboardingStepList
             activeStepNumber={currentStep.number}
             furthestReachedStepNumber={furthestReachedStepNumber}
