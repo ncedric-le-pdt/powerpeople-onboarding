@@ -324,21 +324,6 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">Prüfen und absenden</h1>
 
-      {isSubmittedState && (
-        <div className="rounded-xl border border-brand-border bg-brand-bg-secondary p-4 sm:p-5">
-          <p className="text-sm font-medium text-brand-charcoal">
-            Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt.
-          </p>
-          <p className="mt-2 text-sm text-brand-muted">
-            Das PowerPeople-Team prüft Ihre Angaben und meldet sich bei Ihnen, falls noch
-            Informationen oder Dokumente benötigt werden.
-          </p>
-          {formattedSubmittedAt && (
-            <p className="mt-2 text-sm text-brand-muted">Eingereicht am {formattedSubmittedAt} Uhr.</p>
-          )}
-        </div>
-      )}
-
       {isFinalState && (
         <div className="rounded-xl border border-brand-border bg-brand-bg-secondary p-4 sm:p-5">
           <p className="text-sm font-medium text-brand-charcoal">
@@ -407,6 +392,21 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
           </div>
         </div>
       </ReviewSection>
+
+      {isSubmittedState && (
+        <div className="rounded-xl border border-brand-border bg-brand-bg-secondary p-4 sm:p-5">
+          <h2 className="text-base font-semibold text-brand-charcoal">
+            Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt.
+          </h2>
+          <p className="mt-2 text-sm text-brand-muted">
+            Das PowerPeople-Team prüft Ihre Angaben und meldet sich bei Ihnen, falls noch
+            Informationen oder Dokumente benötigt werden.
+          </p>
+          {formattedSubmittedAt && (
+            <p className="mt-2 text-sm text-brand-muted">Eingereicht am {formattedSubmittedAt} Uhr.</p>
+          )}
+        </div>
+      )}
 
       {!isReadOnly && (
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-5">
