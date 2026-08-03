@@ -4,6 +4,7 @@ import type { PersonalDataPayload } from "@/lib/onboarding/personal-data-schema"
 import type { AddressPayload } from "@/lib/onboarding/address-schema";
 import type { BankDetailsPayload } from "@/lib/onboarding/bank-details-schema";
 import type { EmploymentPayload } from "@/lib/onboarding/employment-schema";
+import type { AdditionalInfoPayload } from "@/lib/onboarding/additional-info-schema";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -378,6 +379,122 @@ export async function saveEmployment(
 
   if (error) {
     console.error("Failed to save employment", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true };
+}
+
+// Converts a nullable Postgres boolean into the form-safe string
+// representation the "Weitere Angaben" form uses for its three yes/no
+// questions (isEuCitizen, hasResidencePermit, hasWorkPermit) — a
+// representation conversion only, not a business validation.
+function booleanToYesNo(value: boolean | null): string | null {
+  if (value === null) return null;
+  return value ? "yes" : "no";
+}
+
+export type AdditionalInfoDraft = {
+  healthInsuranceType: string | null;
+  healthInsuranceProviderName: string | null;
+  emergencyFirstName: string | null;
+  emergencyLastName: string | null;
+  emergencyRelationship: string | null;
+  emergencyPhone: string | null;
+  isEuCitizen: string | null;
+  hasResidencePermit: string | null;
+  hasWorkPermit: string | null;
+  permitValidUntil: string | null;
+};
+
+/**
+ * Loads only the "Weitere Angaben" columns for one applicant. Never
+ * returns the full applicant_profiles row — no personal-data/address/
+ * employment/bank/tax/declaration fields, and definitely no token hash
+ * or other security columns.
+ *
+ * isEuCitizen, hasResidencePermit, and hasWorkPermit are converted from
+ * nullable Postgres booleans to the form-safe "yes"/"no"/null strings
+ * via booleanToYesNo() — a representation conversion only, not a
+ * business validation.
+ */
+export async function loadAdditionalInfoDraft(
+  applicantId: string,
+): Promise<AdditionalInfoDraft | null> {
+  const supabase = createAdminClient();
+
+  const { data, error } = await supabase
+    .from("applicant_profiles")
+    .select(
+      "health_insurance_type, health_insurance_provider_name, emergency_first_name, emergency_last_name, emergency_relationship, emergency_phone, is_eu_citizen, has_residence_permit, has_work_permit, permit_valid_until",
+    )
+    .eq("applicant_id", applicantId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Failed to load additional info draft", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return null;
+  }
+
+  if (!data) {
+    return null;
+  }
+
+  return {
+    healthInsuranceType: data.health_insurance_type,
+    healthInsuranceProviderName: data.health_insurance_provider_name,
+    emergencyFirstName: data.emergency_first_name,
+    emergencyLastName: data.emergency_last_name,
+    emergencyRelationship: data.emergency_relationship,
+    emergencyPhone: data.emergency_phone,
+    isEuCitizen: booleanToYesNo(data.is_eu_citizen),
+    hasResidencePermit: booleanToYesNo(data.has_residence_permit),
+    hasWorkPermit: booleanToYesNo(data.has_work_permit),
+    permitValidUntil: data.permit_valid_until,
+  };
+}
+
+export type SaveAdditionalInfoResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Saves the additional-info draft via the `update_additional_info`
+ * database function (SECURITY DEFINER, atomic) rather than a direct
+ * table UPDATE — see the migration for the full privilege reasoning.
+ * `applicantId` must already be the server-verified id; this function
+ * trusts its caller on that (the Server Action is what performs the
+ * actual verification). The payload has already been validated and
+ * converted by additionalInfoSchema and toAdditionalInfoPayload() — this
+ * function persists it exactly as given, with no further validation or
+ * transformation.
+ */
+export async function saveAdditionalInfo(
+  applicantId: string,
+  payload: AdditionalInfoPayload,
+): Promise<SaveAdditionalInfoResult> {
+  const supabase = createAdminClient();
+
+  const { error } = await supabase.rpc("update_additional_info", {
+    p_applicant_id: applicantId,
+    p_health_insurance_type: payload.healthInsuranceType,
+    p_health_insurance_provider_name: payload.healthInsuranceProviderName,
+    p_emergency_first_name: payload.emergencyFirstName,
+    p_emergency_last_name: payload.emergencyLastName,
+    p_emergency_relationship: payload.emergencyRelationship,
+    p_emergency_phone: payload.emergencyPhone,
+    p_is_eu_citizen: payload.isEuCitizen,
+    p_has_residence_permit: payload.hasResidencePermit,
+    p_has_work_permit: payload.hasWorkPermit,
+    p_permit_valid_until: payload.permitValidUntil,
+  });
+
+  if (error) {
+    console.error("Failed to save additional info", {
       code: error.code ?? "UNKNOWN",
     });
     return { success: false, error: GENERIC_ERROR_MESSAGE };

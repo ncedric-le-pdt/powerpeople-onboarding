@@ -14,11 +14,14 @@ export type OnboardingStep = {
 // supabase/migrations/20260724140000_create_applicant_onboarding_schema.sql
 // (applicant_profiles): personal data + current status → "personal-data";
 // address → "address"; employment preferences + tax/employment
-// classification → "employment"; bank details + health insurance →
-// "bank-tax"; the separate applicant_documents table → "documents".
-// Emergency contact, residence/work permission, and the declaration
-// fields aren't assigned to a specific step yet — that mapping is decided
-// when each step's real form is implemented, not in this ticket.
+// classification → "employment"; bank details → "bank-tax" (health
+// insurance was deliberately excluded from bank-tax — see
+// 20260731032217_bank_details_access.sql); health insurance + emergency
+// contact + residence/work permission → "additional-info" ("Weitere
+// Angaben", Ticket 5.7); the separate applicant_documents table →
+// "documents". Declaration fields aren't assigned to a specific step
+// yet — they belong to the future Review/Submit step, not to
+// "additional-info".
 export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
     id: "welcome",
@@ -51,14 +54,20 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
     shortTitle: "Bank & Steuer",
   },
   {
-    id: "documents",
+    id: "additional-info",
     number: 6,
+    title: "Weitere Angaben",
+    shortTitle: "Weitere Angaben",
+  },
+  {
+    id: "documents",
+    number: 7,
     title: "Dokumente",
     shortTitle: "Dokumente",
   },
   {
     id: "review",
-    number: 7,
+    number: 8,
     title: "Prüfen und absenden",
     shortTitle: "Abschluss",
   },

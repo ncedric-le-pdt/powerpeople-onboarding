@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -21,8 +22,8 @@ export function BankDetailsForm({
   resumeTokenId,
   initialValues,
 }: BankDetailsFormProps) {
+  const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
-  const [saveSuccess, setSaveSuccess] = useState(false);
 
   const {
     register,
@@ -35,13 +36,12 @@ export function BankDetailsForm({
 
   const onSubmit = async (data: BankDetailsFormValues) => {
     setServerError(null);
-    setSaveSuccess(false);
     const result = await saveBankDetailsAction(resumeTokenId, data);
     if (!result.success) {
       setServerError(result.error);
       return;
     }
-    setSaveSuccess(true);
+    router.push(`/onboarding/${resumeTokenId}/additional-info`);
   };
 
   return (
@@ -80,11 +80,6 @@ export function BankDetailsForm({
           {serverError}
         </p>
       )}
-      {saveSuccess && (
-        <p role="status" className="text-sm text-green-700">
-          Ihre Angaben wurden gespeichert.
-        </p>
-      )}
 
       <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Link
@@ -94,7 +89,7 @@ export function BankDetailsForm({
           Zurück
         </Link>
         <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
-          Speichern
+          Speichern und weiter
         </Button>
       </div>
     </form>
