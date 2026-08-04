@@ -1,6 +1,10 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { generateResumeToken, hashResumeToken } from "@/lib/applicants/tokens";
+import {
+  generateResumeToken,
+  generateResumeTokenId,
+  hashResumeToken,
+} from "@/lib/applicants/tokens";
 import { sendApplicantRecoveryEmail } from "@/lib/email/send-applicant-recovery-email";
 
 // 30-minute confirmed lifetime (Ticket 5.10.1's applicant_recovery_tokens
@@ -76,4 +80,78 @@ export async function requestApplicantRecovery(
   });
 
   return { success: true };
+}
+
+// ---------------------------------------------------------------------
+// Recovery consumption
+// ---------------------------------------------------------------------
+// Deliberately a separate function, not a modification of
+// requestApplicantRecovery above — a different flow (raw token in, new
+// resume session out) with its own input/output shape.
+
+// Structurally neutral by type, same reasoning as
+// RequestApplicantRecoveryResult above: `success: false` carries no
+// further detail, so nothing about *why* consumption failed (not found,
+// expired, already consumed, malformed) can ever be expressed in what
+// this function returns — the caller physically cannot branch on the
+// reason, only on success/failure.
+export type ConsumeApplicantRecoveryResult =
+  | {
+      success: true;
+      resumeTokenId: string;
+      resumeToken: string;
+      status: string;
+      currentStep: number;
+    }
+  | { success: false };
+
+/**
+ * Consumes a raw applicant-recovery token via the
+ * consume_applicant_recovery_token RPC, which atomically validates the
+ * token (unconsumed, unexpired) and rotates the applicant's normal
+ * resume_token_id/resume_token_hash in one call — this function only
+ * generates the new raw resume token/id and hashes both values before
+ * calling it, exactly mirroring createApplicantSession's own division of
+ * responsibility for the primary /start flow. The raw new resume token
+ * exists only in this function's return value (consumed by the caller
+ * to set the ordinary pp_onboarding_v1 HttpOnly cookie); the raw
+ * consumed recovery token is never logged.
+ */
+export async function consumeApplicantRecovery(
+  rawToken: string,
+): Promise<ConsumeApplicantRecoveryResult> {
+  const supabase = createAdminClient();
+
+  const tokenHash = hashResumeToken(rawToken);
+  const newResumeToken = generateResumeToken();
+  const newResumeTokenId = generateResumeTokenId();
+  const newResumeTokenHash = hashResumeToken(newResumeToken);
+
+  const { data, error } = await supabase.rpc("consume_applicant_recovery_token", {
+    p_token_hash: tokenHash,
+    p_new_resume_token_id: newResumeTokenId,
+    p_new_resume_token_hash: newResumeTokenHash,
+  });
+
+  if (error) {
+    // Covers "not found", "expired", and "already consumed" alike (the
+    // RPC's single guarded UPDATE never distinguishes them) as well as
+    // any genuine database failure — logged only by code, never the full
+    // error object, same as every other RPC caller in this project.
+    console.error("Failed to consume applicant recovery token, code:", error.code);
+    return { success: false };
+  }
+
+  const result = data?.[0];
+  if (!result) {
+    return { success: false };
+  }
+
+  return {
+    success: true,
+    resumeTokenId: newResumeTokenId,
+    resumeToken: newResumeToken,
+    status: result.status,
+    currentStep: result.current_step,
+  };
 }

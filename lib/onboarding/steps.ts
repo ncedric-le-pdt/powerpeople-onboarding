@@ -115,6 +115,25 @@ export function getStepDisplayState(
   return stepNumber <= furthestReachedStepNumber ? "completed" : "upcoming";
 }
 
+/**
+ * Route path for a given step number. Every step id doubles as its own
+ * route segment (`/onboarding/{resumeTokenId}/{id}`) except "welcome",
+ * which is the base session route with no suffix (see
+ * app/onboarding/[resumeTokenId]/page.tsx) — the one exception existing
+ * hardcoded hrefs (e.g. review-service.ts's editHref) never needed to
+ * handle, since none of them ever link back to welcome or review.
+ */
+export function getStepRoutePath(resumeTokenId: string, stepNumber: number): string {
+  const step = getStepByNumber(stepNumber);
+  if (!step) {
+    throw new Error(`Missing step configuration for step number ${stepNumber}`);
+  }
+  if (step.id === "welcome") {
+    return `/onboarding/${resumeTokenId}`;
+  }
+  return `/onboarding/${resumeTokenId}/${step.id}`;
+}
+
 // 0% at the first step (nothing done yet), 100% once the last step is
 // reached — not a fraction of "steps visited so far", which would never
 // actually reach 100%.
