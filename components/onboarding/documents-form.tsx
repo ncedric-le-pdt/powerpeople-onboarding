@@ -31,6 +31,7 @@ export type ClientDocumentRecord = {
 
 type DocumentsFormProps = {
   resumeTokenId: string;
+  applicantStatus: string;
   initialRequirements: DocumentRequirementRecord[];
   initialDocuments: ClientDocumentRecord[];
   initialCompletion: DocumentCompletion;
@@ -40,13 +41,21 @@ type DocumentsFormProps = {
 // active list; superseded is deliberately excluded (Ticket 5.8.6 §13).
 const ACTIVE_STATUSES = new Set(["pending_upload", "uploaded", "verified", "rejected"]);
 
+// Same three read-only statuses Review already treats as final (Ticket
+// 5.9.4's ReviewForm) — mutation RPCs reject anything but 'in_progress'
+// (assert_applicant_in_progress), so this is purely a UI reflection of
+// backend rules that already exist, not a new access rule.
+const READ_ONLY_STATUSES = new Set(["submitted", "completed", "archived"]);
+
 export function DocumentsForm({
   resumeTokenId,
+  applicantStatus,
   initialRequirements,
   initialDocuments,
   initialCompletion,
 }: DocumentsFormProps) {
   const router = useRouter();
+  const isReadOnly = READ_ONLY_STATUSES.has(applicantStatus);
 
   const [footerError, setFooterError] = useState<string | null>(null);
   const [isCompleting, setIsCompleting] = useState(false);
@@ -94,6 +103,12 @@ export function DocumentsForm({
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">Dokumente</h1>
 
+      {isReadOnly && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Diese Bewerbung wurde bereits eingereicht. Änderungen an Dokumenten sind nicht mehr möglich.
+        </p>
+      )}
+
       <p className="text-sm text-brand-muted">
         {completion.isComplete
           ? "Alle erforderlichen Dokumente wurden hochgeladen."
@@ -109,6 +124,7 @@ export function DocumentsForm({
             requirement={requirement}
             activeDocuments={activeDocumentsFor(requirement.id)}
             onDocumentsChanged={handleDocumentsChanged}
+            readOnly={isReadOnly}
           />
         ))}
       </section>
@@ -122,32 +138,37 @@ export function DocumentsForm({
             requirement={requirement}
             activeDocuments={activeDocumentsFor(requirement.id)}
             onDocumentsChanged={handleDocumentsChanged}
+            readOnly={isReadOnly}
           />
         ))}
       </section>
 
-      {footerError && (
-        <p role="alert" className="text-sm text-red-600">
-          {footerError}
-        </p>
-      )}
+      {!isReadOnly && (
+        <>
+          {footerError && (
+            <p role="alert" className="text-sm text-red-600">
+              {footerError}
+            </p>
+          )}
 
-      <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Link
-          href={`/onboarding/${resumeTokenId}/additional-info`}
-          className="text-center text-sm font-medium text-brand-pink outline-none hover:text-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
-        >
-          Zurück
-        </Link>
-        <Button
-          type="button"
-          onClick={handleComplete}
-          disabled={isCompleting}
-          className="w-full sm:w-auto"
-        >
-          Speichern und weiter
-        </Button>
-      </div>
+          <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <Link
+              href={`/onboarding/${resumeTokenId}/additional-info`}
+              className="text-center text-sm font-medium text-brand-pink outline-none hover:text-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+            >
+              Zurück
+            </Link>
+            <Button
+              type="button"
+              onClick={handleComplete}
+              disabled={isCompleting}
+              className="w-full sm:w-auto"
+            >
+              Speichern und weiter
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

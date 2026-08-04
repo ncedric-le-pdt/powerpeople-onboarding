@@ -147,6 +147,7 @@ export type DocumentUploadRowProps = {
   requirement: DocumentRequirementRecord;
   activeDocuments: ClientDocumentRecord[];
   onDocumentsChanged: () => void;
+  readOnly: boolean;
 };
 
 export function DocumentUploadRow({
@@ -154,6 +155,7 @@ export function DocumentUploadRow({
   requirement,
   activeDocuments,
   onDocumentsChanged,
+  readOnly,
 }: DocumentUploadRowProps) {
   const definition = DEFINITIONS_BY_TYPE.get(requirement.documentType);
   const label = definition?.label ?? "Dokument";
@@ -309,7 +311,7 @@ export function DocumentUploadRow({
     }
   }
 
-  const canUploadNew = activeDocuments.length < requirement.maxFiles;
+  const canUploadNew = !readOnly && activeDocuments.length < requirement.maxFiles;
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-brand-border p-4 sm:p-5">
@@ -388,7 +390,7 @@ export function DocumentUploadRow({
                     </Button>
                   )}
 
-                  {REPLACEABLE_STATUSES.has(document.status) && (
+                  {!readOnly && REPLACEABLE_STATUSES.has(document.status) && (
                     <div>
                       <label
                         htmlFor={replaceInputId}
@@ -410,7 +412,7 @@ export function DocumentUploadRow({
                     </div>
                   )}
 
-                  {REMOVABLE_STATUSES.has(document.status) && (
+                  {!readOnly && REMOVABLE_STATUSES.has(document.status) && (
                     <Button
                       type="button"
                       variant="secondary"

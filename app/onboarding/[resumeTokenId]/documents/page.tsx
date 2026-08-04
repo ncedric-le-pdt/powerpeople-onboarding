@@ -73,6 +73,7 @@ export default async function DocumentsPage({
     >
       <DocumentsForm
         resumeTokenId={resumeTokenId}
+        applicantStatus={result.status}
         initialRequirements={draft.requirements}
         initialDocuments={clientDocuments}
         initialCompletion={draft.completion}
