@@ -121,6 +121,14 @@ export type AddressDraft = {
  * tax/health-insurance/emergency-contact/permit/declaration fields, and
  * definitely no token hash or other security columns.
  *
+ * contactPhone falls back to the intake `applicants.phone` only when
+ * `applicant_profiles.contact_phone` is still null — see Ticket 5.11.1:
+ * contact_phone remains the sole authoritative, editable value once the
+ * applicant has ever saved Address; this fallback only prefills the
+ * field the first time, so the applicant never has to retype the number
+ * they already gave at /start. Never writes contact_phone or phone —
+ * this is a read-time fallback only, applied after both queries return.
+ *
  * The two tables are queried in parallel since neither depends on the
  * other's result.
  */
@@ -137,7 +145,7 @@ export async function loadAddressDraft(
       )
       .eq("applicant_id", applicantId)
       .maybeSingle(),
-    supabase.from("applicants").select("email").eq("id", applicantId).maybeSingle(),
+    supabase.from("applicants").select("email, phone").eq("id", applicantId).maybeSingle(),
   ]);
 
   if (profileResult.error) {
@@ -166,7 +174,7 @@ export async function loadAddressDraft(
     postalCode: profileResult.data.postal_code,
     city: profileResult.data.city,
     country: profileResult.data.country,
-    contactPhone: profileResult.data.contact_phone,
+    contactPhone: profileResult.data.contact_phone ?? applicantResult.data?.phone ?? null,
   };
 }
 

@@ -23,7 +23,7 @@ export function WelcomeStep({ resumeTokenId }: WelcomeStepProps) {
         href={`/onboarding/${resumeTokenId}/personal-data`}
         className="mt-8 inline-flex w-full items-center justify-center rounded-lg bg-brand-pink px-6 py-3 font-semibold text-white outline-none transition hover:bg-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2 sm:w-auto"
       >
-        Onboarding beginnen
+        Weiter
       </Link>
     </div>
   );

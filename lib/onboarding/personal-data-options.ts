@@ -27,10 +27,6 @@ export const MARITAL_STATUS_OPTIONS: PersonalDataOption[] = [
   { value: "Ledig", label: "Ledig" },
   { value: "Verheiratet", label: "Verheiratet" },
   { value: "Geschieden", label: "Geschieden" },
-  { value: "Verwitwet", label: "Verwitwet" },
-  { value: "Eingetragene Lebenspartnerschaft", label: "Eingetragene Lebenspartnerschaft" },
-  { value: "Getrennt lebend", label: "Getrennt lebend" },
-  { value: "Keine Angabe", label: "Keine Angabe" },
 ];
 
 export const GENDER_VALUES = new Set(GENDER_OPTIONS.map((option) => option.value));
