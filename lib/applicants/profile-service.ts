@@ -304,6 +304,10 @@ export type EmploymentDraft = {
   desiredStartDate: string | null;
   weeklyHours: string | null;
   employmentPriority: string | null;
+  hasSecondaryEmployment: boolean | null;
+  secondaryEmploymentType: string | null;
+  secondaryEmploymentOther: string | null;
+  apprenticeshipCompanyName: string | null;
 };
 
 /**
@@ -320,6 +324,13 @@ export type EmploymentDraft = {
  * range/format checking happens here, and no comma/dot normalization
  * is applied (the database already holds PostgreSQL's canonical
  * numeric representation).
+ *
+ * hasSecondaryEmployment/secondaryEmploymentType/secondaryEmploymentOther/
+ * apprenticeshipCompanyName (Ticket 5.11.2) are returned as plain
+ * nullable values with no representation conversion — secondaryEmploymentType
+ * passes the enum's stored text label straight through, same as every
+ * other enum-backed draft field in this file (currentStatus, gender,
+ * etc.).
  */
 export async function loadEmploymentDraft(
   applicantId: string,
@@ -329,7 +340,7 @@ export async function loadEmploymentDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority",
+      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_type, secondary_employment_other, apprenticeship_company_name",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -352,6 +363,10 @@ export async function loadEmploymentDraft(
     desiredStartDate: data.desired_start_date,
     weeklyHours: data.weekly_hours === null ? null : String(data.weekly_hours),
     employmentPriority: data.employment_priority,
+    hasSecondaryEmployment: data.has_secondary_employment,
+    secondaryEmploymentType: data.secondary_employment_type,
+    secondaryEmploymentOther: data.secondary_employment_other,
+    apprenticeshipCompanyName: data.apprenticeship_company_name,
   };
 }
 
@@ -368,6 +383,12 @@ export type SaveEmploymentResult =
  * payload has already been validated and normalized by employmentSchema
  * and toEmploymentPayload() — this function persists it exactly as
  * given, with no further validation or transformation.
+ *
+ * hasSecondaryEmployment/secondaryEmploymentType/secondaryEmploymentOther/
+ * apprenticeshipCompanyName (Ticket 5.11.2) are optional on
+ * EmploymentPayload — no caller populates them yet, so `?? null`
+ * mirrors that absence exactly, matching what update_employment already
+ * accepts for every other nullable parameter.
  */
 export async function saveEmployment(
   applicantId: string,
@@ -383,6 +404,10 @@ export async function saveEmployment(
     p_desired_start_date: payload.desiredStartDate,
     p_weekly_hours: payload.weeklyHours,
     p_employment_priority: payload.employmentPriority,
+    p_has_secondary_employment: payload.hasSecondaryEmployment ?? null,
+    p_secondary_employment_type: payload.secondaryEmploymentType ?? null,
+    p_secondary_employment_other: payload.secondaryEmploymentOther ?? null,
+    p_apprenticeship_company_name: payload.apprenticeshipCompanyName ?? null,
   });
 
   if (error) {

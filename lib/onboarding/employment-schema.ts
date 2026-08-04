@@ -145,6 +145,15 @@ export type EmploymentPayload = {
   desiredStartDate: string;
   weeklyHours: number;
   employmentPriority: string;
+  // Optional (not just nullable): no UI or Zod validation produces these
+  // yet (Ticket 5.11.2 is database/service foundation only), so
+  // toEmploymentPayload's existing return value — which omits them
+  // entirely — must keep satisfying this type unchanged. A later ticket
+  // that adds the form fields will populate them for real.
+  hasSecondaryEmployment?: boolean | null;
+  secondaryEmploymentType?: string | null;
+  secondaryEmploymentOther?: string | null;
+  apprenticeshipCompanyName?: string | null;
 };
 
 // Converts the one optional field's empty string to null, and the
