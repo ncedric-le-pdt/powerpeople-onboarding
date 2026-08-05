@@ -9,10 +9,10 @@
 // display or tests) without a database round trip. The two are kept in
 // sync by hand; there is no shared runtime source because a PL/pgSQL
 // function cannot import a TypeScript module. This duplication is
-// acceptable only because the catalog is small (11 documents) and
-// currently fixed — see the migration's own header comment for the
-// office-editable-catalog alternative that was considered and rejected
-// for this ticket.
+// acceptable only because the catalog is small (6 active documents,
+// Ticket 5.11.8) and currently fixed — see the migration's own header
+// comment for the office-editable-catalog alternative that was
+// considered and rejected for this ticket.
 //
 // Do not access the database from this file.
 
@@ -49,13 +49,32 @@ export const DOCUMENT_TYPE = {
   WORK_PERMIT: "work_permit",
   SCHOOL_CERTIFICATE: "school_certificate",
   UNIVERSITY_ENROLLMENT_CERTIFICATE: "university_enrollment_certificate",
-  APPRENTICESHIP_DOCUMENT: "apprenticeship_document",
   INFECTION_PROTECTION_INSTRUCTION: "infection_protection_instruction",
+} as const;
+
+// Obsolete document types (Ticket 5.11.8) — removed from the active
+// catalog/flow entirely: no longer seeded, never shown in Documents,
+// excluded from completion. Their string values are kept here (not
+// deleted) purely so historical applicant_document_requirements/
+// applicant_documents rows using these document_type values can still
+// be read/typed generically — "remove" means stop future seeding and
+// active display, never hard-delete existing data. Do not add a
+// definition for any of these to DOCUMENT_REQUIREMENT_DEFINITIONS.
+export const OBSOLETE_DOCUMENT_TYPE = {
+  APPRENTICESHIP_DOCUMENT: "apprenticeship_document",
   CURRICULUM_VITAE: "curriculum_vitae",
   DRIVER_LICENSE: "driver_license",
   CERTIFICATES: "certificates",
   OTHER_DOCUMENT: "other_document",
 } as const;
+
+export const OBSOLETE_DOCUMENT_TYPES = new Set<string>(
+  Object.values(OBSOLETE_DOCUMENT_TYPE),
+);
+
+export function isActiveDocumentType(documentType: string): boolean {
+  return !OBSOLETE_DOCUMENT_TYPES.has(documentType);
+}
 
 // infection_protection_instruction's future UI must show a link beneath
 // this requirement where the applicant can complete the
@@ -122,15 +141,6 @@ export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] =
     category: "optional",
   },
   {
-    documentType: DOCUMENT_TYPE.APPRENTICESHIP_DOCUMENT,
-    label: "Ausbildungsnachweis",
-    description: "Nachweis über die aktuelle Ausbildung.",
-    isRequired: true,
-    maxFiles: 1,
-    condition: { kind: "current_status", value: "apprentice" },
-    category: "required",
-  },
-  {
     documentType: DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION,
     label: "Infektionsschutzbelehrung",
     description: "Nachweis über die Belehrung nach dem Infektionsschutzgesetz.",
@@ -138,42 +148,6 @@ export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] =
     maxFiles: 1,
     condition: { kind: "always" },
     category: "required",
-  },
-  {
-    documentType: DOCUMENT_TYPE.CURRICULUM_VITAE,
-    label: "Lebenslauf",
-    description: "Aktueller Lebenslauf.",
-    isRequired: false,
-    maxFiles: 1,
-    condition: { kind: "always" },
-    category: "optional",
-  },
-  {
-    documentType: DOCUMENT_TYPE.DRIVER_LICENSE,
-    label: "Führerschein",
-    description: "Vorder- und Rückseite des Führerscheins.",
-    isRequired: false,
-    maxFiles: 2,
-    condition: { kind: "always" },
-    category: "optional",
-  },
-  {
-    documentType: DOCUMENT_TYPE.CERTIFICATES,
-    label: "Zeugnisse",
-    description: "Arbeits-, Schul-, Ausbildungs- oder sonstige relevante Zeugnisse.",
-    isRequired: false,
-    maxFiles: 10,
-    condition: { kind: "always" },
-    category: "optional",
-  },
-  {
-    documentType: DOCUMENT_TYPE.OTHER_DOCUMENT,
-    label: "Sonstige Unterlagen",
-    description: "Weitere freiwillige Unterlagen.",
-    isRequired: false,
-    maxFiles: 10,
-    condition: { kind: "always" },
-    category: "optional",
   },
 ];
 

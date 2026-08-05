@@ -4,7 +4,10 @@ import { OnboardingShell } from "@/components/onboarding/onboarding-shell";
 import { DocumentsForm } from "@/components/onboarding/documents-form";
 import { getStepById } from "@/lib/onboarding/steps";
 import { loadApplicantDocumentsDraft } from "@/lib/applicants/document-service";
-import { EMPLOYMENT_MANAGED_DOCUMENT_TYPES } from "@/lib/onboarding/document-requirements";
+import {
+  EMPLOYMENT_MANAGED_DOCUMENT_TYPES,
+  isActiveDocumentType,
+} from "@/lib/onboarding/document-requirements";
 
 export const metadata: Metadata = {
   title: "Dokumente | PowerPeople",
@@ -57,15 +60,29 @@ export default async function DocumentsPage({
   // boundary, so document-service.ts's loader stays the single generic
   // source of truth for "currently applicable" that both this page and
   // the Employment page rely on.
+  //
+  // isActiveDocumentType (Ticket 5.11.8) is defense-in-depth, not the
+  // primary mechanism — seed_applicant_document_requirements no longer
+  // seeds or returns the five obsolete types at all, so
+  // loadApplicantDocumentsDraft's "currently applicable" set already
+  // excludes them structurally. This filter guards against a historical
+  // obsolete row ever surfacing here regardless, and documents the
+  // exclusion explicitly at the presentation layer too.
   const visibleRequirements = draft.requirements.filter(
-    (requirement) => !EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(requirement.documentType),
+    (requirement) =>
+      !EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(requirement.documentType) &&
+      isActiveDocumentType(requirement.documentType),
   );
 
   // storagePath is never sent to the client — the only path the browser
   // ever learns comes from a fresh, single-use signed-upload response
   // returned by a Server Action, never from the initial page load.
   const clientDocuments = draft.documents
-    .filter((document) => !EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(document.documentType))
+    .filter(
+      (document) =>
+        !EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(document.documentType) &&
+        isActiveDocumentType(document.documentType),
+    )
     .map((document) => ({
       id: document.id,
       requirementId: document.requirementId,
