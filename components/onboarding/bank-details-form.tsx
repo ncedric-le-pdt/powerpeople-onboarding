@@ -69,7 +69,6 @@ export function BankDetailsForm({
 
       <Input
         label="Steuer-ID"
-        required
         error={errors.taxId?.message}
         disabled={isSubmitting}
         {...register("taxId")}

@@ -24,18 +24,19 @@ export const bankDetailsSchema = z.object({
     .refine((normalized) => isValidIban(normalized), {
       message: "Bitte geben Sie eine gültige IBAN ein.",
     }),
-  // Same normalize-then-validate approach as iban, reusing
-  // normalizeTaxId/isValidTaxId from lib/utils/tax-id.ts rather than
-  // duplicating the checksum logic here.
+  // Optional (Ticket 5.11.5): normalize first, same as iban, but an
+  // empty normalized result is now valid (whitespace-only input is
+  // treated as "not supplied", same as every other optional text field
+  // in this project). Only a *supplied* (non-empty) value is still
+  // checked against the Steuer-ID checksum, keeping the existing German
+  // invalid-format message unchanged.
   taxId: z
     .string()
     .transform((value) => normalizeTaxId(value))
-    .refine((normalized) => normalized.length > 0, {
-      message: "Bitte geben Sie Ihre Steuer-ID ein.",
-    })
-    .refine((normalized) => isValidTaxId(normalized), {
-      message: "Bitte geben Sie eine gültige Steuer-ID ein.",
-    }),
+    .refine(
+      (normalized) => normalized.length === 0 || isValidTaxId(normalized),
+      { message: "Bitte geben Sie eine gültige Steuer-ID ein." },
+    ),
 });
 
 // Deliberately a flat object of plain strings — matches what the HTML
@@ -49,21 +50,21 @@ export type BankDetailsFormValues = z.infer<typeof bankDetailsSchema>;
 export type BankDetailsPayload = {
   accountHolder: string;
   iban: string;
-  taxId: string;
+  taxId: string | null;
 };
 
-// All fields are required, so there is no empty-to-null conversion to
-// perform here (unlike toPersonalDataPayload/toAddressPayload, which
-// each handle at least one optional field) — the schema's transform
-// already normalized both iban and taxId, so this is a pure
-// passthrough. No additional transformation happens outside the
-// validation layer.
+// accountHolder and iban are required, so they pass through unchanged
+// (the schema's transform already normalized iban). taxId is optional
+// (Ticket 5.11.5): the schema's transform already normalized it, so an
+// empty string here means "not supplied" and is converted to null —
+// the database, not an empty string, is what should represent a
+// missing Steuer-ID.
 export function toBankDetailsPayload(
   values: BankDetailsFormValues,
 ): BankDetailsPayload {
   return {
     accountHolder: values.accountHolder,
     iban: values.iban,
-    taxId: values.taxId,
+    taxId: values.taxId === "" ? null : values.taxId,
   };
 }
