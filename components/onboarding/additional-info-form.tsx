@@ -10,7 +10,8 @@ import {
   type AdditionalInfoFormValues,
 } from "@/lib/onboarding/additional-info-schema";
 import {
-  HEALTH_INSURANCE_TYPE_OPTIONS,
+  INSURANCE_TYPE_OPTIONS,
+  INSURANCE_STATUS_OPTIONS,
   YES_NO_OPTIONS,
 } from "@/lib/onboarding/additional-info-options";
 import { saveAdditionalInfoAction } from "@/app/onboarding/[resumeTokenId]/additional-info/actions";
@@ -49,14 +50,23 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
   const [serverError, setServerError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  const healthInsuranceTypeOptions = useMemo(
+  const insuranceTypeOptions = useMemo(
     () =>
       withUnknownValueFallback(
-        HEALTH_INSURANCE_TYPE_OPTIONS,
-        initialValues.healthInsuranceType,
+        INSURANCE_TYPE_OPTIONS,
+        initialValues.insuranceType,
         fallbackSelectOption,
       ),
-    [initialValues.healthInsuranceType],
+    [initialValues.insuranceType],
+  );
+  const insuranceStatusOptions = useMemo(
+    () =>
+      withUnknownValueFallback(
+        INSURANCE_STATUS_OPTIONS,
+        initialValues.insuranceStatus,
+        fallbackSelectOption,
+      ),
+    [initialValues.insuranceStatus],
   );
   const isEuCitizenOptions = useMemo(
     () =>
@@ -127,13 +137,29 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
 
       <Controller
         control={control}
-        name="healthInsuranceType"
+        name="insuranceType"
         render={({ field, fieldState }) => (
           <Select
-            label="Art der Krankenversicherung"
+            label="Versicherungsart"
             placeholder="Bitte wählen"
             required
-            options={healthInsuranceTypeOptions}
+            options={insuranceTypeOptions}
+            error={fieldState.error?.message}
+            disabled={isSubmitting}
+            {...field}
+          />
+        )}
+      />
+
+      <Controller
+        control={control}
+        name="insuranceStatus"
+        render={({ field, fieldState }) => (
+          <Select
+            label="Versicherungsstatus"
+            placeholder="Bitte wählen"
+            required
+            options={insuranceStatusOptions}
             error={fieldState.error?.message}
             disabled={isSubmitting}
             {...field}
@@ -142,46 +168,11 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
       />
 
       <Input
-        label="Krankenkasse / Versicherer"
+        label="Name der Krankenkasse"
         required
-        error={errors.healthInsuranceProviderName?.message}
+        error={errors.providerName?.message}
         disabled={isSubmitting}
-        {...register("healthInsuranceProviderName")}
-      />
-
-      <h2 className="text-base font-semibold text-brand-charcoal">Notfallkontakt</h2>
-
-      <Input
-        label="Vorname der Notfallkontaktperson"
-        required
-        error={errors.emergencyFirstName?.message}
-        disabled={isSubmitting}
-        {...register("emergencyFirstName")}
-      />
-
-      <Input
-        label="Nachname der Notfallkontaktperson"
-        required
-        error={errors.emergencyLastName?.message}
-        disabled={isSubmitting}
-        {...register("emergencyLastName")}
-      />
-
-      <Input
-        label="Beziehung zur Notfallkontaktperson"
-        required
-        error={errors.emergencyRelationship?.message}
-        disabled={isSubmitting}
-        {...register("emergencyRelationship")}
-      />
-
-      <Input
-        label="Telefonnummer der Notfallkontaktperson"
-        type="tel"
-        required
-        error={errors.emergencyPhone?.message}
-        disabled={isSubmitting}
-        {...register("emergencyPhone")}
+        {...register("providerName")}
       />
 
       <h2 className="text-base font-semibold text-brand-charcoal">

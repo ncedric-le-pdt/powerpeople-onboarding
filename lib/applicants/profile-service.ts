@@ -23,9 +23,8 @@ export type PersonalDataDraft = {
 /**
  * Loads only the personal-data columns for one applicant. Never returns
  * the full applicant_profiles row — no address/employment/bank/tax/
- * health-insurance/emergency-contact/permit/declaration fields, and
- * definitely no token hash or other security columns (those live on a
- * different table entirely).
+ * insurance/permit/declaration fields, and definitely no token hash or
+ * other security columns (those live on a different table entirely).
  */
 export async function loadPersonalDataDraft(
   applicantId: string,
@@ -118,8 +117,8 @@ export type AddressDraft = {
  * read-only intake email from `applicants` (see the Ticket 5.3 migration
  * for why email lives only there and is never duplicated). Never returns
  * the full applicant_profiles row — no personal-data/employment/bank/
- * tax/health-insurance/emergency-contact/permit/declaration fields, and
- * definitely no token hash or other security columns.
+ * tax/insurance/permit/declaration fields, and definitely no token
+ * hash or other security columns.
  *
  * contactPhone falls back to the intake `applicants.phone` only when
  * `applicant_profiles.contact_phone` is still null — see Ticket 5.11.1:
@@ -225,8 +224,8 @@ export type BankDetailsDraft = {
 /**
  * Loads only the bank-details columns for one applicant. Never returns
  * the full applicant_profiles row — no personal-data/address/
- * employment/tax/health-insurance/emergency-contact/permit/declaration
- * fields, and definitely no token hash or other security columns.
+ * employment/tax/insurance/permit/declaration fields, and definitely
+ * no token hash or other security columns.
  *
  * The database is assumed to already hold normalized values (the Zod
  * schema normalizes the IBAN before it is ever saved) — this function
@@ -313,8 +312,8 @@ export type EmploymentDraft = {
 /**
  * Loads only the employment columns for one applicant. Never returns
  * the full applicant_profiles row — no personal-data/address/bank/tax/
- * health-insurance/emergency-contact/permit/declaration fields, and
- * definitely no token hash or other security columns.
+ * insurance/permit/declaration fields, and definitely no token hash or
+ * other security columns.
  *
  * weeklyHours is converted to a string here (String(data.weekly_hours))
  * so it can be used directly as a form default value — Supabase may
@@ -427,12 +426,9 @@ function booleanToYesNo(value: boolean | null): string | null {
 }
 
 export type AdditionalInfoDraft = {
-  healthInsuranceType: string | null;
-  healthInsuranceProviderName: string | null;
-  emergencyFirstName: string | null;
-  emergencyLastName: string | null;
-  emergencyRelationship: string | null;
-  emergencyPhone: string | null;
+  insuranceType: string | null;
+  insuranceStatus: string | null;
+  providerName: string | null;
   isEuCitizen: string | null;
   hasResidencePermit: string | null;
   hasWorkPermit: string | null;
@@ -443,7 +439,8 @@ export type AdditionalInfoDraft = {
  * Loads only the "Weitere Angaben" columns for one applicant. Never
  * returns the full applicant_profiles row — no personal-data/address/
  * employment/bank/tax/declaration fields, and definitely no token hash
- * or other security columns.
+ * or other security columns. Emergency Contact is gone entirely
+ * (Ticket 5.11.6A) — no emergency_* column is selected here.
  *
  * isEuCitizen, hasResidencePermit, and hasWorkPermit are converted from
  * nullable Postgres booleans to the form-safe "yes"/"no"/null strings
@@ -458,7 +455,7 @@ export async function loadAdditionalInfoDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "health_insurance_type, health_insurance_provider_name, emergency_first_name, emergency_last_name, emergency_relationship, emergency_phone, is_eu_citizen, has_residence_permit, has_work_permit, permit_valid_until",
+      "insurance_type, insurance_status, provider_name, is_eu_citizen, has_residence_permit, has_work_permit, permit_valid_until",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -475,12 +472,9 @@ export async function loadAdditionalInfoDraft(
   }
 
   return {
-    healthInsuranceType: data.health_insurance_type,
-    healthInsuranceProviderName: data.health_insurance_provider_name,
-    emergencyFirstName: data.emergency_first_name,
-    emergencyLastName: data.emergency_last_name,
-    emergencyRelationship: data.emergency_relationship,
-    emergencyPhone: data.emergency_phone,
+    insuranceType: data.insurance_type,
+    insuranceStatus: data.insurance_status,
+    providerName: data.provider_name,
     isEuCitizen: booleanToYesNo(data.is_eu_citizen),
     hasResidencePermit: booleanToYesNo(data.has_residence_permit),
     hasWorkPermit: booleanToYesNo(data.has_work_permit),
@@ -511,12 +505,9 @@ export async function saveAdditionalInfo(
 
   const { error } = await supabase.rpc("update_additional_info", {
     p_applicant_id: applicantId,
-    p_health_insurance_type: payload.healthInsuranceType,
-    p_health_insurance_provider_name: payload.healthInsuranceProviderName,
-    p_emergency_first_name: payload.emergencyFirstName,
-    p_emergency_last_name: payload.emergencyLastName,
-    p_emergency_relationship: payload.emergencyRelationship,
-    p_emergency_phone: payload.emergencyPhone,
+    p_insurance_type: payload.insuranceType,
+    p_insurance_status: payload.insuranceStatus,
+    p_provider_name: payload.providerName,
     p_is_eu_citizen: payload.isEuCitizen,
     p_has_residence_permit: payload.hasResidencePermit,
     p_has_work_permit: payload.hasWorkPermit,

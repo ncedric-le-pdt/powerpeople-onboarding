@@ -16,9 +16,10 @@ export type OnboardingStep = {
 // address → "address"; employment preferences + tax/employment
 // classification → "employment"; bank details → "bank-tax" (health
 // insurance was deliberately excluded from bank-tax — see
-// 20260731032217_bank_details_access.sql); health insurance + emergency
-// contact + residence/work permission → "additional-info" ("Weitere
-// Angaben", Ticket 5.7); the separate applicant_documents table →
+// 20260731032217_bank_details_access.sql); insurance + residence/work
+// permission → "additional-info" ("Weitere Angaben", Ticket 5.7;
+// restructured in Ticket 5.11.6A, which also removed Emergency Contact
+// from this step entirely); the separate applicant_documents table →
 // "documents". Declaration fields aren't assigned to a specific step
 // yet — they belong to the future Review/Submit step, not to
 // "additional-info".

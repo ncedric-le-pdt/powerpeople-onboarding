@@ -35,12 +35,9 @@ export default async function AdditionalInfoPage({
   const draft = await loadAdditionalInfoDraft(result.applicantId);
 
   const initialValues: AdditionalInfoFormValues = {
-    healthInsuranceType: draft?.healthInsuranceType ?? "",
-    healthInsuranceProviderName: draft?.healthInsuranceProviderName ?? "",
-    emergencyFirstName: draft?.emergencyFirstName ?? "",
-    emergencyLastName: draft?.emergencyLastName ?? "",
-    emergencyRelationship: draft?.emergencyRelationship ?? "",
-    emergencyPhone: draft?.emergencyPhone ?? "",
+    insuranceType: draft?.insuranceType ?? "",
+    insuranceStatus: draft?.insuranceStatus ?? "",
+    providerName: draft?.providerName ?? "",
     isEuCitizen: draft?.isEuCitizen ?? "",
     hasResidencePermit: draft?.hasResidencePermit ?? "",
     hasWorkPermit: draft?.hasWorkPermit ?? "",

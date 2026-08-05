@@ -29,7 +29,8 @@ import {
   EMPLOYMENT_PRIORITY_OPTIONS,
 } from "@/lib/onboarding/employment-options";
 import {
-  HEALTH_INSURANCE_TYPE_OPTIONS,
+  INSURANCE_TYPE_OPTIONS,
+  INSURANCE_STATUS_OPTIONS,
   YES_NO_OPTIONS,
 } from "@/lib/onboarding/additional-info-options";
 import type { SubmitReviewPayload } from "@/lib/onboarding/review-schema";
@@ -299,14 +300,14 @@ function buildAdditionalInfoSection(
     editHref: `/onboarding/${resumeTokenId}/additional-info`,
     rows: [
       {
-        label: "Art der Krankenversicherung",
-        value: controlledLabel(draft.healthInsuranceType ?? "", HEALTH_INSURANCE_TYPE_OPTIONS),
+        label: "Versicherungsart",
+        value: controlledLabel(draft.insuranceType ?? "", INSURANCE_TYPE_OPTIONS),
       },
-      { label: "Krankenkasse / Versicherer", value: displayValue(draft.healthInsuranceProviderName) },
-      { label: "Vorname der Notfallkontaktperson", value: displayValue(draft.emergencyFirstName) },
-      { label: "Nachname der Notfallkontaktperson", value: displayValue(draft.emergencyLastName) },
-      { label: "Beziehung zur Notfallkontaktperson", value: displayValue(draft.emergencyRelationship) },
-      { label: "Telefonnummer der Notfallkontaktperson", value: displayValue(draft.emergencyPhone) },
+      {
+        label: "Versicherungsstatus",
+        value: controlledLabel(draft.insuranceStatus ?? "", INSURANCE_STATUS_OPTIONS),
+      },
+      { label: "Krankenkasse", value: displayValue(draft.providerName) },
       { label: "EU-Bürger/in", value: controlledLabel(isEuCitizen ?? "", YES_NO_OPTIONS) },
       { label: "Gültiger Aufenthaltstitel", value: residencePermitValue },
       { label: "Gültige Arbeitserlaubnis", value: workPermitValue },

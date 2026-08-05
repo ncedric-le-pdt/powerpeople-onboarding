@@ -1,28 +1,12 @@
 import { z } from "zod";
 import { optionalFromSet, requiredText } from "@/lib/onboarding/form-validators";
-import { HEALTH_INSURANCE_TYPE_VALUES, YES_NO_VALUES } from "@/lib/onboarding/additional-info-options";
+import {
+  INSURANCE_TYPE_VALUES,
+  INSURANCE_STATUS_VALUES,
+  YES_NO_VALUES,
+} from "@/lib/onboarding/additional-info-options";
 
-const MAX_NAME_LENGTH = 100;
-const MAX_RELATIONSHIP_LENGTH = 100;
 const MAX_PROVIDER_NAME_LENGTH = 150;
-const MAX_PHONE_LENGTH = 30;
-
-// Same permissive character-class approach already established in
-// address-schema.ts's local requiredPhone (not exported there, so
-// duplicated locally rather than imported — extracting it to a shared
-// module is out of this ticket's scope): digits, +, -, (), and
-// whitespace. No length/format/country-code enforcement, no
-// libphonenumber, no E.164 normalization.
-const PHONE_PATTERN = /^[0-9+\-()\s]+$/;
-
-function requiredPhone(message: string) {
-  return z
-    .string()
-    .trim()
-    .min(1, message)
-    .max(MAX_PHONE_LENGTH, `Bitte geben Sie höchstens ${MAX_PHONE_LENGTH} Zeichen ein.`)
-    .regex(PHONE_PATTERN, "Bitte geben Sie eine gültige Telefonnummer ein.");
-}
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -45,34 +29,29 @@ function isValidCalendarDate(value: string): boolean {
 
 export const additionalInfoSchema = z
   .object({
-    healthInsuranceType: optionalFromSet(
-      HEALTH_INSURANCE_TYPE_VALUES,
-      "Bitte wählen Sie Ihre Art der Krankenversicherung aus.",
-    ).refine((value) => value !== "", "Bitte wählen Sie Ihre Art der Krankenversicherung aus."),
+    // Insurance model (Ticket 5.11.6A): two independent required
+    // questions (type, status) plus a required provider name — no
+    // conditional logic between them, unlike the emergency-contact
+    // fields this ticket removes. Emergency Contact is gone entirely:
+    // no emergencyFirstName/emergencyLastName/emergencyRelationship/
+    // emergencyPhone fields remain anywhere in this schema.
+    insuranceType: optionalFromSet(
+      INSURANCE_TYPE_VALUES,
+      "Bitte wählen Sie Ihre Versicherungsart aus.",
+    ).refine((value) => value !== "", "Bitte wählen Sie Ihre Versicherungsart aus."),
 
-    // Required for both statutory and private — no differing rule per
-    // insurance type, per the ticket's explicit instruction.
-    healthInsuranceProviderName: requiredText(
+    insuranceStatus: optionalFromSet(
+      INSURANCE_STATUS_VALUES,
+      "Bitte wählen Sie Ihren Versicherungsstatus aus.",
+    ).refine((value) => value !== "", "Bitte wählen Sie Ihren Versicherungsstatus aus."),
+
+    // Required whenever insurance exists — and insuranceType/
+    // insuranceStatus above are both unconditionally required, so this
+    // is unconditionally required too, exactly like the old
+    // healthInsuranceProviderName field it replaces.
+    providerName: requiredText(
       MAX_PROVIDER_NAME_LENGTH,
-      "Bitte geben Sie den Namen Ihrer Krankenkasse bzw. Ihres Versicherers ein.",
-    ),
-
-    emergencyFirstName: requiredText(
-      MAX_NAME_LENGTH,
-      "Bitte geben Sie den Vornamen der Notfallkontaktperson ein.",
-    ),
-    emergencyLastName: requiredText(
-      MAX_NAME_LENGTH,
-      "Bitte geben Sie den Nachnamen der Notfallkontaktperson ein.",
-    ),
-    // Free text, no fixed vocabulary — there is no relationship enum in
-    // the database, unlike currentStatus/preferredEmploymentType.
-    emergencyRelationship: requiredText(
-      MAX_RELATIONSHIP_LENGTH,
-      "Bitte geben Sie die Beziehung zur Notfallkontaktperson ein.",
-    ),
-    emergencyPhone: requiredPhone(
-      "Bitte geben Sie die Telefonnummer der Notfallkontaktperson ein.",
+      "Bitte geben Sie den Namen Ihrer Krankenkasse ein.",
     ),
 
     isEuCitizen: optionalFromSet(
@@ -142,12 +121,9 @@ export const additionalInfoSchema = z
 export type AdditionalInfoFormValues = z.infer<typeof additionalInfoSchema>;
 
 export type AdditionalInfoPayload = {
-  healthInsuranceType: string;
-  healthInsuranceProviderName: string;
-  emergencyFirstName: string;
-  emergencyLastName: string;
-  emergencyRelationship: string;
-  emergencyPhone: string;
+  insuranceType: string;
+  insuranceStatus: string;
+  providerName: string;
   isEuCitizen: boolean;
   hasResidencePermit: boolean | null;
   hasWorkPermit: boolean | null;
@@ -174,12 +150,9 @@ export function toAdditionalInfoPayload(
 
   if (isEuCitizen) {
     return {
-      healthInsuranceType: values.healthInsuranceType,
-      healthInsuranceProviderName: values.healthInsuranceProviderName,
-      emergencyFirstName: values.emergencyFirstName,
-      emergencyLastName: values.emergencyLastName,
-      emergencyRelationship: values.emergencyRelationship,
-      emergencyPhone: values.emergencyPhone,
+      insuranceType: values.insuranceType,
+      insuranceStatus: values.insuranceStatus,
+      providerName: values.providerName,
       isEuCitizen: true,
       hasResidencePermit: null,
       hasWorkPermit: null,
@@ -188,12 +161,9 @@ export function toAdditionalInfoPayload(
   }
 
   return {
-    healthInsuranceType: values.healthInsuranceType,
-    healthInsuranceProviderName: values.healthInsuranceProviderName,
-    emergencyFirstName: values.emergencyFirstName,
-    emergencyLastName: values.emergencyLastName,
-    emergencyRelationship: values.emergencyRelationship,
-    emergencyPhone: values.emergencyPhone,
+    insuranceType: values.insuranceType,
+    insuranceStatus: values.insuranceStatus,
+    providerName: values.providerName,
     isEuCitizen: false,
     hasResidencePermit: values.hasResidencePermit === "yes",
     hasWorkPermit: values.hasWorkPermit === "yes",
