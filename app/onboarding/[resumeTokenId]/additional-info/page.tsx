@@ -38,7 +38,6 @@ export default async function AdditionalInfoPage({
     insuranceType: draft?.insuranceType ?? "",
     insuranceStatus: draft?.insuranceStatus ?? "",
     providerName: draft?.providerName ?? "",
-    isEuCitizen: draft?.isEuCitizen ?? "",
     hasResidencePermit: draft?.hasResidencePermit ?? "",
     hasWorkPermit: draft?.hasWorkPermit ?? "",
     permitValidUntil: draft?.permitValidUntil ?? "",
@@ -49,7 +48,11 @@ export default async function AdditionalInfoPage({
       currentStep={activeStep}
       furthestReachedStepNumber={result.currentStep}
     >
-      <AdditionalInfoForm resumeTokenId={resumeTokenId} initialValues={initialValues} />
+      <AdditionalInfoForm
+        resumeTokenId={resumeTokenId}
+        initialValues={initialValues}
+        isEuCitizen={draft?.isEuCitizen ?? null}
+      />
     </OnboardingShell>
   );
 }

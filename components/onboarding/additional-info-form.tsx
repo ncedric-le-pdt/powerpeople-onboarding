@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useForm, useWatch, Controller } from "react-hook-form";
+import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  additionalInfoSchema,
+  createAdditionalInfoSchema,
   type AdditionalInfoFormValues,
 } from "@/lib/onboarding/additional-info-schema";
 import {
@@ -22,6 +22,11 @@ import { Button } from "@/components/ui/button";
 type AdditionalInfoFormProps = {
   resumeTokenId: string;
   initialValues: AdditionalInfoFormValues;
+  // Server-derived EU status (Ticket 5.11.6B) — loaded from the
+  // database by additional-info/page.tsx, never answered by the
+  // applicant. Drives which fields render and which schema variant
+  // validates the form; the applicant has no way to override it.
+  isEuCitizen: boolean | null;
 };
 
 // Same fallback strategy as EmploymentForm's Select options (duplicated
@@ -29,7 +34,7 @@ type AdditionalInfoFormProps = {
 // scope for this ticket): a stored value outside the current canonical
 // list is never hidden — it's shown as a clearly-labeled fallback option
 // so the applicant sees their existing data. Saving without picking a
-// supported value is still rejected by additionalInfoSchema.
+// supported value is still rejected by the schema.
 function withUnknownValueFallback<T extends { value: string; label: string }>(
   options: T[],
   currentValue: string,
@@ -45,7 +50,11 @@ function fallbackSelectOption(value: string): SelectOption {
   return { value, label: `${value} (gespeicherter Wert)` };
 }
 
-export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalInfoFormProps) {
+export function AdditionalInfoForm({
+  resumeTokenId,
+  initialValues,
+  isEuCitizen,
+}: AdditionalInfoFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -68,11 +77,6 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
       ),
     [initialValues.insuranceStatus],
   );
-  const isEuCitizenOptions = useMemo(
-    () =>
-      withUnknownValueFallback(YES_NO_OPTIONS, initialValues.isEuCitizen, fallbackSelectOption),
-    [initialValues.isEuCitizen],
-  );
   const hasResidencePermitOptions = useMemo(
     () =>
       withUnknownValueFallback(
@@ -88,6 +92,15 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
     [initialValues.hasWorkPermit],
   );
 
+  // Only ever constructed once isEuCitizen is non-null — see the early
+  // return below. useMemo still runs on every render (hooks can't be
+  // conditional), but its result is only ever used in the non-null
+  // branch.
+  const schema = useMemo(
+    () => createAdditionalInfoSchema(isEuCitizen ?? false),
+    [isEuCitizen],
+  );
+
   const {
     register,
     control,
@@ -95,27 +108,23 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
     setValue,
     formState: { errors, isSubmitting },
   } = useForm<AdditionalInfoFormValues>({
-    resolver: zodResolver(additionalInfoSchema),
+    resolver: zodResolver(schema),
     defaultValues: initialValues,
   });
 
-  const isEuCitizen = useWatch({ control, name: "isEuCitizen" });
-  const showPermitFields = isEuCitizen === "no";
-
   // react-hook-form keeps a field's value in form state even after its
-  // input unmounts (no shouldUnregister), so switching back to "yes"
-  // (or leaving it unanswered) would otherwise silently resubmit stale
-  // permit answers. Clearing them here is what makes
-  // toAdditionalInfoPayload's forced-null EU-citizen behavior line up
-  // with what the hidden fields actually contain — same philosophy as
-  // employment-form.tsx's otherCurrentStatus clearing.
+  // input unmounts (no shouldUnregister) — for an EU applicant the
+  // permit fields never render at all, so this forces them empty
+  // up front rather than relying on a mount/unmount transition (there
+  // is none: isEuCitizen is fixed for the lifetime of this component
+  // instance, set once server-side before the form ever mounts).
   useEffect(() => {
-    if (!showPermitFields) {
-      setValue("hasResidencePermit", "", { shouldValidate: false, shouldDirty: true });
-      setValue("hasWorkPermit", "", { shouldValidate: false, shouldDirty: true });
-      setValue("permitValidUntil", "", { shouldValidate: false, shouldDirty: true });
+    if (isEuCitizen) {
+      setValue("hasResidencePermit", "", { shouldValidate: false, shouldDirty: false });
+      setValue("hasWorkPermit", "", { shouldValidate: false, shouldDirty: false });
+      setValue("permitValidUntil", "", { shouldValidate: false, shouldDirty: false });
     }
-  }, [showPermitFields, setValue]);
+  }, [isEuCitizen, setValue]);
 
   const onSubmit = async (data: AdditionalInfoFormValues) => {
     setServerError(null);
@@ -128,6 +137,35 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
     setSaveSuccess(true);
     router.push(`/onboarding/${resumeTokenId}/documents`);
   };
+
+  // Derived EU = null (Ticket 5.11.6B): nationality hasn't been saved
+  // yet, or was saved with an unrecognized/legacy value — EU status is
+  // not yet determinable. Rather than guess, render only a neutral
+  // blocking message and a link back to Personal Data; no insurance or
+  // permit fields, no save button — there is nothing that could be
+  // saved successfully yet (update_additional_info itself rejects with
+  // a generic error until is_eu_citizen is non-null, so a form here
+  // would only ever fail).
+  if (isEuCitizen === null) {
+    return (
+      <div className="flex flex-col gap-5">
+        <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">Weitere Angaben</h1>
+        <p className="rounded-lg bg-brand-bg-secondary px-3 py-2 text-sm text-brand-muted">
+          Bitte ergänzen Sie zuerst Ihre Staatsangehörigkeit unter „Persönliche Angaben“.
+        </p>
+        <div>
+          <Link
+            href={`/onboarding/${resumeTokenId}/personal-data`}
+            className="text-sm font-medium text-brand-pink outline-none hover:text-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+          >
+            Zu den Persönlichen Angaben
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const showPermitFields = isEuCitizen === false;
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-5" noValidate>
@@ -175,28 +213,12 @@ export function AdditionalInfoForm({ resumeTokenId, initialValues }: AdditionalI
         {...register("providerName")}
       />
 
-      <h2 className="text-base font-semibold text-brand-charcoal">
-        Aufenthalts- und Arbeitserlaubnis
-      </h2>
-
-      <Controller
-        control={control}
-        name="isEuCitizen"
-        render={({ field, fieldState }) => (
-          <Select
-            label="Sind Sie EU-Bürger/in?"
-            placeholder="Bitte wählen"
-            required
-            options={isEuCitizenOptions}
-            error={fieldState.error?.message}
-            disabled={isSubmitting}
-            {...field}
-          />
-        )}
-      />
-
       {showPermitFields && (
         <>
+          <h2 className="text-base font-semibold text-brand-charcoal">
+            Aufenthalts- und Arbeitserlaubnis
+          </h2>
+
           <Controller
             control={control}
             name="hasResidencePermit"

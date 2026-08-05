@@ -22,6 +22,7 @@ export type DocumentRequirementCondition =
       kind: "current_status";
       value: "school_student" | "university_student" | "apprentice";
     }
+  | { kind: "eu_citizen" }
   | { kind: "non_eu_with_residence_permit" }
   | { kind: "non_eu_with_work_permit" };
 
@@ -68,7 +69,12 @@ export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] =
     description: "Personalausweis oder Reisepass.",
     isRequired: true,
     maxFiles: 2,
-    condition: { kind: "always" },
+    // EU-only (Ticket 5.11.6B) — mirrors seed_applicant_document_
+    // requirements' identity_document row exactly ($2 = true, i.e.
+    // v_is_eu_citizen = true). A non-EU or not-yet-determined (null)
+    // applicant does not receive this requirement; non-EU applicants
+    // are never asked to upload a passport as a replacement for it.
+    condition: { kind: "eu_citizen" },
     category: "required",
   },
   {
@@ -180,6 +186,8 @@ function conditionApplies(
       return true;
     case "current_status":
       return profile.currentStatus === condition.value;
+    case "eu_citizen":
+      return profile.isEuCitizen === true;
     case "non_eu_with_residence_permit":
       return profile.isEuCitizen === false && profile.hasResidencePermit === true;
     case "non_eu_with_work_permit":

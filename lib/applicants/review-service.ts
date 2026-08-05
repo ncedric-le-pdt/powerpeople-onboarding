@@ -284,35 +284,57 @@ function buildAdditionalInfoSection(
   draft: AdditionalInfoDraft,
   resumeTokenId: string,
 ): ReviewSection {
-  // Permit rows are only meaningful for non-EU citizens — an EU citizen
-  // always has both underlying columns forced to null by
-  // toAdditionalInfoPayload, so showing "–" here regardless of whatever
-  // stale value might exist matches the form's own behavior exactly.
-  const isEuCitizen = draft.isEuCitizen;
-  const residencePermitValue =
-    isEuCitizen === "yes" ? "–" : controlledLabel(draft.hasResidencePermit ?? "", YES_NO_OPTIONS);
-  const workPermitValue =
-    isEuCitizen === "yes" ? "–" : controlledLabel(draft.hasWorkPermit ?? "", YES_NO_OPTIONS);
+  const rows: ReviewDisplayRow[] = [
+    {
+      label: "Versicherungsart",
+      value: controlledLabel(draft.insuranceType ?? "", INSURANCE_TYPE_OPTIONS),
+    },
+    {
+      label: "Versicherungsstatus",
+      value: controlledLabel(draft.insuranceStatus ?? "", INSURANCE_STATUS_OPTIONS),
+    },
+    { label: "Krankenkasse", value: displayValue(draft.providerName) },
+  ];
+
+  // No manual "EU-Bürger/in" row (Ticket 5.11.6B) — nationality (shown
+  // once, in the Personal Data section) is now the sole source of EU
+  // status, and duplicating it here as if it were separately answered
+  // would misrepresent how the value was actually determined.
+  //
+  // Permit rows only ever apply to a confirmed non-EU applicant
+  // (draft.isEuCitizen === false) — an EU applicant's permit columns
+  // are always null (enforced server-side by both update_personal_data
+  // and update_additional_info), and a still-undetermined (null)
+  // applicant has no permit answers to show at all. Rather than render
+  // three "–" placeholders in either case, the rows are omitted
+  // entirely, per this ticket's explicit preference for hiding
+  // non-applicable permit rows over displaying them as empty.
+  if (draft.isEuCitizen === false) {
+    rows.push(
+      {
+        label: "Gültiger Aufenthaltstitel",
+        value: controlledLabel(draft.hasResidencePermit ?? "", YES_NO_OPTIONS),
+      },
+      {
+        label: "Gültige Arbeitserlaubnis",
+        value: controlledLabel(draft.hasWorkPermit ?? "", YES_NO_OPTIONS),
+      },
+    );
+
+    // "Show permit validity only when supplied" — permit_valid_until
+    // stays optional even for a non-EU applicant, so this row is
+    // included only when a value actually exists, rather than showing
+    // an empty "Gültig bis: –" row.
+    if (draft.permitValidUntil) {
+      rows.push({ label: "Gültig bis", value: formatGermanDate(draft.permitValidUntil) });
+    }
+  }
 
   return {
     id: "additional-info",
     title: "Weitere Angaben",
     editHref: `/onboarding/${resumeTokenId}/additional-info`,
-    rows: [
-      {
-        label: "Versicherungsart",
-        value: controlledLabel(draft.insuranceType ?? "", INSURANCE_TYPE_OPTIONS),
-      },
-      {
-        label: "Versicherungsstatus",
-        value: controlledLabel(draft.insuranceStatus ?? "", INSURANCE_STATUS_OPTIONS),
-      },
-      { label: "Krankenkasse", value: displayValue(draft.providerName) },
-      { label: "EU-Bürger/in", value: controlledLabel(isEuCitizen ?? "", YES_NO_OPTIONS) },
-      { label: "Gültiger Aufenthaltstitel", value: residencePermitValue },
-      { label: "Gültige Arbeitserlaubnis", value: workPermitValue },
-      { label: "Gültig bis", value: formatGermanDate(draft.permitValidUntil) },
-    ],
+    rows,
   };
 }
 

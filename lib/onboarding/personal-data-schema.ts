@@ -63,10 +63,19 @@ export const personalDataSchema = z.object({
     COUNTRY_NAMES,
     "Bitte wählen Sie ein Land aus der Liste aus.",
   ),
+  // Required (Ticket 5.11.6B) — nationality is now the sole,
+  // authoritative source for EU/non-EU classification, so an empty or
+  // unrecognized value can no longer be saved. A stored value that
+  // isn't in the current COUNTRY_NAMES set (legacy or otherwise
+  // unrecognized) is still *displayed* via personal-data-form.tsx's
+  // existing withUnknownValueFallback mechanism — this refine only
+  // blocks it from being re-saved as-is, exactly like every other
+  // optionalFromSet field's canonical-value enforcement, just now
+  // unconditionally required rather than allowing an empty selection.
   nationality: optionalFromSet(
     COUNTRY_NAMES,
     "Bitte wählen Sie eine Staatsangehörigkeit aus der Liste aus.",
-  ),
+  ).refine((value) => value !== "", "Bitte wählen Sie eine Staatsangehörigkeit aus der Liste aus."),
   gender: optionalFromSet(GENDER_VALUES, "Bitte wählen Sie eine gültige Option aus."),
   maritalStatus: optionalFromSet(
     MARITAL_STATUS_VALUES,
@@ -86,7 +95,11 @@ export type PersonalDataPayload = {
   dateOfBirth: string;
   placeOfBirth: string | null;
   countryOfBirth: string | null;
-  nationality: string | null;
+  // Required (Ticket 5.11.6B) — the schema's own refine() guarantees a
+  // non-empty, canonical value by the time toPersonalDataPayload runs, so
+  // unlike every other field on this type there is no "" -> null
+  // conversion to perform for nationality.
+  nationality: string;
   gender: string | null;
   maritalStatus: string | null;
 };
@@ -104,7 +117,7 @@ export function toPersonalDataPayload(
     dateOfBirth: values.dateOfBirth,
     placeOfBirth: values.placeOfBirth === "" ? null : values.placeOfBirth,
     countryOfBirth: values.countryOfBirth === "" ? null : values.countryOfBirth,
-    nationality: values.nationality === "" ? null : values.nationality,
+    nationality: values.nationality,
     gender: values.gender === "" ? null : values.gender,
     maritalStatus: values.maritalStatus === "" ? null : values.maritalStatus,
   };

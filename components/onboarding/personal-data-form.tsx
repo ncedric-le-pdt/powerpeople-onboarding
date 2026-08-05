@@ -176,6 +176,7 @@ export function PersonalDataForm({
             <SearchableCombobox
               id="nationality"
               label="Staatsangehörigkeit"
+              required
               value={field.value}
               onChange={field.onChange}
               options={nationalityOptions}

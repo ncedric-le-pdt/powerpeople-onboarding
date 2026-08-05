@@ -417,9 +417,12 @@ export async function saveEmployment(
 }
 
 // Converts a nullable Postgres boolean into the form-safe string
-// representation the "Weitere Angaben" form uses for its three yes/no
-// questions (isEuCitizen, hasResidencePermit, hasWorkPermit) — a
-// representation conversion only, not a business validation.
+// representation the "Weitere Angaben" form uses for its two remaining
+// yes/no questions (hasResidencePermit, hasWorkPermit) — a
+// representation conversion only, not a business validation. isEuCitizen
+// is no longer converted this way (Ticket 5.11.6B) — it's not a form
+// field anymore, so AdditionalInfoDraft exposes it as the real
+// server-derived boolean | null instead.
 function booleanToYesNo(value: boolean | null): string | null {
   if (value === null) return null;
   return value ? "yes" : "no";
@@ -429,7 +432,12 @@ export type AdditionalInfoDraft = {
   insuranceType: string | null;
   insuranceStatus: string | null;
   providerName: string | null;
-  isEuCitizen: string | null;
+  // Server-derived (Ticket 5.11.6B), never applicant-controlled — set
+  // exclusively by update_personal_data from the applicant's saved
+  // nationality. true/false once nationality is valid; null until then.
+  // Used only to decide UI visibility and to configure
+  // createAdditionalInfoSchema — never rendered as an editable field.
+  isEuCitizen: boolean | null;
   hasResidencePermit: string | null;
   hasWorkPermit: string | null;
   permitValidUntil: string | null;
@@ -442,10 +450,11 @@ export type AdditionalInfoDraft = {
  * or other security columns. Emergency Contact is gone entirely
  * (Ticket 5.11.6A) — no emergency_* column is selected here.
  *
- * isEuCitizen, hasResidencePermit, and hasWorkPermit are converted from
- * nullable Postgres booleans to the form-safe "yes"/"no"/null strings
- * via booleanToYesNo() — a representation conversion only, not a
- * business validation.
+ * hasResidencePermit and hasWorkPermit are converted from nullable
+ * Postgres booleans to the form-safe "yes"/"no"/null strings via
+ * booleanToYesNo() — a representation conversion only, not a business
+ * validation. isEuCitizen is returned as-is (a real boolean | null) —
+ * see the AdditionalInfoDraft field comment for why.
  */
 export async function loadAdditionalInfoDraft(
   applicantId: string,
@@ -475,7 +484,7 @@ export async function loadAdditionalInfoDraft(
     insuranceType: data.insurance_type,
     insuranceStatus: data.insurance_status,
     providerName: data.provider_name,
-    isEuCitizen: booleanToYesNo(data.is_eu_citizen),
+    isEuCitizen: data.is_eu_citizen,
     hasResidencePermit: booleanToYesNo(data.has_residence_permit),
     hasWorkPermit: booleanToYesNo(data.has_work_permit),
     permitValidUntil: data.permit_valid_until,
@@ -492,10 +501,10 @@ export type SaveAdditionalInfoResult =
  * table UPDATE — see the migration for the full privilege reasoning.
  * `applicantId` must already be the server-verified id; this function
  * trusts its caller on that (the Server Action is what performs the
- * actual verification). The payload has already been validated and
- * converted by additionalInfoSchema and toAdditionalInfoPayload() — this
- * function persists it exactly as given, with no further validation or
- * transformation.
+ * actual verification). The payload has already been validated by the
+ * server-derived-EU-aware createAdditionalInfoSchema(isEuCitizen) and
+ * converted by toAdditionalInfoPayload() — this function persists it
+ * exactly as given, with no further validation or transformation.
  */
 export async function saveAdditionalInfo(
   applicantId: string,
@@ -508,7 +517,6 @@ export async function saveAdditionalInfo(
     p_insurance_type: payload.insuranceType,
     p_insurance_status: payload.insuranceStatus,
     p_provider_name: payload.providerName,
-    p_is_eu_citizen: payload.isEuCitizen,
     p_has_residence_permit: payload.hasResidencePermit,
     p_has_work_permit: payload.hasWorkPermit,
     p_permit_valid_until: payload.permitValidUntil,

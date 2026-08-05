@@ -27,14 +27,59 @@ function isValidCalendarDate(value: string): boolean {
   );
 }
 
-export const additionalInfoSchema = z
-  .object({
-    // Insurance model (Ticket 5.11.6A): two independent required
-    // questions (type, status) plus a required provider name — no
-    // conditional logic between them, unlike the emergency-contact
-    // fields this ticket removes. Emergency Contact is gone entirely:
-    // no emergencyFirstName/emergencyLastName/emergencyRelationship/
-    // emergencyPhone fields remain anywhere in this schema.
+const PERMIT_REQUIRED_MESSAGE_RESIDENCE =
+  "Bitte geben Sie an, ob Sie einen Aufenthaltstitel besitzen.";
+const PERMIT_REQUIRED_MESSAGE_WORK =
+  "Bitte geben Sie an, ob Sie eine Arbeitserlaubnis besitzen.";
+
+// Deliberately a flat all-string shape shared by both schema variants
+// below — hasResidencePermit/hasWorkPermit stay "yes"/"no"/"" strings
+// by design in both variants (converted to real booleans only at the
+// payload boundary), and their *validation* differs only in whether an
+// empty string is accepted, which doesn't change the inferred type.
+export type AdditionalInfoFormValues = {
+  insuranceType: string;
+  insuranceStatus: string;
+  providerName: string;
+  hasResidencePermit: string;
+  hasWorkPermit: string;
+  permitValidUntil: string;
+};
+
+// Schema factory (Ticket 5.11.6B): EU citizenship is no longer a form
+// field the applicant answers — it's derived server-side from
+// nationality (see lib/data/eu-countries.ts and the
+// derive_is_eu_citizen_from_nationality migration) and loaded from the
+// database before this schema is ever built. isEuCitizen is therefore a
+// parameter to this factory, never a field inside the returned schema,
+// and the caller must already have resolved it server-side — the
+// browser can never supply the value that configures which variant of
+// this schema gets used.
+//
+// isEuCitizen is intentionally typed as plain `boolean`, not
+// `boolean | null`: the null ("not yet determinable") case is handled
+// entirely upstream — AdditionalInfoForm never renders a form for it,
+// and the Server Action rejects generically before ever reaching this
+// factory (see additional-info/actions.ts) — so this factory itself
+// never needs a third branch.
+export function createAdditionalInfoSchema(isEuCitizen: boolean) {
+  // EU: not applicant-controlled at all. The field still exists in the
+  // schema/type (react-hook-form needs a stable shape) but accepts any
+  // string without validation — it's never rendered, so its value is
+  // always "", and toAdditionalInfoPayload forces it to null
+  // regardless of what's here. Non-EU: the same required-yes/no
+  // validation this project already uses everywhere else (optionalFromSet
+  // + a non-empty refine), matching employment-schema.ts's
+  // currentStatus/additional-info-schema.ts's own prior isEuCitizen
+  // field before this ticket.
+  const permitFieldSchema = (message: string) => {
+    if (isEuCitizen) {
+      return z.string();
+    }
+    return optionalFromSet(YES_NO_VALUES, message).refine((value) => value !== "", message);
+  };
+
+  return z.object({
     insuranceType: optionalFromSet(
       INSURANCE_TYPE_VALUES,
       "Bitte wählen Sie Ihre Versicherungsart aus.",
@@ -45,40 +90,25 @@ export const additionalInfoSchema = z
       "Bitte wählen Sie Ihren Versicherungsstatus aus.",
     ).refine((value) => value !== "", "Bitte wählen Sie Ihren Versicherungsstatus aus."),
 
-    // Required whenever insurance exists — and insuranceType/
-    // insuranceStatus above are both unconditionally required, so this
-    // is unconditionally required too, exactly like the old
-    // healthInsuranceProviderName field it replaces.
+    // Required whenever insurance exists — unconditional, exactly like
+    // the old healthInsuranceProviderName field it replaced in Ticket
+    // 5.11.6A.
     providerName: requiredText(
       MAX_PROVIDER_NAME_LENGTH,
       "Bitte geben Sie den Namen Ihrer Krankenkasse ein.",
     ),
 
-    isEuCitizen: optionalFromSet(
-      YES_NO_VALUES,
-      "Bitte geben Sie an, ob Sie EU-Bürger/in sind.",
-    ).refine((value) => value !== "", "Bitte geben Sie an, ob Sie EU-Bürger/in sind."),
+    hasResidencePermit: permitFieldSchema(PERMIT_REQUIRED_MESSAGE_RESIDENCE),
+    hasWorkPermit: permitFieldSchema(PERMIT_REQUIRED_MESSAGE_WORK),
 
-    // Optional at the per-field level — emptiness is only invalid
-    // conditionally (see the superRefine below, mirroring the
-    // otherCurrentStatus pattern in employment-schema.ts), not
-    // unconditionally. Still constrained to the canonical yes/no set
-    // whenever a value is present, regardless of isEuCitizen.
-    hasResidencePermit: optionalFromSet(
-      YES_NO_VALUES,
-      "Bitte geben Sie an, ob Sie einen Aufenthaltstitel besitzen.",
-    ),
-    hasWorkPermit: optionalFromSet(
-      YES_NO_VALUES,
-      "Bitte geben Sie an, ob Sie eine Arbeitserlaubnis besitzen.",
-    ),
-
-    // Optional regardless of EU-citizen status — the schema has no way
-    // to distinguish a permanent ("unbefristet") permit from a simply
-    // missing expiry date, so forcing a date here would incorrectly
-    // block valid permanent-permit cases. No past/future constraint is
-    // applied either; this ticket only validates that a *provided*
-    // value is a real calendar date.
+    // Optional regardless of EU status — even for a non-EU applicant,
+    // the schema has no way to distinguish a permanent ("unbefristet")
+    // permit from a simply missing expiry date, so forcing a date here
+    // would incorrectly block valid permanent-permit cases. Never
+    // rendered/editable for an EU applicant (same as the permit
+    // booleans above), so its value is always "" in that case — no
+    // conditional needed here since an empty value is always valid
+    // either way.
     permitValidUntil: z
       .string()
       .trim()
@@ -86,74 +116,36 @@ export const additionalInfoSchema = z
         (value) => value === "" || isValidCalendarDate(value),
         "Bitte geben Sie ein gültiges Ablaufdatum ein.",
       ),
-  })
-  // Cross-field rule: hasResidencePermit and hasWorkPermit are only
-  // required when isEuCitizen is "no". This can't be expressed as a
-  // per-field rule (a field's own schema can't see its siblings), so
-  // it's enforced here instead — never in React, never in SQL. Mirrors
-  // employment-schema.ts's otherCurrentStatus conditional exactly.
-  .superRefine((values, ctx) => {
-    if (values.isEuCitizen === "no") {
-      if (values.hasResidencePermit === "") {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Bitte geben Sie an, ob Sie einen Aufenthaltstitel besitzen.",
-          path: ["hasResidencePermit"],
-        });
-      }
-      if (values.hasWorkPermit === "") {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Bitte geben Sie an, ob Sie eine Arbeitserlaubnis besitzen.",
-          path: ["hasWorkPermit"],
-        });
-      }
-    }
   });
-
-// Deliberately a flat object of plain strings — matches what the HTML
-// form fields actually produce, so it can be used directly as both the
-// useForm<> generic and the validated onSubmit payload, with no
-// schema-transform/generic gymnastics. Same pattern as
-// EmploymentFormValues/AddressFormValues. isEuCitizen/hasResidencePermit/
-// hasWorkPermit stay "yes"/"no"/"" strings by design — only
-// toAdditionalInfoPayload converts them to booleans.
-export type AdditionalInfoFormValues = z.infer<typeof additionalInfoSchema>;
+}
 
 export type AdditionalInfoPayload = {
   insuranceType: string;
   insuranceStatus: string;
   providerName: string;
-  isEuCitizen: boolean;
   hasResidencePermit: boolean | null;
   hasWorkPermit: boolean | null;
   permitValidUntil: string | null;
 };
 
-// Converts the already-validated, already-trimmed form strings to the
-// payload's shape at the client/server boundary — kept separate from
-// the Zod schema itself so the schema's validated shape stays a plain,
-// simple all-string object. Relies entirely on already-validated
-// values; performs no additional validation, normalization, or database
-// access.
-//
-// EU citizens always have all three permit fields forced to null here,
-// even if a stale non-empty value exists in the form state (e.g. the
-// applicant answered "no" to EU citizenship, filled in permit details,
-// then switched back to "yes" — react-hook-form would otherwise keep
-// those stale values in form state after the fields are hidden, exactly
-// like otherCurrentStatus in employment-schema.ts/employment-form.tsx).
+// Converts the already-validated, already-trimmed form values to the
+// payload's shape at the client/server boundary. isEuCitizen is passed
+// in explicitly (the same server-derived value the schema factory
+// used) rather than re-read from the values themselves — it was never
+// part of the form's own fields. For an EU applicant, all three permit
+// fields are force-converted to null here regardless of whatever
+// (always-empty, always-unvalidated) string might be sitting in form
+// state, exactly matching update_additional_info's own defense-in-depth
+// clearing on the database side.
 export function toAdditionalInfoPayload(
   values: AdditionalInfoFormValues,
+  isEuCitizen: boolean,
 ): AdditionalInfoPayload {
-  const isEuCitizen = values.isEuCitizen === "yes";
-
   if (isEuCitizen) {
     return {
       insuranceType: values.insuranceType,
       insuranceStatus: values.insuranceStatus,
       providerName: values.providerName,
-      isEuCitizen: true,
       hasResidencePermit: null,
       hasWorkPermit: null,
       permitValidUntil: null,
@@ -164,7 +156,6 @@ export function toAdditionalInfoPayload(
     insuranceType: values.insuranceType,
     insuranceStatus: values.insuranceStatus,
     providerName: values.providerName,
-    isEuCitizen: false,
     hasResidencePermit: values.hasResidencePermit === "yes",
     hasWorkPermit: values.hasWorkPermit === "yes",
     permitValidUntil: values.permitValidUntil === "" ? null : values.permitValidUntil,
