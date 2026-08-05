@@ -11,8 +11,8 @@ import {
 } from "@/lib/onboarding/employment-schema";
 import {
   CURRENT_STATUS_OPTIONS,
-  EMPLOYMENT_TYPE_OPTIONS,
-  EMPLOYMENT_PRIORITY_OPTIONS,
+  HAS_SECONDARY_EMPLOYMENT_OPTIONS,
+  SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
 } from "@/lib/onboarding/employment-options";
 import { saveEmploymentAction } from "@/app/onboarding/[resumeTokenId]/employment/actions";
 import { Input } from "@/components/ui/input";
@@ -58,23 +58,23 @@ export function EmploymentForm({ resumeTokenId, initialValues }: EmploymentFormP
       ),
     [initialValues.currentStatus],
   );
-  const employmentTypeOptions = useMemo(
+  const hasSecondaryEmploymentOptions = useMemo(
     () =>
       withUnknownValueFallback(
-        EMPLOYMENT_TYPE_OPTIONS,
-        initialValues.preferredEmploymentType,
+        HAS_SECONDARY_EMPLOYMENT_OPTIONS,
+        initialValues.hasSecondaryEmployment,
         fallbackSelectOption,
       ),
-    [initialValues.preferredEmploymentType],
+    [initialValues.hasSecondaryEmployment],
   );
-  const employmentPriorityOptions = useMemo(
+  const secondaryEmploymentTypeOptions = useMemo(
     () =>
       withUnknownValueFallback(
-        EMPLOYMENT_PRIORITY_OPTIONS,
-        initialValues.employmentPriority,
+        SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
+        initialValues.secondaryEmploymentType,
         fallbackSelectOption,
       ),
-    [initialValues.employmentPriority],
+    [initialValues.secondaryEmploymentType],
   );
 
   const {
@@ -89,18 +89,51 @@ export function EmploymentForm({ resumeTokenId, initialValues }: EmploymentFormP
   });
 
   const currentStatus = useWatch({ control, name: "currentStatus" });
+  const hasSecondaryEmployment = useWatch({ control, name: "hasSecondaryEmployment" });
+  const secondaryEmploymentType = useWatch({ control, name: "secondaryEmploymentType" });
+
   const showOtherCurrentStatus = currentStatus === "other";
+  const showApprenticeshipCompanyName = currentStatus === "apprentice";
+  const showSecondaryEmploymentType = hasSecondaryEmployment === "yes";
+  const showSecondaryEmploymentOther =
+    showSecondaryEmploymentType && secondaryEmploymentType === "other";
 
   // react-hook-form keeps a field's value in form state even after its
-  // input unmounts (no shouldUnregister), so switching away from "other"
-  // would otherwise silently resubmit a stale explanation. Clearing it
-  // here is what makes toEmploymentPayload's "" -> null conversion
-  // actually apply once the field is hidden.
+  // input unmounts (no shouldUnregister), so switching away from
+  // "other" would otherwise silently resubmit a stale explanation.
+  // Clearing it here is what makes toEmploymentPayload's "" -> null
+  // conversion actually apply once the field is hidden.
   useEffect(() => {
     if (!showOtherCurrentStatus) {
       setValue("otherCurrentStatus", "", { shouldValidate: false });
     }
   }, [showOtherCurrentStatus, setValue]);
+
+  // Same stale-value concern as otherCurrentStatus above, for the
+  // apprentice-only company name.
+  useEffect(() => {
+    if (!showApprenticeshipCompanyName) {
+      setValue("apprenticeshipCompanyName", "", { shouldValidate: false });
+    }
+  }, [showApprenticeshipCompanyName, setValue]);
+
+  // Same stale-value concern, for the secondary-employment type — also
+  // covers the case where hasSecondaryEmployment flips from "yes" back
+  // to "no" (or is left unanswered again).
+  useEffect(() => {
+    if (!showSecondaryEmploymentType) {
+      setValue("secondaryEmploymentType", "", { shouldValidate: false });
+    }
+  }, [showSecondaryEmploymentType, setValue]);
+
+  // Same stale-value concern, for the "Sonstiges" free-text
+  // explanation — covers both switching the type away from "other" and
+  // hiding the whole secondary-employment block.
+  useEffect(() => {
+    if (!showSecondaryEmploymentOther) {
+      setValue("secondaryEmploymentOther", "", { shouldValidate: false });
+    }
+  }, [showSecondaryEmploymentOther, setValue]);
 
   const onSubmit = async (data: EmploymentFormValues) => {
     setServerError(null);
@@ -144,55 +177,67 @@ export function EmploymentForm({ resumeTokenId, initialValues }: EmploymentFormP
         />
       )}
 
-      <Controller
-        control={control}
-        name="preferredEmploymentType"
-        render={({ field, fieldState }) => (
-          <Select
-            label="Gewünschte Beschäftigungsart"
-            placeholder="Bitte wählen"
-            required
-            options={employmentTypeOptions}
-            error={fieldState.error?.message}
-            disabled={isSubmitting}
-            {...field}
-          />
-        )}
-      />
+      {showApprenticeshipCompanyName && (
+        <Input
+          label="Name des Ausbildungsbetriebs"
+          required
+          error={errors.apprenticeshipCompanyName?.message}
+          disabled={isSubmitting}
+          {...register("apprenticeshipCompanyName")}
+        />
+      )}
 
       <Input
         label="Frühestmöglicher Eintrittstermin"
         type="date"
-        required
         error={errors.desiredStartDate?.message}
         disabled={isSubmitting}
         {...register("desiredStartDate")}
       />
 
-      <Input
-        label="Gewünschte Wochenstunden"
-        required
-        inputMode="decimal"
-        error={errors.weeklyHours?.message}
-        disabled={isSubmitting}
-        {...register("weeklyHours")}
-      />
-
       <Controller
         control={control}
-        name="employmentPriority"
+        name="hasSecondaryEmployment"
         render={({ field, fieldState }) => (
           <Select
-            label="Art der Beschäftigung"
+            label="Sind Sie bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung aus?"
             placeholder="Bitte wählen"
             required
-            options={employmentPriorityOptions}
+            options={hasSecondaryEmploymentOptions}
             error={fieldState.error?.message}
             disabled={isSubmitting}
             {...field}
           />
         )}
       />
+
+      {showSecondaryEmploymentType && (
+        <Controller
+          control={control}
+          name="secondaryEmploymentType"
+          render={({ field, fieldState }) => (
+            <Select
+              label="Art der bestehenden Beschäftigung"
+              placeholder="Bitte wählen"
+              required
+              options={secondaryEmploymentTypeOptions}
+              error={fieldState.error?.message}
+              disabled={isSubmitting}
+              {...field}
+            />
+          )}
+        />
+      )}
+
+      {showSecondaryEmploymentOther && (
+        <Input
+          label="Sonstige Beschäftigungsart"
+          required
+          error={errors.secondaryEmploymentOther?.message}
+          disabled={isSubmitting}
+          {...register("secondaryEmploymentOther")}
+        />
+      )}
 
       {serverError && (
         <p role="alert" className="text-sm text-red-600">

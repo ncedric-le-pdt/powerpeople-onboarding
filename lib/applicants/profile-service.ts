@@ -384,11 +384,11 @@ export type SaveEmploymentResult =
  * and toEmploymentPayload() — this function persists it exactly as
  * given, with no further validation or transformation.
  *
- * hasSecondaryEmployment/secondaryEmploymentType/secondaryEmploymentOther/
- * apprenticeshipCompanyName (Ticket 5.11.2) are optional on
- * EmploymentPayload — no caller populates them yet, so `?? null`
- * mirrors that absence exactly, matching what update_employment already
- * accepts for every other nullable parameter.
+ * Ticket 5.11.3: no longer sends preferredEmploymentType/weeklyHours/
+ * employmentPriority — update_employment's recreated signature no
+ * longer accepts them, and their existing stored values are preserved
+ * by the RPC simply never touching those columns, not by round-tripping
+ * them through this call.
  */
 export async function saveEmployment(
   applicantId: string,
@@ -400,14 +400,11 @@ export async function saveEmployment(
     p_applicant_id: applicantId,
     p_current_status: payload.currentStatus,
     p_other_current_status: payload.otherCurrentStatus,
-    p_preferred_employment_type: payload.preferredEmploymentType,
     p_desired_start_date: payload.desiredStartDate,
-    p_weekly_hours: payload.weeklyHours,
-    p_employment_priority: payload.employmentPriority,
-    p_has_secondary_employment: payload.hasSecondaryEmployment ?? null,
-    p_secondary_employment_type: payload.secondaryEmploymentType ?? null,
-    p_secondary_employment_other: payload.secondaryEmploymentOther ?? null,
-    p_apprenticeship_company_name: payload.apprenticeshipCompanyName ?? null,
+    p_has_secondary_employment: payload.hasSecondaryEmployment,
+    p_secondary_employment_type: payload.secondaryEmploymentType,
+    p_secondary_employment_other: payload.secondaryEmploymentOther,
+    p_apprenticeship_company_name: payload.apprenticeshipCompanyName,
   });
 
   if (error) {

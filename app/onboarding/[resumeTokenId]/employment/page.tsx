@@ -10,6 +10,16 @@ export const metadata: Metadata = {
   title: "Beschäftigungsangaben | PowerPeople",
 };
 
+// Same form-safe boolean → "yes"/"no"/"" conversion already established
+// as a private helper in profile-service.ts (not exported — this is a
+// small, single-use page-level mapping from EmploymentDraft's real
+// boolean to EmploymentFormValues' "yes"/"no"/"" string, not worth
+// widening that module's exports for).
+function booleanToYesNo(value: boolean | null): string {
+  if (value === null) return "";
+  return value ? "yes" : "no";
+}
+
 export default async function EmploymentPage({
   params,
 }: {
@@ -37,10 +47,11 @@ export default async function EmploymentPage({
   const initialValues: EmploymentFormValues = {
     currentStatus: draft?.currentStatus ?? "",
     otherCurrentStatus: draft?.otherCurrentStatus ?? "",
-    preferredEmploymentType: draft?.preferredEmploymentType ?? "",
     desiredStartDate: draft?.desiredStartDate ?? "",
-    weeklyHours: draft?.weeklyHours ?? "",
-    employmentPriority: draft?.employmentPriority ?? "",
+    hasSecondaryEmployment: booleanToYesNo(draft?.hasSecondaryEmployment ?? null),
+    secondaryEmploymentType: draft?.secondaryEmploymentType ?? "",
+    secondaryEmploymentOther: draft?.secondaryEmploymentOther ?? "",
+    apprenticeshipCompanyName: draft?.apprenticeshipCompanyName ?? "",
   };
 
   return (
