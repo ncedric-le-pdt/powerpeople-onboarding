@@ -14,14 +14,29 @@ import {
   HAS_SECONDARY_EMPLOYMENT_OPTIONS,
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
 } from "@/lib/onboarding/employment-options";
+import { certificateDocumentTypeForStatus } from "@/lib/onboarding/document-requirements";
 import { saveEmploymentAction } from "@/app/onboarding/[resumeTokenId]/employment/actions";
 import { Input } from "@/components/ui/input";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { DocumentUploadRow } from "@/components/onboarding/document-upload-row";
+import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
+import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
 
 type EmploymentFormProps = {
   resumeTokenId: string;
   initialValues: EmploymentFormValues;
+  // Optional school/university certificate upload (Ticket 5.11.4) —
+  // reuses the exact same secure document-upload architecture as the
+  // Documents page (DocumentUploadRow itself, unmodified, plus the same
+  // Server Actions it already calls). `certificateRequirement` reflects
+  // the applicant's last *saved* current_status, not whatever the form
+  // currently has selected client-side — see the render logic below for
+  // why that distinction matters.
+  certificateRequirement: DocumentRequirementRecord | null;
+  certificateDocuments: ClientDocumentRecord[];
+  certificateLoadFailed: boolean;
+  certificateReadOnly: boolean;
 };
 
 // Same fallback strategy as PersonalDataForm's Select options (duplicated
@@ -45,7 +60,14 @@ function fallbackSelectOption(value: string): SelectOption {
   return { value, label: `${value} (gespeicherter Wert)` };
 }
 
-export function EmploymentForm({ resumeTokenId, initialValues }: EmploymentFormProps) {
+export function EmploymentForm({
+  resumeTokenId,
+  initialValues,
+  certificateRequirement,
+  certificateDocuments,
+  certificateLoadFailed,
+  certificateReadOnly,
+}: EmploymentFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -97,6 +119,26 @@ export function EmploymentForm({ resumeTokenId, initialValues }: EmploymentFormP
   const showSecondaryEmploymentType = hasSecondaryEmployment === "yes";
   const showSecondaryEmploymentOther =
     showSecondaryEmploymentType && secondaryEmploymentType === "other";
+
+  // Derived from the form's *live* currentStatus selection, independent
+  // of what was last saved. school_student/university_student only —
+  // every other status (including an unanswered field) shows no
+  // certificate section at all.
+  const desiredCertificateDocumentType = certificateDocumentTypeForStatus(currentStatus ?? null);
+
+  // certificateRequirement reflects the last-*saved* status (see this
+  // component's prop comment) — right after the applicant switches
+  // status client-side but before saving, the server hasn't re-seeded
+  // the new requirement yet, so the two can briefly disagree. Rather
+  // than fabricate a requirement id client-side or guess at one that
+  // might belong to the previous status, the upload only ever renders
+  // once the server-loaded requirement actually matches the currently
+  // selected status; otherwise a neutral "save first" note is shown
+  // instead. This is the "render upload only when the required
+  // server-loaded requirement exists" approach.
+  const certificateUploadReady =
+    certificateRequirement !== null &&
+    certificateRequirement.documentType === desiredCertificateDocumentType;
 
   // react-hook-form keeps a field's value in form state even after its
   // input unmounts (no shouldUnregister), so switching away from
@@ -185,6 +227,28 @@ export function EmploymentForm({ resumeTokenId, initialValues }: EmploymentFormP
           disabled={isSubmitting}
           {...register("apprenticeshipCompanyName")}
         />
+      )}
+
+      {desiredCertificateDocumentType && (
+        <>
+          {certificateLoadFailed ? (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Der Upload ist aktuell nicht verfügbar. Bitte versuchen Sie es später erneut.
+            </p>
+          ) : certificateUploadReady && certificateRequirement ? (
+            <DocumentUploadRow
+              resumeTokenId={resumeTokenId}
+              requirement={certificateRequirement}
+              activeDocuments={certificateDocuments}
+              onDocumentsChanged={() => router.refresh()}
+              readOnly={certificateReadOnly}
+            />
+          ) : (
+            <p className="rounded-lg bg-brand-bg-secondary px-3 py-2 text-sm text-brand-muted">
+              Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten.
+            </p>
+          )}
+        </>
       )}
 
       <Input

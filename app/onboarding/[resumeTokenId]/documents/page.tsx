@@ -4,6 +4,7 @@ import { OnboardingShell } from "@/components/onboarding/onboarding-shell";
 import { DocumentsForm } from "@/components/onboarding/documents-form";
 import { getStepById } from "@/lib/onboarding/steps";
 import { loadApplicantDocumentsDraft } from "@/lib/applicants/document-service";
+import { EMPLOYMENT_MANAGED_DOCUMENT_TYPES } from "@/lib/onboarding/document-requirements";
 
 export const metadata: Metadata = {
   title: "Dokumente | PowerPeople",
@@ -49,22 +50,35 @@ export default async function DocumentsPage({
     );
   }
 
+  // school_certificate/university_enrollment_certificate moved to the
+  // Employment step (Ticket 5.11.4) — their requirement rows and any
+  // uploaded documents are never deleted, only excluded from what this
+  // page displays. Filtering happens here, at the page → client-component
+  // boundary, so document-service.ts's loader stays the single generic
+  // source of truth for "currently applicable" that both this page and
+  // the Employment page rely on.
+  const visibleRequirements = draft.requirements.filter(
+    (requirement) => !EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(requirement.documentType),
+  );
+
   // storagePath is never sent to the client — the only path the browser
   // ever learns comes from a fresh, single-use signed-upload response
   // returned by a Server Action, never from the initial page load.
-  const clientDocuments = draft.documents.map((document) => ({
-    id: document.id,
-    requirementId: document.requirementId,
-    documentType: document.documentType,
-    originalFilename: document.originalFilename,
-    mimeType: document.mimeType,
-    fileSize: document.fileSize,
-    status: document.status,
-    uploadedAt: document.uploadedAt,
-    verifiedAt: document.verifiedAt,
-    rejectedAt: document.rejectedAt,
-    rejectionReason: document.rejectionReason,
-  }));
+  const clientDocuments = draft.documents
+    .filter((document) => !EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(document.documentType))
+    .map((document) => ({
+      id: document.id,
+      requirementId: document.requirementId,
+      documentType: document.documentType,
+      originalFilename: document.originalFilename,
+      mimeType: document.mimeType,
+      fileSize: document.fileSize,
+      status: document.status,
+      uploadedAt: document.uploadedAt,
+      verifiedAt: document.verifiedAt,
+      rejectedAt: document.rejectedAt,
+      rejectionReason: document.rejectionReason,
+    }));
 
   return (
     <OnboardingShell
@@ -74,7 +88,7 @@ export default async function DocumentsPage({
       <DocumentsForm
         resumeTokenId={resumeTokenId}
         applicantStatus={result.status}
-        initialRequirements={draft.requirements}
+        initialRequirements={visibleRequirements}
         initialDocuments={clientDocuments}
         initialCompletion={draft.completion}
       />

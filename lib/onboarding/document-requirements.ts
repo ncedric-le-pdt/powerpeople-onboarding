@@ -92,20 +92,28 @@ export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] =
   {
     documentType: DOCUMENT_TYPE.SCHOOL_CERTIFICATE,
     label: "Schulbescheinigung",
-    description: "Aktuelle Schulbescheinigung.",
-    isRequired: true,
+    // Ticket 5.11.4: optional, uploaded directly on the Employment step
+    // rather than the Documents page — this exact wording is also what
+    // DocumentUploadRow renders as the upload's supporting text there,
+    // since Review's own document summary never renders `description`
+    // (only the label), so there is no other consumer to keep in sync.
+    description:
+      "Sie können Ihre Schulbescheinigung direkt hier hochladen. Der Upload ist optional und kann auch später erfolgen.",
+    isRequired: false,
     maxFiles: 1,
     condition: { kind: "current_status", value: "school_student" },
-    category: "required",
+    category: "optional",
   },
   {
     documentType: DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
     label: "Immatrikulationsbescheinigung",
-    description: "Aktuelle Immatrikulationsbescheinigung.",
-    isRequired: true,
+    // Ticket 5.11.4: same reasoning as school_certificate above.
+    description:
+      "Sie können Ihre Immatrikulationsbescheinigung direkt hier hochladen. Der Upload ist optional und kann auch später erfolgen.",
+    isRequired: false,
     maxFiles: 1,
     condition: { kind: "current_status", value: "university_student" },
-    category: "required",
+    category: "optional",
   },
   {
     documentType: DOCUMENT_TYPE.APPRENTICESHIP_DOCUMENT,
@@ -185,4 +193,36 @@ export function deriveApplicableDocumentRequirements(
   return DOCUMENT_REQUIREMENT_DEFINITIONS.filter((definition) =>
     conditionApplies(definition.condition, profile),
   );
+}
+
+// Document types whose upload control moved from the Documents page to
+// the Employment step (Ticket 5.11.4). They remain in the canonical
+// catalog above unchanged in every other respect — Employment still
+// needs their seeded requirement rows, and Review's document summary
+// still needs to display them when currently applicable (Review is
+// deliberately not filtered by this set; only the Documents page is —
+// see documents/page.tsx). The single shared constant exists so the
+// Documents-page filter and any future consumer never duplicate these
+// two string literals.
+export const EMPLOYMENT_MANAGED_DOCUMENT_TYPES = new Set<string>([
+  DOCUMENT_TYPE.SCHOOL_CERTIFICATE,
+  DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
+]);
+
+// Maps an applicant's current_status to the one certificate document
+// type Employment manages for it, or null when no certificate upload
+// applies. Single source of truth for this status → document-type
+// mapping — both the Employment page loader and EmploymentForm's
+// client-side conditional rendering call this instead of duplicating
+// the two string comparisons.
+export function certificateDocumentTypeForStatus(
+  currentStatus: string | null,
+): string | null {
+  if (currentStatus === "school_student") {
+    return DOCUMENT_TYPE.SCHOOL_CERTIFICATE;
+  }
+  if (currentStatus === "university_student") {
+    return DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE;
+  }
+  return null;
 }
