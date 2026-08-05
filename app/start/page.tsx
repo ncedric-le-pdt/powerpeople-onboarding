@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import { Card } from "@/components/ui/card";
-import { StartForm } from "@/components/start-form";
+import { StartModeSwitcher } from "@/components/start-mode-switcher";
 import powerPeopleLogo from "@/public/powerpeople-logo.png";
 
 export const metadata: Metadata = {
@@ -20,15 +20,7 @@ export default function StartPage() {
       />
 
       <Card className="w-full max-w-md">
-        <div className="mb-6 text-center">
-          <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">
-            Onboarding starten
-          </h1>
-          <p className="mt-2 text-sm text-brand-muted">
-            Geben Sie Ihre Kontaktdaten ein, um mit dem Onboarding zu beginnen.
-          </p>
-        </div>
-        <StartForm />
+        <StartModeSwitcher />
       </Card>
     </main>
   );
