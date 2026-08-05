@@ -304,6 +304,20 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
     );
   }
 
+  // "Zusätzliche Dokumente" (Ticket 5.11.9A) only ever holds optional,
+  // currently-applicable requirements (school_certificate/
+  // university_enrollment_certificate — every other optional type was
+  // removed from the active catalog in Ticket 5.11.8). The section
+  // itself, not just its list, must stay hidden until at least one of
+  // those requirements actually has a document to show. Reuses
+  // activeDocumentsFor — the exact same "displayable" set
+  // DocumentRequirementSummary already renders below (pending_upload,
+  // uploaded, verified, rejected; superseded is excluded by
+  // ACTIVE_STATUSES itself) — rather than re-deriving status rules here.
+  const uploadedOptionalRequirements = optionalRequirements.filter(
+    (requirement) => activeDocumentsFor(requirement.id).length > 0,
+  );
+
   const formattedSubmittedAt = formatSubmittedAt(draft.applicant.submittedAt);
 
   const privacyLabel = (
@@ -377,19 +391,21 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
             ))}
           </div>
 
-          <div className="flex flex-col gap-3">
-            <h3 className="text-sm font-semibold text-brand-charcoal">Optionale Dokumente</h3>
-            {optionalRequirements.map((requirement) => (
-              <DocumentRequirementSummary
-                key={requirement.id}
-                requirement={requirement}
-                documents={activeDocumentsFor(requirement.id)}
-                onDownload={handleDownload}
-                downloadingId={downloadingId}
-                downloadErrors={downloadErrors}
-              />
-            ))}
-          </div>
+          {uploadedOptionalRequirements.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-brand-charcoal">Zusätzliche Dokumente</h3>
+              {uploadedOptionalRequirements.map((requirement) => (
+                <DocumentRequirementSummary
+                  key={requirement.id}
+                  requirement={requirement}
+                  documents={activeDocumentsFor(requirement.id)}
+                  onDownload={handleDownload}
+                  downloadingId={downloadingId}
+                  downloadErrors={downloadErrors}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </ReviewSection>
 
