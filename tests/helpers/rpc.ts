@@ -1,5 +1,16 @@
-import { expect } from "vitest";
 import type { PostgrestError, PostgrestSingleResponse } from "@supabase/supabase-js";
+
+// Deliberately framework-agnostic (Ticket 5.12.5): plain thrown Errors,
+// not vitest's `expect()`. This module is imported transitively by
+// tests/helpers/applicant-fixtures.ts, which the E2E suite also needs
+// (to create synthetic applicants via the real RPCs, exactly like the
+// RPC integration suite does) — Playwright's own test runner cannot
+// load a module that imports "vitest" (its ESM-only build throws when
+// require()'d). A thrown Error still fails a Vitest test exactly like
+// an assertion would (Vitest fails a test on any uncaught throw), so
+// this is behavior-preserving for the existing 234 RPC integration
+// tests, just no longer coupled to a specific test framework's
+// assertion library.
 
 /**
  * Asserts an RPC call failed with a specific Postgres error code
@@ -13,17 +24,25 @@ export function expectRpcError(
   result: PostgrestSingleResponse<unknown>,
   expectedCode: string,
 ): PostgrestError {
-  expect(result.error, `expected an RPC error with code ${expectedCode}, got success`).not.toBeNull();
-  const error = result.error as PostgrestError;
-  expect(error.code).toBe(expectedCode);
+  if (result.error === null) {
+    throw new Error(`expected an RPC error with code ${expectedCode}, got success`);
+  }
+  const error = result.error;
+  if (error.code !== expectedCode) {
+    throw new Error(`expected RPC error code ${expectedCode}, got ${error.code}`);
+  }
   return error;
 }
 
 /** Asserts an RPC call succeeded (no error) and returns its data. */
 export function expectRpcSuccess<T>(result: PostgrestSingleResponse<T>): T {
-  expect(result.error, `expected RPC success, got error: ${result.error?.message}`).toBeNull();
-  expect(result.data).not.toBeNull();
-  return result.data as T;
+  if (result.error !== null) {
+    throw new Error(`expected RPC success, got error: ${result.error.message}`);
+  }
+  if (result.data === null) {
+    throw new Error("expected RPC success with non-null data, got null data");
+  }
+  return result.data;
 }
 
 /**
@@ -34,6 +53,10 @@ export function expectRpcSuccess<T>(result: PostgrestSingleResponse<T>): T {
  * inline per-RPC "anon denied" cases.
  */
 export function expectPermissionDenied(result: PostgrestSingleResponse<unknown>): void {
-  expect(result.error, "expected a permission-denied error, got success").not.toBeNull();
-  expect(result.error?.code).toBe("42501");
+  if (result.error === null) {
+    throw new Error("expected a permission-denied error, got success");
+  }
+  if (result.error.code !== "42501") {
+    throw new Error(`expected permission-denied error code 42501, got ${result.error.code}`);
+  }
 }
