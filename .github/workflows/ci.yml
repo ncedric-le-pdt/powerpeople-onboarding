@@ -1,0 +1,196 @@
+name: CI
+
+# Ticket 5.12.6: quality (TypeScript/lint/unit/component/build),
+# integration (local Supabase RPC tests), and e2e (Playwright against a
+# fresh production build) run as three independent jobs so a failure in
+# one is immediately visible without waiting on the others, and so a
+# fast quality failure doesn't need to wait behind the slower
+# Supabase-backed jobs. Each of the three intentionally repeats its own
+# `npm ci`/tool setup — GitHub Actions jobs run on separate, isolated
+# runners with no shared filesystem, so there is no way to share that
+# setup across jobs without either a single serial job (explicitly
+# avoided here, per the ticket, since it makes every failure block on
+# every earlier step) or a self-hosted/cache-heavy setup this project
+# doesn't need at its current size.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+
+jobs:
+  quality:
+    name: Quality (TypeScript, lint, unit, component, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: TypeScript
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      # Deliberately separate `test:unit`/`test:components` calls, not
+      # also `npm test` — `npm test` runs the exact same two suites
+      # (vitest run tests/unit tests/components) combined, so running
+      # both here would just repeat the same 593 tests a second time
+      # for no additional signal.
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Component tests
+        run: npm run test:components
+
+      # No database-dependent tests in this job — see the `integration`
+      # and `e2e` jobs. This build also has no local Supabase stack
+      # available, so it necessarily builds against whatever
+      # NEXT_PUBLIC_SUPABASE_URL happens to be unset/absent in this
+      # environment; that's fine here, since this job only verifies the
+      # build *succeeds*, never runs the resulting server against real
+      # data (the `e2e` job's own fresh build is what actually gets
+      # exercised, always against the local-only env from
+      # scripts/ci/setup-local-supabase.sh).
+      - name: Build
+        run: npm run build
+
+  integration:
+    name: Integration (local Supabase RPC tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.111.0
+
+      # Starts the local Supabase stack and writes .env.test.local from
+      # its own local status output only — see the script's own header
+      # comment for why `supabase start`'s stdout specifically must
+      # never be printed directly (it leaks every local secret in a
+      # summary table on a genuine cold start, confirmed by direct
+      # testing against this exact CLI version). No repository secret
+      # is used anywhere in this step; the local stack needs none.
+      - name: Start local Supabase and write .env.test.local
+        run: bash scripts/ci/setup-local-supabase.sh
+
+      - name: Reset local database (apply all migrations)
+        run: supabase db reset
+
+      # tests/helpers/environment.ts's assertSafeTestEnvironment() is
+      # the actual enforcement point — it unconditionally rejects any
+      # TEST_SUPABASE_URL that isn't localhost/127.0.0.1 before any
+      # RPC integration test can run, independent of anything this
+      # workflow does. This job's local-only Supabase setup satisfies
+      # that guard; it is not a substitute for it.
+      - name: Run RPC integration tests
+        run: npm run test:integration
+
+      - name: Stop local Supabase
+        if: always()
+        run: supabase stop
+
+  e2e:
+    name: E2E (Playwright, fresh production build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      # Cache the downloaded Chromium binary only — `--with-deps` below
+      # still always runs regardless of a cache hit, since it also
+      # installs OS-level apt packages that this cache path doesn't
+      # cover, and Playwright's own installer is idempotent (a cache
+      # hit just makes the browser-binary part of that step a no-op).
+      # Keyed on package-lock.json's hash so a @playwright/test version
+      # bump (or any dependency change) naturally invalidates it rather
+      # than silently reusing a mismatched browser build.
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium (with OS dependencies)
+        run: npx playwright install --with-deps chromium
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.111.0
+
+      - name: Start local Supabase and write .env.test.local
+        run: bash scripts/ci/setup-local-supabase.sh
+
+      - name: Reset local database (apply all migrations)
+        run: supabase db reset
+
+      # PLAYWRIGHT_FORCE_FRESH_SERVER=true is belt-and-suspenders here:
+      # playwright.config.ts already sets `reuseExistingServer: false`
+      # whenever `process.env.CI` is set (which GitHub Actions runners
+      # set automatically), so this run always does a genuine
+      # `rm -rf .next && npm run build && npm run start` regardless.
+      # Setting it explicitly documents that intent in the workflow
+      # itself and keeps the same behavior if that CI-detection default
+      # were ever changed later. RESEND_API_KEY is forced empty by
+      # playwright.config.ts's own webServer.env (not by anything in
+      # this workflow) — the E2E suite can never send a real email
+      # regardless of this runner's ambient environment.
+      - name: Run Playwright E2E tests
+        run: npm run test:e2e
+        env:
+          PLAYWRIGHT_FORCE_FRESH_SERVER: "true"
+
+      # test-results/ already contains failure screenshots, traces, and
+      # videos as configured in playwright.config.ts's own `use` block
+      # (screenshot: only-on-failure, trace: on-first-retry, video:
+      # retain-on-failure) — no separate glob patterns needed for those.
+      # playwright-report/ is only ever generated in CI (see
+      # playwright.config.ts's reporter config) specifically so there
+      # is something meaningful to upload here.
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Stop local Supabase
+        if: always()
+        run: supabase stop
