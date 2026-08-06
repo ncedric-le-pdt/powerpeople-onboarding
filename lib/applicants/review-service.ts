@@ -34,6 +34,7 @@ import {
   YES_NO_OPTIONS,
 } from "@/lib/onboarding/additional-info-options";
 import type { SubmitReviewPayload } from "@/lib/onboarding/review-schema";
+import { maskTrailing4 } from "@/lib/utils/masking";
 
 const GENERIC_ERROR_MESSAGE =
   "Die Angaben konnten nicht gespeichert werden. Bitte versuchen Sie es erneut.";
@@ -153,29 +154,6 @@ function personalDataControlledLabel(
   resolveLegacy: (value: string) => string,
 ): string {
   return controlledLabel(resolveLegacy(rawValue ?? ""), options);
-}
-
-/**
- * Masks all but the last 4 characters of a sensitive value (IBAN, tax
- * ID). A value with 4 or fewer characters is masked in full — showing
- * "the last 4" of a value that short would just be the whole value, so
- * full masking is the safe default instead. Never returns the original
- * value; the caller (buildBankDetailsSection) never even has the full
- * value in scope beyond this call.
- */
-function maskTrailing4(value: string | null): string {
-  if (value === null) {
-    return "–";
-  }
-  const trimmed = value.trim();
-  if (trimmed === "") {
-    return "–";
-  }
-  if (trimmed.length <= 4) {
-    return "•".repeat(trimmed.length);
-  }
-  const visible = trimmed.slice(-4);
-  return "•".repeat(trimmed.length - 4) + visible;
 }
 
 // ---------------------------------------------------------------------

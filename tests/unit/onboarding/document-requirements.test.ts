@@ -1,0 +1,253 @@
+import { describe, expect, test } from "vitest";
+import {
+  DOCUMENT_REQUIREMENT_DEFINITIONS,
+  DOCUMENT_TYPE,
+  OBSOLETE_DOCUMENT_TYPE,
+  OBSOLETE_DOCUMENT_TYPES,
+  certificateDocumentTypeForStatus,
+  deriveApplicableDocumentRequirements,
+  isActiveDocumentType,
+  type DocumentRequirementProfile,
+} from "@/lib/onboarding/document-requirements";
+
+const ACTIVE_TYPES = [
+  "school_certificate",
+  "university_enrollment_certificate",
+  "identity_document",
+  "residence_permit",
+  "work_permit",
+  "infection_protection_instruction",
+];
+
+const OBSOLETE_TYPES = [
+  "apprenticeship_document",
+  "curriculum_vitae",
+  "driver_license",
+  "certificates",
+  "other_document",
+];
+
+function profile(overrides: Partial<DocumentRequirementProfile>): DocumentRequirementProfile {
+  return {
+    currentStatus: null,
+    isEuCitizen: null,
+    hasResidencePermit: null,
+    hasWorkPermit: null,
+    ...overrides,
+  };
+}
+
+describe("active document types", () => {
+  test("DOCUMENT_REQUIREMENT_DEFINITIONS contains exactly the six active types", () => {
+    const types = DOCUMENT_REQUIREMENT_DEFINITIONS.map((d) => d.documentType).sort();
+    expect(types).toEqual([...ACTIVE_TYPES].sort());
+  });
+
+  test("definitions have unique document types", () => {
+    const types = DOCUMENT_REQUIREMENT_DEFINITIONS.map((d) => d.documentType);
+    expect(new Set(types).size).toBe(types.length);
+  });
+
+  test.each(ACTIVE_TYPES)("isActiveDocumentType(%s) is true", (type) => {
+    expect(isActiveDocumentType(type)).toBe(true);
+  });
+});
+
+describe("obsolete document types", () => {
+  test("OBSOLETE_DOCUMENT_TYPES contains exactly five unique entries", () => {
+    expect(OBSOLETE_DOCUMENT_TYPES.size).toBe(5);
+    expect(Array.from(OBSOLETE_DOCUMENT_TYPES).sort()).toEqual([...OBSOLETE_TYPES].sort());
+  });
+
+  test.each(OBSOLETE_TYPES)("isActiveDocumentType(%s) is false", (type) => {
+    expect(isActiveDocumentType(type)).toBe(false);
+  });
+
+  test("no obsolete type exists in the active definitions", () => {
+    const activeTypes = new Set(DOCUMENT_REQUIREMENT_DEFINITIONS.map((d) => d.documentType));
+    for (const obsolete of Object.values(OBSOLETE_DOCUMENT_TYPE)) {
+      expect(activeTypes.has(obsolete)).toBe(false);
+    }
+  });
+});
+
+describe("isActiveDocumentType — unrecognized value", () => {
+  // isActiveDocumentType is literally `!OBSOLETE_DOCUMENT_TYPES.has(x)` —
+  // an unrecognized value is not in the obsolete set, so it evaluates to
+  // true ("not obsolete"), not false. This is the actual, current
+  // production semantics; the ticket's "unknown values return false if
+  // supported" is not supported by this implementation, so that case is
+  // not asserted as false here — see the final report.
+  test("a value that is neither active nor obsolete is treated as not-obsolete (true)", () => {
+    expect(isActiveDocumentType("totally-made-up-type")).toBe(true);
+  });
+});
+
+describe("applicability — EU applicant", () => {
+  test("identity_document applies", () => {
+    const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: true }));
+    expect(applicable.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.IDENTITY_DOCUMENT);
+  });
+
+  test("residence_permit does not apply", () => {
+    const applicable = deriveApplicableDocumentRequirements(
+      profile({ isEuCitizen: true, hasResidencePermit: true }),
+    );
+    expect(applicable.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
+  });
+
+  test("work_permit does not apply", () => {
+    const applicable = deriveApplicableDocumentRequirements(
+      profile({ isEuCitizen: true, hasWorkPermit: true }),
+    );
+    expect(applicable.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.WORK_PERMIT);
+  });
+});
+
+describe("applicability — non-EU applicant", () => {
+  test("identity_document does not apply", () => {
+    const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: false }));
+    expect(applicable.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.IDENTITY_DOCUMENT);
+  });
+
+  test("residence_permit applies only when hasResidencePermit=true", () => {
+    const withPermit = deriveApplicableDocumentRequirements(
+      profile({ isEuCitizen: false, hasResidencePermit: true }),
+    );
+    const withoutPermit = deriveApplicableDocumentRequirements(
+      profile({ isEuCitizen: false, hasResidencePermit: false }),
+    );
+    expect(withPermit.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
+    expect(withoutPermit.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
+  });
+
+  test("work_permit applies only when hasWorkPermit=true", () => {
+    const withPermit = deriveApplicableDocumentRequirements(
+      profile({ isEuCitizen: false, hasWorkPermit: true }),
+    );
+    const withoutPermit = deriveApplicableDocumentRequirements(
+      profile({ isEuCitizen: false, hasWorkPermit: false }),
+    );
+    expect(withPermit.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.WORK_PERMIT);
+    expect(withoutPermit.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.WORK_PERMIT);
+  });
+});
+
+describe("applicability — null EU status", () => {
+  test("identity_document, residence_permit, and work_permit all do not apply", () => {
+    const applicable = deriveApplicableDocumentRequirements(
+      profile({ isEuCitizen: null, hasResidencePermit: true, hasWorkPermit: true }),
+    );
+    const types = applicable.map((d) => d.documentType);
+    expect(types).not.toContain(DOCUMENT_TYPE.IDENTITY_DOCUMENT);
+    expect(types).not.toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
+    expect(types).not.toContain(DOCUMENT_TYPE.WORK_PERMIT);
+  });
+});
+
+describe("applicability — employment status certificates", () => {
+  test("school_certificate applies only for school_student", () => {
+    const school = deriveApplicableDocumentRequirements(profile({ currentStatus: "school_student" }));
+    const university = deriveApplicableDocumentRequirements(
+      profile({ currentStatus: "university_student" }),
+    );
+    const unrelated = deriveApplicableDocumentRequirements(profile({ currentStatus: "employed" }));
+    expect(school.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.SCHOOL_CERTIFICATE);
+    expect(university.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.SCHOOL_CERTIFICATE);
+    expect(unrelated.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.SCHOOL_CERTIFICATE);
+  });
+
+  test("university_enrollment_certificate applies only for university_student", () => {
+    const university = deriveApplicableDocumentRequirements(
+      profile({ currentStatus: "university_student" }),
+    );
+    const school = deriveApplicableDocumentRequirements(profile({ currentStatus: "school_student" }));
+    expect(university.map((d) => d.documentType)).toContain(
+      DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
+    );
+    expect(school.map((d) => d.documentType)).not.toContain(
+      DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
+    );
+  });
+
+  test("both certificates remain isRequired=false (optional)", () => {
+    const school = DOCUMENT_REQUIREMENT_DEFINITIONS.find(
+      (d) => d.documentType === DOCUMENT_TYPE.SCHOOL_CERTIFICATE,
+    );
+    const university = DOCUMENT_REQUIREMENT_DEFINITIONS.find(
+      (d) => d.documentType === DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
+    );
+    expect(school?.isRequired).toBe(false);
+    expect(university?.isRequired).toBe(false);
+  });
+
+  test("apprenticeship_document never appears in active definitions", () => {
+    const apprentice = deriveApplicableDocumentRequirements(profile({ currentStatus: "apprentice" }));
+    expect(apprentice.map((d) => d.documentType)).not.toContain(
+      OBSOLETE_DOCUMENT_TYPE.APPRENTICESHIP_DOCUMENT,
+    );
+    expect(
+      DOCUMENT_REQUIREMENT_DEFINITIONS.some(
+        (d) => d.documentType === OBSOLETE_DOCUMENT_TYPE.APPRENTICESHIP_DOCUMENT,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("applicability — always-applicable", () => {
+  test("infection_protection_instruction applies regardless of profile", () => {
+    const emptyProfile = deriveApplicableDocumentRequirements(profile({}));
+    const fullProfile = deriveApplicableDocumentRequirements(
+      profile({ currentStatus: "employed", isEuCitizen: false, hasResidencePermit: false, hasWorkPermit: false }),
+    );
+    expect(emptyProfile.map((d) => d.documentType)).toContain(
+      DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION,
+    );
+    expect(fullProfile.map((d) => d.documentType)).toContain(
+      DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION,
+    );
+  });
+});
+
+describe("certificateDocumentTypeForStatus", () => {
+  test("school_student maps to school_certificate", () => {
+    expect(certificateDocumentTypeForStatus("school_student")).toBe(
+      DOCUMENT_TYPE.SCHOOL_CERTIFICATE,
+    );
+  });
+
+  test("university_student maps to university_enrollment_certificate", () => {
+    expect(certificateDocumentTypeForStatus("university_student")).toBe(
+      DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
+    );
+  });
+
+  test.each(["employed", "job_seeking", "apprentice", "other", null])(
+    "%s maps to null",
+    (status) => {
+      expect(certificateDocumentTypeForStatus(status)).toBeNull();
+    },
+  );
+});
+
+describe("maxFiles values", () => {
+  test.each([
+    [DOCUMENT_TYPE.IDENTITY_DOCUMENT, 2],
+    [DOCUMENT_TYPE.RESIDENCE_PERMIT, 2],
+    [DOCUMENT_TYPE.WORK_PERMIT, 2],
+    [DOCUMENT_TYPE.SCHOOL_CERTIFICATE, 1],
+    [DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE, 1],
+    [DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION, 1],
+  ])("%s has maxFiles=%i", (type, expected) => {
+    const definition = DOCUMENT_REQUIREMENT_DEFINITIONS.find((d) => d.documentType === type);
+    expect(definition?.maxFiles).toBe(expected);
+  });
+});
+
+// Flag: DOCUMENT_REQUIREMENT_DEFINITIONS/deriveApplicableDocumentRequirements
+// is a hand-maintained TypeScript mirror of the SQL catalog in
+// seed_applicant_document_requirements/get_document_completion (see this
+// file's own header comment). These tests protect the TS mirror only —
+// they cannot and do not verify the live database's applicability rules,
+// which remain the runtime source of truth. RPC-level coverage of the SQL
+// catalog belongs to Ticket 5.12.3.

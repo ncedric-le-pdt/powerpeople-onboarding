@@ -1,0 +1,213 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  personalDataSchema,
+  toPersonalDataPayload,
+  type PersonalDataFormValues,
+} from "@/lib/onboarding/personal-data-schema";
+import {
+  resolveLegacyGenderValue,
+  resolveLegacyMaritalStatusValue,
+} from "@/lib/onboarding/personal-data-options";
+
+const validPayload = {
+  firstName: "Anaïs",
+  lastName: "Müller-Lüdenscheid",
+  dateOfBirth: "1990-05-15",
+  placeOfBirth: "",
+  countryOfBirth: "",
+  nationality: "Deutschland",
+  gender: "",
+  maritalStatus: "",
+};
+
+describe("personalDataSchema — valid payload", () => {
+  test("accepts a full canonical payload", () => {
+    expect(personalDataSchema.safeParse(validPayload).success).toBe(true);
+  });
+
+  test("accepts a valid non-EU nationality", () => {
+    const result = personalDataSchema.safeParse({ ...validPayload, nationality: "Kamerun" });
+    expect(result.success).toBe(true);
+  });
+});
+
+describe("personalDataSchema — required fields", () => {
+  test.each(["firstName", "lastName", "dateOfBirth", "nationality"])(
+    "rejects when %s is empty",
+    (field) => {
+      const result = personalDataSchema.safeParse({ ...validPayload, [field]: "" });
+      expect(result.success).toBe(false);
+    },
+  );
+});
+
+describe("personalDataSchema — nationality", () => {
+  test("rejects an unrecognized nationality", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, nationality: "Not A Real Country" })
+        .success,
+    ).toBe(false);
+  });
+
+  test('rejects legacy "Kenyan" (not a stored canonical value)', () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, nationality: "Kenyan" }).success,
+    ).toBe(false);
+  });
+
+  test("countryOfBirth remains optional and independent of nationality", () => {
+    const result = personalDataSchema.safeParse({
+      ...validPayload,
+      nationality: "Deutschland",
+      countryOfBirth: "Kamerun",
+    });
+    expect(result.success).toBe(true);
+  });
+
+  test("countryOfBirth may be left empty regardless of nationality", () => {
+    const result = personalDataSchema.safeParse({ ...validPayload, countryOfBirth: "" });
+    expect(result.success).toBe(true);
+  });
+});
+
+describe("personalDataSchema — marital status", () => {
+  test.each(["Ledig", "Verheiratet", "Geschieden"])("accepts %s", (value) => {
+    expect(personalDataSchema.safeParse({ ...validPayload, maritalStatus: value }).success).toBe(
+      true,
+    );
+  });
+
+  test.each(["Verwitwet", "Eingetragene Lebenspartnerschaft", "Getrennt lebend", "Keine Angabe"])(
+    "rejects removed option %s",
+    (value) => {
+      expect(
+        personalDataSchema.safeParse({ ...validPayload, maritalStatus: value }).success,
+      ).toBe(false);
+    },
+  );
+});
+
+describe("legacy value mapping helpers", () => {
+  test("resolveLegacyMaritalStatusValue maps a supported legacy value to its current text", () => {
+    expect(resolveLegacyMaritalStatusValue("married")).toBe("Verheiratet");
+  });
+
+  test("resolveLegacyMaritalStatusValue maps a legacy value that is now removed", () => {
+    expect(resolveLegacyMaritalStatusValue("widowed")).toBe("Verwitwet");
+  });
+
+  test("a legacy value mapping to a removed option remains invalid for save", () => {
+    const resolved = resolveLegacyMaritalStatusValue("widowed");
+    expect(personalDataSchema.safeParse({ ...validPayload, maritalStatus: resolved }).success).toBe(
+      false,
+    );
+  });
+
+  test("resolveLegacyGenderValue maps a supported legacy value", () => {
+    expect(resolveLegacyGenderValue("male")).toBe("Männlich");
+  });
+
+  test("resolveLegacyGenderValue passes through an already-current value unchanged", () => {
+    expect(resolveLegacyGenderValue("Männlich")).toBe("Männlich");
+  });
+
+  test("resolveLegacyMaritalStatusValue passes through an unrecognized value unchanged", () => {
+    expect(resolveLegacyMaritalStatusValue("not-a-legacy-value")).toBe("not-a-legacy-value");
+  });
+});
+
+describe("personalDataSchema — date of birth", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(Date.UTC(2026, 7, 6)));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("accepts a valid past date", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "1990-05-15" }).success,
+    ).toBe(true);
+  });
+
+  test("accepts today as the boundary", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2026-08-06" }).success,
+    ).toBe(true);
+  });
+
+  test("rejects tomorrow (future date)", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2026-08-07" }).success,
+    ).toBe(false);
+  });
+
+  test("rejects an impossible calendar date (Feb 30)", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2024-02-30" }).success,
+    ).toBe(false);
+  });
+
+  test("rejects Feb 29 in a non-leap year", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2023-02-29" }).success,
+    ).toBe(false);
+  });
+
+  test("accepts Feb 29 in a leap year", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2024-02-29" }).success,
+    ).toBe(true);
+  });
+
+  test("rejects malformed date input", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "not-a-date" }).success,
+    ).toBe(false);
+  });
+});
+
+describe("toPersonalDataPayload", () => {
+  const baseValues: PersonalDataFormValues = {
+    firstName: "Anaïs",
+    lastName: "Müller",
+    dateOfBirth: "1990-05-15",
+    placeOfBirth: "",
+    countryOfBirth: "",
+    nationality: "Deutschland",
+    gender: "",
+    maritalStatus: "",
+  };
+
+  test("converts empty optional strings to null", () => {
+    expect(toPersonalDataPayload(baseValues)).toMatchObject({
+      placeOfBirth: null,
+      countryOfBirth: null,
+      gender: null,
+      maritalStatus: null,
+    });
+  });
+
+  test("preserves populated optional fields", () => {
+    const payload = toPersonalDataPayload({
+      ...baseValues,
+      placeOfBirth: "Berlin",
+      countryOfBirth: "Deutschland",
+      gender: "Männlich",
+      maritalStatus: "Ledig",
+    });
+    expect(payload).toMatchObject({
+      placeOfBirth: "Berlin",
+      countryOfBirth: "Deutschland",
+      gender: "Männlich",
+      maritalStatus: "Ledig",
+    });
+  });
+
+  test("nationality is always a non-null required string, never converted", () => {
+    const payload = toPersonalDataPayload(baseValues);
+    expect(payload.nationality).toBe("Deutschland");
+  });
+});
