@@ -1,0 +1,474 @@
+// @vitest-environment jsdom
+import { describe, expect, test, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { DocumentUploadRow } from "@/components/onboarding/document-upload-row";
+import {
+  prepareDocumentUploadAction,
+  confirmDocumentUploadAction,
+  confirmDocumentReplacementAction,
+  supersedeDocumentAction,
+  createDocumentDownloadUrlAction,
+} from "@/app/onboarding/[resumeTokenId]/documents/actions";
+import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
+import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
+
+vi.mock("@/app/onboarding/[resumeTokenId]/documents/actions", () => ({
+  prepareDocumentUploadAction: vi.fn(),
+  confirmDocumentUploadAction: vi.fn(),
+  confirmDocumentReplacementAction: vi.fn(),
+  supersedeDocumentAction: vi.fn(),
+  createDocumentDownloadUrlAction: vi.fn(),
+}));
+
+process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:54321";
+
+const mockedPrepare = vi.mocked(prepareDocumentUploadAction);
+const mockedConfirm = vi.mocked(confirmDocumentUploadAction);
+const mockedConfirmReplacement = vi.mocked(confirmDocumentReplacementAction);
+const mockedSupersede = vi.mocked(supersedeDocumentAction);
+const mockedDownload = vi.mocked(createDocumentDownloadUrlAction);
+
+const RESUME_TOKEN_ID = "66666666-6666-4666-8666-666666666666";
+
+// Minimal fake XMLHttpRequest — DocumentUploadRow uploads directly via
+// XHR (for real upload-progress events, see its own module comment),
+// never through fetch/axios, so a fetch mock would miss it entirely.
+// Real network calls are never made; every instance is driven manually
+// from the test via .status/.onload()/.onerror()/.upload.onprogress().
+class FakeXMLHttpRequest {
+  static instances: FakeXMLHttpRequest[] = [];
+  method = "";
+  url = "";
+  status = 200;
+  upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = {
+    onprogress: null,
+  };
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  requestHeaders: Record<string, string> = {};
+  body: FormData | null = null;
+
+  open(method: string, url: string) {
+    this.method = method;
+    this.url = url;
+    FakeXMLHttpRequest.instances.push(this);
+  }
+  setRequestHeader(key: string, value: string) {
+    this.requestHeaders[key] = value;
+  }
+  send(body: FormData) {
+    this.body = body;
+  }
+}
+
+async function latestXhr(): Promise<FakeXMLHttpRequest> {
+  await waitFor(() => expect(FakeXMLHttpRequest.instances.length).toBeGreaterThan(0));
+  return FakeXMLHttpRequest.instances[FakeXMLHttpRequest.instances.length - 1];
+}
+
+async function completeUploadSuccessfully() {
+  const xhr = await latestXhr();
+  xhr.status = 200;
+  xhr.onload?.();
+}
+
+async function failUploadNetwork() {
+  const xhr = await latestXhr();
+  xhr.onerror?.();
+}
+
+beforeEach(() => {
+  FakeXMLHttpRequest.instances = [];
+  vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
+});
+
+function requirement(overrides: Partial<DocumentRequirementRecord> = {}): DocumentRequirementRecord {
+  return {
+    id: "11111111-aaaa-4aaa-8aaa-111111111111",
+    documentType: "identity_document",
+    isRequired: true,
+    reason: null,
+    dueAt: null,
+    satisfiedAt: null,
+    maxFiles: 2,
+    ...overrides,
+  };
+}
+
+function activeDocument(overrides: Partial<ClientDocumentRecord> = {}): ClientDocumentRecord {
+  return {
+    id: "22222222-bbbb-4bbb-8bbb-222222222222",
+    requirementId: "11111111-aaaa-4aaa-8aaa-111111111111",
+    documentType: "identity_document",
+    originalFilename: "passport.pdf",
+    mimeType: "application/pdf",
+    fileSize: 1024,
+    status: "uploaded",
+    uploadedAt: "2026-01-01T10:00:00.000Z",
+    verifiedAt: null,
+    rejectedAt: null,
+    rejectionReason: null,
+    ...overrides,
+  };
+}
+
+function renderRow(
+  overrides: Partial<{
+    requirement: DocumentRequirementRecord;
+    activeDocuments: ClientDocumentRecord[];
+    readOnly: boolean;
+    onDocumentsChanged: () => void;
+  }> = {},
+) {
+  const onDocumentsChanged = overrides.onDocumentsChanged ?? vi.fn();
+  const utils = render(
+    <DocumentUploadRow
+      resumeTokenId={RESUME_TOKEN_ID}
+      requirement={overrides.requirement ?? requirement()}
+      activeDocuments={overrides.activeDocuments ?? []}
+      onDocumentsChanged={onDocumentsChanged}
+      readOnly={overrides.readOnly ?? false}
+    />,
+  );
+  return { ...utils, onDocumentsChanged };
+}
+
+function pdfFile(name = "test-document.pdf") {
+  return new File(["%PDF-1.4 fake content"], name, { type: "application/pdf" });
+}
+
+describe("DocumentUploadRow — empty state and guidance", () => {
+  test("an empty requirement shows the upload control when editable", () => {
+    renderRow({ requirement: requirement(), activeDocuments: [] });
+
+    expect(screen.getByLabelText(/Ausweisdokument auswählen/)).toBeInTheDocument();
+    expect(screen.getByText("Noch nicht hochgeladen.")).toBeInTheDocument();
+  });
+
+  test("accepted description and max-files guidance render", () => {
+    renderRow({ requirement: requirement({ maxFiles: 2 }) });
+
+    expect(screen.getByText("Personalausweis oder Reisepass.")).toBeInTheDocument();
+    expect(screen.getByText("Maximal 2 Dateien")).toBeInTheDocument();
+  });
+
+  test("a maxFiles of 1 renders the singular guidance text", () => {
+    renderRow({ requirement: requirement({ maxFiles: 1 }) });
+
+    expect(screen.getByText("Maximal 1 Datei")).toBeInTheDocument();
+  });
+});
+
+describe("DocumentUploadRow — upload sequence", () => {
+  test("selecting a valid file runs prepare -> upload -> confirm, then refreshes state", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "new-doc-id",
+      path: "applicants/x/identity_document/new-doc-id.pdf",
+      token: "upload-token",
+    });
+    mockedConfirm.mockResolvedValue({ success: true });
+    const { onDocumentsChanged } = renderRow();
+
+    const input = screen.getByLabelText(/Ausweisdokument auswählen/);
+    await user.upload(input, pdfFile());
+
+    await waitFor(() =>
+      expect(mockedPrepare).toHaveBeenCalledWith(RESUME_TOKEN_ID, {
+        requirementId: requirement().id,
+        originalFilename: "test-document.pdf",
+        mimeType: "application/pdf",
+        fileSize: expect.any(Number),
+        replacedDocumentId: null,
+      }),
+    );
+
+    await completeUploadSuccessfully();
+
+    await waitFor(() => expect(mockedConfirm).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "new-doc-id" }));
+    await waitFor(() => expect(onDocumentsChanged).toHaveBeenCalledTimes(1));
+  });
+
+  test("a prepare failure shows the error and stops before uploading", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: false,
+      error: "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
+    });
+    renderRow();
+
+    await user.upload(screen.getByLabelText(/Ausweisdokument auswählen/), pdfFile());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Upload fehlgeschlagen");
+    expect(FakeXMLHttpRequest.instances).toHaveLength(0);
+  });
+
+  test("an upload (network) failure shows the generic error", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "new-doc-id",
+      path: "applicants/x/identity_document/new-doc-id.pdf",
+      token: "upload-token",
+    });
+    renderRow();
+
+    await user.upload(screen.getByLabelText(/Ausweisdokument auswählen/), pdfFile());
+    await failUploadNetwork();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
+    );
+    expect(mockedConfirm).not.toHaveBeenCalled();
+  });
+
+  test("a confirm failure shows the error after a successful upload", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "new-doc-id",
+      path: "applicants/x/identity_document/new-doc-id.pdf",
+      token: "upload-token",
+    });
+    mockedConfirm.mockResolvedValue({
+      success: false,
+      error: "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
+    });
+    const { onDocumentsChanged } = renderRow();
+
+    await user.upload(screen.getByLabelText(/Ausweisdokument auswählen/), pdfFile());
+    await completeUploadSuccessfully();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
+    );
+    expect(onDocumentsChanged).not.toHaveBeenCalled();
+  });
+
+  test("upload progress is shown while uploading", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "new-doc-id",
+      path: "applicants/x/identity_document/new-doc-id.pdf",
+      token: "upload-token",
+    });
+    renderRow();
+
+    await user.upload(screen.getByLabelText(/Ausweisdokument auswählen/), pdfFile());
+
+    const xhr = await latestXhr();
+    xhr.upload.onprogress?.({ lengthComputable: true, loaded: 50, total: 100 });
+
+    expect(await screen.findByText("50% hochgeladen")).toBeInTheDocument();
+  });
+});
+
+describe("DocumentUploadRow — existing documents", () => {
+  test("an existing uploaded document displays filename, status, and a download control", () => {
+    renderRow({ activeDocuments: [activeDocument({ status: "uploaded" })] });
+
+    expect(screen.getByText("passport.pdf")).toBeInTheDocument();
+    expect(screen.getByText("Hochgeladen")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Herunterladen" })).toBeInTheDocument();
+  });
+
+  test.each([
+    ["pending_upload", "Upload noch nicht bestätigt"],
+    ["uploaded", "Hochgeladen"],
+    ["verified", "Geprüft"],
+    ["rejected", "Abgelehnt"],
+  ])("status=%s renders the label %s", (status, label) => {
+    renderRow({
+      activeDocuments: [activeDocument({ status: status as ClientDocumentRecord["status"] })],
+    });
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  test("a rejected document shows its rejection reason", () => {
+    renderRow({
+      activeDocuments: [
+        activeDocument({ status: "rejected", rejectionReason: "Bild ist unleserlich." }),
+      ],
+    });
+
+    expect(screen.getByText("Grund: Bild ist unleserlich.")).toBeInTheDocument();
+  });
+
+  test("the replace control calls the replacement flow, not the new-upload flow", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "replacement-doc-id",
+      path: "applicants/x/identity_document/replacement-doc-id.pdf",
+      token: "upload-token",
+    });
+    mockedConfirmReplacement.mockResolvedValue({ success: true });
+    const doc = activeDocument({ status: "uploaded" });
+    const { onDocumentsChanged } = renderRow({ activeDocuments: [doc] });
+
+    const replaceInput = screen.getByLabelText(/Ausweisdokument ersetzen/);
+    await user.upload(replaceInput, pdfFile("replacement.pdf"));
+
+    await waitFor(() =>
+      expect(mockedPrepare).toHaveBeenCalledWith(
+        RESUME_TOKEN_ID,
+        expect.objectContaining({ replacedDocumentId: doc.id }),
+      ),
+    );
+
+    await completeUploadSuccessfully();
+
+    await waitFor(() =>
+      expect(mockedConfirmReplacement).toHaveBeenCalledWith(RESUME_TOKEN_ID, {
+        newDocumentId: "replacement-doc-id",
+        replacedDocumentId: doc.id,
+      }),
+    );
+    expect(mockedConfirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(onDocumentsChanged).toHaveBeenCalledTimes(1));
+  });
+
+  test("removing asks for confirmation and calls the supersede action when confirmed", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mockedSupersede.mockResolvedValue({ success: true });
+    const doc = activeDocument({ status: "uploaded" });
+    const { onDocumentsChanged } = renderRow({ activeDocuments: [doc] });
+
+    await user.click(screen.getByRole("button", { name: "Entfernen" }));
+
+    expect(window.confirm).toHaveBeenCalledWith("Möchten Sie diese Datei wirklich entfernen?");
+    await waitFor(() =>
+      expect(mockedSupersede).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: doc.id }),
+    );
+    await waitFor(() => expect(onDocumentsChanged).toHaveBeenCalledTimes(1));
+  });
+
+  test("cancelling the removal confirmation performs no action", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const doc = activeDocument({ status: "uploaded" });
+    renderRow({ activeDocuments: [doc] });
+
+    await user.click(screen.getByRole("button", { name: "Entfernen" }));
+
+    expect(mockedSupersede).not.toHaveBeenCalled();
+  });
+
+  test("maxFiles enforcement hides the new-upload control once the limit is reached", () => {
+    renderRow({
+      requirement: requirement({ maxFiles: 1 }),
+      activeDocuments: [activeDocument({ status: "uploaded" })],
+    });
+
+    expect(screen.queryByLabelText(/Ausweisdokument auswählen/)).not.toBeInTheDocument();
+    // Replace remains available even at the limit — it doesn't add a
+    // new file, it swaps the existing one.
+    expect(screen.getByLabelText(/Ausweisdokument ersetzen/)).toBeInTheDocument();
+  });
+
+  test("submitted/read-only state hides upload, replace, and remove controls", () => {
+    renderRow({ activeDocuments: [activeDocument({ status: "uploaded" })], readOnly: true });
+
+    expect(screen.queryByLabelText(/Ausweisdokument auswählen/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Ausweisdokument ersetzen/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Entfernen" })).not.toBeInTheDocument();
+  });
+
+  test("download remains available in read-only state where the status allows it", async () => {
+    const user = userEvent.setup();
+    const fakeTab = { close: vi.fn(), location: { assign: vi.fn() } };
+    vi.spyOn(window, "open").mockReturnValue(fakeTab as unknown as Window);
+    mockedDownload.mockResolvedValue({
+      success: true,
+      signedUrl: "https://storage.example.invalid/signed/passport.pdf",
+    });
+    const doc = activeDocument({ status: "verified" });
+    renderRow({ activeDocuments: [doc], readOnly: true });
+
+    await user.click(screen.getByRole("button", { name: "Herunterladen" }));
+
+    await waitFor(() =>
+      expect(mockedDownload).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: doc.id }),
+    );
+    await waitFor(() =>
+      expect(fakeTab.location.assign).toHaveBeenCalledWith(
+        "https://storage.example.invalid/signed/passport.pdf",
+      ),
+    );
+  });
+});
+
+describe("DocumentUploadRow — security and accessibility", () => {
+  test("no storage path, applicant ID, or upload token ever appears in the DOM", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "new-doc-id",
+      path: "applicants/11111111-1111-1111-1111-111111111111/identity_document/new-doc-id.pdf",
+      token: "super-secret-upload-token",
+    });
+    mockedConfirm.mockResolvedValue({ success: true });
+    renderRow();
+
+    await user.upload(screen.getByLabelText(/Ausweisdokument auswählen/), pdfFile());
+    await completeUploadSuccessfully();
+    await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
+
+    expect(document.body.textContent).not.toMatch(/11111111-1111-1111-1111-111111111111/);
+    expect(document.body.textContent).not.toMatch(/super-secret-upload-token/);
+    expect(document.body.textContent).not.toMatch(/applicants\//);
+  });
+
+  test("controls are disabled while a row action is in flight", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let resolveSupersede!: (value: { success: true }) => void;
+    mockedSupersede.mockImplementation(
+      () => new Promise((resolve) => { resolveSupersede = resolve; }),
+    );
+    const doc = activeDocument({ status: "uploaded" });
+    renderRow({ activeDocuments: [doc] });
+
+    const removeButton = screen.getByRole("button", { name: "Entfernen" });
+    await user.click(removeButton);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Herunterladen" })).toBeDisabled());
+    expect(removeButton).toBeDisabled();
+
+    resolveSupersede({ success: true });
+    // The component itself never optimistically removes the row — it
+    // only calls onDocumentsChanged() and waits for the parent to
+    // re-render with fresh props (see documents-form.tsx's
+    // handleDocumentsChanged/router.refresh()) — so the busy state
+    // simply clears rather than the row disappearing on its own.
+    await waitFor(() => expect(removeButton).not.toBeDisabled());
+  });
+
+  test("status/error messages use role=status and role=alert respectively", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "new-doc-id",
+      path: "applicants/x/identity_document/new-doc-id.pdf",
+      token: "upload-token",
+    });
+    mockedConfirm.mockResolvedValue({ success: true });
+    renderRow();
+
+    await user.upload(screen.getByLabelText(/Ausweisdokument auswählen/), pdfFile());
+    expect(await screen.findByRole("status")).toHaveTextContent("Wird hochgeladen");
+    await completeUploadSuccessfully();
+    await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
+  });
+});

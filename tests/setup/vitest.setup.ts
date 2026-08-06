@@ -11,6 +11,22 @@ afterEach(() => {
   cleanup();
 });
 
+// jsdom does not implement Element.scrollIntoView (no layout engine to
+// scroll) — components/ui/searchable-combobox.tsx calls it on every
+// highlighted-option change. A no-op polyfill, not a mock of anything
+// this project owns: without it, every test that opens the combobox
+// (Personal Data's/Address's nationality/country fields) throws
+// "scrollIntoView is not a function" from a useEffect, unrelated to
+// whatever behavior the test is actually checking.
+//
+// This setup file runs for every test file regardless of environment
+// (vitest.config.ts's default is "node" — most unit/integration tests
+// never load jsdom, where `Element` isn't a global at all), so the
+// typeof guard is required, not defensive-coding excess.
+if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
+
 // Deliberately nothing else here: no dotenv loading, no Supabase client
 // construction, no global fetch/network mocks. Unit and component tests
 // must never see real credentials — see tests/helpers/environment.ts for
