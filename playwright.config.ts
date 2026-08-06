@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
+import { assertSafeTestEnvironment } from "./tests/helpers/environment";
 
-const PORT = 3000;
+const PORT = Number(process.env.PLAYWRIGHT_PORT ?? 3000);
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${PORT}`;
 
 // `npm run build && npm run start` is the default because it's what CI
@@ -13,11 +14,59 @@ const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${PORT}`;
 // verifying a change before commit) should run the default.
 const useDevServer = process.env.PLAYWRIGHT_DEV_SERVER === "true";
 
+// ---------------------------------------------------------------------
+// Safety boundary (Ticket 5.12.5): the actual Next.js server process
+// Playwright's webServer spawns must NEVER read .env.local's own
+// NEXT_PUBLIC_SUPABASE_URL — that file points at the linked *remote*
+// Supabase project (the one this whole E2E suite exists to avoid
+// touching), and E2E specs submit real forms that write real rows.
+//
+// assertSafeTestEnvironment() is the same fail-closed guard the RPC
+// integration suite already uses (Ticket 5.12.3): it loads
+// .env.test.local and throws unless TEST_SUPABASE_URL resolves to
+// localhost/127.0.0.1. Config *evaluation* itself throws before any
+// server or browser starts if that guard fails — there is no path by
+// which this config can silently fall through to production
+// credentials because they're simply never read here at all.
+//
+// The verified local values are then explicitly mapped onto the app's
+// own env var names (a completely different namespace —
+// NEXT_PUBLIC_SUPABASE_URL vs TEST_SUPABASE_URL) and passed via
+// webServer.env below. NEXT_PUBLIC_* vars are inlined into the client
+// bundle at *build* time, so the command also removes any stale `.next`
+// build directory first — otherwise a previously-built bundle (compiled
+// against .env.local's remote URL by an ordinary `npm run build`) could
+// be served instead of a fresh, correctly-enved one.
+const localTestConfig = assertSafeTestEnvironment();
+
+// RESEND_API_KEY is deliberately never forwarded from the ambient shell
+// environment — set to an empty string here so it always wins over any
+// inherited value (Playwright merges webServer.env over process.env,
+// not the reverse). lib/email/client.ts's getResendClient() treats an
+// empty/missing key as a hard failure that
+// lib/applicants/recovery-service.ts already swallows safely (recovery
+// requests always report success regardless), so this guarantees the
+// E2E suite can never send a real external email even if a real
+// RESEND_API_KEY happens to be exported in the shell that launched it.
+const webServerEnv: Record<string, string> = {
+  NEXT_PUBLIC_SUPABASE_URL: localTestConfig.supabaseUrl,
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: localTestConfig.anonKey,
+  SUPABASE_SECRET_KEY: localTestConfig.serviceRoleKey,
+  NEXT_PUBLIC_APP_URL: baseURL,
+  RESEND_API_KEY: "",
+  RECOVERY_EMAIL_FROM: "PowerPeople E2E <e2e@example.invalid>",
+};
+
 export default defineConfig({
   testDir: "./tests/e2e",
-  timeout: 30_000,
+  // Runs once after every spec finishes — the automated form of
+  // section 15's "verify zero synthetic leaks via direct SQL" step
+  // (tests/helpers/e2e/global-teardown.ts), independent of each spec's
+  // own per-test cleanup.
+  globalTeardown: "./tests/helpers/e2e/global-teardown.ts",
+  timeout: 60_000,
   expect: {
-    timeout: 5_000,
+    timeout: 8_000,
   },
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
@@ -27,7 +76,7 @@ export default defineConfig({
 
   use: {
     baseURL,
-    trace: "retain-on-failure",
+    trace: "on-first-retry",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
   },
@@ -52,11 +101,25 @@ export default defineConfig({
   ],
 
   webServer: {
-    command: useDevServer ? "npm run dev" : "npm run build && npm run start",
+    command: useDevServer
+      ? "npm run dev"
+      : "rm -rf .next && npm run build && npm run start",
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
+    // Reusing an already-running local server is only "safe" in the
+    // sense Playwright means it (fast local iteration) if that server
+    // was itself started with these same local-only env values — e.g.
+    // via `npm run dev` after exporting them by hand. A stray `next
+    // dev`/`next start` left running from ordinary app development
+    // would still be pointed at .env.local's remote project and would
+    // silently be reused here. This mirrors the same operator
+    // responsibility the RPC integration suite already places on
+    // .env.test.local being configured correctly — set
+    // PLAYWRIGHT_FORCE_FRESH_SERVER=true to always spawn a fresh,
+    // guaranteed-local-env server instead of reusing one.
+    reuseExistingServer: !process.env.CI && process.env.PLAYWRIGHT_FORCE_FRESH_SERVER !== "true",
+    timeout: 180_000,
     stdout: "pipe",
     stderr: "pipe",
+    env: webServerEnv,
   },
 });

@@ -1,0 +1,221 @@
+import { test, expect } from "../helpers/e2e/fixtures";
+import { createAndLoginApplicant } from "../helpers/e2e/applicant";
+import { uploadInputFor } from "../helpers/e2e/documents";
+import { saveValidPersonalData, saveValidAddress } from "../helpers/applicant-fixtures";
+import { expectRpcSuccess } from "../helpers/rpc";
+
+// Ticket 5.12.5 section 8: focused specs per employment-status branch,
+// seeded via the real RPCs (never a direct INSERT) up through Address so
+// each test starts directly on the Employment step instead of repeating
+// the whole journey. Real browser interaction only for the Employment
+// step's own behavior under test.
+async function seedToEmployment(
+  serviceClient: Parameters<typeof saveValidPersonalData>[0],
+  applicantId: string,
+) {
+  expectRpcSuccess(await saveValidPersonalData(serviceClient, applicantId, { nationality: "Deutschland" }));
+  expectRpcSuccess(await saveValidAddress(serviceClient, applicantId));
+}
+
+const TINY_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+test.describe("Employment status branches", () => {
+  const simpleStatuses: { value: string; label: string }[] = [
+    { value: "employed", label: "Beschäftigt" },
+    { value: "job_seeking", label: "Arbeitssuchend" },
+  ];
+
+  for (const status of simpleStatuses) {
+    test(`currentStatus=${status.value} saves without any extra required field`, async ({
+      page,
+      context,
+      baseURL,
+      serviceClient,
+      tracker,
+    }) => {
+      const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+      tracker.track(applicant.applicantId);
+      await seedToEmployment(serviceClient, applicant.applicantId);
+
+      await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+      await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: status.label });
+      await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+      await page.getByRole("button", { name: "Speichern und weiter" }).click();
+
+      await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+    });
+  }
+
+  test("currentStatus=other requires an explanation", async ({ page, context, baseURL, serviceClient, tracker }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToEmployment(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Sonstiges" });
+    await expect(page.getByLabel("Sonstiger Status", { exact: false })).toBeVisible();
+    await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+
+    await expect(page.getByText("Bitte beschreiben Sie Ihren aktuellen Status.")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/employment$`));
+
+    await page.getByLabel("Sonstiger Status", { exact: false }).fill("Elternzeit");
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+  });
+
+  test("currentStatus=apprentice requires a company name and has no apprenticeship-document upload", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToEmployment(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Auszubildende/r" });
+    await expect(page.getByLabel("Name des Ausbildungsbetriebs", { exact: false })).toBeVisible();
+    // No certificate/document upload block for apprentice — there is no
+    // such requirement in the active catalog.
+    await expect(page.getByLabel(/auswählen/)).toHaveCount(0);
+
+    await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page.getByText("Bitte geben Sie den Namen des Ausbildungsbetriebs ein.")).toBeVisible();
+
+    await page.getByLabel("Name des Ausbildungsbetriebs", { exact: false }).fill("Acme GmbH");
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+  });
+
+  test("currentStatus=school_student shows an optional school-certificate upload", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToEmployment(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Schüler/in" });
+    await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+
+    // Return to Employment — the requirement is now seeded server-side,
+    // so the real upload control (not the "save first" notice) renders.
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await expect(page.getByRole("heading", { name: "Schulbescheinigung" })).toBeVisible();
+    await expect(
+      page.getByText("Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten."),
+    ).toHaveCount(0);
+
+    // Optional — leaving it empty and continuing must still succeed.
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+  });
+
+  test("currentStatus=university_student shows an optional enrollment-certificate upload", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToEmployment(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Student/in" });
+    await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await expect(page.getByRole("heading", { name: "Immatrikulationsbescheinigung" })).toBeVisible();
+  });
+
+  test("obsolete fields (preferred employment type, weekly hours, employment priority) never render", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToEmployment(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await expect(page.getByLabel(/Art der Beschäftigung/i)).toHaveCount(0);
+    await expect(page.getByLabel(/Wochenstunden/i)).toHaveCount(0);
+    await expect(page.getByLabel(/Haupt- oder Nebenbeschäftigung/i)).toHaveCount(0);
+  });
+
+  test("switching statuses clears hidden stale values", async ({ page, context, baseURL, serviceClient, tracker }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToEmployment(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Auszubildende/r" });
+    await page.getByLabel("Name des Ausbildungsbetriebs", { exact: false }).fill("Acme GmbH");
+
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Beschäftigt" });
+    await expect(page.getByLabel("Name des Ausbildungsbetriebs", { exact: false })).toHaveCount(0);
+
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Auszubildende/r" });
+    await expect(page.getByLabel("Name des Ausbildungsbetriebs", { exact: false })).toHaveValue("");
+  });
+
+  test("switching away and back to a student status preserves the uploaded certificate without duplication", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToEmployment(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Schüler/in" });
+    await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await uploadInputFor(page, "Schulbescheinigung").setInputFiles({
+      name: "e2e-school-certificate.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(TINY_PNG_BASE64, "base64"),
+    });
+    await expect(page.getByText("e2e-school-certificate.png")).toBeVisible({ timeout: 15_000 });
+
+    // Switch away and save.
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Beschäftigt" });
+    await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+
+    // Switch back and save again.
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Schüler/in" });
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+
+    // Exactly one certificate row — no duplication, nothing lost.
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await expect(page.getByText("e2e-school-certificate.png")).toHaveCount(1);
+  });
+});

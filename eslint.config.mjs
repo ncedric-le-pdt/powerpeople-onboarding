@@ -5,6 +5,19 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  // Playwright fixtures conventionally name their teardown parameter
+  // `use` (tests/helpers/e2e/fixtures.ts's own worker/test fixtures,
+  // Ticket 5.12.5) — eslint-plugin-react-hooks' name-based heuristic
+  // ("a function called `use...`/`use` must be a hook") false-positives
+  // on this, since it has no way to know these files never import
+  // React. Scoped to only the E2E spec/helper directories, which can
+  // never contain a real component or hook.
+  {
+    files: ["tests/e2e/**/*.ts", "tests/e2e/**/*.tsx", "tests/helpers/e2e/**/*.ts"],
+    rules: {
+      "react-hooks/rules-of-hooks": "off",
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

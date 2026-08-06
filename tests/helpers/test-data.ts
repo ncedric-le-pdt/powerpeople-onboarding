@@ -54,6 +54,21 @@ export class TestApplicantTracker {
   }
 
   /**
+   * Read-only snapshot of every applicant id tracked so far. Added for
+   * the E2E suite (Ticket 5.12.5): browser-driven tests upload real
+   * documents through the actual UI, which by design never reveals a
+   * document's storage_path to the client (see document-service.ts) —
+   * so there is no way for a spec to `trackStoragePath()` a file it
+   * uploaded itself. The E2E fixture instead looks up storage_path for
+   * every tracked applicant directly from the database immediately
+   * before cleanup runs (a privileged, test-only read), which needs
+   * this accessor to know which applicant ids to look up.
+   */
+  getTrackedApplicantIds(): string[] {
+    return Array.from(this.applicantIds);
+  }
+
+  /**
    * Cleanup failures are thrown (as an AggregateError), never
    * swallowed — a broken cleanup must fail the test run loudly, not
    * silently leak synthetic rows.
