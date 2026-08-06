@@ -1,30 +1,12 @@
--- Production bug fix: submit_applicant_onboarding still required
--- preferred_employment_type, weekly_hours, and employment_priority to
--- be non-null before allowing submission — but
--- 20260804170000_employment_active_fields_and_validation.sql (Ticket
--- 5.11.3) intentionally stopped update_employment from writing to
--- those three columns. No other live RPC writes to them either, and
--- they have no table DEFAULT. As a result every applicant created
--- since that migration shipped could never satisfy this completeness
--- check, so submission was unconditionally broken for every new
--- applicant (an applicant whose profile predated Ticket 5.11.3, still
--- carrying values from the retired update_employment signature, was
--- the only case that could ever submit successfully).
+-- Remove obsolete employment completeness checks from
+-- submit_applicant_onboarding.
 --
--- Smallest possible fix: recreate submit_applicant_onboarding
--- (create or replace — signature unchanged) with ONLY the three
--- obsolete-column null-checks removed from the main completeness
--- condition (section C below). Nothing else changes: the declared
--- v_preferred_employment_type/v_weekly_hours/v_employment_priority
--- variables and their SELECT ... INTO are deliberately left in place
--- (removing them is unrelated cleanup, not this fix) — they simply go
--- unused by the completeness check now, which plpgsql does not warn
--- on. Every other check, the document-authenticity/declaration/
--- nationality-drift logic, idempotency on 'submitted', the
--- 'in_progress' status guard, current_step advancement, timestamps,
--- SECURITY DEFINER, search_path pinned to '', schema qualification,
--- and service_role-only EXECUTE are preserved byte-for-byte from the
--- live function (20260805120000_nationality_eu_derivation.sql).
+-- preferred_employment_type
+-- weekly_hours
+-- employment_priority
+--
+-- are no longer populated by update_employment and should
+-- no longer block onboarding submission.
 create or replace function public.submit_applicant_onboarding(
   p_applicant_id uuid,
   p_information_correct boolean,
