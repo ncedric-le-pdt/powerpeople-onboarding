@@ -1,0 +1,575 @@
+// @vitest-environment jsdom
+import { describe, expect, test, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ReviewForm, type ReviewFormDraft, type ReviewFormDocument } from "@/components/onboarding/review-form";
+import { submitReviewAction } from "@/app/onboarding/[resumeTokenId]/review/actions";
+import { createDocumentDownloadUrlAction } from "@/app/onboarding/[resumeTokenId]/documents/actions";
+import { maskTrailing4 } from "@/lib/utils/masking";
+import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
+
+vi.mock("@/app/onboarding/[resumeTokenId]/review/actions", () => ({
+  submitReviewAction: vi.fn(),
+}));
+vi.mock("@/app/onboarding/[resumeTokenId]/documents/actions", () => ({
+  createDocumentDownloadUrlAction: vi.fn(),
+}));
+
+const refreshMock = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: refreshMock }),
+}));
+
+const mockedSubmitAction = vi.mocked(submitReviewAction);
+const mockedDownloadAction = vi.mocked(createDocumentDownloadUrlAction);
+
+const RESUME_TOKEN_ID = "88888888-8888-4888-8888-888888888888";
+
+function reviewRequirement(overrides: Partial<DocumentRequirementRecord> = {}): DocumentRequirementRecord {
+  return {
+    id: "req-identity",
+    documentType: "identity_document",
+    isRequired: true,
+    reason: null,
+    dueAt: null,
+    satisfiedAt: null,
+    maxFiles: 2,
+    ...overrides,
+  };
+}
+
+function reviewDocument(overrides: Partial<ReviewFormDocument> = {}): ReviewFormDocument {
+  return {
+    id: "doc-1",
+    requirementId: "req-identity",
+    documentType: "identity_document",
+    originalFilename: "passport.pdf",
+    mimeType: "application/pdf",
+    fileSize: 1024,
+    status: "uploaded",
+    uploadedAt: "2026-01-01T10:00:00.000Z",
+    verifiedAt: null,
+    rejectedAt: null,
+    rejectionReason: null,
+    ...overrides,
+  };
+}
+
+const DEFAULT_SECTIONS: ReviewFormDraft["sections"] = [
+  {
+    id: "personal-data",
+    title: "Persönliche Angaben",
+    editHref: `/onboarding/${RESUME_TOKEN_ID}/personal-data`,
+    rows: [
+      { label: "Vorname", value: "Anaïs" },
+      { label: "Nachname", value: "Testperson" },
+      { label: "Geburtsdatum", value: "15.05.1990" },
+      { label: "Staatsangehörigkeit", value: "Deutschland" },
+    ],
+  },
+  {
+    id: "address",
+    title: "Adresse und Kontakt",
+    editHref: `/onboarding/${RESUME_TOKEN_ID}/address`,
+    rows: [
+      { label: "Straße", value: "Musterstraße" },
+      { label: "Stadt", value: "Berlin" },
+    ],
+  },
+  {
+    id: "employment",
+    title: "Beschäftigungsangaben",
+    editHref: `/onboarding/${RESUME_TOKEN_ID}/employment`,
+    rows: [{ label: "Aktueller Status", value: "Beschäftigt" }],
+  },
+  {
+    id: "bank-tax",
+    title: "Bank- und Steuerangaben",
+    editHref: `/onboarding/${RESUME_TOKEN_ID}/bank-tax`,
+    rows: [
+      { label: "Kontoinhaber", value: "Max Mustermann" },
+      { label: "IBAN", value: maskTrailing4("DE89370400440532013000") },
+      { label: "Steuer-ID", value: maskTrailing4(null) },
+    ],
+  },
+  {
+    id: "additional-info",
+    title: "Weitere Angaben",
+    editHref: `/onboarding/${RESUME_TOKEN_ID}/additional-info`,
+    rows: [
+      { label: "Versicherungsart", value: "Gesetzlich versichert" },
+      { label: "Versicherungsstatus", value: "Selbst versichert" },
+      { label: "Krankenkasse", value: "AOK" },
+    ],
+  },
+];
+
+function buildDraft(overrides: Partial<ReviewFormDraft> = {}): ReviewFormDraft {
+  return {
+    applicant: {
+      email: "applicant@example.invalid",
+      status: "in_progress",
+      submittedAt: null,
+      completedAt: null,
+      ...overrides.applicant,
+    },
+    sections: overrides.sections ?? DEFAULT_SECTIONS,
+    documents: overrides.documents ?? {
+      requirements: [reviewRequirement()],
+      documents: [],
+      completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+    },
+    declarations: {
+      informationCorrect: false,
+      privacyNoticeAcknowledged: false,
+      documentAuthenticityConfirmed: false,
+      requiredConsentGiven: null,
+      privacyNoticeVersion: null,
+      declarationsConfirmedAt: null,
+      ...overrides.declarations,
+    },
+    hasQualifyingDocument: overrides.hasQualifyingDocument ?? false,
+  };
+}
+
+function renderReview(draft: ReviewFormDraft = buildDraft()) {
+  return render(<ReviewForm resumeTokenId={RESUME_TOKEN_ID} draft={draft} />);
+}
+
+describe("ReviewForm — section rendering", () => {
+  test("all main review sections render from the supplied data", () => {
+    renderReview();
+
+    expect(screen.getByRole("heading", { name: "Persönliche Angaben" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Adresse und Kontakt" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Beschäftigungsangaben" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Bank- und Steuerangaben" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Weitere Angaben" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dokumente" })).toBeInTheDocument();
+    expect(screen.getByText("Anaïs")).toBeInTheDocument();
+    expect(screen.getByText("Musterstraße")).toBeInTheDocument();
+  });
+
+  test("masked IBAN and Tax ID values from the draft display correctly", () => {
+    renderReview();
+
+    expect(screen.getByText(maskTrailing4("DE89370400440532013000"))).toBeInTheDocument();
+  });
+
+  test("a missing Tax ID displays the '–' placeholder", () => {
+    renderReview();
+
+    expect(screen.getByText(maskTrailing4(null))).toBeInTheDocument();
+    expect(maskTrailing4(null)).toBe("–");
+  });
+
+  test("EU applicants: the additional-info section omits permit rows when the draft has none", () => {
+    renderReview();
+
+    expect(screen.queryByText("Gültiger Aufenthaltstitel")).not.toBeInTheDocument();
+    expect(screen.queryByText("Gültige Arbeitserlaubnis")).not.toBeInTheDocument();
+  });
+
+  test("non-EU applicants: permit rows render when the draft includes them", () => {
+    renderReview(
+      buildDraft({
+        sections: DEFAULT_SECTIONS.map((section) =>
+          section.id === "additional-info"
+            ? {
+                ...section,
+                rows: [
+                  ...section.rows,
+                  { label: "Gültiger Aufenthaltstitel", value: "Ja" },
+                  { label: "Gültige Arbeitserlaubnis", value: "Nein" },
+                ],
+              }
+            : section,
+        ),
+      }),
+    );
+
+    expect(screen.getByText("Gültiger Aufenthaltstitel")).toBeInTheDocument();
+    expect(screen.getByText("Gültige Arbeitserlaubnis")).toBeInTheDocument();
+  });
+});
+
+describe("ReviewForm — document summary", () => {
+  test("the required-document section renders with the provided completion count, unchanged", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [reviewRequirement()],
+          documents: [],
+          completion: { requiredCount: 4, completedRequiredCount: 2, isComplete: false },
+        },
+      }),
+    );
+
+    expect(screen.getByText("Erforderliche Dokumente")).toBeInTheDocument();
+    expect(screen.getByText("2 von 4 erforderlichen Dokumenten hochgeladen.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Fehlende Dokumente können Sie auch später nachreichen."),
+    ).toBeInTheDocument();
+  });
+
+  test("'Zusätzliche Dokumente' is absent when no optional requirement has a displayable document", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [
+            reviewRequirement(),
+            reviewRequirement({ id: "req-school", documentType: "school_certificate", isRequired: false }),
+          ],
+          documents: [],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    expect(screen.queryByText("Zusätzliche Dokumente")).not.toBeInTheDocument();
+  });
+
+  test("a school certificate renders under 'Zusätzliche Dokumente' after upload", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [
+            reviewRequirement(),
+            reviewRequirement({ id: "req-school", documentType: "school_certificate", isRequired: false }),
+          ],
+          documents: [reviewDocument({ id: "doc-school", requirementId: "req-school", documentType: "school_certificate", originalFilename: "zeugnis.pdf" })],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    expect(screen.getByText("Zusätzliche Dokumente")).toBeInTheDocument();
+    expect(screen.getByText("Schulbescheinigung")).toBeInTheDocument();
+    expect(screen.getByText("zeugnis.pdf")).toBeInTheDocument();
+  });
+
+  test("a university enrollment certificate renders under 'Zusätzliche Dokumente' after upload", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [
+            reviewRequirement(),
+            reviewRequirement({
+              id: "req-uni",
+              documentType: "university_enrollment_certificate",
+              isRequired: false,
+            }),
+          ],
+          documents: [
+            reviewDocument({
+              id: "doc-uni",
+              requirementId: "req-uni",
+              documentType: "university_enrollment_certificate",
+              originalFilename: "immatrikulation.pdf",
+            }),
+          ],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    expect(screen.getByText("Immatrikulationsbescheinigung")).toBeInTheDocument();
+  });
+
+  test.each([
+    ["pending_upload", "Upload ausstehend"],
+    ["uploaded", "Hochgeladen"],
+    ["verified", "Geprüft"],
+    ["rejected", "Abgelehnt"],
+  ])("optional document status=%s follows the existing display rule (%s)", (status, label) => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [reviewRequirement()],
+          documents: [reviewDocument({ status: status as ReviewFormDocument["status"] })],
+          completion: { requiredCount: 1, completedRequiredCount: status === "verified" ? 1 : 0, isComplete: false },
+        },
+      }),
+    );
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  test("a superseded document is absent — the requirement shows 'no document uploaded' instead", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [
+            reviewRequirement(),
+            reviewRequirement({ id: "req-school", documentType: "school_certificate", isRequired: false }),
+          ],
+          documents: [
+            reviewDocument({
+              id: "doc-school-superseded",
+              requirementId: "req-school",
+              documentType: "school_certificate",
+              status: "superseded",
+            }),
+          ],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    // superseded is excluded from ACTIVE_STATUSES, so the optional
+    // requirement has zero displayable documents and the whole
+    // "Zusätzliche Dokumente" section stays hidden.
+    expect(screen.queryByText("Zusätzliche Dokumente")).not.toBeInTheDocument();
+  });
+
+  test("a historical student-certificate requirement no longer applicable is absent (never fabricated by ReviewForm)", () => {
+    // Simulates the server no longer returning a stale requirement (the
+    // applicant's status changed away from school_student) — ReviewForm
+    // only ever renders what draft.documents.requirements contains.
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [reviewRequirement()],
+          documents: [],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    expect(screen.queryByText("Schulbescheinigung")).not.toBeInTheDocument();
+    expect(screen.queryByText("Zusätzliche Dokumente")).not.toBeInTheDocument();
+  });
+
+  test("a downloadable document's download button calls the download action", async () => {
+    const user = userEvent.setup();
+    const fakeTab = { close: vi.fn(), location: { assign: vi.fn() } };
+    vi.spyOn(window, "open").mockReturnValue(fakeTab as unknown as Window);
+    mockedDownloadAction.mockResolvedValue({
+      success: true,
+      signedUrl: "https://storage.example.invalid/signed/passport.pdf",
+    });
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [reviewRequirement()],
+          documents: [reviewDocument({ status: "uploaded" })],
+          completion: { requiredCount: 1, completedRequiredCount: 1, isComplete: true },
+        },
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Herunterladen" }));
+
+    await waitFor(() =>
+      expect(mockedDownloadAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "doc-1" }),
+    );
+    await waitFor(() =>
+      expect(fakeTab.location.assign).toHaveBeenCalledWith(
+        "https://storage.example.invalid/signed/passport.pdf",
+      ),
+    );
+  });
+});
+
+describe("ReviewForm — declarations", () => {
+  test("declaration checkboxes are required to submit", async () => {
+    const user = userEvent.setup();
+    renderReview();
+
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    expect(
+      await screen.findByText("Bitte bestätigen Sie, dass Ihre Angaben vollständig und richtig sind."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Bitte bestätigen Sie, dass Sie die Datenschutzerklärung gelesen haben."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Bitte akzeptieren Sie die Allgemeinen Geschäftsbedingungen."),
+    ).toBeInTheDocument();
+    expect(mockedSubmitAction).not.toHaveBeenCalled();
+  });
+
+  test("the document-authenticity declaration renders only when a qualifying document exists", () => {
+    renderReview(buildDraft({ hasQualifyingDocument: true }));
+
+    expect(
+      screen.getByRole("checkbox", {
+        name: /Ich bestätige, dass die von mir hochgeladenen Dokumente vollständig und unverfälscht sind\./,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  test("the document-authenticity declaration is absent when there is no qualifying document", () => {
+    renderReview(buildDraft({ hasQualifyingDocument: false }));
+
+    expect(
+      screen.queryByRole("checkbox", {
+        name: /Ich bestätige, dass die von mir hochgeladenen Dokumente vollständig und unverfälscht sind\./,
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  test("document-authenticity declaration is required when a qualifying document exists", async () => {
+    const user = userEvent.setup();
+    renderReview(buildDraft({ hasQualifyingDocument: true }));
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Ich bestätige, dass meine Angaben vollständig und richtig sind.",
+      }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: /Allgemeinen Geschäftsbedingungen/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    expect(
+      await screen.findByText("Bitte bestätigen Sie die Echtheit Ihrer hochgeladenen Dokumente."),
+    ).toBeInTheDocument();
+    expect(mockedSubmitAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("ReviewForm — submission", () => {
+  async function checkAllRequiredDeclarations(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Ich bestätige, dass meine Angaben vollständig und richtig sind.",
+      }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
+    await user.click(screen.getByRole("checkbox", { name: /Allgemeinen Geschäftsbedingungen/ }));
+  }
+
+  test("submit sends the correct payload to the action", async () => {
+    const user = userEvent.setup();
+    mockedSubmitAction.mockResolvedValue({ success: true, status: "submitted", submittedAt: "2026-08-06T12:00:00.000Z" });
+    renderReview();
+
+    await checkAllRequiredDeclarations(user);
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    await waitFor(() =>
+      expect(mockedSubmitAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, {
+        informationCorrect: true,
+        privacyNoticeAcknowledged: true,
+        documentAuthenticityConfirmed: false,
+        requiredConsentGiven: true,
+      }),
+    );
+  });
+
+  test("on success, refreshes to re-load the applicant's real status rather than fabricating it", async () => {
+    const user = userEvent.setup();
+    mockedSubmitAction.mockResolvedValue({ success: true, status: "submitted", submittedAt: "2026-08-06T12:00:00.000Z" });
+    renderReview();
+
+    await checkAllRequiredDeclarations(user);
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
+
+  test("a server error renders with role=alert", async () => {
+    const user = userEvent.setup();
+    mockedSubmitAction.mockResolvedValue({
+      success: false,
+      error: "Die Angaben konnten nicht gespeichert werden. Bitte versuchen Sie es erneut.",
+    });
+    renderReview();
+
+    await checkAllRequiredDeclarations(user);
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Die Angaben konnten nicht gespeichert werden. Bitte versuchen Sie es erneut.",
+    );
+  });
+
+  test("the submit button shows a pending label and is disabled while submitting", async () => {
+    const user = userEvent.setup();
+    let resolveAction!: (value: { success: true; status: "submitted"; submittedAt: string | null }) => void;
+    mockedSubmitAction.mockImplementation(
+      () => new Promise((resolve) => { resolveAction = resolve; }),
+    );
+    renderReview();
+
+    await checkAllRequiredDeclarations(user);
+    const submitButton = screen.getByRole("button", { name: "Angaben verbindlich absenden" });
+    await user.click(submitButton);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Wird übermittelt …" })).toBeDisabled());
+
+    resolveAction({ success: true, status: "submitted", submittedAt: null });
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+  });
+});
+
+describe("ReviewForm — submitted/read-only state", () => {
+  test("status=submitted hides every editing control and shows the confirmation", () => {
+    renderReview(
+      buildDraft({
+        applicant: {
+          email: "applicant@example.invalid",
+          status: "submitted",
+          submittedAt: "2026-08-06T12:00:00.000Z",
+          completedAt: null,
+        },
+      }),
+    );
+
+    expect(
+      screen.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /absenden/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Bearbeiten" })).not.toBeInTheDocument();
+  });
+
+  test.each(["completed", "archived"])(
+    "status=%s hides editing controls and shows the in-review notice",
+    (status) => {
+      renderReview(
+        buildDraft({
+          applicant: { email: "applicant@example.invalid", status, submittedAt: null, completedAt: null },
+        }),
+      );
+
+      expect(
+        screen.getByText("Ihre Angaben wurden bereits übermittelt und werden derzeit bearbeitet."),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /absenden/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Bearbeiten" })).not.toBeInTheDocument();
+    },
+  );
+
+  test("status=in_progress keeps every editing control visible", () => {
+    renderReview();
+
+    expect(screen.getAllByRole("link", { name: "Bearbeiten" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Angaben verbindlich absenden" })).toBeInTheDocument();
+  });
+});
+
+describe("ReviewForm — security", () => {
+  test("no applicant IDs, resume tokens, or storage paths ever appear in the DOM", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [reviewRequirement()],
+          documents: [reviewDocument()],
+          completion: { requiredCount: 1, completedRequiredCount: 1, isComplete: true },
+        },
+      }),
+    );
+
+    expect(document.body.textContent).not.toMatch(/applicants\//);
+    expect(document.body.textContent).not.toMatch(/storagePath/i);
+    expect(document.body.textContent).not.toMatch(RESUME_TOKEN_ID);
+  });
+});
