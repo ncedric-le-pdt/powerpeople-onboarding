@@ -14,7 +14,11 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "test:all": "npx tsc --noEmit && npm run lint && npm test && npm run test:integration && npm run build && npm run test:e2e"
+    "test:all": "npx tsc --noEmit && npm run lint && npm test && npm run test:integration && npm run build && npm run test:e2e",
+    "supabase:start": "supabase start",
+    "supabase:stop": "supabase stop",
+    "supabase:reset": "supabase db reset",
+    "supabase:status": "supabase status"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.4.0",
@@ -41,6 +45,7 @@
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.3",
     "@types/node": "^20",
+    "@types/pg": "^8.20.4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6.0.5",
@@ -48,6 +53,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.11",
     "jsdom": "^30.0.1",
+    "pg": "^8.22.0",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vite-tsconfig-paths": "^6.1.1",
