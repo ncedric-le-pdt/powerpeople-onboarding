@@ -23,10 +23,7 @@ import type {
   DocumentCompletion,
   DocumentRequirementRecord,
 } from "@/lib/applicants/document-service";
-import {
-  DOCUMENT_REQUIREMENT_DEFINITIONS,
-  isVisuallyRequired,
-} from "@/lib/onboarding/document-requirements";
+import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
 import { ReviewSection } from "@/components/onboarding/review-section";
 import { ReviewRow } from "@/components/onboarding/review-row";
 import { Button } from "@/components/ui/button";
@@ -298,16 +295,8 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
     }
   }
 
-  // isVisuallyRequired (Ticket 5.13.1) — not raw requirement.isRequired
-  // — so school_certificate/university_enrollment_certificate land
-  // under "Erforderliche Dokumente" whenever applicable, matching their
-  // badge on Employment/Documents, even though they stay functionally
-  // optional (is_required is still false; missing them never blocks
-  // Review or final submission).
-  const requiredRequirements = draft.documents.requirements.filter(isVisuallyRequired);
-  const optionalRequirements = draft.documents.requirements.filter(
-    (requirement) => !isVisuallyRequired(requirement),
-  );
+  const requiredRequirements = draft.documents.requirements.filter((requirement) => requirement.isRequired);
+  const optionalRequirements = draft.documents.requirements.filter((requirement) => !requirement.isRequired);
 
   function activeDocumentsFor(requirementId: string): ReviewFormDocument[] {
     return draft.documents.documents.filter(
@@ -316,13 +305,15 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   }
 
   // "Zusätzliche Dokumente" (Ticket 5.11.9A) only ever holds optional,
-  // currently-applicable requirements. As of Ticket 5.13.1 that set is
-  // structurally empty — school_certificate/university_enrollment_
-  // certificate (the only optional types in the active catalog) now
-  // count as isVisuallyRequired above and no longer reach
-  // optionalRequirements, so this section renders nothing. Left in
-  // place deliberately: out of scope for Ticket 5.13.1, which does not
-  // touch this section.
+  // currently-applicable requirements (school_certificate/
+  // university_enrollment_certificate — every other optional type was
+  // removed from the active catalog in Ticket 5.11.8). The section
+  // itself, not just its list, must stay hidden until at least one of
+  // those requirements actually has a document to show. Reuses
+  // activeDocumentsFor — the exact same "displayable" set
+  // DocumentRequirementSummary already renders below (pending_upload,
+  // uploaded, verified, rejected; superseded is excluded by
+  // ACTIVE_STATUSES itself) — rather than re-deriving status rules here.
   const uploadedOptionalRequirements = optionalRequirements.filter(
     (requirement) => activeDocumentsFor(requirement.id).length > 0,
   );

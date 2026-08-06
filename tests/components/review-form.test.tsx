@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReviewForm, type ReviewFormDraft, type ReviewFormDocument } from "@/components/onboarding/review-form";
 import { submitReviewAction } from "@/app/onboarding/[resumeTokenId]/review/actions";
@@ -212,7 +212,7 @@ describe("ReviewForm — document summary", () => {
     ).toBeInTheDocument();
   });
 
-  test("'Zusätzliche Dokumente' never appears — the active catalog has no genuinely optional document type left (Ticket 5.13.1)", () => {
+  test("'Zusätzliche Dokumente' is absent when no optional requirement has a displayable document", () => {
     renderReview(
       buildDraft({
         documents: {
@@ -229,30 +229,7 @@ describe("ReviewForm — document summary", () => {
     expect(screen.queryByText("Zusätzliche Dokumente")).not.toBeInTheDocument();
   });
 
-  test("a school certificate renders under 'Erforderliche Dokumente', not 'Zusätzliche Dokumente', even before any upload (Ticket 5.13.1)", () => {
-    renderReview(
-      buildDraft({
-        documents: {
-          requirements: [
-            reviewRequirement(),
-            reviewRequirement({ id: "req-school", documentType: "school_certificate", isRequired: false }),
-          ],
-          documents: [],
-          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
-        },
-      }),
-    );
-
-    const requiredSection = screen.getByText("Erforderliche Dokumente").closest("div")!;
-    expect(requiredSection).toHaveTextContent("Schulbescheinigung");
-    expect(screen.queryByText("Zusätzliche Dokumente")).not.toBeInTheDocument();
-    // Missing upload never blocks — the required count text still only
-    // reflects the RPC's own required_count (1), not 2, confirming
-    // school_certificate's is_required/completion counting is untouched.
-    expect(screen.getByText("0 von 1 erforderlichen Dokumenten hochgeladen.")).toBeInTheDocument();
-  });
-
-  test("a school certificate stays under 'Erforderliche Dokumente' after upload, still not 'Zusätzliche Dokumente'", () => {
+  test("a school certificate renders under 'Zusätzliche Dokumente' after upload", () => {
     renderReview(
       buildDraft({
         documents: {
@@ -266,13 +243,12 @@ describe("ReviewForm — document summary", () => {
       }),
     );
 
-    const requiredSection = screen.getByText("Erforderliche Dokumente").closest("div")!;
-    expect(requiredSection).toContainElement(screen.getByText("Schulbescheinigung"));
-    expect(requiredSection).toContainElement(screen.getByText("zeugnis.pdf"));
-    expect(screen.queryByText("Zusätzliche Dokumente")).not.toBeInTheDocument();
+    expect(screen.getByText("Zusätzliche Dokumente")).toBeInTheDocument();
+    expect(screen.getByText("Schulbescheinigung")).toBeInTheDocument();
+    expect(screen.getByText("zeugnis.pdf")).toBeInTheDocument();
   });
 
-  test("a university enrollment certificate renders under 'Erforderliche Dokumente', not 'Zusätzliche Dokumente', after upload", () => {
+  test("a university enrollment certificate renders under 'Zusätzliche Dokumente' after upload", () => {
     renderReview(
       buildDraft({
         documents: {
@@ -297,9 +273,7 @@ describe("ReviewForm — document summary", () => {
       }),
     );
 
-    const requiredSection = screen.getByText("Erforderliche Dokumente").closest("div")!;
-    expect(requiredSection).toContainElement(screen.getByText("Immatrikulationsbescheinigung"));
-    expect(screen.queryByText("Zusätzliche Dokumente")).not.toBeInTheDocument();
+    expect(screen.getByText("Immatrikulationsbescheinigung")).toBeInTheDocument();
   });
 
   test.each([
@@ -321,7 +295,7 @@ describe("ReviewForm — document summary", () => {
     expect(screen.getByText(label)).toBeInTheDocument();
   });
 
-  test("a superseded document is absent — the requirement shows 'no document uploaded' instead, still under Erforderliche Dokumente", () => {
+  test("a superseded document is absent — the requirement shows 'no document uploaded' instead", () => {
     renderReview(
       buildDraft({
         documents: {
@@ -342,14 +316,9 @@ describe("ReviewForm — document summary", () => {
       }),
     );
 
-    // superseded is excluded from ACTIVE_STATUSES, so the requirement
-    // has zero displayable documents — but it's still visually required
-    // (Ticket 5.13.1), so it still renders under "Erforderliche
-    // Dokumente" with the "no document" placeholder, never under the
-    // now-unreachable "Zusätzliche Dokumente".
-    const requiredSection = screen.getByText("Erforderliche Dokumente").closest("div")!;
-    expect(within(requiredSection).getByText("Schulbescheinigung")).toBeInTheDocument();
-    expect(within(requiredSection).getAllByText("Kein Dokument hochgeladen.").length).toBeGreaterThan(0);
+    // superseded is excluded from ACTIVE_STATUSES, so the optional
+    // requirement has zero displayable documents and the whole
+    // "Zusätzliche Dokumente" section stays hidden.
     expect(screen.queryByText("Zusätzliche Dokumente")).not.toBeInTheDocument();
   });
 

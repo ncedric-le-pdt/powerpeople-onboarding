@@ -416,38 +416,6 @@ export async function saveEmployment(
   return { success: true };
 }
 
-/**
- * Ticket 5.13.1: persists only current_status, immediately, so the
- * school/university certificate upload card can appear right after the
- * Select changes instead of waiting for the full "Speichern und
- * weiter" save. Deliberately narrower than saveEmployment/
- * update_employment — no other Employment column, applicants.current_step,
- * or last_activity_at is touched, so this can never advance the step or
- * satisfy update_employment's own completeness validation. The real
- * save (saveEmployment) still runs unchanged when the applicant clicks
- * "Speichern und weiter".
- */
-export async function saveEmploymentCurrentStatus(
-  applicantId: string,
-  currentStatus: string,
-): Promise<SaveEmploymentResult> {
-  const supabase = createAdminClient();
-
-  const { error } = await supabase.rpc("update_employment_current_status", {
-    p_applicant_id: applicantId,
-    p_current_status: currentStatus,
-  });
-
-  if (error) {
-    console.error("Failed to save employment current status early", {
-      code: error.code ?? "UNKNOWN",
-    });
-    return { success: false, error: GENERIC_ERROR_MESSAGE };
-  }
-
-  return { success: true };
-}
-
 // Converts a nullable Postgres boolean into the form-safe string
 // representation the "Weitere Angaben" form uses for its two remaining
 // yes/no questions (hasResidencePermit, hasWorkPermit) — a

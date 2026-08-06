@@ -160,54 +160,6 @@ describe("DocumentUploadRow — empty state and guidance", () => {
   });
 });
 
-// Ticket 5.13.1: the badge and empty-state wording are driven by
-// isVisuallyRequired, not raw requirement.isRequired — school_certificate/
-// university_enrollment_certificate must show as "Erforderlich" even
-// though their underlying is_required stays false (non-blocking).
-describe("DocumentUploadRow — required/optional classification", () => {
-  test("isRequired=true shows the Erforderlich badge", () => {
-    renderRow({ requirement: requirement({ isRequired: true }) });
-
-    expect(screen.getByText("Erforderlich")).toBeInTheDocument();
-    expect(screen.queryByText("Optional")).not.toBeInTheDocument();
-  });
-
-  test("isRequired=false on an ordinary document type shows the Optional badge", () => {
-    renderRow({
-      requirement: requirement({ isRequired: false, documentType: "some_future_optional_type" }),
-    });
-
-    expect(screen.getByText("Optional")).toBeInTheDocument();
-    expect(screen.queryByText("Erforderlich")).not.toBeInTheDocument();
-    expect(screen.getByText("Keine Datei hochgeladen.")).toBeInTheDocument();
-  });
-
-  test("school_certificate shows Erforderlich even though isRequired is false", () => {
-    renderRow({
-      requirement: requirement({
-        isRequired: false,
-        documentType: "school_certificate",
-      }),
-    });
-
-    expect(screen.getByText("Erforderlich")).toBeInTheDocument();
-    expect(screen.queryByText("Optional")).not.toBeInTheDocument();
-    expect(screen.getByText("Noch nicht hochgeladen.")).toBeInTheDocument();
-  });
-
-  test("university_enrollment_certificate shows Erforderlich even though isRequired is false", () => {
-    renderRow({
-      requirement: requirement({
-        isRequired: false,
-        documentType: "university_enrollment_certificate",
-      }),
-    });
-
-    expect(screen.getByText("Erforderlich")).toBeInTheDocument();
-    expect(screen.queryByText("Optional")).not.toBeInTheDocument();
-  });
-});
-
 describe("DocumentUploadRow — upload sequence", () => {
   test("selecting a valid file runs prepare -> upload -> confirm, then refreshes state", async () => {
     const user = userEvent.setup();

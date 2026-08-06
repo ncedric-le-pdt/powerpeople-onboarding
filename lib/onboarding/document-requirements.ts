@@ -117,17 +117,13 @@ export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] =
   {
     documentType: DOCUMENT_TYPE.SCHOOL_CERTIFICATE,
     label: "Schulbescheinigung",
-    // Ticket 5.11.4: uploaded directly on the Employment step rather
-    // than the Documents page — this exact wording is also what
+    // Ticket 5.11.4: optional, uploaded directly on the Employment step
+    // rather than the Documents page — this exact wording is also what
     // DocumentUploadRow renders as the upload's supporting text there,
     // since Review's own document summary never renders `description`
     // (only the label), so there is no other consumer to keep in sync.
-    // isRequired/category stay "not required"/"optional" (Ticket
-    // 5.13.1): this document must never block saving, advancing, or
-    // final submission — only its *visual* classification changes, via
-    // isVisuallyRequired below, not this underlying flag.
     description:
-      "Sie können Ihre Schulbescheinigung direkt hier hochladen. Sie kann auch später nachgereicht werden.",
+      "Sie können Ihre Schulbescheinigung direkt hier hochladen. Der Upload ist optional und kann auch später erfolgen.",
     isRequired: false,
     maxFiles: 1,
     condition: { kind: "current_status", value: "school_student" },
@@ -136,9 +132,9 @@ export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] =
   {
     documentType: DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
     label: "Immatrikulationsbescheinigung",
-    // Ticket 5.11.4/5.13.1: same reasoning as school_certificate above.
+    // Ticket 5.11.4: same reasoning as school_certificate above.
     description:
-      "Sie können Ihre Immatrikulationsbescheinigung direkt hier hochladen. Sie kann auch später nachgereicht werden.",
+      "Sie können Ihre Immatrikulationsbescheinigung direkt hier hochladen. Der Upload ist optional und kann auch später erfolgen.",
     isRequired: false,
     maxFiles: 1,
     condition: { kind: "current_status", value: "university_student" },
@@ -194,25 +190,6 @@ export const EMPLOYMENT_MANAGED_DOCUMENT_TYPES = new Set<string>([
   DOCUMENT_TYPE.SCHOOL_CERTIFICATE,
   DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
 ]);
-
-// Ticket 5.13.1: school_certificate/university_enrollment_certificate
-// are visually classified as required (badge, Review grouping) even
-// though the underlying database is_required stays false — this is a
-// display-only reclassification, deliberately not a completion/
-// blocking one. Real is_required=true documents (identity_document
-// etc.) still pass through unchanged via the `|| requirement.isRequired`
-// fallback, so every other document type's badge/grouping is
-// unaffected. Do not add a document type here to make it functionally
-// required — that is exactly what is_required/get_document_completion
-// still governs.
-export function isVisuallyRequired(requirement: {
-  documentType: string;
-  isRequired: boolean;
-}): boolean {
-  return (
-    requirement.isRequired || EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(requirement.documentType)
-  );
-}
 
 // Maps an applicant's current_status to the one certificate document
 // type Employment manages for it, or null when no certificate upload

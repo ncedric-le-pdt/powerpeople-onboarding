@@ -45,7 +45,7 @@ async function checkBaseDeclarations(page: Page) {
 }
 
 test.describe("Review and submission", () => {
-  test("the school certificate appears under Erforderliche Dokumente on Review even before upload, never under Zusätzliche Dokumente (Ticket 5.13.1)", async ({
+  test("the additional-documents section is hidden until a certificate is uploaded, then shows the right filename and status", async ({
     page,
     context,
     baseURL,
@@ -57,30 +57,16 @@ test.describe("Review and submission", () => {
     await seedCompleteEuProfile(serviceClient, applicant.applicantId, "school_student");
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
-    // "Zusätzliche Dokumente" is now permanently unreachable (Ticket
-    // 5.13.1) — the only optional document types in the active catalog
-    // (school/university certificates) are visually classified as
-    // required, so nothing can ever populate it.
     await expect(page.getByText("Zusätzliche Dokumente")).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Prüfen und absenden" })).toBeVisible();
-    const requiredSection = page.locator("h3", { hasText: "Erforderliche Dokumente" }).locator("..");
-    await expect(requiredSection.getByText("Schulbescheinigung")).toBeVisible();
-    // Scoped to the school-certificate's own summary card (identified
-    // by its label), not the required section as a whole — identity_
-    // document and infection_protection_instruction also show "Kein
-    // Dokument hochgeladen." for this fresh applicant.
-    const schoolCard = page.getByText("Schulbescheinigung", { exact: true }).locator("..");
-    await expect(schoolCard.getByText("Kein Dokument hochgeladen.")).toBeVisible();
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
     await uploadInputFor(page, "Schulbescheinigung").setInputFiles(tinyPng("e2e-school-cert.png"));
     await expect(page.getByText("e2e-school-cert.png")).toBeVisible({ timeout: 15_000 });
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
-    await expect(page.getByText("Zusätzliche Dokumente")).toHaveCount(0);
-    const requiredSectionAfterUpload = page.locator("h3", { hasText: "Erforderliche Dokumente" }).locator("..");
-    await expect(requiredSectionAfterUpload.getByText("e2e-school-cert.png")).toBeVisible();
-    await expect(requiredSectionAfterUpload.getByText("Hochgeladen", { exact: true })).toBeVisible();
+    await expect(page.getByText("Zusätzliche Dokumente")).toBeVisible();
+    await expect(page.getByText("e2e-school-cert.png")).toBeVisible();
+    await expect(page.getByText("Hochgeladen", { exact: true })).toBeVisible();
   });
 
   test("declarations block submission until every required one is accepted", async ({
