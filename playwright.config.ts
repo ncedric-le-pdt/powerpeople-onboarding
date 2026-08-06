@@ -72,7 +72,15 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
-  reporter: [["list"]],
+  // The `html` reporter is added only in CI (Ticket 5.12.6), so the
+  // .github/workflows/ci.yml e2e job has a real playwright-report/ to
+  // upload as a failure artifact — `open: "never"` keeps it from
+  // trying to launch a browser on a headless runner. Local runs keep
+  // the plain `list` reporter unchanged; nothing about local
+  // developer output changes.
+  reporter: process.env.CI
+    ? [["list"], ["html", { outputFolder: "playwright-report", open: "never" }]]
+    : [["list"]],
 
   use: {
     baseURL,
