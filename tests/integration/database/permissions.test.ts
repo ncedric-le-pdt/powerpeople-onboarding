@@ -1,0 +1,236 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Pool } from "pg";
+import {
+  createTestAnonClient,
+  createTestDatabasePool,
+  createTestServiceRoleClient,
+} from "../../helpers/database";
+import { TestApplicantTracker } from "../../helpers/test-data";
+import { createSyntheticApplicant } from "../../helpers/applicant-fixtures";
+import { expectPermissionDenied } from "../../helpers/rpc";
+
+const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
+const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
+
+// Every real business RPC in the live schema, with a minimal (mostly
+// deliberately-invalid) argument set — these calls are only ever meant
+// to reach the grant check, never actual business logic, so arguments
+// just need to be shaped correctly for Postgres to accept the call
+// before rejecting it on privilege.
+const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
+  {
+    name: "create_applicant_session",
+    args: { p_email: "x@example.invalid", p_phone: "+49", p_resume_token_hash: "x", p_resume_token_id: ZERO_UUID },
+  },
+  { name: "assert_applicant_in_progress", args: { p_applicant_id: ZERO_UUID } },
+  {
+    name: "update_personal_data",
+    args: {
+      p_applicant_id: ZERO_UUID, p_first_name: "x", p_last_name: "x", p_date_of_birth: "1990-01-01",
+      p_place_of_birth: null, p_country_of_birth: null, p_nationality: "Deutschland", p_gender: null, p_marital_status: null,
+    },
+  },
+  {
+    name: "update_address",
+    args: {
+      p_applicant_id: ZERO_UUID, p_street: "x", p_house_number: "1", p_address_addition: null,
+      p_postal_code: "10115", p_city: "Berlin", p_country: "Deutschland", p_contact_phone: "+49",
+    },
+  },
+  {
+    name: "update_employment",
+    args: {
+      p_applicant_id: ZERO_UUID, p_current_status: "employed", p_other_current_status: null,
+      p_desired_start_date: null, p_has_secondary_employment: false, p_secondary_employment_type: null,
+      p_secondary_employment_other: null, p_apprenticeship_company_name: null,
+    },
+  },
+  {
+    name: "update_bank_details",
+    args: { p_applicant_id: ZERO_UUID, p_account_holder: "x", p_iban: "DE89370400440532013000", p_tax_id: null },
+  },
+  {
+    name: "update_additional_info",
+    args: {
+      p_applicant_id: ZERO_UUID, p_insurance_type: "gesetzlich", p_insurance_status: "self",
+      p_provider_name: "x", p_has_residence_permit: null, p_has_work_permit: null, p_permit_valid_until: null,
+    },
+  },
+  { name: "seed_applicant_document_requirements", args: { p_applicant_id: ZERO_UUID } },
+  {
+    name: "prepare_document_upload",
+    args: {
+      p_applicant_id: ZERO_UUID, p_requirement_id: ZERO_UUID, p_original_filename: "x.png",
+      p_mime_type: "image/png", p_file_size: 1, p_replaced_document_id: null,
+    },
+  },
+  { name: "confirm_document_upload", args: { p_applicant_id: ZERO_UUID, p_document_id: ZERO_UUID } },
+  {
+    name: "confirm_document_replacement",
+    args: { p_applicant_id: ZERO_UUID, p_new_document_id: ZERO_UUID, p_replaced_document_id: ZERO_UUID },
+  },
+  { name: "supersede_document", args: { p_applicant_id: ZERO_UUID, p_document_id: ZERO_UUID } },
+  { name: "get_document_completion", args: { p_applicant_id: ZERO_UUID } },
+  { name: "complete_documents_step", args: { p_applicant_id: ZERO_UUID } },
+  {
+    name: "submit_applicant_onboarding",
+    args: {
+      p_applicant_id: ZERO_UUID, p_information_correct: true, p_privacy_notice_acknowledged: true,
+      p_document_authenticity_confirmed: false, p_required_consent_given: true, p_privacy_notice_version: "x",
+    },
+  },
+  {
+    name: "create_applicant_recovery_token",
+    args: { p_normalized_email: "x@example.invalid", p_token_hash: "x", p_expires_at: new Date(Date.now() + 60000).toISOString() },
+  },
+  {
+    name: "consume_applicant_recovery_token",
+    args: { p_token_hash: "x", p_new_resume_token_id: ZERO_UUID, p_new_resume_token_hash: "x" },
+  },
+];
+
+const BUSINESS_TABLES = [
+  "applicants",
+  "applicant_profiles",
+  "applicant_document_requirements",
+  "applicant_documents",
+  "applicant_recovery_tokens",
+];
+
+describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — anon", () => {
+  const anon = () => createTestAnonClient();
+
+  test.each(RPC_CALLS.map((c) => c.name))("anon cannot execute %s", async (name) => {
+    const call = RPC_CALLS.find((c) => c.name === name)!;
+    const result = await anon().rpc(call.name, call.args);
+    expectPermissionDenied(result);
+  });
+
+  test.each(BUSINESS_TABLES)("anon cannot SELECT from %s", async (table) => {
+    const { error } = await anon().from(table).select("*").limit(1);
+    expect(error).not.toBeNull();
+  });
+
+  test.each(BUSINESS_TABLES)("anon cannot INSERT into %s", async (table) => {
+    const { error } = await anon().from(table).insert({});
+    expect(error).not.toBeNull();
+  });
+
+  test.each(BUSINESS_TABLES)("anon cannot UPDATE %s", async (table) => {
+    const { error } = await anon().from(table).update({}).eq("id", ZERO_UUID);
+    expect(error).not.toBeNull();
+  });
+
+  test.each(BUSINESS_TABLES)("anon cannot DELETE from %s", async (table) => {
+    const { error } = await anon().from(table).delete().eq("id", ZERO_UUID);
+    expect(error).not.toBeNull();
+  });
+});
+
+describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — authenticated (real signed-in test user)", () => {
+  let authedClient: SupabaseClient;
+  let anonForSignup: SupabaseClient;
+
+  beforeAll(async () => {
+    // A real local Auth signup (enable_signup=true, enable_confirmations=false
+    // per supabase/config.toml) — the only way to obtain a genuine
+    // `authenticated`-role JWT locally, as opposed to guessing at role
+    // claims. This user has nothing to do with the applicant tables;
+    // it exists purely to prove the `authenticated` role, same as any
+    // real signed-in staff/admin account would be, has zero grants on
+    // any of them.
+    anonForSignup = createTestAnonClient();
+    const email = `authtest-${randomUUID()}@example.invalid`;
+    const password = `Test-${randomUUID()}!`;
+    const { data, error } = await anonForSignup.auth.signUp({ email, password });
+    if (error || !data.session) {
+      throw new Error(`Failed to create local test user for authenticated-role tests: ${error?.message}`);
+    }
+    authedClient = createTestAnonClient();
+    await authedClient.auth.setSession({
+      access_token: data.session.access_token,
+      refresh_token: data.session.refresh_token,
+    });
+  });
+
+  afterAll(async () => {
+    await authedClient?.auth.signOut();
+  });
+
+  test.each(RPC_CALLS.map((c) => c.name))("authenticated cannot execute %s", async (name) => {
+    const call = RPC_CALLS.find((c) => c.name === name)!;
+    const result = await authedClient.rpc(call.name, call.args);
+    expectPermissionDenied(result);
+  });
+
+  test.each(BUSINESS_TABLES)("authenticated cannot SELECT from %s", async (table) => {
+    const { error } = await authedClient.from(table).select("*").limit(1);
+    expect(error).not.toBeNull();
+  });
+});
+
+describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", () => {
+  let client: SupabaseClient;
+  let dbPool: Pool;
+  const tracker = new TestApplicantTracker();
+
+  beforeAll(() => {
+    client = createTestServiceRoleClient();
+    dbPool = createTestDatabasePool();
+  });
+
+  afterEach(async () => {
+    await tracker.cleanup(client, dbPool);
+  });
+
+  test("service_role can execute the RPCs it's meant to (create_applicant_session)", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    expect(applicantId).toBeTruthy();
+  });
+
+  test("service_role can only SELECT granted columns — token_hash is not among them", async () => {
+    const { applicantId, email } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    const { hashResumeToken, generateResumeToken } = await import("@/lib/applicants/tokens");
+    await client.rpc("create_applicant_recovery_token", {
+      p_normalized_email: email.toLowerCase(),
+      p_token_hash: hashResumeToken(generateResumeToken()),
+      p_expires_at: new Date(Date.now() + 60000).toISOString(),
+    });
+
+    // Explicitly selecting token_hash must fail — it's REFERENCES-only
+    // for service_role, never SELECT (confirmed against live grants).
+    const { error } = await client.from("applicant_recovery_tokens").select("token_hash").eq("applicant_id", applicantId);
+    expect(error).not.toBeNull();
+
+    // The allowed columns still work fine.
+    const { error: allowedError } = await client
+      .from("applicant_recovery_tokens")
+      .select("id, applicant_id, expires_at, consumed_at")
+      .eq("applicant_id", applicantId);
+    expect(allowedError).toBeNull();
+  });
+
+  test("service_role cannot DELETE applicants directly — writes require the RPC layer", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    const { error } = await client.from("applicants").delete().eq("id", applicantId);
+    expect(error).not.toBeNull();
+    expect(error?.code).toBe("42501");
+  });
+
+  test("no public (unauthenticated Postgres role) execution leakage on any business RPC", async () => {
+    const { rows } = await dbPool.query(
+      `select routine_name from information_schema.routine_privileges
+       where routine_schema = 'public' and grantee = 'PUBLIC' and routine_name != 'set_updated_at'`,
+    );
+    expect(rows).toHaveLength(0);
+  });
+});
+
+if (!hasIsolatedTestEnvironment) {
+  test.skip("permissions/RLS tests skipped: run `supabase start` and populate .env.test.local", () => {});
+}

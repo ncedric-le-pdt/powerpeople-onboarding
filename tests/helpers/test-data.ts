@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Pool } from "pg";
 
 // example.invalid is IANA-reserved specifically for this purpose (RFC
 // 2606) — guaranteed to never route real mail, and immediately
@@ -29,6 +30,16 @@ export function generateSyntheticApplicantEmail(): string {
  * applicant_recovery_tokens per their existing FK constraints — see
  * supabase/migrations/20260728113200 (applicants), 20260803131152
  * (documents), and 20260804130000 (recovery tokens).
+ *
+ * The delete itself goes through a direct Postgres connection
+ * (Pool), not the service-role Supabase client — confirmed against
+ * the live local grants that service_role has REFERENCES+SELECT only
+ * on `applicants`, never DELETE (all application-facing mutation goes
+ * through the SECURITY DEFINER RPCs, which run as their owner
+ * regardless of the caller's own grants; there is no "delete an
+ * applicant" RPC because the application itself never needs one).
+ * Storage removal still uses the service-role client, since
+ * service_role does bypass RLS for storage.objects.
  */
 export class TestApplicantTracker {
   private readonly applicantIds = new Set<string>();
@@ -47,11 +58,11 @@ export class TestApplicantTracker {
    * swallowed — a broken cleanup must fail the test run loudly, not
    * silently leak synthetic rows.
    */
-  async cleanup(client: SupabaseClient): Promise<void> {
+  async cleanup(storageClient: SupabaseClient, dbPool: Pool): Promise<void> {
     const errors: unknown[] = [];
 
     if (this.storagePaths.size > 0) {
-      const { error } = await client.storage
+      const { error } = await storageClient.storage
         .from(DOCUMENTS_BUCKET)
         .remove(Array.from(this.storagePaths));
       if (error) errors.push(error);
@@ -59,11 +70,13 @@ export class TestApplicantTracker {
     }
 
     if (this.applicantIds.size > 0) {
-      const { error } = await client
-        .from("applicants")
-        .delete()
-        .in("id", Array.from(this.applicantIds));
-      if (error) errors.push(error);
+      try {
+        await dbPool.query('delete from public.applicants where id = any($1::uuid[])', [
+          Array.from(this.applicantIds),
+        ]);
+      } catch (error) {
+        errors.push(error);
+      }
       this.applicantIds.clear();
     }
 

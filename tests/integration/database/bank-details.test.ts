@@ -1,0 +1,150 @@
+import { afterEach, beforeAll, describe, expect, test } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Pool } from "pg";
+import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import { TestApplicantTracker } from "../../helpers/test-data";
+import {
+  completeEuApplicantProfile,
+  createSyntheticApplicant,
+  saveValidBankDetails,
+} from "../../helpers/applicant-fixtures";
+import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
+
+const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
+
+describe.skipIf(!hasIsolatedTestEnvironment)("update_bank_details", () => {
+  let client: SupabaseClient;
+  let dbPool: Pool;
+  const tracker = new TestApplicantTracker();
+
+  beforeAll(() => {
+    client = createTestServiceRoleClient();
+    dbPool = createTestDatabasePool();
+  });
+
+  afterEach(async () => {
+    await tracker.cleanup(client, dbPool);
+  });
+
+  async function freshApplicant() {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    return applicantId;
+  }
+
+  test("saves account holder and IBAN", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(
+      await saveValidBankDetails(client, applicantId, {
+        accountHolder: "Erika Mustermann",
+        iban: "GB29NWBK60161331926819",
+      }),
+    );
+    const { data } = await client
+      .from("applicant_profiles")
+      .select("account_holder, iban")
+      .eq("applicant_id", applicantId)
+      .single();
+    expect(data?.account_holder).toBe("Erika Mustermann");
+    expect(data?.iban).toBe("GB29NWBK60161331926819");
+  });
+
+  test("Tax ID can be null", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(await saveValidBankDetails(client, applicantId, { taxId: null }));
+    const { data } = await client
+      .from("applicant_profiles")
+      .select("tax_id")
+      .eq("applicant_id", applicantId)
+      .single();
+    expect(data?.tax_id).toBeNull();
+  });
+
+  test("Tax ID can be a valid value", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(await saveValidBankDetails(client, applicantId, { taxId: "86095742719" }));
+    const { data } = await client
+      .from("applicant_profiles")
+      .select("tax_id")
+      .eq("applicant_id", applicantId)
+      .single();
+    expect(data?.tax_id).toBe("86095742719");
+  });
+
+  test("clearing an existing Tax ID back to null succeeds", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(await saveValidBankDetails(client, applicantId, { taxId: "86095742719" }));
+    expectRpcSuccess(await saveValidBankDetails(client, applicantId, { taxId: null }));
+    const { data } = await client
+      .from("applicant_profiles")
+      .select("tax_id")
+      .eq("applicant_id", applicantId)
+      .single();
+    expect(data?.tax_id).toBeNull();
+  });
+
+  test("duplicate IBAN across two applicants is allowed at the DB layer (schema validates format, not uniqueness)", async () => {
+    const first = await freshApplicant();
+    const second = await freshApplicant();
+    expectRpcSuccess(await saveValidBankDetails(client, first, { iban: "DE89370400440532013000" }));
+    const result = await saveValidBankDetails(client, second, { iban: "DE89370400440532013000" });
+    expectRpcSuccess(result);
+  });
+
+  test("duplicate Tax ID across two applicants is allowed at the DB layer", async () => {
+    const first = await freshApplicant();
+    const second = await freshApplicant();
+    expectRpcSuccess(await saveValidBankDetails(client, first, { taxId: "86095742719" }));
+    const result = await saveValidBankDetails(client, second, { taxId: "86095742719" });
+    expectRpcSuccess(result);
+  });
+
+  test("the RPC does not validate IBAN format/checksum — that is the application Zod schema's job", async () => {
+    // Documents the actual DB boundary, per this ticket's explicit
+    // instruction not to expect schema-level validation from the RPC:
+    // a garbage IBAN string is accepted at this layer.
+    const applicantId = await freshApplicant();
+    const result = await saveValidBankDetails(client, applicantId, { iban: "not-a-real-iban-at-all" });
+    expectRpcSuccess(result);
+  });
+
+  test("current_step advances monotonically to at least 5", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(await saveValidBankDetails(client, applicantId));
+    const { data } = await client.from("applicants").select("current_step").eq("id", applicantId).single();
+    expect(data?.current_step).toBeGreaterThanOrEqual(5);
+  });
+
+  test("submitted applicant is rejected with the edit-lock error (P0003)", async () => {
+    const applicantId = await freshApplicant();
+    await completeEuApplicantProfile(client, applicantId);
+    expectRpcSuccess(
+      await client.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        p_information_correct: true,
+        p_privacy_notice_acknowledged: true,
+        p_document_authenticity_confirmed: false,
+        p_required_consent_given: true,
+        p_privacy_notice_version: "test-v1",
+      }),
+    );
+    const result = await saveValidBankDetails(client, applicantId, { accountHolder: "Should Not Save" });
+    expectRpcError(result, "P0003");
+  });
+
+  test("missing applicant returns P0002", async () => {
+    const result = await saveValidBankDetails(client, "00000000-0000-0000-0000-000000000000");
+    expectRpcError(result, "P0002");
+  });
+
+  test("anon cannot execute update_bank_details", async () => {
+    const applicantId = await freshApplicant();
+    const anon = createTestAnonClient();
+    const result = await saveValidBankDetails(anon, applicantId);
+    expectPermissionDenied(result);
+  });
+});
+
+if (!hasIsolatedTestEnvironment) {
+  test.skip("bank-details RPC tests skipped: run `supabase start` and populate .env.test.local", () => {});
+}

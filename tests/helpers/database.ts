@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { Pool } from "pg";
 import { assertSafeTestEnvironment } from "./environment";
 
 // No client is constructed at module load — assertSafeTestEnvironment()
@@ -10,6 +11,16 @@ import { assertSafeTestEnvironment } from "./environment";
  * Privileged (service-role) test client — bypasses RLS, exactly like
  * lib/supabase/admin.ts's real client does. Only ever points at the
  * dedicated TEST_SUPABASE_URL project; never the app's own project.
+ *
+ * Note: service_role has REFERENCES+SELECT only on applicants/
+ * applicant_profiles/applicant_documents/applicant_document_requirements/
+ * applicant_recovery_tokens (confirmed against the live local grants) —
+ * it can read but cannot INSERT/UPDATE/DELETE those tables directly.
+ * All mutation happens through the SECURITY DEFINER RPCs, which run as
+ * their owner (postgres) regardless of the caller's own grants. Use
+ * this client for RPC calls and reads; use createTestDatabasePool()
+ * below for cleanup deletes, which the RPCs have no "delete an
+ * applicant" endpoint for.
  */
 export function createTestServiceRoleClient(): SupabaseClient {
   const { supabaseUrl, serviceRoleKey } = assertSafeTestEnvironment();
@@ -20,12 +31,38 @@ export function createTestServiceRoleClient(): SupabaseClient {
 
 /**
  * Anonymous (RLS-subject) test client — for tests that need to verify
- * RLS actually blocks something, as opposed to the service-role client
- * which bypasses RLS entirely.
+ * RLS/grants actually block something, as opposed to the service-role
+ * client which bypasses RLS entirely.
  */
 export function createTestAnonClient(): SupabaseClient {
   const { supabaseUrl, anonKey } = assertSafeTestEnvironment();
   return createClient(supabaseUrl, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+}
+
+/**
+ * Privileged direct Postgres connection (via `pg`), used exclusively
+ * for test cleanup — never for creating fixtures (every fixture is
+ * created through a real RPC, exactly like the application itself
+ * would) and never for arbitrary queries. Connects as the local
+ * stack's `postgres` superuser/table-owner role, which is the only
+ * role with DELETE on applicants (see the module comment above) short
+ * of adding a production-accessible cleanup RPC, which this project
+ * deliberately does not do.
+ *
+ * Requires TEST_DATABASE_URL — assertSafeTestEnvironment() already
+ * guarantees it is a localhost/127.0.0.1 connection string when
+ * present; this function additionally throws if it's absent entirely,
+ * since silently skipping cleanup would leak synthetic rows.
+ */
+export function createTestDatabasePool(): Pool {
+  const { databaseUrl } = assertSafeTestEnvironment();
+  if (!databaseUrl) {
+    throw new Error(
+      "TEST_DATABASE_URL is not set — required for privileged test cleanup. " +
+        "Populate it in .env.test.local from `supabase status`'s DB_URL.",
+    );
+  }
+  return new Pool({ connectionString: databaseUrl });
 }
