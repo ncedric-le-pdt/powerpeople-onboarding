@@ -433,7 +433,7 @@ describe("EmploymentForm — certificate upload block", () => {
     );
   });
 
-  test("a failed persist does not call router.refresh and does not crash", async () => {
+  test("Ticket 5.13.2: a failed persist stops the indefinite preparing state and shows a generic, dismissable error", async () => {
     mockedPersistCurrentStatusAction.mockResolvedValue({
       success: false,
       error: "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
@@ -443,13 +443,132 @@ describe("EmploymentForm — certificate upload block", () => {
       certificateRequirement: null,
     });
 
-    // Not asserting an exact call count: React StrictMode (Next.js
-    // default in development) intentionally mounts every effect twice,
-    // so this idempotent persist may legitimately fire once or twice —
-    // what matters here is that a failure never calls router.refresh.
+    // Not asserting an exact call count: react-hook-form's useWatch can
+    // legitimately re-render (and so re-run this effect) more than
+    // once around mount — what matters is that a failure never calls
+    // router.refresh and never leaves the "preparing" text stuck.
     await waitFor(() => expect(mockedPersistCurrentStatusAction).toHaveBeenCalled());
     expect(refreshMock).not.toHaveBeenCalled();
+    expect(screen.queryByText("Der Upload wird vorbereitet …")).not.toBeInTheDocument();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Der Dokumenten-Upload konnte nicht vorbereitet werden. Bitte versuchen Sie es erneut.",
+    );
+    expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeInTheDocument();
+  });
+
+  test("a raw backend error string is never rendered — only the generic German message appears", async () => {
+    mockedPersistCurrentStatusAction.mockResolvedValue({
+      success: false,
+      error: "P0002: applicant profile not found for 11111111-1111-1111-1111-111111111111",
+    });
+    renderForm({
+      initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
+      certificateRequirement: null,
+    });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Der Dokumenten-Upload konnte nicht vorbereitet werden. Bitte versuchen Sie es erneut.",
+    );
+    expect(screen.queryByText(/P0002/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/11111111-1111-1111-1111-111111111111/)).not.toBeInTheDocument();
+  });
+
+  test("the selected status and an unrelated field's value survive a persist failure — no reset, no navigation", async () => {
+    mockedPersistCurrentStatusAction.mockResolvedValue({
+      success: false,
+      error: "raw backend detail that must never surface",
+    });
+    renderForm({
+      initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
+      certificateRequirement: null,
+    });
+
+    await screen.findByRole("alert");
+
+    fireEvent.change(screen.getByLabelText("Frühestmöglicher Eintrittstermin", { exact: false }), {
+      target: { value: "2027-06-01" },
+    });
+
+    expect(currentStatusSelect()).toHaveValue("school_student");
+    expect(
+      screen.getByLabelText("Frühestmöglicher Eintrittstermin", { exact: false }),
+    ).toHaveValue("2027-06-01");
+    expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  test("clicking 'Erneut versuchen' triggers a fresh attempt and succeeds once the action stops failing", async () => {
+    const user = userEvent.setup();
+    // Fails until explicitly flipped — robust against however many
+    // times the effect happens to run before the user clicks retry
+    // (mount-time re-renders from useWatch must not accidentally
+    // consume a canned one-time success and mask what retry does).
+    let shouldSucceed = false;
+    mockedPersistCurrentStatusAction.mockImplementation(async () =>
+      shouldSucceed
+        ? { success: true }
+        : { success: false, error: "raw backend detail that must never surface" },
+    );
+    renderForm({
+      initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
+      certificateRequirement: null,
+    });
+
+    const retryButton = await screen.findByRole("button", { name: "Erneut versuchen" });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Der Dokumenten-Upload konnte nicht vorbereitet werden. Bitte versuchen Sie es erneut.",
+    );
+
+    shouldSucceed = true;
+    await user.click(retryButton);
+
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    // The error/retry UI is replaced by the preparing state again
+    // while the fresh attempt is in flight, not left showing stale.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a stale response for an earlier status selection cannot overwrite the newer status's card (race protection)", async () => {
+    const user = userEvent.setup();
+    const pendingResolvers: Record<
+      string,
+      Array<(result: { success: true } | { success: false; error: string }) => void>
+    > = {};
+    mockedPersistCurrentStatusAction.mockImplementation(
+      (_resumeTokenId: string, status: string) =>
+        new Promise((resolve) => {
+          (pendingResolvers[status] ??= []).push(resolve);
+        }),
+    );
+
+    renderForm({
+      initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
+      certificateRequirement: null,
+    });
+
+    await waitFor(() => expect(pendingResolvers.school_student?.length ?? 0).toBeGreaterThan(0));
+
+    // Switch to Student/in before the school_student request(s) ever
+    // resolve — this starts an independent, newer attempt.
+    await user.selectOptions(currentStatusSelect(), "Student/in");
+    await waitFor(() =>
+      expect(pendingResolvers.university_student?.length ?? 0).toBeGreaterThan(0),
+    );
+
+    // The stale school_student attempt(s) now resolve successfully —
+    // this must never refresh the page for content that no longer
+    // matches what's currently selected.
+    pendingResolvers.school_student!.forEach((resolve) => resolve({ success: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(refreshMock).not.toHaveBeenCalled();
     expect(screen.getByText("Der Upload wird vorbereitet …")).toBeInTheDocument();
+
+    // Only the current (university_student) attempt resolving is
+    // allowed to trigger a refresh.
+    pendingResolvers.university_student!.forEach((resolve) => resolve({ success: true }));
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
   });
 
   test("unrelated statuses show no certificate block at all", async () => {

@@ -26,6 +26,15 @@ import { DocumentUploadRow } from "@/components/onboarding/document-upload-row";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
 import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
 
+// Ticket 5.13.2: shown when the silent current_status persist (below)
+// fails — deliberately generic, never the action's own error string,
+// which is already generic itself but this wording is specific to
+// *this* failure mode (the applicant never asked for anything here, so
+// "an error occurred" alone would be confusing next to a Select they
+// just used).
+const CERTIFICATE_PREPARE_ERROR_MESSAGE =
+  "Der Dokumenten-Upload konnte nicht vorbereitet werden. Bitte versuchen Sie es erneut.";
+
 type EmploymentFormProps = {
   resumeTokenId: string;
   initialValues: EmploymentFormValues;
@@ -142,6 +151,26 @@ export function EmploymentForm({
     certificateRequirement !== null &&
     certificateRequirement.documentType === desiredCertificateDocumentType;
 
+  // Ticket 5.13.2: records which attempt (document type + retry
+  // generation) the silent current_status persist below last failed
+  // for. Deriving certificatePersistFailed by comparing this against
+  // the *current* desiredCertificateDocumentType/certificateRetryNonce
+  // — rather than imperatively resetting a plain boolean at the start
+  // of the effect — means a new status or a retry click automatically
+  // stops showing the old failure the instant either changes, with no
+  // separate reset call needed (and no synchronous setState in the
+  // effect body, which react-hooks/set-state-in-effect flags for good
+  // reason: it can cascade renders).
+  const [failedCertificateAttempt, setFailedCertificateAttempt] = useState<{
+    documentType: string;
+    retryNonce: number;
+  } | null>(null);
+  const [certificateRetryNonce, setCertificateRetryNonce] = useState(0);
+  const certificatePersistFailed =
+    failedCertificateAttempt !== null &&
+    failedCertificateAttempt.documentType === desiredCertificateDocumentType &&
+    failedCertificateAttempt.retryNonce === certificateRetryNonce;
+
   // Ticket 5.13.1: the certificate upload card must appear immediately
   // after the applicant selects school_student/university_student, not
   // only after "Speichern und weiter" — but it can only be functionally
@@ -170,21 +199,39 @@ export function EmploymentForm({
   // from ever completing its own call — silently breaking exactly the
   // production dev-mode case this is meant to work in. Persisting the
   // same status twice (once from the discarded mount, once for real)
-  // is harmless: the RPC is a plain idempotent overwrite.
+  // is harmless: the RPC is a plain idempotent overwrite. The same
+  // `cancelled` check on the failure branch below is what prevents a
+  // *stale* response — e.g. one still in flight for a status the
+  // applicant has since switched away from — from painting an error
+  // for whatever status is now selected; only the response belonging
+  // to the still-current effect run is ever allowed to update state.
+  //
+  // certificateRetryNonce (Ticket 5.13.2) exists purely so the visible
+  // "Erneut versuchen" button can force a fresh attempt at the *same*
+  // status after a failure: every other dependency here already has
+  // its current value, so without a dedicated counter to bump there
+  // would be nothing to change to make the effect re-run — re-picking
+  // the same <select> option is not guaranteed to fire a change event,
+  // so that can't be relied on as the retry mechanism.
   useEffect(() => {
     if (!desiredCertificateDocumentType) return;
     if (certificateUploadReady) return;
     if (certificateLoadFailed) return;
 
     let cancelled = false;
+    const attemptDocumentType = desiredCertificateDocumentType;
+    const attemptRetryNonce = certificateRetryNonce;
 
     void (async () => {
       const result = await persistEmploymentCurrentStatusAction(
         resumeTokenId,
         currentStatus ?? "",
       );
-      if (!cancelled && result?.success) {
+      if (cancelled) return;
+      if (result?.success) {
         router.refresh();
+      } else {
+        setFailedCertificateAttempt({ documentType: attemptDocumentType, retryNonce: attemptRetryNonce });
       }
     })();
 
@@ -198,6 +245,7 @@ export function EmploymentForm({
     currentStatus,
     resumeTokenId,
     router,
+    certificateRetryNonce,
   ]);
 
   // react-hook-form keeps a field's value in form state even after its
@@ -303,6 +351,20 @@ export function EmploymentForm({
               onDocumentsChanged={() => router.refresh()}
               readOnly={certificateReadOnly}
             />
+          ) : certificatePersistFailed ? (
+            <div className="flex flex-col items-start gap-2 rounded-lg bg-red-50 px-3 py-2">
+              <p role="alert" className="text-sm text-red-600">
+                {CERTIFICATE_PREPARE_ERROR_MESSAGE}
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                className="px-3 py-1.5 text-xs"
+                onClick={() => setCertificateRetryNonce((nonce) => nonce + 1)}
+              >
+                Erneut versuchen
+              </Button>
+            </div>
           ) : (
             <p className="rounded-lg bg-brand-bg-secondary px-3 py-2 text-sm text-brand-muted">
               Der Upload wird vorbereitet …
