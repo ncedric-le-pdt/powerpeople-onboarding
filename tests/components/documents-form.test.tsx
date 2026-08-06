@@ -90,12 +90,6 @@ function renderForm(
             isRequired: true,
             maxFiles: 1,
           }),
-          req({
-            documentType: "school_certificate",
-            id: "req-school",
-            isRequired: false,
-            maxFiles: 1,
-          }),
         ]
       }
       initialDocuments={overrides.documents ?? []}
@@ -105,11 +99,12 @@ function renderForm(
 }
 
 describe("DocumentsForm — grouping", () => {
-  test("renders required and optional sections with headings", () => {
+  test("renders the required-documents heading only — Optionale Dokumente is completely absent (Ticket 5.13.1)", () => {
     renderForm();
 
     expect(screen.getByRole("heading", { name: "Erforderliche Dokumente" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Optionale Dokumente" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Optionale Dokumente" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Optionale Dokumente")).not.toBeInTheDocument();
   });
 
   test("renders only the requirements it was given (page-level filtering is upstream, out of this component's own logic)", () => {
@@ -117,24 +112,35 @@ describe("DocumentsForm — grouping", () => {
 
     expect(screen.getByTestId("upload-row-identity_document")).toBeInTheDocument();
     expect(screen.getByTestId("upload-row-infection_protection_instruction")).toBeInTheDocument();
-    expect(screen.getByTestId("upload-row-school_certificate")).toBeInTheDocument();
     // No fabricated/extra rows for requirement types never passed in.
     expect(screen.queryByTestId("upload-row-work_permit")).not.toBeInTheDocument();
   });
 
-  test("required requirements render under 'Erforderliche Dokumente', optional under 'Optionale Dokumente'", () => {
+  test("every rendered requirement lives under 'Erforderliche Dokumente' — there is only ever one section", () => {
     renderForm();
 
     const requiredSection = screen.getByRole("heading", { name: "Erforderliche Dokumente" })
-      .closest("section")!;
-    const optionalSection = screen.getByRole("heading", { name: "Optionale Dokumente" })
       .closest("section")!;
 
     expect(requiredSection).toContainElement(screen.getByTestId("upload-row-identity_document"));
     expect(requiredSection).toContainElement(
       screen.getByTestId("upload-row-infection_protection_instruction"),
     );
-    expect(optionalSection).toContainElement(screen.getByTestId("upload-row-school_certificate"));
+    expect(document.querySelectorAll("section")).toHaveLength(1);
+  });
+
+  test("an isRequired=false requirement passed in is not rendered anywhere, and never surfaces an empty optional wrapper", () => {
+    renderForm({
+      requirements: [
+        req({ documentType: "identity_document", isRequired: true }),
+        req({ documentType: "school_certificate", id: "req-school", isRequired: false, maxFiles: 1 }),
+      ],
+    });
+
+    expect(screen.getByTestId("upload-row-identity_document")).toBeInTheDocument();
+    expect(screen.queryByTestId("upload-row-school_certificate")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Optionale Dokumente" })).not.toBeInTheDocument();
+    expect(document.querySelectorAll("section")).toHaveLength(1);
   });
 
   test("required completion count displays exactly the provided RPC result, with no client-side recomputation", () => {
@@ -151,15 +157,6 @@ describe("DocumentsForm — grouping", () => {
     renderForm({ completion: COMPLETION_COMPLETE });
 
     expect(screen.getByText("Alle erforderlichen Dokumente wurden hochgeladen.")).toBeInTheDocument();
-  });
-
-  test("an empty optional section still renders its heading with no upload rows beneath it", () => {
-    renderForm({
-      requirements: [req({ documentType: "identity_document", isRequired: true })],
-    });
-
-    expect(screen.getByRole("heading", { name: "Optionale Dokumente" })).toBeInTheDocument();
-    expect(screen.getAllByTestId(/^upload-row-/)).toHaveLength(1);
   });
 
   test("each requirement's active documents are scoped to it, not shared across rows", () => {
@@ -224,7 +221,10 @@ describe("DocumentsForm — read-only/submitted behavior", () => {
     renderForm({ applicantStatus: "submitted" });
 
     expect(screen.getByTestId("upload-row-identity_document")).toHaveAttribute("data-read-only", "true");
-    expect(screen.getByTestId("upload-row-school_certificate")).toHaveAttribute("data-read-only", "true");
+    expect(screen.getByTestId("upload-row-infection_protection_instruction")).toHaveAttribute(
+      "data-read-only",
+      "true",
+    );
   });
 
   test("in-progress state passes readOnly=false through to every DocumentUploadRow", () => {

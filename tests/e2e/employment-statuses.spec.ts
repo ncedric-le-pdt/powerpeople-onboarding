@@ -93,7 +93,7 @@ test.describe("Employment status branches", () => {
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
   });
 
-  test("currentStatus=school_student shows an optional school-certificate upload", async ({
+  test("currentStatus=school_student shows the Schulbescheinigung upload immediately, marked Erforderlich, without saving first", async ({
     page,
     context,
     baseURL,
@@ -106,24 +106,24 @@ test.describe("Employment status branches", () => {
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
     await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Schüler/in" });
-    await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
-    await page.getByRole("button", { name: "Speichern und weiter" }).click();
-    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
 
-    // Return to Employment — the requirement is now seeded server-side,
-    // so the real upload control (not the "save first" notice) renders.
-    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    // Ticket 5.13.1: the real, functional upload control appears the
+    // instant the status is selected — no "Speichern und weiter" click
+    // happened yet — and it's classified Erforderlich, not Optional.
+    // Employment never shows more than one certificate card at a time,
+    // so an unscoped page-level text check is unambiguous here.
     await expect(page.getByRole("heading", { name: "Schulbescheinigung" })).toBeVisible();
-    await expect(
-      page.getByText("Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten."),
-    ).toHaveCount(0);
+    await expect(page.getByLabel("Schulbescheinigung auswählen", { exact: false })).toBeVisible();
+    await expect(page.getByText("Erforderlich", { exact: true })).toBeVisible();
+    await expect(page.getByText("Optional", { exact: true })).toHaveCount(0);
 
-    // Optional — leaving it empty and continuing must still succeed.
+    // Missing the certificate must still never block saving/advancing.
+    await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
   });
 
-  test("currentStatus=university_student shows an optional enrollment-certificate upload", async ({
+  test("currentStatus=university_student shows the Immatrikulationsbescheinigung upload immediately, marked Erforderlich, without saving first", async ({
     page,
     context,
     baseURL,
@@ -136,12 +136,17 @@ test.describe("Employment status branches", () => {
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
     await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Student/in" });
+
+    await expect(page.getByRole("heading", { name: "Immatrikulationsbescheinigung" })).toBeVisible();
+    await expect(
+      page.getByLabel("Immatrikulationsbescheinigung auswählen", { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByText("Erforderlich", { exact: true })).toBeVisible();
+    await expect(page.getByText("Optional", { exact: true })).toHaveCount(0);
+
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
-
-    await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
-    await expect(page.getByRole("heading", { name: "Immatrikulationsbescheinigung" })).toBeVisible();
   });
 
   test("obsolete fields (preferred employment type, weekly hours, employment priority) never render", async ({

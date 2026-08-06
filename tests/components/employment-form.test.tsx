@@ -3,12 +3,16 @@ import { describe, expect, test, vi } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EmploymentForm } from "@/components/onboarding/employment-form";
-import { saveEmploymentAction } from "@/app/onboarding/[resumeTokenId]/employment/actions";
+import {
+  saveEmploymentAction,
+  persistEmploymentCurrentStatusAction,
+} from "@/app/onboarding/[resumeTokenId]/employment/actions";
 import type { EmploymentFormValues } from "@/lib/onboarding/employment-schema";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
 
 vi.mock("@/app/onboarding/[resumeTokenId]/employment/actions", () => ({
   saveEmploymentAction: vi.fn(),
+  persistEmploymentCurrentStatusAction: vi.fn(),
 }));
 
 const pushMock = vi.fn();
@@ -31,6 +35,7 @@ vi.mock("@/components/onboarding/document-upload-row", () => ({
 }));
 
 const mockedSaveAction = vi.mocked(saveEmploymentAction);
+const mockedPersistCurrentStatusAction = vi.mocked(persistEmploymentCurrentStatusAction);
 
 const RESUME_TOKEN_ID = "44444444-4444-4444-8444-444444444444";
 
@@ -367,7 +372,7 @@ describe("EmploymentForm — obsolete fields never render", () => {
 });
 
 describe("EmploymentForm — certificate upload block", () => {
-  test("school student shows the certificate upload only when the server requirement matches", () => {
+  test("school student shows the certificate upload when the server requirement already matches, without persisting again", async () => {
     renderForm({
       initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
       certificateRequirement: schoolCertificateRequirement(),
@@ -375,9 +380,11 @@ describe("EmploymentForm — certificate upload block", () => {
 
     const uploadRow = screen.getByTestId("document-upload-row");
     expect(uploadRow).toHaveAttribute("data-requirement-type", "school_certificate");
-    expect(
-      screen.queryByText("Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten."),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Der Upload wird vorbereitet …")).not.toBeInTheDocument();
+
+    // Already in sync (certificateUploadReady) — nothing to persist.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mockedPersistCurrentStatusAction).not.toHaveBeenCalled();
   });
 
   test("university student shows the enrollment-certificate upload only when the requirement matches", () => {
@@ -393,19 +400,24 @@ describe("EmploymentForm — certificate upload block", () => {
     expect(uploadRow).toHaveAttribute("data-requirement-type", "university_enrollment_certificate");
   });
 
-  test("a mismatched or not-yet-seeded requirement shows the save-first notice instead of the upload", () => {
+  test("a not-yet-seeded requirement immediately persists current_status and shows a preparing notice, not a save-first blocker", async () => {
+    mockedPersistCurrentStatusAction.mockResolvedValue({ success: true });
     renderForm({
       initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
       certificateRequirement: null,
     });
 
-    expect(
-      screen.getByText("Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Der Upload wird vorbereitet …")).toBeInTheDocument();
     expect(screen.queryByTestId("document-upload-row")).not.toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(mockedPersistCurrentStatusAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, "school_student"),
+    );
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
   });
 
-  test("a requirement belonging to a different (stale) status also shows the save-first notice", () => {
+  test("a requirement belonging to a different (stale) status also persists current_status and shows the preparing notice", async () => {
+    mockedPersistCurrentStatusAction.mockResolvedValue({ success: true });
     renderForm({
       initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
       certificateRequirement: schoolCertificateRequirement({
@@ -413,31 +425,56 @@ describe("EmploymentForm — certificate upload block", () => {
       }),
     });
 
-    expect(
-      screen.getByText("Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Der Upload wird vorbereitet …")).toBeInTheDocument();
     expect(screen.queryByTestId("document-upload-row")).not.toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(mockedPersistCurrentStatusAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, "school_student"),
+    );
+  });
+
+  test("a failed persist does not call router.refresh and does not crash", async () => {
+    mockedPersistCurrentStatusAction.mockResolvedValue({
+      success: false,
+      error: "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
+    });
+    renderForm({
+      initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
+      certificateRequirement: null,
+    });
+
+    // Not asserting an exact call count: React StrictMode (Next.js
+    // default in development) intentionally mounts every effect twice,
+    // so this idempotent persist may legitimately fire once or twice —
+    // what matters here is that a failure never calls router.refresh.
+    await waitFor(() => expect(mockedPersistCurrentStatusAction).toHaveBeenCalled());
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(screen.getByText("Der Upload wird vorbereitet …")).toBeInTheDocument();
   });
 
   test("unrelated statuses show no certificate block at all", async () => {
     const user = userEvent.setup();
+    mockedPersistCurrentStatusAction.mockResolvedValue({ success: true });
     renderForm({
       initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "employed" },
       certificateRequirement: null,
     });
 
     expect(screen.queryByTestId("document-upload-row")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten."),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Der Upload wird vorbereitet …")).not.toBeInTheDocument();
+    expect(mockedPersistCurrentStatusAction).not.toHaveBeenCalled();
 
     // Live-switching to school_student without a matching saved
-    // requirement (still null — the server hasn't re-seeded yet) shows
-    // the save-first notice, not the upload itself.
+    // requirement (still null — the server hasn't re-seeded yet)
+    // immediately persists current_status and shows the preparing
+    // notice, not the upload itself yet (that only appears once the
+    // server-loaded requirement, delivered via router.refresh(), is
+    // back in sync).
     await user.selectOptions(currentStatusSelect(), "Schüler/in");
-    expect(
-      screen.getByText("Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Der Upload wird vorbereitet …")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockedPersistCurrentStatusAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, "school_student"),
+    );
   });
 
   test("apprentice shows no certificate/apprenticeship-document upload block", () => {
@@ -447,9 +484,8 @@ describe("EmploymentForm — certificate upload block", () => {
     });
 
     expect(screen.queryByTestId("document-upload-row")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten."),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Der Upload wird vorbereitet …")).not.toBeInTheDocument();
+    expect(mockedPersistCurrentStatusAction).not.toHaveBeenCalled();
   });
 
   test("the apprenticeship company-name field remains intact alongside the absent certificate block", () => {
@@ -460,7 +496,7 @@ describe("EmploymentForm — certificate upload block", () => {
     expect(screen.getByLabelText("Name des Ausbildungsbetriebs", { exact: false })).toBeInTheDocument();
   });
 
-  test("certificateLoadFailed shows the unavailable message instead of the upload row", () => {
+  test("certificateLoadFailed shows the unavailable message instead of the upload row, and never retries the persist", async () => {
     renderForm({
       initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "school_student" },
       certificateRequirement: schoolCertificateRequirement(),
@@ -471,6 +507,9 @@ describe("EmploymentForm — certificate upload block", () => {
       screen.getByText("Der Upload ist aktuell nicht verfügbar. Bitte versuchen Sie es später erneut."),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("document-upload-row")).not.toBeInTheDocument();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mockedPersistCurrentStatusAction).not.toHaveBeenCalled();
   });
 
   test.each([true, false])(

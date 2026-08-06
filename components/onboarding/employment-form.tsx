@@ -15,7 +15,10 @@ import {
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
 } from "@/lib/onboarding/employment-options";
 import { certificateDocumentTypeForStatus } from "@/lib/onboarding/document-requirements";
-import { saveEmploymentAction } from "@/app/onboarding/[resumeTokenId]/employment/actions";
+import {
+  saveEmploymentAction,
+  persistEmploymentCurrentStatusAction,
+} from "@/app/onboarding/[resumeTokenId]/employment/actions";
 import { Input } from "@/components/ui/input";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -128,17 +131,74 @@ export function EmploymentForm({
 
   // certificateRequirement reflects the last-*saved* status (see this
   // component's prop comment) — right after the applicant switches
-  // status client-side but before saving, the server hasn't re-seeded
-  // the new requirement yet, so the two can briefly disagree. Rather
-  // than fabricate a requirement id client-side or guess at one that
-  // might belong to the previous status, the upload only ever renders
-  // once the server-loaded requirement actually matches the currently
-  // selected status; otherwise a neutral "save first" note is shown
-  // instead. This is the "render upload only when the required
-  // server-loaded requirement exists" approach.
+  // status client-side but before the effect below finishes persisting
+  // it, the server hasn't re-seeded the new requirement yet, so the two
+  // can briefly disagree. Rather than fabricate a requirement id
+  // client-side, the upload only ever renders once the server-loaded
+  // requirement actually matches the currently selected status;
+  // otherwise a brief "preparing" note is shown instead (see the effect
+  // below, which is what closes that gap automatically).
   const certificateUploadReady =
     certificateRequirement !== null &&
     certificateRequirement.documentType === desiredCertificateDocumentType;
+
+  // Ticket 5.13.1: the certificate upload card must appear immediately
+  // after the applicant selects school_student/university_student, not
+  // only after "Speichern und weiter" — but it can only be functionally
+  // real once a server-seeded applicant_document_requirements row
+  // exists, which seed_applicant_document_requirements only ever
+  // derives from the *persisted* current_status. So the moment the
+  // live selection needs a certificate and the last-saved requirement
+  // doesn't match it yet, silently persist just current_status (via
+  // persistEmploymentCurrentStatusAction — deliberately not the full
+  // saveEmploymentAction, which would reject this with P0004 since the
+  // rest of the form may still be unanswered) and then router.refresh()
+  // to pull the freshly seeded requirement back down as a prop.
+  // router.refresh() re-runs this Server Component page; it does not
+  // reset any field the applicant has already typed into, since
+  // react-hook-form's own state isn't tied to the initialValues prop
+  // after mount. Skipped once certificateUploadReady is true (nothing
+  // to do) or certificateLoadFailed is true (a load failure elsewhere
+  // on the page can't be fixed by retrying this persist).
+  //
+  // The `cancelled` flag (not a ref that survives remounts) is
+  // deliberate: Next.js runs client components under React
+  // StrictMode in development, which intentionally mounts, cleans up,
+  // and re-mounts every effect once as a resilience check. A guard
+  // that persisted across that cycle would let the *first* (discarded)
+  // mount's in-flight call block the *second* (real, lasting) mount
+  // from ever completing its own call — silently breaking exactly the
+  // production dev-mode case this is meant to work in. Persisting the
+  // same status twice (once from the discarded mount, once for real)
+  // is harmless: the RPC is a plain idempotent overwrite.
+  useEffect(() => {
+    if (!desiredCertificateDocumentType) return;
+    if (certificateUploadReady) return;
+    if (certificateLoadFailed) return;
+
+    let cancelled = false;
+
+    void (async () => {
+      const result = await persistEmploymentCurrentStatusAction(
+        resumeTokenId,
+        currentStatus ?? "",
+      );
+      if (!cancelled && result?.success) {
+        router.refresh();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    desiredCertificateDocumentType,
+    certificateUploadReady,
+    certificateLoadFailed,
+    currentStatus,
+    resumeTokenId,
+    router,
+  ]);
 
   // react-hook-form keeps a field's value in form state even after its
   // input unmounts (no shouldUnregister), so switching away from
@@ -245,7 +305,7 @@ export function EmploymentForm({
             />
           ) : (
             <p className="rounded-lg bg-brand-bg-secondary px-3 py-2 text-sm text-brand-muted">
-              Speichern Sie zunächst die Beschäftigungsangaben, um den Upload freizuschalten.
+              Der Upload wird vorbereitet …
             </p>
           )}
         </>

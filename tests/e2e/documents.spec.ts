@@ -267,4 +267,40 @@ test.describe("Document upload lifecycle", () => {
     expect(bodyText).not.toContain(applicant.resumeToken);
     expect(bodyText).not.toMatch(/applicants\//);
   });
+
+  // Ticket 5.13.1: "Optionale Dokumente" is removed entirely — even for
+  // a school_student applicant, whose school_certificate requirement
+  // exists server-side but is excluded from this page (it's managed on
+  // Employment instead, EMPLOYMENT_MANAGED_DOCUMENT_TYPES) and would
+  // previously have been the one thing ever populating that section.
+  test("Optionale Dokumente is completely absent, even for an applicant with a certificate requirement", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Deutschland" }));
+    expectRpcSuccess(await saveValidAddress(serviceClient, applicant.applicantId));
+    expectRpcSuccess(
+      await saveValidEmployment(serviceClient, applicant.applicantId, {
+        currentStatus: "school_student",
+        desiredStartDate: "2027-01-01",
+        hasSecondaryEmployment: false,
+      }),
+    );
+    expectRpcSuccess(await saveValidBankDetails(serviceClient, applicant.applicantId));
+    expectRpcSuccess(await saveValidAdditionalInfo(serviceClient, applicant.applicantId));
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
+
+    await expect(page.getByRole("heading", { name: "Erforderliche Dokumente" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Optionale Dokumente" })).toHaveCount(0);
+    await expect(page.getByText("Optionale Dokumente")).toHaveCount(0);
+    // The certificate itself never appears here at all — it's managed
+    // exclusively on the Employment step.
+    await expect(page.getByRole("heading", { name: "Schulbescheinigung" })).toHaveCount(0);
+  });
 });

@@ -3,7 +3,10 @@
 import { useId, useState } from "react";
 import { clsx } from "clsx";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
-import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
+import {
+  DOCUMENT_REQUIREMENT_DEFINITIONS,
+  isVisuallyRequired,
+} from "@/lib/onboarding/document-requirements";
 import {
   prepareDocumentUploadAction,
   confirmDocumentUploadAction,
@@ -160,6 +163,7 @@ export function DocumentUploadRow({
   const definition = DEFINITIONS_BY_TYPE.get(requirement.documentType);
   const label = definition?.label ?? "Dokument";
   const description = definition?.description ?? null;
+  const displayRequired = isVisuallyRequired(requirement);
 
   const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -323,12 +327,12 @@ export function DocumentUploadRow({
         <span
           className={clsx(
             "shrink-0 rounded-full px-3 py-1 text-xs font-medium",
-            requirement.isRequired
+            displayRequired
               ? "bg-brand-pink/10 text-brand-pink"
               : "bg-brand-border/60 text-brand-muted",
           )}
         >
-          {requirement.isRequired ? "Erforderlich" : "Optional"}
+          {displayRequired ? "Erforderlich" : "Optional"}
         </span>
       </div>
 
@@ -346,7 +350,7 @@ export function DocumentUploadRow({
 
       {activeDocuments.length === 0 && (
         <p className="text-sm text-brand-muted">
-          {requirement.isRequired ? "Noch nicht hochgeladen." : "Keine Datei hochgeladen."}
+          {displayRequired ? "Noch nicht hochgeladen." : "Keine Datei hochgeladen."}
         </p>
       )}
 
