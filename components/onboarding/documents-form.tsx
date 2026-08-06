@@ -77,7 +77,6 @@ export function DocumentsForm({
   }
 
   const requiredRequirements = requirements.filter((requirement) => requirement.isRequired);
-  const optionalRequirements = requirements.filter((requirement) => !requirement.isRequired);
 
   function activeDocumentsFor(requirementId: string): ClientDocumentRecord[] {
     return documents.filter(
@@ -118,20 +117,6 @@ export function DocumentsForm({
       <section className="flex flex-col gap-4">
         <h2 className="text-base font-semibold text-brand-charcoal">Erforderliche Dokumente</h2>
         {requiredRequirements.map((requirement) => (
-          <DocumentUploadRow
-            key={requirement.id}
-            resumeTokenId={resumeTokenId}
-            requirement={requirement}
-            activeDocuments={activeDocumentsFor(requirement.id)}
-            onDocumentsChanged={handleDocumentsChanged}
-            readOnly={isReadOnly}
-          />
-        ))}
-      </section>
-
-      <section className="flex flex-col gap-4">
-        <h2 className="text-base font-semibold text-brand-charcoal">Optionale Dokumente</h2>
-        {optionalRequirements.map((requirement) => (
           <DocumentUploadRow
             key={requirement.id}
             resumeTokenId={resumeTokenId}
