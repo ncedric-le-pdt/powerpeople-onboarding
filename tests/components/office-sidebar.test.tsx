@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import { describe, expect, test, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { usePathname } from "next/navigation";
+import { OfficeSidebar } from "@/components/office/office-sidebar";
+
+vi.mock("next/navigation", () => ({
+  usePathname: vi.fn(),
+}));
+
+const mockedUsePathname = vi.mocked(usePathname);
+
+describe("OfficeSidebar", () => {
+  test("renders the Dashboard nav item linking to /office", () => {
+    mockedUsePathname.mockReturnValue("/office");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const link = screen.getByRole("link", { name: "Dashboard" });
+    expect(link).toHaveAttribute("href", "/office");
+  });
+
+  test("marks the Dashboard link active when the current pathname matches its href", () => {
+    mockedUsePathname.mockReturnValue("/office");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const link = screen.getByRole("link", { name: "Dashboard" });
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(link.className).toMatch(/text-brand-pink/);
+  });
+
+  test("does not mark the Dashboard link active when the current pathname differs", () => {
+    mockedUsePathname.mockReturnValue("/office/some-other-route");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const link = screen.getByRole("link", { name: "Dashboard" });
+    expect(link).not.toHaveAttribute("aria-current");
+    expect(link.className).not.toMatch(/text-brand-pink/);
+  });
+
+  test("does not render a backdrop when closed", () => {
+    mockedUsePathname.mockReturnValue("/office");
+    const { container } = render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    expect(container.querySelector('div[aria-hidden="true"]')).not.toBeInTheDocument();
+  });
+
+  test("clicking the backdrop calls onClose when open", async () => {
+    const user = userEvent.setup();
+    mockedUsePathname.mockReturnValue("/office");
+    const onClose = vi.fn();
+    const { container } = render(<OfficeSidebar isOpen={true} onClose={onClose} />);
+
+    const backdrop = container.querySelector('div[aria-hidden="true"]');
+    expect(backdrop).toBeInTheDocument();
+    await user.click(backdrop!);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("clicking the mobile close button calls onClose", async () => {
+    const user = userEvent.setup();
+    mockedUsePathname.mockReturnValue("/office");
+    const onClose = vi.fn();
+    render(<OfficeSidebar isOpen={true} onClose={onClose} />);
+
+    await user.click(screen.getByRole("button", { name: "Menü schließen" }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,0 +1,81 @@
+import { createServerClient } from "@supabase/ssr";
+import { isAuthSessionMissingError } from "@supabase/supabase-js";
+import { NextResponse, type NextRequest } from "next/server";
+
+// This fork renames middleware.ts to proxy.ts (no middleware.md exists
+// anywhere in node_modules/next/dist/docs, only proxy.md) — same
+// mechanism, same execution model, new file name and export name.
+
+const OFFICE_LOGIN_PATH = "/office/login";
+
+function isProtectedOfficePath(pathname: string): boolean {
+  return pathname.startsWith("/office") && pathname !== OFFICE_LOGIN_PATH;
+}
+
+/**
+ * Optimistic check only: redirects an unauthenticated visitor away from
+ * a protected /office/* route before it renders. This is NOT the
+ * authorization check — it never looks at office_users, only "is there a
+ * valid (refreshed) Supabase session at all". lib/office/session.ts's
+ * verifyOfficeSession() is the authoritative gate, called independently
+ * on every protected request regardless of what happens here.
+ *
+ * The getUser() call below is the documented @supabase/ssr session-
+ * refresh pattern (see node_modules/@supabase/ssr/README.md, "the
+ * middleware pattern") — it validates the JWT against the Auth server
+ * and, if needed, refreshes it, writing the refreshed cookies onto the
+ * response via the `setAll` bridge. This is deliberately not a raw
+ * cookie-presence check.
+ */
+export async function proxy(request: NextRequest) {
+  let response = NextResponse.next({ request });
+
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          response = NextResponse.next({ request });
+          cookiesToSet.forEach(({ name, value, options }) =>
+            response.cookies.set(name, value, options),
+          );
+        },
+      },
+    },
+  );
+
+  // No logic between createServerClient and getUser() — see the
+  // @supabase/ssr README's own warning: anything in between can make
+  // users randomly logged out by interfering with the refresh.
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+
+  // Diagnostic only — proxy stays optimistic and never becomes the
+  // authorization layer (that's verifyOfficeSession(), see
+  // lib/office/session.ts). isAuthSessionMissingError just means "no
+  // session", which is the ordinary logged-out case for a public/login
+  // request through this same matcher; anything else (Auth service
+  // errors, network failures) is unexpected and worth surfacing in logs
+  // to help diagnose session-refresh issues, without blocking or
+  // altering the redirect decision below.
+  if (error && !isAuthSessionMissingError(error)) {
+    console.error("Proxy: Supabase auth.getUser() failed, code:", error.code);
+  }
+
+  if (!user && isProtectedOfficePath(request.nextUrl.pathname)) {
+    return NextResponse.redirect(new URL(OFFICE_LOGIN_PATH, request.url));
+  }
+
+  return response;
+}
+
+export const config = {
+  matcher: ["/office/:path*"],
+};
