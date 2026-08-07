@@ -133,30 +133,52 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — authenticated (
   let authedClient: SupabaseClient;
   let anonForSignup: SupabaseClient;
 
+  let serviceRoleClient: SupabaseClient;
+  let testUserId: string | undefined;
+
   beforeAll(async () => {
-    // A real local Auth signup (enable_signup=true, enable_confirmations=false
-    // per supabase/config.toml) — the only way to obtain a genuine
-    // `authenticated`-role JWT locally, as opposed to guessing at role
-    // claims. This user has nothing to do with the applicant tables;
-    // it exists purely to prove the `authenticated` role, same as any
-    // real signed-in staff/admin account would be, has zero grants on
-    // any of them.
-    anonForSignup = createTestAnonClient();
+    // Public self-signup is disabled (Ticket 5.13.1, supabase/config.toml
+    // enable_signup=false) — the only way to obtain a genuine
+    // `authenticated`-role JWT locally is now the Admin API (which
+    // enable_signup does not gate) followed by an ordinary
+    // signInWithPassword, exactly like tests/helpers/office-fixtures.ts's
+    // office-user fixture does. This user has nothing to do with the
+    // applicant tables; it exists purely to prove the `authenticated`
+    // role, same as any real signed-in staff/office account would be,
+    // has zero grants on any of them.
+    serviceRoleClient = createTestServiceRoleClient();
     const email = `authtest-${randomUUID()}@example.invalid`;
     const password = `Test-${randomUUID()}!`;
-    const { data, error } = await anonForSignup.auth.signUp({ email, password });
-    if (error || !data.session) {
-      throw new Error(`Failed to create local test user for authenticated-role tests: ${error?.message}`);
+    const { data: created, error: createError } = await serviceRoleClient.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+    });
+    if (createError || !created.user) {
+      throw new Error(`Failed to create local test user for authenticated-role tests: ${createError?.message}`);
+    }
+    testUserId = created.user.id;
+
+    anonForSignup = createTestAnonClient();
+    const { data: signedIn, error: signInError } = await anonForSignup.auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (signInError || !signedIn.session) {
+      throw new Error(`Failed to sign in local test user for authenticated-role tests: ${signInError?.message}`);
     }
     authedClient = createTestAnonClient();
     await authedClient.auth.setSession({
-      access_token: data.session.access_token,
-      refresh_token: data.session.refresh_token,
+      access_token: signedIn.session.access_token,
+      refresh_token: signedIn.session.refresh_token,
     });
   });
 
   afterAll(async () => {
     await authedClient?.auth.signOut();
+    if (testUserId) {
+      await serviceRoleClient.auth.admin.deleteUser(testUserId);
+    }
   });
 
   test.each(RPC_CALLS.map((c) => c.name))("authenticated cannot execute %s", async (name) => {

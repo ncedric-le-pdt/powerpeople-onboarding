@@ -173,7 +173,15 @@ enable_refresh_token_rotation = true
 # Requires enable_refresh_token_rotation = true.
 refresh_token_reuse_interval = 10
 # Allow/disallow new user signups to your project.
-enable_signup = true
+# Disabled (Ticket 5.13.1): the only consumer of Supabase Auth in this
+# project is the Office area (/office/login), a predictable URL — public
+# self-registration there would let anyone create an auth.users row
+# (though not an office_users row, so they still couldn't pass the
+# authorization check; this closes the gap at the source instead of
+# relying solely on that downstream check). Office accounts are
+# provisioned out-of-band via the Admin API (auth.admin.createUser),
+# which is unaffected by this setting.
+enable_signup = false
 # Allow/disallow anonymous sign-ins to your project.
 enable_anonymous_sign_ins = false
 # Allow/disallow testing manual linking of accounts
@@ -218,6 +226,18 @@ web3 = 30
 
 [auth.email]
 # Allow/disallow new user signups via email to your project.
+# Deliberately left TRUE, unlike [auth]'s own enable_signup above —
+# confirmed empirically (via the running Auth container's own env vars)
+# that these two settings are NOT the same gate despite the similar
+# name/comment: [auth].enable_signup maps to GOTRUE_DISABLE_SIGNUP
+# (blocks only the public self-registration endpoint, as intended), but
+# this one maps to GOTRUE_EXTERNAL_EMAIL_ENABLED — the master switch for
+# the entire "email" auth provider, sign-in included. Setting it false
+# broke sign-in for Admin-API-provisioned Office accounts too (surfaced
+# as signInWithPassword returning `email_provider_disabled`), which is
+# exactly the accounts this whole feature depends on. [auth]'s
+# enable_signup=false above is sufficient on its own to close public
+# self-registration through /office/login.
 enable_signup = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.

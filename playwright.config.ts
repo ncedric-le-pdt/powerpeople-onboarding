@@ -59,10 +59,16 @@ const webServerEnv: Record<string, string> = {
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // Provisions the one shared test Office account (Ticket 5.13.1) that
+  // tests/e2e/office-auth.spec.ts signs in with — see
+  // tests/helpers/e2e/global-setup.ts. Idempotent, so safe to run
+  // against a local DB that wasn't freshly reset.
+  globalSetup: "./tests/helpers/e2e/global-setup.ts",
   // Runs once after every spec finishes — the automated form of
   // section 15's "verify zero synthetic leaks via direct SQL" step
   // (tests/helpers/e2e/global-teardown.ts), independent of each spec's
-  // own per-test cleanup.
+  // own per-test cleanup. Also deletes the shared test Office account
+  // global-setup.ts provisions.
   globalTeardown: "./tests/helpers/e2e/global-teardown.ts",
   timeout: 60_000,
   expect: {

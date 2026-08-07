@@ -88,12 +88,25 @@ if [ -z "$secret_key" ] || [ -z "$publishable_key" ]; then
   exit 1
 fi
 
+# Fresh, random per-run credentials for the one shared test Office
+# account (Ticket 5.13.1) — generated here rather than hardcoded, and
+# masked immediately like every other secret in this script. This value
+# only ever grants access to this job's own throwaway local Auth
+# instance (destroyed with the runner either way); tests/helpers/e2e/
+# global-setup.ts creates the actual account through the Admin API, this
+# script only picks the credentials.
+test_office_email="office-e2e-$(date +%s)@example.invalid"
+test_office_password="$(openssl rand -base64 24)"
+echo "::add-mask::${test_office_password}"
+
 cat > .env.test.local <<EOF
 TEST_ENVIRONMENT=true
 TEST_SUPABASE_URL=${api_url}
 TEST_SUPABASE_ANON_KEY=${publishable_key}
 TEST_SUPABASE_SERVICE_ROLE_KEY=${secret_key}
 TEST_DATABASE_URL=${db_url}
+TEST_OFFICE_EMAIL=${test_office_email}
+TEST_OFFICE_PASSWORD=${test_office_password}
 EOF
 
 echo ".env.test.local written for the local Supabase stack (values masked above, never printed in full)."
