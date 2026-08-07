@@ -226,8 +226,19 @@ web3 = 30
 
 [auth.email]
 # Allow/disallow new user signups via email to your project.
-# Disabled alongside [auth]'s own enable_signup above — see that comment.
-enable_signup = false
+# Deliberately left TRUE, unlike [auth]'s own enable_signup above —
+# confirmed empirically (via the running Auth container's own env vars)
+# that these two settings are NOT the same gate despite the similar
+# name/comment: [auth].enable_signup maps to GOTRUE_DISABLE_SIGNUP
+# (blocks only the public self-registration endpoint, as intended), but
+# this one maps to GOTRUE_EXTERNAL_EMAIL_ENABLED — the master switch for
+# the entire "email" auth provider, sign-in included. Setting it false
+# broke sign-in for Admin-API-provisioned Office accounts too (surfaced
+# as signInWithPassword returning `email_provider_disabled`), which is
+# exactly the accounts this whole feature depends on. [auth]'s
+# enable_signup=false above is sufficient on its own to close public
+# self-registration through /office/login.
+enable_signup = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
