@@ -123,7 +123,6 @@ function buildDraft(overrides: Partial<ReviewFormDraft> = {}): ReviewFormDraft {
       informationCorrect: false,
       privacyNoticeAcknowledged: false,
       documentAuthenticityConfirmed: false,
-      requiredConsentGiven: null,
       privacyNoticeVersion: null,
       declarationsConfirmedAt: null,
       ...overrides.declarations,
@@ -415,9 +414,6 @@ describe("ReviewForm — declarations", () => {
     expect(
       screen.getByText("Bitte bestätigen Sie, dass Sie die Datenschutzerklärung gelesen haben."),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("Bitte akzeptieren Sie die Allgemeinen Geschäftsbedingungen."),
-    ).toBeInTheDocument();
     expect(mockedSubmitAction).not.toHaveBeenCalled();
   });
 
@@ -453,9 +449,6 @@ describe("ReviewForm — declarations", () => {
     await user.click(
       screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }),
     );
-    await user.click(
-      screen.getByRole("checkbox", { name: /Allgemeinen Geschäftsbedingungen/ }),
-    );
     await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
 
     expect(
@@ -473,7 +466,6 @@ describe("ReviewForm — submission", () => {
       }),
     );
     await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
-    await user.click(screen.getByRole("checkbox", { name: /Allgemeinen Geschäftsbedingungen/ }));
   }
 
   test("submit sends the correct payload to the action", async () => {
@@ -489,7 +481,6 @@ describe("ReviewForm — submission", () => {
         informationCorrect: true,
         privacyNoticeAcknowledged: true,
         documentAuthenticityConfirmed: false,
-        requiredConsentGiven: true,
       }),
     );
   });

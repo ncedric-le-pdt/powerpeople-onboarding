@@ -111,7 +111,6 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
       .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
       .check();
     await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
-    await page.getByRole("checkbox", { name: /Allgemeinen Geschäftsbedingungen/ }).check();
     await page
       .getByRole("checkbox", {
         name: /Ich bestätige, dass die von mir hochgeladenen Dokumente vollständig und unverfälscht sind\./,

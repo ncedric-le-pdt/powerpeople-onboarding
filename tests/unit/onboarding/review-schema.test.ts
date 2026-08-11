@@ -10,7 +10,6 @@ const validNoDocuments = {
   informationCorrect: true,
   privacyNoticeAcknowledged: true,
   documentAuthenticityConfirmed: false,
-  requiredConsentGiven: true,
 };
 
 const validWithDocuments = {
@@ -23,7 +22,7 @@ describe("createReviewSchema — required declarations", () => {
     expect(createReviewSchema(false).safeParse(validNoDocuments).success).toBe(true);
   });
 
-  test.each(["informationCorrect", "privacyNoticeAcknowledged", "requiredConsentGiven"])(
+  test.each(["informationCorrect", "privacyNoticeAcknowledged"])(
     "rejects when %s is missing",
     (field) => {
       const rest: Record<string, unknown> = { ...validNoDocuments };
@@ -32,7 +31,7 @@ describe("createReviewSchema — required declarations", () => {
     },
   );
 
-  test.each(["informationCorrect", "privacyNoticeAcknowledged", "requiredConsentGiven"])(
+  test.each(["informationCorrect", "privacyNoticeAcknowledged"])(
     "rejects when %s is false",
     (field) => {
       expect(
@@ -103,11 +102,10 @@ describe("toSubmitReviewPayload", () => {
     expect(payload.privacyNoticeVersion).toBe(PRIVACY_NOTICE_VERSION);
   });
 
-  test("passes the other three declarations through unchanged", () => {
+  test("passes the other two declarations through unchanged", () => {
     const payload = toSubmitReviewPayload(values, true);
     expect(payload.informationCorrect).toBe(true);
     expect(payload.privacyNoticeAcknowledged).toBe(true);
-    expect(payload.requiredConsentGiven).toBe(true);
   });
 });
 

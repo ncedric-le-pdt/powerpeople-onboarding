@@ -211,7 +211,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_employment", () => {
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
         p_document_authenticity_confirmed: false,
-        p_required_consent_given: true,
         p_privacy_notice_version: "test-v1",
       }),
     );
@@ -321,7 +320,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_employment_current_status",
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
         p_document_authenticity_confirmed: false,
-        p_required_consent_given: true,
         p_privacy_notice_version: "test-v1",
       }),
     );

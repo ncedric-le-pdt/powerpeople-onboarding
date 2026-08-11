@@ -7,9 +7,7 @@ export const PRIVACY_NOTICE_URL = "https://example.com/datenschutz";
 
 export const PRIVACY_NOTICE_VERSION = "draft-v1";
 
-export const TERMS_AND_CONDITIONS_URL = "https://example.com/agb";
-
-// True while the URLs/version above are still placeholders. Flip to
+// True while the URL/version above are still placeholders. Flip to
 // false (and remove this flag's usages) once Power People has confirmed
 // the real legal text/links.
 export const LEGAL_PLACEHOLDERS_ACTIVE = true;

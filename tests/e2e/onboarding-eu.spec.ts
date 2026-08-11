@@ -142,7 +142,6 @@ test.describe("EU applicant journey (Deutschland)", () => {
       .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
       .check();
     await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
-    await page.getByRole("checkbox", { name: /Allgemeinen Geschäftsbedingungen/ }).check();
     // A qualifying document (the uploaded identity document) exists, so
     // the authenticity declaration must also be present and required.
     await expect(

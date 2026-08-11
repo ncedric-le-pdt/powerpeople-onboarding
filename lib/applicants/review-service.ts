@@ -69,7 +69,6 @@ export type ReviewDeclarations = {
   informationCorrect: boolean;
   privacyNoticeAcknowledged: boolean;
   documentAuthenticityConfirmed: boolean;
-  requiredConsentGiven: boolean | null;
   privacyNoticeVersion: string | null;
   declarationsConfirmedAt: string | null;
 };
@@ -328,14 +327,13 @@ type ApplicantDeclarationState = {
   informationCorrect: boolean;
   privacyNoticeAcknowledged: boolean;
   documentAuthenticityConfirmed: boolean;
-  requiredConsentGiven: boolean | null;
   privacyNoticeVersion: string | null;
   declarationsConfirmedAt: string | null;
 };
 
 /**
  * Loads exactly the applicant/declaration columns no existing loader
- * covers (submitted_at, completed_at, status, and the six declaration
+ * covers (submitted_at, completed_at, status, and the five declaration
  * columns), plus email — the one column loadAddressDraft already reads,
  * duplicated here rather than imported since it's a single-column,
  * single-table query with nothing to share. The two queries run
@@ -355,7 +353,7 @@ async function loadApplicantDeclarationState(
     supabase
       .from("applicant_profiles")
       .select(
-        "information_correct, privacy_notice_acknowledged, document_authenticity_confirmed, required_consent_given, privacy_notice_version, declarations_confirmed_at",
+        "information_correct, privacy_notice_acknowledged, document_authenticity_confirmed, privacy_notice_version, declarations_confirmed_at",
       )
       .eq("applicant_id", applicantId)
       .maybeSingle(),
@@ -387,7 +385,6 @@ async function loadApplicantDeclarationState(
     informationCorrect: profileResult.data.information_correct,
     privacyNoticeAcknowledged: profileResult.data.privacy_notice_acknowledged,
     documentAuthenticityConfirmed: profileResult.data.document_authenticity_confirmed,
-    requiredConsentGiven: profileResult.data.required_consent_given,
     privacyNoticeVersion: profileResult.data.privacy_notice_version,
     declarationsConfirmedAt: profileResult.data.declarations_confirmed_at,
   };
@@ -467,7 +464,6 @@ export async function loadReviewDraft(
       informationCorrect: applicantState.informationCorrect,
       privacyNoticeAcknowledged: applicantState.privacyNoticeAcknowledged,
       documentAuthenticityConfirmed: applicantState.documentAuthenticityConfirmed,
-      requiredConsentGiven: applicantState.requiredConsentGiven,
       privacyNoticeVersion: applicantState.privacyNoticeVersion,
       declarationsConfirmedAt: applicantState.declarationsConfirmedAt,
     },
@@ -501,7 +497,6 @@ export async function submitApplicantOnboarding(
     p_information_correct: payload.informationCorrect,
     p_privacy_notice_acknowledged: payload.privacyNoticeAcknowledged,
     p_document_authenticity_confirmed: payload.documentAuthenticityConfirmed,
-    p_required_consent_given: payload.requiredConsentGiven,
     p_privacy_notice_version: payload.privacyNoticeVersion,
   });
 

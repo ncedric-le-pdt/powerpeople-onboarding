@@ -78,7 +78,7 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     name: "submit_applicant_onboarding",
     args: {
       p_applicant_id: ZERO_UUID, p_information_correct: true, p_privacy_notice_acknowledged: true,
-      p_document_authenticity_confirmed: false, p_required_consent_given: true, p_privacy_notice_version: "x",
+      p_document_authenticity_confirmed: false, p_privacy_notice_version: "x",
     },
   },
   {

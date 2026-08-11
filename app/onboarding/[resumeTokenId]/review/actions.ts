@@ -29,7 +29,6 @@ const baseReviewInputSchema = z.object({
   informationCorrect: z.boolean(),
   privacyNoticeAcknowledged: z.boolean(),
   documentAuthenticityConfirmed: z.boolean(),
-  requiredConsentGiven: z.boolean(),
 });
 
 export type SubmitReviewActionResult =
