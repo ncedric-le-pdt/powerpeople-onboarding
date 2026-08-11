@@ -41,7 +41,6 @@ async function checkBaseDeclarations(page: Page) {
     .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
     .check();
   await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
-  await page.getByRole("checkbox", { name: /Allgemeinen Geschäftsbedingungen/ }).check();
 }
 
 test.describe("Review and submission", () => {
@@ -102,9 +101,6 @@ test.describe("Review and submission", () => {
     ).toBeVisible();
     await expect(
       page.getByText("Bitte bestätigen Sie, dass Sie die Datenschutzerklärung gelesen haben."),
-    ).toBeVisible();
-    await expect(
-      page.getByText("Bitte akzeptieren Sie die Allgemeinen Geschäftsbedingungen."),
     ).toBeVisible();
     await expect(
       page.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt."),
@@ -172,7 +168,6 @@ test.describe("Review and submission", () => {
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
         p_document_authenticity_confirmed: false,
-        p_required_consent_given: true,
         p_privacy_notice_version: "e2e-test",
       }),
     );

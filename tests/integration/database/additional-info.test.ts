@@ -203,7 +203,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_additional_info", () => {
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
         p_document_authenticity_confirmed: false,
-        p_required_consent_given: true,
         p_privacy_notice_version: "test-v1",
       }),
     );

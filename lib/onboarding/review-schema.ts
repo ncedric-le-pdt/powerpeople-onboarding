@@ -19,11 +19,6 @@ export function createReviewSchema(hasQualifyingDocument: boolean) {
           message: "Bitte bestätigen Sie, dass Sie die Datenschutzerklärung gelesen haben.",
         }),
       documentAuthenticityConfirmed: z.boolean(),
-      requiredConsentGiven: z
-        .boolean()
-        .refine((value) => value === true, {
-          message: "Bitte akzeptieren Sie die Allgemeinen Geschäftsbedingungen.",
-        }),
     })
     // documentAuthenticityConfirmed is only required to be true when a
     // qualifying document already exists — otherwise false is valid (and
@@ -45,14 +40,12 @@ export type ReviewFormValues = {
   informationCorrect: boolean;
   privacyNoticeAcknowledged: boolean;
   documentAuthenticityConfirmed: boolean;
-  requiredConsentGiven: boolean;
 };
 
 export type SubmitReviewPayload = {
   informationCorrect: boolean;
   privacyNoticeAcknowledged: boolean;
   documentAuthenticityConfirmed: boolean;
-  requiredConsentGiven: boolean;
   privacyNoticeVersion: string;
 };
 
@@ -72,7 +65,6 @@ export function toSubmitReviewPayload(
     documentAuthenticityConfirmed: hasQualifyingDocument
       ? values.documentAuthenticityConfirmed
       : false,
-    requiredConsentGiven: values.requiredConsentGiven,
     privacyNoticeVersion: PRIVACY_NOTICE_VERSION,
   };
 }

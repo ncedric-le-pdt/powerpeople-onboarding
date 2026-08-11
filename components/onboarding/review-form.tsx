@@ -11,7 +11,6 @@ import {
 } from "@/lib/onboarding/review-schema";
 import {
   PRIVACY_NOTICE_URL,
-  TERMS_AND_CONDITIONS_URL,
   LEGAL_PLACEHOLDERS_ACTIVE,
 } from "@/lib/config/onboarding-legal";
 import { submitReviewAction } from "@/app/onboarding/[resumeTokenId]/review/actions";
@@ -255,7 +254,6 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
       documentAuthenticityConfirmed: draft.hasQualifyingDocument
         ? draft.declarations.documentAuthenticityConfirmed
         : false,
-      requiredConsentGiven: draft.declarations.requiredConsentGiven ?? false,
     },
   });
 
@@ -333,13 +331,6 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
     <>
       Ich habe die <LegalLink href={PRIVACY_NOTICE_URL}>Datenschutzerklärung</LegalLink> gemäß DSGVO
       gelesen und stimme der Verarbeitung meiner personenbezogenen Daten zu.
-    </>
-  );
-  const termsLabel = (
-    <>
-      Ich akzeptiere die{" "}
-      <LegalLink href={TERMS_AND_CONDITIONS_URL}>Allgemeinen Geschäftsbedingungen</LegalLink> der Power
-      People GmbH.
     </>
   );
 
@@ -455,15 +446,15 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
 
           <section className="flex flex-col gap-4 rounded-xl border border-brand-border p-4 sm:p-5">
             <div>
-              <h2 className="text-base font-semibold text-brand-charcoal">Datenschutz &amp; AGB</h2>
+              <h2 className="text-base font-semibold text-brand-charcoal">Datenschutz</h2>
               <p className="mt-1 text-sm text-brand-muted">
-                Bitte lies und bestätige die folgenden Bedingungen.
+                Bitte lies und bestätige die folgende Erklärung.
               </p>
             </div>
 
             {LEGAL_PLACEHOLDERS_ACTIVE && (
               <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                Die hinterlegten Datenschutz- und AGB-Links sind vorübergehende Platzhalter.
+                Der hinterlegte Datenschutz-Link ist ein vorübergehender Platzhalter.
               </p>
             )}
 
@@ -473,14 +464,6 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
               error={errors.privacyNoticeAcknowledged?.message}
               disabled={isSubmitting}
               registration={register("privacyNoticeAcknowledged")}
-            />
-
-            <DeclarationField
-              id="requiredConsentGiven"
-              label={termsLabel}
-              error={errors.requiredConsentGiven?.message}
-              disabled={isSubmitting}
-              registration={register("requiredConsentGiven")}
             />
           </section>
 
