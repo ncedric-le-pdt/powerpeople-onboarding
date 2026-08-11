@@ -94,6 +94,11 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   // fine here: this suite only proves anon/authenticated never reach past
   // the grant check (42501), not that the call would otherwise succeed.
   { name: "office_list_applicants", args: {} },
+  // office_get_applicant_detail/office_get_applicant_documents (Ticket
+  // 5.13.2C) — ZERO_UUID is deliberately invalid; these calls only need
+  // to reach the grant check, never actual business logic.
+  { name: "office_get_applicant_detail", args: { p_applicant_id: ZERO_UUID } },
+  { name: "office_get_applicant_documents", args: { p_applicant_id: ZERO_UUID } },
 ];
 
 const BUSINESS_TABLES = [
@@ -221,6 +226,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
   test("service_role can execute office_list_applicants (business-logic coverage lives in office-applicants.test.ts)", async () => {
     const { error } = await client.rpc("office_list_applicants", { p_page: 1, p_page_size: 1 });
     expect(error).toBeNull();
+  });
+
+  test("service_role can execute office_get_applicant_detail and office_get_applicant_documents (business-logic coverage lives in office-applicant-detail.test.ts)", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+
+    const detailResult = await client.rpc("office_get_applicant_detail", { p_applicant_id: applicantId });
+    expect(detailResult.error).toBeNull();
+
+    const documentsResult = await client.rpc("office_get_applicant_documents", { p_applicant_id: applicantId });
+    expect(documentsResult.error).toBeNull();
   });
 
   test("service_role can only SELECT granted columns — token_hash is not among them", async () => {
