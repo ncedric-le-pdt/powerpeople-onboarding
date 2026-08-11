@@ -1,0 +1,163 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { RejectDocumentDialog } from "@/components/office/reject-document-dialog";
+import {
+  rejectDocumentAction,
+  requestDocumentDownloadAction,
+  verifyDocumentAction,
+} from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
+
+type DocumentStatus = "pending_upload" | "uploaded" | "verified" | "rejected" | "superseded";
+
+type DocumentActionsProps = {
+  applicantId: string;
+  documentId: string | null;
+  status: DocumentStatus | null;
+};
+
+/**
+ * Öffnen/Prüfen/Ablehnen — the only interactive piece of an otherwise
+ * server-rendered document row (same "small client island" pattern as
+ * components/office/sort-button.tsx). Prüfen/Ablehnen are only offered
+ * for a document currently in the 'uploaded' state; nothing is offered
+ * at all when there's no document yet (documentId/status both null —
+ * "not yet uploaded" placeholder rows). 'pending_upload' can never be
+ * opened either — it was never confirmed, so its Storage object isn't
+ * guaranteed to exist/match (see document-review-service.ts's own
+ * DOWNLOADABLE_STATUSES). Every action re-fetches server state via
+ * router.refresh() on success — nothing here optimistically updates the
+ * row itself.
+ */
+export function DocumentActions({ applicantId, documentId, status }: DocumentActionsProps) {
+  const router = useRouter();
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [isRejectDialogOpen, setRejectDialogOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const [isRejecting, setIsRejecting] = useState(false);
+  const [rejectError, setRejectError] = useState<string | null>(null);
+
+  if (!documentId || !status) {
+    return null;
+  }
+
+  const canDownload = status !== "pending_upload";
+  const canReview = status === "uploaded";
+
+  async function handleDownload() {
+    setActionError(null);
+    setIsDownloading(true);
+
+    // Opened synchronously, inside the click handler, before any await —
+    // a browser only treats window.open() as a trusted, non-popup-
+    // blocked navigation when it happens as a direct, uninterrupted
+    // consequence of the user's gesture. Awaiting the Server Action
+    // first and calling window.open() afterward loses that context: the
+    // window still opens, but Chromium silently refuses to navigate it
+    // (confirmed empirically against a real browser in E2E, not merely
+    // a theoretical concern). Opening a blank tab immediately and only
+    // setting its location once the signed URL is ready is the standard
+    // fix for exactly this async-then-open pattern.
+    //
+    // Deliberately NOT passing "noopener"/"noreferrer" as window
+    // features here: per the WHATWG spec (and confirmed empirically
+    // against real Chromium, not just docs), window.open() returns null
+    // when either is set, which would make the popup impossible to
+    // navigate later — exactly the bug this two-step pattern exists to
+    // avoid. Severing window.opener manually below gets the same
+    // reverse-tabnabbing protection without losing the handle.
+    const popup = window.open("", "_blank");
+    if (popup) {
+      popup.opener = null;
+    }
+
+    const result = await requestDocumentDownloadAction(applicantId, documentId!);
+    setIsDownloading(false);
+    if (!result.success) {
+      setActionError(result.error);
+      popup?.close();
+      return;
+    }
+    if (popup) {
+      popup.location.href = result.signedUrl;
+    }
+  }
+
+  async function handleVerify() {
+    setActionError(null);
+    setIsVerifying(true);
+    const result = await verifyDocumentAction(applicantId, documentId!);
+    setIsVerifying(false);
+    if (!result.success) {
+      setActionError(result.error);
+      return;
+    }
+    router.refresh();
+  }
+
+  function openRejectDialog() {
+    setRejectReason("");
+    setRejectError(null);
+    setRejectDialogOpen(true);
+  }
+
+  function closeRejectDialog() {
+    setRejectDialogOpen(false);
+  }
+
+  async function handleReject() {
+    setRejectError(null);
+    setIsRejecting(true);
+    const result = await rejectDocumentAction(applicantId, documentId!, rejectReason);
+    setIsRejecting(false);
+    if (!result.success) {
+      setRejectError(result.error);
+      return;
+    }
+    setRejectDialogOpen(false);
+    setRejectReason("");
+    router.refresh();
+  }
+
+  return (
+    <div className="flex flex-col items-end gap-1.5">
+      <div className="flex flex-wrap justify-end gap-2">
+        {canDownload && (
+          <Button type="button" variant="secondary" onClick={handleDownload} disabled={isDownloading}>
+            {isDownloading ? "Öffnen…" : "Öffnen"}
+          </Button>
+        )}
+        {canReview && (
+          <>
+            <Button type="button" onClick={handleVerify} disabled={isVerifying}>
+              {isVerifying ? "Wird geprüft…" : "Als geprüft markieren"}
+            </Button>
+            <Button type="button" variant="secondary" onClick={openRejectDialog} disabled={isVerifying}>
+              Ablehnen
+            </Button>
+          </>
+        )}
+      </div>
+      {actionError && (
+        <p role="alert" className="text-sm text-red-600">
+          {actionError}
+        </p>
+      )}
+      <RejectDocumentDialog
+        documentId={documentId}
+        open={isRejectDialogOpen}
+        reason={rejectReason}
+        onReasonChange={setRejectReason}
+        onCancel={closeRejectDialog}
+        onSubmit={handleReject}
+        isSubmitting={isRejecting}
+        error={rejectError}
+      />
+    </div>
+  );
+}

@@ -99,6 +99,18 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   // to reach the grant check, never actual business logic.
   { name: "office_get_applicant_detail", args: { p_applicant_id: ZERO_UUID } },
   { name: "office_get_applicant_documents", args: { p_applicant_id: ZERO_UUID } },
+  // office_verify_applicant_document/office_reject_applicant_document/
+  // office_get_applicant_document_history (Ticket 5.13.3) — same
+  // deliberately-invalid-argument convention as every other entry here.
+  {
+    name: "office_verify_applicant_document",
+    args: { p_applicant_id: ZERO_UUID, p_document_id: ZERO_UUID, p_office_user_id: ZERO_UUID },
+  },
+  {
+    name: "office_reject_applicant_document",
+    args: { p_applicant_id: ZERO_UUID, p_document_id: ZERO_UUID, p_office_user_id: ZERO_UUID, p_rejection_reason: "x" },
+  },
+  { name: "office_get_applicant_document_history", args: { p_applicant_id: ZERO_UUID } },
 ];
 
 const BUSINESS_TABLES = [
@@ -237,6 +249,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
 
     const documentsResult = await client.rpc("office_get_applicant_documents", { p_applicant_id: applicantId });
     expect(documentsResult.error).toBeNull();
+  });
+
+  test("service_role can execute office_get_applicant_document_history (verify/reject business-logic coverage lives in office-document-review.test.ts)", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+
+    const historyResult = await client.rpc("office_get_applicant_document_history", {
+      p_applicant_id: applicantId,
+    });
+    expect(historyResult.error).toBeNull();
   });
 
   test("service_role can only SELECT granted columns — token_hash is not among them", async () => {

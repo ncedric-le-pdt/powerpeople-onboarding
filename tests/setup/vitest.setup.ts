@@ -27,6 +27,26 @@ if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {};
 }
 
+// jsdom does not implement HTMLDialogElement.showModal()/close() (no
+// rendering engine to manage a top-layer/backdrop) —
+// components/office/reject-document-dialog.tsx (Ticket 5.13.3) calls
+// both from a useEffect whenever its `open` prop changes. Same
+// reasoning and same narrow, behavior-preserving polyfill approach as
+// the scrollIntoView polyfill above: showModal sets the `open`
+// attribute (mirroring the real DOM property jsdom *does* support
+// reading), close clears it and fires a real 'close' event so
+// onClose-driven logic (RejectDocumentDialog's own cancel handling)
+// still works under test.
+if (typeof HTMLDialogElement !== "undefined" && !HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+}
+
 // Deliberately nothing else here: no dotenv loading, no Supabase client
 // construction, no global fetch/network mocks. Unit and component tests
 // must never see real credentials — see tests/helpers/environment.ts for

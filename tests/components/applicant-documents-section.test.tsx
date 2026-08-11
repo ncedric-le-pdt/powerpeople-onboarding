@@ -1,8 +1,20 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, expect, test, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import { ApplicantDocumentsSection } from "@/components/office/applicant-documents-section";
 import type { OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
+import type { OfficeDocumentHistoryItem } from "@/lib/office/document-review-service";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
+vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
+  verifyDocumentAction: vi.fn(),
+  rejectDocumentAction: vi.fn(),
+  requestDocumentDownloadAction: vi.fn(),
+}));
+
+const APPLICANT_ID = "77777777-7777-7777-7777-777777777777";
 
 const NOT_UPLOADED: OfficeApplicantDocumentItem = {
   requirementId: "22222222-2222-2222-2222-222222222222",
@@ -26,6 +38,17 @@ const UPLOADED: OfficeApplicantDocumentItem = {
   rejectionReason: null,
 };
 
+const VERIFIED: OfficeApplicantDocumentItem = {
+  requirementId: "88888888-8888-8888-8888-888888888888",
+  documentType: "school_certificate",
+  isRequired: false,
+  documentId: "99999999-9999-9999-9999-999999999999",
+  status: "verified",
+  originalFilename: "zeugnis.pdf",
+  uploadedAt: "2026-08-03T00:00:00Z",
+  rejectionReason: null,
+};
+
 const REJECTED: OfficeApplicantDocumentItem = {
   requirementId: "55555555-5555-5555-5555-555555555555",
   documentType: "residence_permit",
@@ -37,49 +60,99 @@ const REJECTED: OfficeApplicantDocumentItem = {
   rejectionReason: "Bild ist unleserlich",
 };
 
+const HISTORY_ENTRY: OfficeDocumentHistoryItem = {
+  documentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+  requirementId: "55555555-5555-5555-5555-555555555555",
+  documentType: "residence_permit",
+  status: "superseded",
+  originalFilename: "old-permit.png",
+  uploadedAt: "2026-07-01T00:00:00Z",
+  verifiedAt: null,
+  rejectedAt: "2026-07-02T00:00:00Z",
+  rejectionReason: "Falsches Dokument",
+};
+
 describe("ApplicantDocumentsSection", () => {
   test("an empty document list shows a meaningful message, not blank space", () => {
-    render(<ApplicantDocumentsSection documents={[]} />);
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[]} history={[]} />);
 
     expect(
       screen.getByText("Für diese:n Bewerber:in liegen noch keine Dokumentanforderungen vor."),
     ).toBeInTheDocument();
   });
 
-  test("a required, not-yet-uploaded document shows the German type label and 'Nicht hochgeladen'", () => {
-    render(<ApplicantDocumentsSection documents={[NOT_UPLOADED]} />);
+  test("a required, not-yet-uploaded document shows the type label, 'Nicht hochgeladen', and no actions", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[NOT_UPLOADED]} history={[]} />);
 
     expect(screen.getByText("Ausweisdokument")).toBeInTheDocument();
     expect(screen.getByText("Nicht hochgeladen")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  test("an uploaded document shows its status, filename, and upload timestamp", () => {
-    render(<ApplicantDocumentsSection documents={[UPLOADED]} />);
+  test("an uploaded (reviewable) document shows Öffnen, Als geprüft markieren, and Ablehnen", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[UPLOADED]} history={[]} />);
 
     expect(screen.getByText("Hochgeladen")).toBeInTheDocument();
     expect(screen.getByText("01.08.2026, 16:30")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Öffnen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Als geprüft markieren" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ablehnen" })).toBeInTheDocument();
   });
 
-  test("a rejected document shows its status and rejection reason, with no action buttons", () => {
-    render(<ApplicantDocumentsSection documents={[REJECTED]} />);
+  test("a verified document shows only Öffnen — no review actions on an already-reviewed document", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[VERIFIED]} history={[]} />);
+
+    expect(screen.getByRole("button", { name: "Öffnen" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Als geprüft markieren" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ablehnen" })).not.toBeInTheDocument();
+  });
+
+  test("a rejected document shows its rejection reason and only the Öffnen action", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[REJECTED]} history={[]} />);
 
     expect(screen.getByText("Abgelehnt")).toBeInTheDocument();
+    expect(screen.getByText(/Ablehnungsgrund:/)).toBeInTheDocument();
     expect(screen.getByText("Bild ist unleserlich")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Prüfen/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Ablehnen/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Ersetzen/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Herunterladen/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Öffnen" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Als geprüft markieren" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ablehnen" })).not.toBeInTheDocument();
+  });
+
+  test("history for a requirement renders read-only, with no actions of its own", () => {
+    render(
+      <ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[REJECTED]} history={[HISTORY_ENTRY]} />,
+    );
+
+    expect(screen.getByText("Verlauf")).toBeInTheDocument();
+    expect(screen.getByText("old-permit.png")).toBeInTheDocument();
+    expect(screen.getByText(/Falsches Dokument/)).toBeInTheDocument();
+  });
+
+  test("a requirement with no history shows no Verlauf block", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[UPLOADED]} history={[]} />);
+
+    expect(screen.queryByText("Verlauf")).not.toBeInTheDocument();
   });
 
   test("never renders a storage path or any Storage-internal detail", () => {
-    const { container } = render(<ApplicantDocumentsSection documents={[UPLOADED, REJECTED]} />);
+    const { container } = render(
+      <ApplicantDocumentsSection
+        applicantId={APPLICANT_ID}
+        documents={[UPLOADED, REJECTED]}
+        history={[HISTORY_ENTRY]}
+      />,
+    );
 
     expect(container.textContent).not.toMatch(/applicant-documents\//);
   });
 
   test("multiple requirements each render as their own row", () => {
-    render(<ApplicantDocumentsSection documents={[NOT_UPLOADED, UPLOADED]} />);
+    render(
+      <ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[NOT_UPLOADED, UPLOADED]} history={[]} />,
+    );
 
-    expect(screen.getAllByRole("row")).toHaveLength(3); // header + 2 data rows
+    const rows = screen.getAllByRole("row");
+    expect(within(rows[1]).getByText("Ausweisdokument")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
   });
 });
