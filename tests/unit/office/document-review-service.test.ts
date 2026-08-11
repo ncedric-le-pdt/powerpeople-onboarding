@@ -1,0 +1,298 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  getOfficeApplicantDocumentHistory,
+  getOfficeDocumentDownloadUrl,
+  rejectOfficeDocument,
+  verifyOfficeDocument,
+} from "@/lib/office/document-review-service";
+
+// Pure unit tests — no real network/database. Same mocking convention
+// as tests/unit/office/applicants-list-service.test.ts and
+// applicant-detail-service.test.ts: "server-only" is neutralized only
+// because the real package throws unconditionally on import outside a
+// Next.js server-bundle context; "@/lib/supabase/admin" is mocked so
+// createAdminClient() never reads real credentials or opens any real
+// network/Storage connection.
+const { rpcMock, storageFromMock, createSignedUrlMock, tableSelectChain } = vi.hoisted(() => {
+  const createSignedUrlMock = vi.fn();
+  const storageFromMock = vi.fn(() => ({ createSignedUrl: createSignedUrlMock }));
+  const tableSelectChain = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    maybeSingle: vi.fn(),
+  };
+  return { rpcMock: vi.fn(), storageFromMock, createSignedUrlMock, tableSelectChain };
+});
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/supabase/admin", () => ({
+  createAdminClient: () => ({
+    rpc: rpcMock,
+    from: () => tableSelectChain,
+    storage: { from: storageFromMock },
+  }),
+}));
+
+const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
+const DOCUMENT_ID = "22222222-2222-2222-2222-222222222222";
+const OFFICE_USER_ID = "33333333-3333-3333-3333-333333333333";
+const INVALID_ID = "not-a-uuid";
+
+describe("verifyOfficeDocument", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+  });
+
+  test("a successful RPC call returns success", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: null });
+
+    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID);
+
+    expect(result).toEqual({ success: true });
+    expect(rpcMock).toHaveBeenCalledWith("office_verify_applicant_document", {
+      p_applicant_id: APPLICANT_ID,
+      p_document_id: DOCUMENT_ID,
+      p_office_user_id: OFFICE_USER_ID,
+    });
+  });
+
+  test("a P0003 (state conflict) error maps to the stale-state message", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "document is not in a reviewable state" } });
+
+    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("nicht mehr in einem prüfbaren Zustand");
+    }
+  });
+
+  test("a P0002 (not found) error maps to the generic message, not the raw detail", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0002", message: "document not found for internal-id-123" } });
+
+    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).not.toContain("internal-id-123");
+    }
+  });
+
+  test("an invalid applicantId/documentId never reaches the RPC", async () => {
+    const result = await verifyOfficeDocument(INVALID_ID, DOCUMENT_ID, OFFICE_USER_ID);
+
+    expect(result.success).toBe(false);
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("rejectOfficeDocument", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+  });
+
+  test("a successful call trims the reason before sending it", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: null });
+
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "  Bild ist unscharf  ");
+
+    expect(result).toEqual({ success: true });
+    expect(rpcMock).toHaveBeenCalledWith("office_reject_applicant_document", {
+      p_applicant_id: APPLICANT_ID,
+      p_document_id: DOCUMENT_ID,
+      p_office_user_id: OFFICE_USER_ID,
+      p_rejection_reason: "Bild ist unscharf",
+    });
+  });
+
+  test("an empty (or whitespace-only) reason is rejected before the RPC is ever called", async () => {
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "   ");
+
+    expect(result.success).toBe(false);
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  test("a reason over 1000 characters is rejected before the RPC is ever called", async () => {
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "x".repeat(1001));
+
+    expect(result.success).toBe(false);
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  test("a reason at exactly 1000 characters is accepted", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: null });
+
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "x".repeat(1000));
+
+    expect(result.success).toBe(true);
+  });
+
+  test("a P0004 (validation) error from the RPC maps to the invalid-reason message", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0004", message: "rejection reason is required" } });
+
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "valid reason");
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).not.toContain("rejection reason is required");
+    }
+  });
+
+  test("a P0003 (state conflict) error maps to the stale-state message", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "document is not in a reviewable state" } });
+
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "valid reason");
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("nicht mehr in einem prüfbaren Zustand");
+    }
+  });
+});
+
+describe("getOfficeApplicantDocumentHistory", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+  });
+
+  test("maps snake_case rows to the camelCase DTO", async () => {
+    rpcMock.mockResolvedValue({
+      data: [
+        {
+          document_id: DOCUMENT_ID,
+          requirement_id: "44444444-4444-4444-4444-444444444444",
+          document_type: "identity_document",
+          status: "superseded",
+          original_filename: "old.png",
+          uploaded_at: "2026-07-01T00:00:00Z",
+          verified_at: null,
+          rejected_at: "2026-07-02T00:00:00Z",
+          rejection_reason: "Falsches Dokument",
+        },
+      ],
+      error: null,
+    });
+
+    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID);
+
+    expect(result).toEqual([
+      {
+        documentId: DOCUMENT_ID,
+        requirementId: "44444444-4444-4444-4444-444444444444",
+        documentType: "identity_document",
+        status: "superseded",
+        originalFilename: "old.png",
+        uploadedAt: "2026-07-01T00:00:00Z",
+        verifiedAt: null,
+        rejectedAt: "2026-07-02T00:00:00Z",
+        rejectionReason: "Falsches Dokument",
+      },
+    ]);
+  });
+
+  test("an empty result maps to an empty array", async () => {
+    rpcMock.mockResolvedValue({ data: [], error: null });
+
+    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID);
+
+    expect(result).toEqual([]);
+  });
+
+  test("a null data response maps to an empty array", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: null });
+
+    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID);
+
+    expect(result).toEqual([]);
+  });
+
+  test("an RPC error throws rather than returning an empty history silently", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "XXYYY", message: "boom" } });
+
+    await expect(getOfficeApplicantDocumentHistory(APPLICANT_ID)).rejects.toThrow();
+  });
+});
+
+describe("getOfficeDocumentDownloadUrl", () => {
+  beforeEach(() => {
+    tableSelectChain.maybeSingle.mockReset();
+    createSignedUrlMock.mockReset();
+    storageFromMock.mockClear();
+  });
+
+  test("a downloadable document returns a signed URL", async () => {
+    tableSelectChain.maybeSingle.mockResolvedValue({
+      data: { storage_path: "applicant-documents/some/path.png", status: "uploaded" },
+      error: null,
+    });
+    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: "https://example.invalid/signed" }, error: null });
+
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+
+    expect(result).toEqual({ success: true, signedUrl: "https://example.invalid/signed" });
+  });
+
+  test("never includes the storage path in the returned client-facing shape", async () => {
+    tableSelectChain.maybeSingle.mockResolvedValue({
+      data: { storage_path: "applicant-documents/some/path.png", status: "uploaded" },
+      error: null,
+    });
+    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: "https://example.invalid/signed" }, error: null });
+
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+
+    expect(JSON.stringify(result)).not.toContain("applicant-documents/some/path.png");
+  });
+
+  test("a missing document (wrong applicant or unknown id) returns a generic failure", async () => {
+    tableSelectChain.maybeSingle.mockResolvedValue({ data: null, error: null });
+
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+
+    expect(result.success).toBe(false);
+    expect(createSignedUrlMock).not.toHaveBeenCalled();
+  });
+
+  test("a pending_upload document is not downloadable", async () => {
+    tableSelectChain.maybeSingle.mockResolvedValue({
+      data: { storage_path: "applicant-documents/some/path.png", status: "pending_upload" },
+      error: null,
+    });
+
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+
+    expect(result.success).toBe(false);
+    expect(createSignedUrlMock).not.toHaveBeenCalled();
+  });
+
+  test("a superseded (historical) document is still downloadable", async () => {
+    tableSelectChain.maybeSingle.mockResolvedValue({
+      data: { storage_path: "applicant-documents/some/path.png", status: "superseded" },
+      error: null,
+    });
+    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: "https://example.invalid/signed" }, error: null });
+
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+
+    expect(result.success).toBe(true);
+  });
+
+  test("a Storage signing failure returns a generic error", async () => {
+    tableSelectChain.maybeSingle.mockResolvedValue({
+      data: { storage_path: "applicant-documents/some/path.png", status: "uploaded" },
+      error: null,
+    });
+    createSignedUrlMock.mockResolvedValue({ data: null, error: { name: "StorageError" } });
+
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+
+    expect(result.success).toBe(false);
+  });
+
+  test("an invalid applicantId/documentId never reaches the database", async () => {
+    const result = await getOfficeDocumentDownloadUrl(INVALID_ID, DOCUMENT_ID);
+
+    expect(result.success).toBe(false);
+    expect(tableSelectChain.maybeSingle).not.toHaveBeenCalled();
+  });
+});

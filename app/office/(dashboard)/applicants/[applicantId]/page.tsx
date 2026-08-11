@@ -10,6 +10,7 @@ import { ApplicantAdditionalInfoSection } from "@/components/office/applicant-ad
 import { ApplicantDocumentsSection } from "@/components/office/applicant-documents-section";
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
+import { getOfficeApplicantDocumentHistory } from "@/lib/office/document-review-service";
 
 export const metadata: Metadata = {
   title: "Bewerber:in | PowerPeople Office",
@@ -45,6 +46,7 @@ export default async function OfficeApplicantDetailPage({ params }: OfficeApplic
   }
 
   const { detail } = result;
+  const history = await getOfficeApplicantDocumentHistory(applicantId);
 
   return (
     <div className="flex flex-col gap-6">
@@ -55,7 +57,7 @@ export default async function OfficeApplicantDetailPage({ params }: OfficeApplic
       <ApplicantEmploymentSection detail={detail} />
       <ApplicantBankTaxSection detail={detail} />
       <ApplicantAdditionalInfoSection detail={detail} />
-      <ApplicantDocumentsSection documents={detail.documents} />
+      <ApplicantDocumentsSection applicantId={applicantId} documents={detail.documents} history={history} />
       <ApplicantSubmissionSection detail={detail} />
     </div>
   );
