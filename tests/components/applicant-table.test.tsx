@@ -29,6 +29,7 @@ const FULL_ITEM: OfficeApplicantListItem = {
   currentStatus: "employed",
   lastActivityAt: "2026-08-01T14:30:00Z",
   createdAt: "2026-07-01T00:00:00Z",
+  workflowStatus: null,
 };
 
 describe("ApplicantTable", () => {
@@ -50,6 +51,21 @@ describe("ApplicantTable", () => {
     expect(within(row).getByText("Beschäftigt")).toBeInTheDocument();
     expect(within(row).getByText("01.08.2026, 16:30")).toBeInTheDocument();
     expect(within(row).getByText("01.07.2026")).toBeInTheDocument();
+  });
+
+  test("renders the workflow-status badge, including the not-started dash", () => {
+    render(<ApplicantTable items={[FULL_ITEM]} params={BASE_PARAMS} />);
+
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(within(row).getByText("–", { selector: "span" })).toBeInTheDocument();
+  });
+
+  test("a submitted applicant with an active workflow shows its Prüfstatus label", () => {
+    const inReview: OfficeApplicantListItem = { ...FULL_ITEM, status: "submitted", workflowStatus: "in_review" };
+    render(<ApplicantTable items={[inReview]} params={BASE_PARAMS} />);
+
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(within(row).getByText("In Prüfung")).toBeInTheDocument();
   });
 
   test("handles null firstName/lastName/currentStatus/lastActivityAt gracefully", () => {

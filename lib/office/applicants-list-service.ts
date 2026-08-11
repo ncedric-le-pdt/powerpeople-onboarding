@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 
 export type OfficeApplicantStatus = "in_progress" | "submitted" | "completed" | "archived";
 
@@ -25,6 +26,8 @@ export type OfficeApplicantListItem = {
   currentStatus: OfficeApplicantCurrentStatus | null;
   lastActivityAt: string | null;
   createdAt: string;
+  /** null for any applicant with no Office review workflow yet (still 'in_progress' — see Ticket 5.13.4's migration). */
+  workflowStatus: OfficeWorkflowStatus | null;
 };
 
 export type OfficeApplicantListFilters = {
@@ -60,6 +63,7 @@ type OfficeListApplicantsRpcItem = {
   current_status: OfficeApplicantCurrentStatus | null;
   last_activity_at: string | null;
   created_at: string;
+  workflow_status: OfficeWorkflowStatus | null;
 };
 
 type OfficeListApplicantsRpcRow = {
@@ -143,6 +147,7 @@ export async function listOfficeApplicants(
       currentStatus: item.current_status,
       lastActivityAt: item.last_activity_at,
       createdAt: item.created_at,
+      workflowStatus: item.workflow_status,
     })),
     totalCount: Number(row.total_count),
     page,

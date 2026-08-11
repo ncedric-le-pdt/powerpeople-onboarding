@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ApplicantDetailHeader } from "@/components/office/applicant-detail-header";
+import { ApplicantWorkflowSection } from "@/components/office/applicant-workflow-section";
 import { ApplicantOverviewSection } from "@/components/office/applicant-overview-section";
 import { ApplicantPersonalDataSection } from "@/components/office/applicant-personal-data-section";
 import { ApplicantAddressSection } from "@/components/office/applicant-address-section";
@@ -11,6 +12,7 @@ import { ApplicantDocumentsSection } from "@/components/office/applicant-documen
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import { getOfficeApplicantDocumentHistory } from "@/lib/office/document-review-service";
+import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
 
 export const metadata: Metadata = {
   title: "Bewerber:in | PowerPeople Office",
@@ -47,10 +49,15 @@ export default async function OfficeApplicantDetailPage({ params }: OfficeApplic
 
   const { detail } = result;
   const history = await getOfficeApplicantDocumentHistory(applicantId);
+  const [workflow, workflowHistory] = await Promise.all([
+    getOfficeApplicantWorkflow(applicantId),
+    getOfficeApplicantWorkflowHistory(applicantId),
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
       <ApplicantDetailHeader detail={detail} />
+      <ApplicantWorkflowSection applicantId={applicantId} workflow={workflow} history={workflowHistory} />
       <ApplicantOverviewSection detail={detail} />
       <ApplicantPersonalDataSection detail={detail} />
       <ApplicantAddressSection detail={detail} />

@@ -1,0 +1,198 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
+const STALE_STATE_ERROR_MESSAGE =
+  "Dieser Prüfstatus hat sich zwischenzeitlich geändert. Bitte laden Sie die Seite neu.";
+const INVALID_REASON_ERROR_MESSAGE = "Bitte geben Sie einen gültigen Rückfragegrund an.";
+
+const MAX_CLARIFICATION_REASON_LENGTH = 2000;
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+/** The full state set, including 'submitted' — the only state never reachable as a client-requested transition target. */
+export type OfficeWorkflowStatus =
+  | "submitted"
+  | "in_review"
+  | "clarification_required"
+  | "applicant_corrected"
+  | "approved"
+  | "export_ready";
+
+/** Every state a Server Action may ask office_transition_applicant_workflow to move *to* — never 'submitted', which only submit_applicant_onboarding itself ever sets. */
+export type OfficeWorkflowTargetStatus = Exclude<OfficeWorkflowStatus, "submitted">;
+
+export type OfficeApplicantWorkflow = {
+  status: OfficeWorkflowStatus;
+  clarificationReason: string | null;
+  lastChangedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type OfficeWorkflowEvent = {
+  eventId: string;
+  fromStatus: OfficeWorkflowStatus | null;
+  toStatus: OfficeWorkflowStatus;
+  changedBy: string | null;
+  reason: string | null;
+  createdAt: string;
+};
+
+export type OfficeWorkflowMutationResult = { success: true } | { success: false; error: string };
+
+type OfficeGetApplicantWorkflowRpcRow = {
+  status: OfficeWorkflowStatus;
+  clarification_reason: string | null;
+  last_changed_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type OfficeGetApplicantWorkflowHistoryRpcRow = {
+  event_id: string;
+  from_status: OfficeWorkflowStatus | null;
+  to_status: OfficeWorkflowStatus;
+  changed_by: string | null;
+  reason: string | null;
+  created_at: string;
+};
+
+/**
+ * Maps a Postgrest/RPC error to a fixed, generic, German client-facing
+ * message — never the raw error.message or error.code. P0003 (state
+ * conflict — the applicant is no longer in an active review state, or
+ * the requested transition isn't valid from the current one) gets its
+ * own message because "reload the page" is genuinely actionable
+ * feedback; everything else (including P0002 "workflow/applicant not
+ * found", which a browser-supplied id should never legitimately trigger)
+ * collapses to one generic message, matching
+ * document-review-service.ts's mapMutationError.
+ */
+function mapMutationError(code: string | undefined): string {
+  if (code === "P0003") {
+    return STALE_STATE_ERROR_MESSAGE;
+  }
+  return GENERIC_ERROR_MESSAGE;
+}
+
+/**
+ * Loads the current Office workflow state for one applicant via
+ * office_get_applicant_workflow (SECURITY DEFINER, service_role-only).
+ * Returns null for an applicant with no workflow row yet — a normal,
+ * expected outcome for any applicant still 'in_progress' (the workflow
+ * only starts at submission; see the migration's own header comment),
+ * never an error. Any RPC error (including the applicant-not-found
+ * P0002, which the page's own upstream getOfficeApplicantDetail() call
+ * has already ruled out by the time this is called) throws a generic
+ * Error, matching getOfficeApplicantDocumentHistory's own posture.
+ */
+export async function getOfficeApplicantWorkflow(applicantId: string): Promise<OfficeApplicantWorkflow | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_get_applicant_workflow", {
+    p_applicant_id: applicantId,
+  });
+
+  if (error) {
+    console.error("Failed to load office applicant workflow", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to load office applicant workflow");
+  }
+
+  const rows = (data ?? []) as OfficeGetApplicantWorkflowRpcRow[];
+  const row = rows[0];
+  if (!row) {
+    return null;
+  }
+
+  return {
+    status: row.status,
+    clarificationReason: row.clarification_reason,
+    lastChangedBy: row.last_changed_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/**
+ * Loads the full transition history for one applicant via
+ * office_get_applicant_workflow_history, oldest first. Empty array for
+ * an applicant with no workflow yet — not an error, same posture as
+ * getOfficeApplicantWorkflow above.
+ */
+export async function getOfficeApplicantWorkflowHistory(applicantId: string): Promise<OfficeWorkflowEvent[]> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_get_applicant_workflow_history", {
+    p_applicant_id: applicantId,
+  });
+
+  if (error) {
+    console.error("Failed to load office applicant workflow history", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to load office applicant workflow history");
+  }
+
+  const rows = (data ?? []) as OfficeGetApplicantWorkflowHistoryRpcRow[];
+  return rows.map((row) => ({
+    eventId: row.event_id,
+    fromStatus: row.from_status,
+    toStatus: row.to_status,
+    changedBy: row.changed_by,
+    reason: row.reason,
+    createdAt: row.created_at,
+  }));
+}
+
+/**
+ * Executes one Office workflow transition via
+ * office_transition_applicant_workflow — the single RPC that owns the
+ * entire allowed-transition matrix (see the migration's own header
+ * comment for why one centralized RPC was chosen over one per
+ * transition). officeUserId must already be the server-verified
+ * caller's id (lib/office/session.ts's verifyOfficeSession()) — this
+ * function trusts its caller on that exactly like
+ * verifyOfficeDocument/rejectOfficeDocument do.
+ *
+ * clarificationReason is required, trimmed, and length-capped here as
+ * user-facing feedback *before* the RPC call whenever targetStatus is
+ * 'clarification_required' — the RPC itself re-validates the same rule
+ * server-side regardless, so this is defense-in-depth, not the sole
+ * guard. For every other target status the parameter is ignored (never
+ * sent to the RPC), matching the RPC's own "only used when transitioning
+ * into clarification_required" behavior.
+ */
+export async function transitionOfficeApplicantWorkflow(
+  applicantId: string,
+  officeUserId: string,
+  targetStatus: OfficeWorkflowTargetStatus,
+  clarificationReason?: string,
+): Promise<OfficeWorkflowMutationResult> {
+  if (!isValidUuid(applicantId) || !isValidUuid(officeUserId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  let trimmedReason: string | null = null;
+  if (targetStatus === "clarification_required") {
+    trimmedReason = (clarificationReason ?? "").trim();
+    if (trimmedReason === "" || trimmedReason.length > MAX_CLARIFICATION_REASON_LENGTH) {
+      return { success: false, error: INVALID_REASON_ERROR_MESSAGE };
+    }
+  }
+
+  const supabase = createAdminClient();
+  const { error } = await supabase.rpc("office_transition_applicant_workflow", {
+    p_applicant_id: applicantId,
+    p_target_status: targetStatus,
+    p_office_user_id: officeUserId,
+    p_clarification_reason: trimmedReason,
+  });
+
+  if (error) {
+    console.error("Failed to transition office applicant workflow", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: mapMutationError(error.code) };
+  }
+
+  return { success: true };
+}
