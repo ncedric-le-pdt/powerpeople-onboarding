@@ -89,6 +89,11 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     name: "consume_applicant_recovery_token",
     args: { p_token_hash: "x", p_new_resume_token_id: ZERO_UUID, p_new_resume_token_hash: "x" },
   },
+  // office_list_applicants (Ticket 5.13.2A) has no required arguments —
+  // every parameter defaults — so {} is a syntactically valid call. That's
+  // fine here: this suite only proves anon/authenticated never reach past
+  // the grant check (42501), not that the call would otherwise succeed.
+  { name: "office_list_applicants", args: {} },
 ];
 
 const BUSINESS_TABLES = [
@@ -211,6 +216,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     expect(applicantId).toBeTruthy();
+  });
+
+  test("service_role can execute office_list_applicants (business-logic coverage lives in office-applicants.test.ts)", async () => {
+    const { error } = await client.rpc("office_list_applicants", { p_page: 1, p_page_size: 1 });
+    expect(error).toBeNull();
   });
 
   test("service_role can only SELECT granted columns — token_hash is not among them", async () => {
