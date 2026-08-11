@@ -1,0 +1,151 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export type OfficeApplicantStatus = "in_progress" | "submitted" | "completed" | "archived";
+
+export type OfficeApplicantCurrentStatus =
+  | "school_student"
+  | "university_student"
+  | "apprentice"
+  | "employed"
+  | "job_seeking"
+  | "other";
+
+export type OfficeApplicantSortBy = "name" | "status" | "last_activity" | "created";
+export type OfficeApplicantSortDir = "asc" | "desc";
+
+export type OfficeApplicantListItem = {
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  email: string;
+  status: OfficeApplicantStatus;
+  currentStep: number;
+  progressPercentage: number;
+  currentStatus: OfficeApplicantCurrentStatus | null;
+  lastActivityAt: string | null;
+  createdAt: string;
+};
+
+export type OfficeApplicantListFilters = {
+  search?: string | null;
+  status?: OfficeApplicantStatus | null;
+  currentStatus?: OfficeApplicantCurrentStatus | null;
+  page?: number;
+  pageSize?: number;
+  sortBy?: OfficeApplicantSortBy;
+  sortDir?: OfficeApplicantSortDir;
+};
+
+export type OfficeApplicantListResult = {
+  items: OfficeApplicantListItem[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+};
+
+const DEFAULT_PAGE = 1;
+const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_SORT_BY: OfficeApplicantSortBy = "last_activity";
+const DEFAULT_SORT_DIR: OfficeApplicantSortDir = "desc";
+
+type OfficeListApplicantsRpcItem = {
+  applicant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string;
+  status: OfficeApplicantStatus;
+  current_step: number;
+  progress_percentage: number;
+  current_status: OfficeApplicantCurrentStatus | null;
+  last_activity_at: string | null;
+  created_at: string;
+};
+
+type OfficeListApplicantsRpcRow = {
+  items: OfficeListApplicantsRpcItem[];
+  total_count: number | string;
+};
+
+const GENERIC_ERROR_MESSAGE = "Failed to list office applicants";
+
+/**
+ * Loads one page of the Office applicant list via the office_list_applicants
+ * RPC (SECURITY DEFINER, service_role-only) — the sole data-access path for
+ * this view. No caller of this function ever passes broader access than the
+ * RPC itself exposes: iban/tax_id/resume_token_hash/resume_token_id are not
+ * among its returned columns at all.
+ *
+ * status omitted/undefined means the RPC's own default (every status except
+ * 'archived'); pass status: "archived" explicitly to see archived
+ * applicants.
+ *
+ * Throws on any RPC/infrastructure failure (a genuine Postgrest error, or a
+ * response that doesn't match the RPC's guaranteed one-row shape) — never
+ * returns an empty/null result to signal one. This mirrors the distinction
+ * lib/office/session.ts's verifyOfficeSession() already establishes for the
+ * Office area: a valid "no applicants match" result and an infrastructure
+ * failure are different outcomes that must never collapse into the same
+ * shape, so the eventual UI can never misread a failed call as "there are
+ * no applicants." A thrown error here is expected to propagate to a Server
+ * Component that lets it surface via the existing app/office/error.tsx
+ * boundary, exactly like verifyOfficeSession()'s own thrown errors do.
+ * The thrown Error carries only a fixed, generic message — the actual
+ * Supabase error code/detail is logged server-side only and never attached
+ * to the thrown Error, so no backend detail can reach the browser.
+ */
+export async function listOfficeApplicants(
+  filters: OfficeApplicantListFilters = {},
+): Promise<OfficeApplicantListResult> {
+  const supabase = createAdminClient();
+  const page = filters.page ?? DEFAULT_PAGE;
+  const pageSize = filters.pageSize ?? DEFAULT_PAGE_SIZE;
+  const trimmedSearch = filters.search?.trim();
+
+  const { data, error } = await supabase.rpc("office_list_applicants", {
+    p_search: trimmedSearch ? trimmedSearch : null,
+    p_status: filters.status ?? null,
+    p_current_status: filters.currentStatus ?? null,
+    p_page: page,
+    p_page_size: pageSize,
+    p_sort_by: filters.sortBy ?? DEFAULT_SORT_BY,
+    p_sort_dir: filters.sortDir ?? DEFAULT_SORT_DIR,
+  });
+
+  if (error) {
+    console.error("Failed to list office applicants", {
+      code: error.code ?? "UNKNOWN",
+    });
+    throw new Error(GENERIC_ERROR_MESSAGE);
+  }
+
+  // office_list_applicants always returns exactly one row (items +
+  // total_count) — see the migration's own comment. Anything else (zero
+  // rows, more than one, a missing `items`/`total_count`) is a contract
+  // violation, not "no applicants," so it's treated as an infrastructure
+  // failure too, not silently coerced into an empty result.
+  const rows = data as OfficeListApplicantsRpcRow[] | null;
+  const row = rows?.length === 1 ? rows[0] : undefined;
+  if (!row || !Array.isArray(row.items) || row.total_count === undefined || row.total_count === null) {
+    console.error("Failed to list office applicants", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error(GENERIC_ERROR_MESSAGE);
+  }
+
+  return {
+    items: row.items.map((item) => ({
+      applicantId: item.applicant_id,
+      firstName: item.first_name,
+      lastName: item.last_name,
+      email: item.email,
+      status: item.status,
+      currentStep: item.current_step,
+      progressPercentage: item.progress_percentage,
+      currentStatus: item.current_status,
+      lastActivityAt: item.last_activity_at,
+      createdAt: item.created_at,
+    })),
+    totalCount: Number(row.total_count),
+    page,
+    pageSize,
+  };
+}
