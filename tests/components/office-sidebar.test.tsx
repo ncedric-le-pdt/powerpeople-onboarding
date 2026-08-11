@@ -38,6 +38,23 @@ describe("OfficeSidebar", () => {
     expect(link.className).not.toMatch(/text-brand-pink/);
   });
 
+  test("renders the Bewerber:innen nav item linking to /office/applicants", () => {
+    mockedUsePathname.mockReturnValue("/office");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const link = screen.getByRole("link", { name: "Bewerber:innen" });
+    expect(link).toHaveAttribute("href", "/office/applicants");
+  });
+
+  test("marks the Bewerber:innen link active when the current pathname matches its href", () => {
+    mockedUsePathname.mockReturnValue("/office/applicants");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const link = screen.getByRole("link", { name: "Bewerber:innen" });
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+  });
+
   test("does not render a backdrop when closed", () => {
     mockedUsePathname.mockReturnValue("/office");
     const { container } = render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);

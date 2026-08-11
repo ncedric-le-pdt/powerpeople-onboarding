@@ -1,0 +1,114 @@
+import { describe, expect, test } from "vitest";
+import {
+  buildApplicantListHref,
+  parseApplicantListParams,
+  type ApplicantListParams,
+} from "@/lib/office/applicant-list-params";
+
+describe("parseApplicantListParams", () => {
+  test("an empty object falls back to every default", () => {
+    expect(parseApplicantListParams({})).toEqual({
+      search: null,
+      status: null,
+      currentStatus: null,
+      page: 1,
+      sortBy: "last_activity",
+      sortDir: "desc",
+    });
+  });
+
+  test("valid values are all passed through", () => {
+    expect(
+      parseApplicantListParams({
+        search: "anna",
+        status: "submitted",
+        currentStatus: "apprentice",
+        page: "3",
+        sort: "name",
+        dir: "asc",
+      }),
+    ).toEqual({
+      search: "anna",
+      status: "submitted",
+      currentStatus: "apprentice",
+      page: 3,
+      sortBy: "name",
+      sortDir: "asc",
+    });
+  });
+
+  test("whitespace-only search is treated as absent", () => {
+    expect(parseApplicantListParams({ search: "   " }).search).toBeNull();
+  });
+
+  test("search is trimmed", () => {
+    expect(parseApplicantListParams({ search: "  anna  " }).search).toBe("anna");
+  });
+
+  test("an unrecognized status falls back to null (no filter), not the raw string", () => {
+    expect(parseApplicantListParams({ status: "not-a-status" }).status).toBeNull();
+  });
+
+  test("an unrecognized current_status falls back to null", () => {
+    expect(parseApplicantListParams({ currentStatus: "not-a-status" }).currentStatus).toBeNull();
+  });
+
+  test.each(["0", "-1", "abc", "1.5", ""])("an invalid page value %s falls back to 1", (page) => {
+    expect(parseApplicantListParams({ page }).page).toBe(1);
+  });
+
+  test("an unrecognized sort value falls back to the default sort", () => {
+    expect(parseApplicantListParams({ sort: "not-a-column" }).sortBy).toBe("last_activity");
+  });
+
+  test("an unrecognized sort direction falls back to the default direction", () => {
+    expect(parseApplicantListParams({ dir: "sideways" }).sortDir).toBe("desc");
+  });
+
+  test("a duplicated query param (array value) uses only the first occurrence", () => {
+    expect(parseApplicantListParams({ search: ["first", "second"] }).search).toBe("first");
+  });
+});
+
+describe("buildApplicantListHref", () => {
+  const defaults: ApplicantListParams = {
+    search: null,
+    status: null,
+    currentStatus: null,
+    page: 1,
+    sortBy: "last_activity",
+    sortDir: "desc",
+  };
+
+  test("all-default params produce the bare route with no query string", () => {
+    expect(buildApplicantListHref(defaults, {})).toBe("/office/applicants");
+  });
+
+  test("a search override adds only the search param", () => {
+    expect(buildApplicantListHref(defaults, { search: "anna" })).toBe("/office/applicants?search=anna");
+  });
+
+  test("page > 1 is included, page === 1 is omitted", () => {
+    expect(buildApplicantListHref(defaults, { page: 2 })).toBe("/office/applicants?page=2");
+    expect(buildApplicantListHref({ ...defaults, page: 2 }, { page: 1 })).toBe("/office/applicants");
+  });
+
+  test("a non-default sort is included, the default sort is omitted", () => {
+    expect(buildApplicantListHref(defaults, { sortBy: "name" })).toBe("/office/applicants?sort=name");
+    expect(buildApplicantListHref({ ...defaults, sortBy: "name" }, { sortBy: "last_activity" })).toBe(
+      "/office/applicants",
+    );
+  });
+
+  test("overrides merge onto the current state rather than replacing it", () => {
+    const current: ApplicantListParams = { ...defaults, search: "anna", status: "submitted" };
+    expect(buildApplicantListHref(current, { page: 2 })).toBe(
+      "/office/applicants?search=anna&status=submitted&page=2",
+    );
+  });
+
+  test("setting a filter back to null removes it from the URL", () => {
+    const current: ApplicantListParams = { ...defaults, status: "submitted" };
+    expect(buildApplicantListHref(current, { status: null })).toBe("/office/applicants");
+  });
+});
