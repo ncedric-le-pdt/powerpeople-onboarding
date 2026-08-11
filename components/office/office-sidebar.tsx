@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
-import { LayoutDashboard, X } from "lucide-react";
+import { LayoutDashboard, Users, X } from "lucide-react";
 import type { ComponentType } from "react";
 
 type OfficeNavItem = {
@@ -12,13 +12,14 @@ type OfficeNavItem = {
   icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 };
 
-// Exactly one real destination this ticket (5.13.1) — applicant
-// management, document review, and exports are all deferred to later
-// tickets, and no placeholder links are added just to populate this
-// list. The active-highlighting logic below already generalizes to any
+// Ticket 5.13.2B adds the second real destination (Bewerber:innen).
+// Document review, exports, and every other future module are still
+// deferred — no placeholder links are added just to populate this list.
+// The active-highlighting logic below already generalizes to any
 // number of items, so future tickets only need to extend this array.
 const NAV_ITEMS: OfficeNavItem[] = [
   { label: "Dashboard", href: "/office", icon: LayoutDashboard },
+  { label: "Bewerber:innen", href: "/office/applicants", icon: Users },
 ];
 
 type OfficeSidebarProps = {
