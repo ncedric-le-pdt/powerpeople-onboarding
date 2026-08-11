@@ -24,10 +24,8 @@ function ariaSortFor(params: ApplicantListParams, column: OfficeApplicantSortBy)
 /**
  * Server-rendered table — the only client-side piece is SortButton
  * inside each sortable header. The "Öffnen" action links to
- * /office/applicants/[applicantId], which doesn't exist yet (Ticket
- * 5.13.2C builds it): following it today safely 404s via Next's default
- * not-found handling rather than erroring, which is an explicitly
- * acceptable interim behavior for this ticket.
+ * /office/applicants/[applicantId] (Ticket 5.13.2C's read-only detail
+ * page).
  */
 export function ApplicantTable({ items, params }: ApplicantTableProps) {
   return (

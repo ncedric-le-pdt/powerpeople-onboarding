@@ -1,0 +1,134 @@
+import { describe, expect, test } from "vitest";
+import {
+  NOT_SPECIFIED_LABEL,
+  displayBoolean,
+  displayValue,
+  formatDocumentStatusLabel,
+  formatDocumentTypeLabel,
+  formatEmploymentPriorityLabel,
+  formatEmploymentTypeLabel,
+  formatGenderLabel,
+  formatGermanDateOnly,
+  formatInsuranceStatusLabel,
+  formatInsuranceTypeLabel,
+  formatMaritalStatusLabel,
+  formatSecondaryEmploymentTypeLabel,
+} from "@/lib/office/applicant-detail-labels";
+
+describe("displayValue", () => {
+  test("null falls back to the not-specified label", () => {
+    expect(displayValue(null)).toBe(NOT_SPECIFIED_LABEL);
+  });
+
+  test("whitespace-only falls back to the not-specified label", () => {
+    expect(displayValue("   ")).toBe(NOT_SPECIFIED_LABEL);
+  });
+
+  test("a real value is trimmed and returned as-is", () => {
+    expect(displayValue("  Berlin  ")).toBe("Berlin");
+  });
+});
+
+describe("displayBoolean", () => {
+  test("null falls back to the not-specified label, not a silent 'Nein'", () => {
+    expect(displayBoolean(null)).toBe(NOT_SPECIFIED_LABEL);
+  });
+
+  test("true renders as Ja, false as Nein", () => {
+    expect(displayBoolean(true)).toBe("Ja");
+    expect(displayBoolean(false)).toBe("Nein");
+  });
+});
+
+describe("formatGenderLabel", () => {
+  test("a canonical German value passes through", () => {
+    expect(formatGenderLabel("Weiblich")).toBe("Weiblich");
+  });
+
+  test("a legacy English value is resolved to its German equivalent", () => {
+    expect(formatGenderLabel("female")).toBe("Weiblich");
+  });
+
+  test("null falls back to the not-specified label", () => {
+    expect(formatGenderLabel(null)).toBe(NOT_SPECIFIED_LABEL);
+  });
+});
+
+describe("formatMaritalStatusLabel", () => {
+  test("a legacy English value is resolved", () => {
+    expect(formatMaritalStatusLabel("married")).toBe("Verheiratet");
+  });
+
+  test("null falls back to the not-specified label", () => {
+    expect(formatMaritalStatusLabel(null)).toBe(NOT_SPECIFIED_LABEL);
+  });
+});
+
+describe("formatEmploymentTypeLabel / formatEmploymentPriorityLabel / formatSecondaryEmploymentTypeLabel", () => {
+  test("known enum values map to German labels", () => {
+    expect(formatEmploymentTypeLabel("full_time")).toBe("Vollzeit");
+    expect(formatEmploymentPriorityLabel("primary")).toBe("Hauptbeschäftigung");
+    expect(formatSecondaryEmploymentTypeLabel("mini_job")).toBe("Minijob");
+  });
+
+  test("null falls back to the not-specified label for all three", () => {
+    expect(formatEmploymentTypeLabel(null)).toBe(NOT_SPECIFIED_LABEL);
+    expect(formatEmploymentPriorityLabel(null)).toBe(NOT_SPECIFIED_LABEL);
+    expect(formatSecondaryEmploymentTypeLabel(null)).toBe(NOT_SPECIFIED_LABEL);
+  });
+
+  test("an unrecognized value is preserved as plain text, not discarded", () => {
+    expect(formatEmploymentTypeLabel("some_legacy_value")).toBe("some_legacy_value");
+  });
+});
+
+describe("formatInsuranceTypeLabel / formatInsuranceStatusLabel", () => {
+  test("known enum values map to German labels", () => {
+    expect(formatInsuranceTypeLabel("gesetzlich")).toBe("Gesetzlich versichert");
+    expect(formatInsuranceStatusLabel("family")).toBe("Familienversichert");
+  });
+
+  test("null falls back to the not-specified label", () => {
+    expect(formatInsuranceTypeLabel(null)).toBe(NOT_SPECIFIED_LABEL);
+    expect(formatInsuranceStatusLabel(null)).toBe(NOT_SPECIFIED_LABEL);
+  });
+});
+
+describe("formatGermanDateOnly", () => {
+  test("formats a bare YYYY-MM-DD value as DD.MM.YYYY", () => {
+    expect(formatGermanDateOnly("1990-05-15")).toBe("15.05.1990");
+  });
+
+  test("null falls back to the not-specified label", () => {
+    expect(formatGermanDateOnly(null)).toBe(NOT_SPECIFIED_LABEL);
+  });
+
+  test("a value that doesn't match the expected pattern is returned unchanged, not discarded", () => {
+    expect(formatGermanDateOnly("not-a-date")).toBe("not-a-date");
+  });
+});
+
+describe("formatDocumentTypeLabel", () => {
+  test("a known document type maps to its German label", () => {
+    expect(formatDocumentTypeLabel("identity_document")).toBe("Ausweisdokument");
+  });
+
+  test("an unknown document type falls back to the raw value, never hidden", () => {
+    expect(formatDocumentTypeLabel("some_future_type")).toBe("some_future_type");
+  });
+});
+
+describe("formatDocumentStatusLabel", () => {
+  test("null (no active document) renders as 'Nicht hochgeladen'", () => {
+    expect(formatDocumentStatusLabel(null)).toBe("Nicht hochgeladen");
+  });
+
+  test.each([
+    ["pending_upload", "Upload noch nicht bestätigt"],
+    ["uploaded", "Hochgeladen"],
+    ["verified", "Geprüft"],
+    ["rejected", "Abgelehnt"],
+  ] as const)("%s → %s", (status, label) => {
+    expect(formatDocumentStatusLabel(status)).toBe(label);
+  });
+});

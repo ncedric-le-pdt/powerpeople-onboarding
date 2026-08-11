@@ -1,0 +1,70 @@
+import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
+
+// Plain object factory (no server-only import — this is a component-test
+// fixture, not a service call) used by every components/office/applicant-*-section
+// component test. Reduces duplicating this 40+ field object across each
+// of those files. Every field is a realistic, valid value by default;
+// tests override only the specific field(s) they need to exercise.
+export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDetail> = {}): OfficeApplicantDetail {
+  return {
+    applicantId: "11111111-1111-1111-1111-111111111111",
+    status: "in_progress",
+    currentStep: 3,
+    progressPercentage: 40,
+    lastActivityAt: "2026-08-01T14:30:00Z",
+    createdAt: "2026-07-01T00:00:00Z",
+    submittedAt: null,
+    completedAt: null,
+
+    firstName: "Anna",
+    lastName: "Muster",
+    dateOfBirth: "1990-05-15",
+    placeOfBirth: "Berlin",
+    countryOfBirth: "Deutschland",
+    nationality: "Deutschland",
+    gender: "Weiblich",
+    maritalStatus: "Ledig",
+
+    email: "anna@example.invalid",
+    contactPhone: "+49 151 23456789",
+    street: "Musterstraße",
+    houseNumber: "12a",
+    addressAddition: null,
+    postalCode: "10115",
+    city: "Berlin",
+    country: "Deutschland",
+
+    currentStatus: "employed",
+    otherCurrentStatus: null,
+    preferredEmploymentType: "full_time",
+    desiredStartDate: "2027-01-01",
+    weeklyHours: "40",
+    employmentPriority: "primary",
+    hasSecondaryEmployment: false,
+    secondaryEmploymentType: null,
+    secondaryEmploymentOther: null,
+    apprenticeshipCompanyName: null,
+
+    accountHolder: "Anna Muster",
+    ibanMasked: "••••••••••••••••••3000",
+    taxIdMasked: "•••••••8901",
+
+    insuranceType: "gesetzlich",
+    insuranceStatus: "self",
+    providerName: "AOK",
+    isEuCitizen: true,
+    hasResidencePermit: null,
+    hasWorkPermit: null,
+    permitValidUntil: null,
+
+    informationCorrect: false,
+    privacyNoticeAcknowledged: false,
+    documentAuthenticityConfirmed: false,
+    privacyNoticeVersion: null,
+    declarationsConfirmedAt: null,
+
+    documents: [],
+
+    ...overrides,
+  };
+}
