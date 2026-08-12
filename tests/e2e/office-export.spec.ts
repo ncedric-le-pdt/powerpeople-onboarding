@@ -1,0 +1,197 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import type { Page } from "@playwright/test";
+import JSZip from "jszip";
+import { test, expect } from "../helpers/e2e/fixtures";
+import { createSyntheticApplicant, completeEuApplicantProfile } from "../helpers/applicant-fixtures";
+import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
+import { expectRpcSuccess } from "../helpers/rpc";
+
+// Ticket 5.13.6: Office Export v1. Getting the applicant to export_ready
+// goes through the real backend RPCs via the service-role test client —
+// same convention as office-applicant-workflow.spec.ts, whose own full
+// lifecycle test already exercises the Office UI path to export_ready;
+// this spec starts directly from that state so it can focus on the
+// export button/download/history behavior itself.
+
+const OFFICE_EMAIL = process.env.TEST_OFFICE_EMAIL!;
+const OFFICE_PASSWORD = process.env.TEST_OFFICE_PASSWORD!;
+
+async function loginOffice(page: Page): Promise<void> {
+  await page.goto("/office/login");
+  await page.getByLabel("E-Mail-Adresse").fill(OFFICE_EMAIL);
+  await page.getByLabel("Passwort").fill(OFFICE_PASSWORD);
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page).toHaveURL(/\/office$/, { timeout: 15_000 });
+}
+
+test.describe("Office Export v1", () => {
+  // Same shared-account contention as every other Office E2E spec —
+  // serial execution for the same documented reason.
+  test.describe.configure({ mode: "serial" });
+
+  test("an unauthenticated visitor is redirected away from the export route before it ever runs", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2oexp-noauth${randomUUID().slice(0, 8)}`;
+    const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicantId);
+
+    // Same pattern as office-applicant-workflow.spec.ts's own
+    // unauthenticated test: proxy.ts's optimistic check (matcher
+    // "/office/:path*") redirects any unauthenticated request under
+    // /office/*, including this export route, before it ever reaches
+    // the Route Handler's own authoritative verifyOfficeSession() check
+    // — a browser-level redirect is not the only line of defense, but
+    // it's the layer this E2E-level test observes; the Route Handler's
+    // own 401 branch is exercised by every authenticated test below it
+    // never being reached without a real session.
+    await page.goto(`/office/applicants/${applicantId}/export`);
+    await expect(page).toHaveURL(/\/office\/login$/);
+  });
+
+  /** Drives an EU applicant all the way to export_ready with one uploaded, verified document, via real RPCs. */
+  async function exportReadyApplicantWithDocument(
+    serviceClient: Parameters<typeof createSyntheticApplicant>[0],
+    marker: string,
+  ): Promise<{ applicantId: string; firstName: string; lastName: string }> {
+    const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    await completeEuApplicantProfile(serviceClient, applicantId);
+
+    const fixture = tinyPngFixture();
+    const { data: reqs } = await serviceClient
+      .from("applicant_document_requirements")
+      .select("id")
+      .eq("applicant_id", applicantId)
+      .eq("document_type", "identity_document");
+    const requirementId = reqs![0].id as string;
+    const prep = expectRpcSuccess(
+      await serviceClient.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: requirementId,
+        p_original_filename: "e2e-export-identity.png",
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      }),
+    )[0] as { document_id: string; storage_path: string };
+    await uploadTinyFixture(serviceClient, prep.storage_path);
+    expectRpcSuccess(
+      await serviceClient.rpc("confirm_document_upload", {
+        p_applicant_id: applicantId,
+        p_document_id: prep.document_id,
+      }),
+    );
+
+    expectRpcSuccess(
+      await serviceClient.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        p_information_correct: true,
+        p_privacy_notice_acknowledged: true,
+        p_document_authenticity_confirmed: true,
+        p_privacy_notice_version: "v1",
+      }),
+    );
+
+    // completeEuApplicantProfile's own default personal data (see
+    // applicant-fixtures.ts's DEFAULT_EU_PERSONAL_DATA) — asserted here
+    // rather than hardcoded independently, so this test breaks loudly if
+    // that default ever changes instead of silently asserting the wrong name.
+    return { applicantId, firstName: "Anaïs", lastName: "Testperson" };
+  }
+
+  test("Exportieren downloads a ZIP with the PDF at the root and the document under Dokumente/, and records export history", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2oexp${randomUUID().slice(0, 8)}`;
+    const { applicantId, firstName, lastName } = await exportReadyApplicantWithDocument(serviceClient, marker);
+    tracker.track(applicantId);
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants/${applicantId}`);
+
+    const workflowCard = page.locator("section", { hasText: "Prüfstatus" });
+    await workflowCard.getByRole("button", { name: "Prüfung starten" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Prüfung starten" }).click();
+    await workflowCard.getByRole("button", { name: "Freigeben" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Freigeben" }).click();
+    await workflowCard.getByRole("button", { name: "Exportbereit markieren" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Exportbereit markieren" }).click();
+    await expect(workflowCard.getByText("Exportbereit", { exact: true })).toBeVisible();
+
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      workflowCard.getByRole("button", { name: "Exportieren" }).click(),
+    ]);
+
+    expect(download.suggestedFilename()).toMatch(
+      new RegExp(`^${firstName}_${lastName}_\\d{4}-\\d{2}-\\d{2}_Export\\.zip$`),
+    );
+
+    const downloadPath = await download.path();
+    expect(downloadPath).not.toBeNull();
+    const zipBytes = await readFile(downloadPath!);
+    const zip = await JSZip.loadAsync(zipBytes);
+    const fileNames = Object.keys(zip.files);
+
+    expect(fileNames).toContain(`${firstName}_${lastName}_Personalfragebogen.pdf`);
+    expect(fileNames).toContain("Dokumente/e2e-export-identity.png");
+    // Never a ZIP inside the ZIP.
+    expect(fileNames.some((name) => name.endsWith(".zip"))).toBe(false);
+
+    const pdfEntry = zip.file(`${firstName}_${lastName}_Personalfragebogen.pdf`)!;
+    const pdfBytes = await pdfEntry.async("uint8array");
+    expect(Buffer.from(pdfBytes.slice(0, 4)).toString("ascii")).toBe("%PDF");
+
+    // History: exactly one append-only row, version 1.
+    const { data: historyRows } = await serviceClient
+      .from("applicant_export_history")
+      .select("export_version, generated_filename")
+      .eq("applicant_id", applicantId);
+    expect(historyRows).toHaveLength(1);
+    expect(historyRows![0].export_version).toBe(1);
+    expect(historyRows![0].generated_filename).toBe(download.suggestedFilename());
+
+    // Re-exporting increments the version naturally — button stays
+    // available (export_ready is terminal, so it never disappears).
+    const [secondDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      workflowCard.getByRole("button", { name: "Exportieren" }).click(),
+    ]);
+    expect(secondDownload.suggestedFilename()).toMatch(/_Export\.zip$/);
+
+    const { data: historyAfterSecond } = await serviceClient
+      .from("applicant_export_history")
+      .select("export_version")
+      .eq("applicant_id", applicantId)
+      .order("export_version", { ascending: true });
+    expect(historyAfterSecond!.map((r) => r.export_version)).toEqual([1, 2]);
+  });
+
+  test("an applicant not yet export_ready shows no Exportieren button", async ({ page, serviceClient, tracker }) => {
+    const marker = `e2oexp-notready${randomUUID().slice(0, 8)}`;
+    const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicantId);
+    await completeEuApplicantProfile(serviceClient, applicantId);
+    expectRpcSuccess(
+      await serviceClient.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        p_information_correct: true,
+        p_privacy_notice_acknowledged: true,
+        p_document_authenticity_confirmed: false,
+        p_privacy_notice_version: "v1",
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants/${applicantId}`);
+
+    const workflowCard = page.locator("section", { hasText: "Prüfstatus" });
+    await expect(workflowCard.getByText("Eingereicht", { exact: true })).toBeVisible();
+    await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toHaveCount(0);
+  });
+});

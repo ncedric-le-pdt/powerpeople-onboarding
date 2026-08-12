@@ -1,5 +1,6 @@
 import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
 import { WorkflowActions } from "@/components/office/workflow-actions";
+import { ExportActions } from "@/components/office/export-actions";
 import { formatGermanDateTime, formatWorkflowStatusLabel } from "@/lib/office/applicant-labels";
 import type { OfficeApplicantWorkflow, OfficeWorkflowEvent } from "@/lib/office/applicant-workflow-service";
 
@@ -39,6 +40,7 @@ export function ApplicantWorkflowSection({ applicantId, workflow, history }: App
           )}
 
           <WorkflowActions applicantId={applicantId} status={workflow.status} />
+          <ExportActions applicantId={applicantId} status={workflow.status} />
 
           {history.length > 0 && (
             <div className="flex flex-col gap-2 border-t border-brand-border pt-3">
