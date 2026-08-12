@@ -4,6 +4,7 @@ import type {
   OfficeApplicantSortDir,
   OfficeApplicantStatus,
 } from "@/lib/office/applicants-list-service";
+import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 
 const VALID_STATUSES: readonly OfficeApplicantStatus[] = [
   "in_progress",
@@ -24,6 +25,15 @@ const VALID_CURRENT_STATUSES: readonly OfficeApplicantCurrentStatus[] = [
 const VALID_SORT_BY: readonly OfficeApplicantSortBy[] = ["name", "status", "last_activity", "created"];
 const VALID_SORT_DIR: readonly OfficeApplicantSortDir[] = ["asc", "desc"];
 
+const VALID_WORKFLOW_STATUSES: readonly OfficeWorkflowStatus[] = [
+  "submitted",
+  "in_review",
+  "clarification_required",
+  "applicant_corrected",
+  "approved",
+  "export_ready",
+];
+
 export const DEFAULT_SORT_BY: OfficeApplicantSortBy = "last_activity";
 export const DEFAULT_SORT_DIR: OfficeApplicantSortDir = "desc";
 
@@ -31,6 +41,7 @@ export type ApplicantListParams = {
   search: string | null;
   status: OfficeApplicantStatus | null;
   currentStatus: OfficeApplicantCurrentStatus | null;
+  workflowStatus: OfficeWorkflowStatus | null;
   page: number;
   sortBy: OfficeApplicantSortBy;
   sortDir: OfficeApplicantSortDir;
@@ -65,6 +76,9 @@ export function parseApplicantListParams(raw: RawApplicantListSearchParams): App
   const rawCurrentStatus = firstValue(raw.currentStatus);
   const currentStatus = isOneOf(rawCurrentStatus, VALID_CURRENT_STATUSES) ? rawCurrentStatus : null;
 
+  const rawWorkflowStatus = firstValue(raw.workflowStatus);
+  const workflowStatus = isOneOf(rawWorkflowStatus, VALID_WORKFLOW_STATUSES) ? rawWorkflowStatus : null;
+
   const rawPage = firstValue(raw.page);
   const parsedPage = rawPage !== undefined ? Number.parseInt(rawPage, 10) : NaN;
   const page = Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
@@ -75,7 +89,7 @@ export function parseApplicantListParams(raw: RawApplicantListSearchParams): App
   const rawSortDir = firstValue(raw.dir);
   const sortDir = isOneOf(rawSortDir, VALID_SORT_DIR) ? rawSortDir : DEFAULT_SORT_DIR;
 
-  return { search, status, currentStatus, page, sortBy, sortDir };
+  return { search, status, currentStatus, workflowStatus, page, sortBy, sortDir };
 }
 
 /**
@@ -97,6 +111,7 @@ export function buildApplicantListHref(
   if (next.search) params.set("search", next.search);
   if (next.status) params.set("status", next.status);
   if (next.currentStatus) params.set("currentStatus", next.currentStatus);
+  if (next.workflowStatus) params.set("workflowStatus", next.workflowStatus);
   if (next.page > 1) params.set("page", String(next.page));
   if (next.sortBy !== DEFAULT_SORT_BY) params.set("sort", next.sortBy);
   if (next.sortDir !== DEFAULT_SORT_DIR) params.set("dir", next.sortDir);

@@ -31,12 +31,17 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
     search: params.search,
     status: params.status,
     currentStatus: params.currentStatus,
+    workflowStatus: params.workflowStatus,
     page: params.page,
     sortBy: params.sortBy,
     sortDir: params.sortDir,
   });
 
-  const hasActiveFilters = params.search !== null || params.status !== null || params.currentStatus !== null;
+  const hasActiveFilters =
+    params.search !== null ||
+    params.status !== null ||
+    params.currentStatus !== null ||
+    params.workflowStatus !== null;
 
   return (
     <div className="flex flex-col gap-6">

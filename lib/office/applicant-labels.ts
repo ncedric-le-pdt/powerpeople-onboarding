@@ -3,6 +3,7 @@ import type {
   OfficeApplicantStatus,
 } from "@/lib/office/applicants-list-service";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
+import type { OfficeAttentionReason } from "@/lib/office/dashboard-service";
 
 // Central label maps — the only place a raw enum value from
 // office_list_applicants is translated into German display text. No
@@ -51,6 +52,21 @@ export function formatCurrentStatusLabel(currentStatus: OfficeApplicantCurrentSt
 /** null means no Office review workflow has started yet — not an error. */
 export function formatWorkflowStatusLabel(status: OfficeWorkflowStatus | null): string {
   return status === null ? OFFICE_WORKFLOW_NOT_STARTED_LABEL : OFFICE_WORKFLOW_STATUS_LABELS[status];
+}
+
+/**
+ * Dashboard "Benötigt Aufmerksamkeit" reason labels (Ticket 5.13.5).
+ * Three of the four reasons are exactly the corresponding workflow
+ * status — reusing OFFICE_WORKFLOW_STATUS_LABELS instead of a second,
+ * near-duplicate set of German strings. Only 'document_rejected' has no
+ * workflow-status counterpart (it's a document-domain fact, not a
+ * workflow state) and gets its own label.
+ */
+export function formatAttentionReasonLabel(reason: OfficeAttentionReason): string {
+  if (reason === "document_rejected") {
+    return "Dokument abgelehnt";
+  }
+  return OFFICE_WORKFLOW_STATUS_LABELS[reason];
 }
 
 /** Both null (no name saved yet) and empty/whitespace-only names fall back to "–". */

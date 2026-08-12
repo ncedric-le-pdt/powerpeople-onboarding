@@ -14,18 +14,20 @@ const BASE_PARAMS: ApplicantListParams = {
   search: null,
   status: null,
   currentStatus: null,
+  workflowStatus: null,
   page: 1,
   sortBy: "last_activity",
   sortDir: "desc",
 };
 
 describe("ApplicantFilters", () => {
-  test("has accessible labels for the search field and both selects", () => {
+  test("has accessible labels for the search field and all three selects", () => {
     render(<ApplicantFilters current={BASE_PARAMS} />);
 
     expect(screen.getByLabelText("Suche")).toBeInTheDocument();
     expect(screen.getByLabelText("Bewerberstatus")).toBeInTheDocument();
     expect(screen.getByLabelText("Beschäftigungsstatus")).toBeInTheDocument();
+    expect(screen.getByLabelText("Prüfstatus")).toBeInTheDocument();
   });
 
   test("submitting the search field navigates with the search param and resets to page 1", async () => {
@@ -74,6 +76,24 @@ describe("ApplicantFilters", () => {
     await user.selectOptions(screen.getByLabelText("Beschäftigungsstatus"), "Auszubildende/r");
 
     expect(pushMock).toHaveBeenCalledWith("/office/applicants?currentStatus=apprentice");
+  });
+
+  test("changing the workflow-status filter navigates with the workflowStatus param", async () => {
+    const user = userEvent.setup();
+    render(<ApplicantFilters current={{ ...BASE_PARAMS, page: 2 }} />);
+
+    await user.selectOptions(screen.getByLabelText("Prüfstatus"), "In Prüfung");
+
+    expect(pushMock).toHaveBeenCalledWith("/office/applicants?workflowStatus=in_review");
+  });
+
+  test("selecting 'Alle' on the workflow-status filter clears the workflowStatus param", async () => {
+    const user = userEvent.setup();
+    render(<ApplicantFilters current={{ ...BASE_PARAMS, workflowStatus: "in_review" }} />);
+
+    await user.selectOptions(screen.getByLabelText("Prüfstatus"), "Alle");
+
+    expect(pushMock).toHaveBeenCalledWith("/office/applicants");
   });
 
   test("status select never exposes a raw enum value as an option label", () => {

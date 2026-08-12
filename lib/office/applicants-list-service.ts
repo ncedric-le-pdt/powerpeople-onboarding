@@ -34,6 +34,7 @@ export type OfficeApplicantListFilters = {
   search?: string | null;
   status?: OfficeApplicantStatus | null;
   currentStatus?: OfficeApplicantCurrentStatus | null;
+  workflowStatus?: OfficeWorkflowStatus | null;
   page?: number;
   pageSize?: number;
   sortBy?: OfficeApplicantSortBy;
@@ -114,6 +115,7 @@ export async function listOfficeApplicants(
     p_page_size: pageSize,
     p_sort_by: filters.sortBy ?? DEFAULT_SORT_BY,
     p_sort_dir: filters.sortDir ?? DEFAULT_SORT_DIR,
+    p_workflow_status: filters.workflowStatus ?? null,
   });
 
   if (error) {
