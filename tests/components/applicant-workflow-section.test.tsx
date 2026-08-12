@@ -101,11 +101,12 @@ describe("ApplicantWorkflowSection", () => {
     expect(items[2]).toHaveTextContent("Bitte Ausweis nachreichen");
   });
 
-  test("the terminal export_ready state renders no action buttons", () => {
+  test("the terminal export_ready state renders no workflow-transition buttons, only Exportieren (Ticket 5.13.6)", () => {
     const workflow: OfficeApplicantWorkflow = { ...IN_REVIEW_WORKFLOW, status: "export_ready" };
     render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={workflow} history={[]} />);
 
     expect(screen.getByText("Exportbereit")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Exportieren" })).toBeInTheDocument();
   });
 });

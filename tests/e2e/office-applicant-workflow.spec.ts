@@ -124,8 +124,11 @@ test.describe("Office applicant review workflow", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Exportbereit markieren" }).click();
     await expect(workflowCard.getByText("Exportbereit", { exact: true })).toBeVisible();
 
-    // 10. Terminal: no further action available.
-    await expect(workflowCard.getByRole("button")).toHaveCount(0);
+    // 10. Terminal: no further workflow-transition action available —
+    // only "Exportieren" (Ticket 5.13.6), covered by its own dedicated
+    // spec (office-export.spec.ts).
+    await expect(workflowCard.getByRole("button")).toHaveCount(1);
+    await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toBeVisible();
 
     // Verlauf shows the full history, oldest first.
     await expect(workflowCard.getByText("Verlauf")).toBeVisible();

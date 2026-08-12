@@ -122,6 +122,13 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   { name: "office_get_applicant_workflow_history", args: { p_applicant_id: ZERO_UUID } },
   // office_get_dashboard_summary (Ticket 5.13.5) has no arguments.
   { name: "office_get_dashboard_summary", args: {} },
+  // office_record_applicant_export (Ticket 5.13.6) — same
+  // deliberately-invalid-argument convention as every other entry here;
+  // success-path/version-numbering coverage lives in office-export.test.ts.
+  {
+    name: "office_record_applicant_export",
+    args: { p_applicant_id: ZERO_UUID, p_office_user_id: ZERO_UUID, p_generated_filename: "x.zip" },
+  },
 ];
 
 const BUSINESS_TABLES = [
