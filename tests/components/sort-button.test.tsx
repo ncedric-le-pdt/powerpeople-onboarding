@@ -14,6 +14,7 @@ const BASE_PARAMS: ApplicantListParams = {
   search: null,
   status: null,
   currentStatus: null,
+  workflowStatus: null,
   page: 1,
   sortBy: "last_activity",
   sortDir: "desc",

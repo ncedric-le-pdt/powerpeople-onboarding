@@ -6,9 +6,10 @@ import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { APPLICANT_STATUS_LABELS, CURRENT_STATUS_LABELS } from "@/lib/office/applicant-labels";
+import { APPLICANT_STATUS_LABELS, CURRENT_STATUS_LABELS, OFFICE_WORKFLOW_STATUS_LABELS } from "@/lib/office/applicant-labels";
 import { buildApplicantListHref, type ApplicantListParams } from "@/lib/office/applicant-list-params";
 import type { OfficeApplicantCurrentStatus, OfficeApplicantStatus } from "@/lib/office/applicants-list-service";
+import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 
 const ALL_VALUE = "";
 
@@ -27,6 +28,13 @@ const CURRENT_STATUS_OPTIONS = [
   ),
 ];
 
+const WORKFLOW_STATUS_OPTIONS = [
+  { value: ALL_VALUE, label: "Alle" },
+  ...(Object.entries(OFFICE_WORKFLOW_STATUS_LABELS) as [OfficeWorkflowStatus, string][]).map(
+    ([value, label]) => ({ value, label }),
+  ),
+];
+
 type ApplicantFiltersProps = {
   current: ApplicantListParams;
 };
@@ -34,12 +42,16 @@ type ApplicantFiltersProps = {
 /**
  * The only interactive filter surface on /office/applicants. Search is
  * free text, so it commits on submit (Enter or the search button) —
- * never on every keystroke, which would spam navigations. The two
+ * never on every keystroke, which would spam navigations. The three
  * selects apply immediately on change, since a closed, fixed-choice
  * list has no "still typing" state to wait out. Every change resets
  * page to 1 (via buildApplicantListHref's overrides), and every
  * navigation carries the *other* current filters forward untouched —
- * changing status never clears an active search, and vice versa.
+ * changing status never clears an active search, and vice versa. The
+ * Prüfstatus select (Ticket 5.13.5) is what makes a dashboard KPI
+ * card's deep link (e.g. "In Prüfung" → ?workflowStatus=in_review)
+ * land on a page that shows *and lets Office change* that same filter,
+ * not just a URL param with no visible control for it.
  */
 export function ApplicantFilters({ current }: ApplicantFiltersProps) {
   const router = useRouter();
@@ -59,6 +71,11 @@ export function ApplicantFilters({ current }: ApplicantFiltersProps) {
   function handleCurrentStatusChange(event: ChangeEvent<HTMLSelectElement>) {
     const value = event.target.value as OfficeApplicantCurrentStatus | "";
     router.push(buildApplicantListHref(current, { currentStatus: value ? value : null, page: 1 }));
+  }
+
+  function handleWorkflowStatusChange(event: ChangeEvent<HTMLSelectElement>) {
+    const value = event.target.value as OfficeWorkflowStatus | "";
+    router.push(buildApplicantListHref(current, { workflowStatus: value ? value : null, page: 1 }));
   }
 
   return (
@@ -92,6 +109,15 @@ export function ApplicantFilters({ current }: ApplicantFiltersProps) {
           value={current.currentStatus ?? ALL_VALUE}
           onChange={handleCurrentStatusChange}
           options={CURRENT_STATUS_OPTIONS}
+        />
+      </div>
+
+      <div className="sm:w-56">
+        <Select
+          label="Prüfstatus"
+          value={current.workflowStatus ?? ALL_VALUE}
+          onChange={handleWorkflowStatusChange}
+          options={WORKFLOW_STATUS_OPTIONS}
         />
       </div>
     </div>

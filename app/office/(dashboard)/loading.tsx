@@ -1,7 +1,7 @@
-// This ticket's page.tsx has no async data fetching, so this rarely (if
-// ever) becomes visible yet — it's the Suspense fallback for this route
-// segment, ready for the moment a later ticket adds real async dashboard
-// content.
+// This route segment's Suspense fallback while getOfficeDashboardSummary()
+// resolves (Ticket 5.13.5) — same spinner treatment as the rest of the
+// Office shell (see .../applicants/loading.tsx and
+// .../applicants/[applicantId]/loading.tsx).
 export default function OfficeDashboardLoading() {
   return (
     <div className="flex min-h-[240px] items-center justify-center">

@@ -42,7 +42,7 @@ test.describe("Office auth gate", () => {
     await expect(page.getByRole("heading", { name: "Office Anmeldung" })).toBeVisible();
   });
 
-  test("valid credentials sign in and land on the empty dashboard shell", async ({ page }) => {
+  test("valid credentials sign in and land on the dashboard shell", async ({ page }) => {
     await login(page);
 
     // Not getByText — Next.js's own route announcer
@@ -50,7 +50,13 @@ test.describe("Office auth gate", () => {
     // into an aria-live region after navigation, making a plain text
     // locator ambiguous (confirmed: this is what actually broke this
     // assertion under full-suite load, not a timing flake).
-    await expect(page.getByRole("heading", { name: "Willkommen im Office-Bereich" })).toBeVisible();
+    //
+    // "Office Dashboard" (Ticket 5.13.5) replaces the placeholder
+    // heading this test originally asserted — full dashboard-content
+    // coverage (KPI cards, attention/recent/export-ready sections)
+    // lives in tests/e2e/office-dashboard.spec.ts; this test only
+    // covers the auth-gate/shell concern it's actually named for.
+    await expect(page.getByRole("heading", { name: "Office Dashboard" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Dashboard" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Abmelden" })).toBeVisible();
   });

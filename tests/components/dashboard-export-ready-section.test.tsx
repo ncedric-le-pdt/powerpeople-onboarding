@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+import { describe, expect, test } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { DashboardExportReadySection } from "@/components/office/dashboard-export-ready-section";
+import type { OfficeExportReadyItem } from "@/lib/office/dashboard-service";
+
+const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
+
+const ITEM: OfficeExportReadyItem = {
+  applicantId: APPLICANT_ID,
+  firstName: "Anna",
+  lastName: "Muster",
+  exportReadyAt: "2026-08-01T10:00:00Z",
+};
+
+describe("DashboardExportReadySection", () => {
+  test("shows the empty-state message when there are no items", () => {
+    render(<DashboardExportReadySection items={[]} />);
+
+    expect(screen.getByText("Aktuell keine exportbereiten Bewerber:innen.")).toBeInTheDocument();
+  });
+
+  test("renders the applicant name and export-ready timestamp", () => {
+    render(<DashboardExportReadySection items={[ITEM]} />);
+
+    expect(screen.getByText("Anna Muster")).toBeInTheDocument();
+  });
+
+  test("each row links to the applicant detail page", () => {
+    render(<DashboardExportReadySection items={[ITEM]} />);
+
+    expect(screen.getByRole("link", { name: /Anna Muster/ })).toHaveAttribute(
+      "href",
+      `/office/applicants/${APPLICANT_ID}`,
+    );
+  });
+
+  test("renders one row per item", () => {
+    const second: OfficeExportReadyItem = { ...ITEM, applicantId: "22222222-2222-2222-2222-222222222222" };
+    render(<DashboardExportReadySection items={[ITEM, second]} />);
+
+    expect(screen.getAllByRole("link")).toHaveLength(2);
+  });
+});

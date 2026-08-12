@@ -120,6 +120,8 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   },
   { name: "office_get_applicant_workflow", args: { p_applicant_id: ZERO_UUID } },
   { name: "office_get_applicant_workflow_history", args: { p_applicant_id: ZERO_UUID } },
+  // office_get_dashboard_summary (Ticket 5.13.5) has no arguments.
+  { name: "office_get_dashboard_summary", args: {} },
 ];
 
 const BUSINESS_TABLES = [
@@ -279,6 +281,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
 
     const historyResult = await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId });
     expect(historyResult.error).toBeNull();
+  });
+
+  test("service_role can execute office_get_dashboard_summary (business-logic coverage lives in office-dashboard.test.ts)", async () => {
+    const { error } = await client.rpc("office_get_dashboard_summary");
+    expect(error).toBeNull();
   });
 
   test("service_role can only SELECT granted columns — token_hash is not among them", async () => {

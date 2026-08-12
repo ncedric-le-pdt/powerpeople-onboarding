@@ -11,6 +11,7 @@ describe("parseApplicantListParams", () => {
       search: null,
       status: null,
       currentStatus: null,
+      workflowStatus: null,
       page: 1,
       sortBy: "last_activity",
       sortDir: "desc",
@@ -23,6 +24,7 @@ describe("parseApplicantListParams", () => {
         search: "anna",
         status: "submitted",
         currentStatus: "apprentice",
+        workflowStatus: "in_review",
         page: "3",
         sort: "name",
         dir: "asc",
@@ -31,10 +33,15 @@ describe("parseApplicantListParams", () => {
       search: "anna",
       status: "submitted",
       currentStatus: "apprentice",
+      workflowStatus: "in_review",
       page: 3,
       sortBy: "name",
       sortDir: "asc",
     });
+  });
+
+  test("an unrecognized workflowStatus falls back to null", () => {
+    expect(parseApplicantListParams({ workflowStatus: "not-a-status" }).workflowStatus).toBeNull();
   });
 
   test("whitespace-only search is treated as absent", () => {
@@ -75,6 +82,7 @@ describe("buildApplicantListHref", () => {
     search: null,
     status: null,
     currentStatus: null,
+    workflowStatus: null,
     page: 1,
     sortBy: "last_activity",
     sortDir: "desc",
@@ -86,6 +94,12 @@ describe("buildApplicantListHref", () => {
 
   test("a search override adds only the search param", () => {
     expect(buildApplicantListHref(defaults, { search: "anna" })).toBe("/office/applicants?search=anna");
+  });
+
+  test("a workflowStatus override adds only the workflowStatus param", () => {
+    expect(buildApplicantListHref(defaults, { workflowStatus: "in_review" })).toBe(
+      "/office/applicants?workflowStatus=in_review",
+    );
   });
 
   test("page > 1 is included, page === 1 is omitted", () => {
