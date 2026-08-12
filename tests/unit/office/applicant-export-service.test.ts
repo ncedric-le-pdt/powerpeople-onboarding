@@ -21,6 +21,7 @@ const {
   getOfficeApplicantDetailMock,
   getOfficeApplicantWorkflowMock,
   loadBankDetailsDraftMock,
+  generatePersonalfragebogenPdfMock,
 } = vi.hoisted(() => {
   const downloadMock = vi.fn();
   const storageFromMock = vi.fn(() => ({ download: downloadMock }));
@@ -39,6 +40,7 @@ const {
     getOfficeApplicantDetailMock: vi.fn(),
     getOfficeApplicantWorkflowMock: vi.fn(),
     loadBankDetailsDraftMock: vi.fn(),
+    generatePersonalfragebogenPdfMock: vi.fn(),
   };
 });
 
@@ -55,6 +57,19 @@ vi.mock("@/lib/office/applicant-workflow-service", () => ({
 vi.mock("@/lib/applicants/profile-service", () => ({
   loadBankDetailsDraft: loadBankDetailsDraftMock,
 }));
+// buildPersonalfragebogenSections stays real (pure, already covered by its
+// own unit tests) — only generatePersonalfragebogenPdf is wrapped in a
+// spy, defaulted to the real pdfkit implementation via importOriginal, so
+// every existing test's real-PDF-in-a-real-ZIP behavior is unchanged and
+// only the new "PDF generator throws" test below needs to override it.
+vi.mock("@/lib/office/personalfragebogen-pdf", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/office/personalfragebogen-pdf")>();
+  generatePersonalfragebogenPdfMock.mockImplementation(actual.generatePersonalfragebogenPdf);
+  return {
+    ...actual,
+    generatePersonalfragebogenPdf: generatePersonalfragebogenPdfMock,
+  };
+});
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 const OFFICE_USER_ID = "33333333-3333-3333-3333-333333333333";
@@ -87,6 +102,12 @@ describe("generateApplicantExport", () => {
     getOfficeApplicantDetailMock.mockReset();
     getOfficeApplicantWorkflowMock.mockReset();
     loadBankDetailsDraftMock.mockReset();
+    // .mockClear() only, deliberately not .mockReset(): this mock's
+    // default implementation is the real pdfkit generator (wired up
+    // once in the vi.mock factory above via importOriginal) — resetting
+    // it here would wipe that passthrough for every other test in this
+    // file, not just the ones that override it.
+    generatePersonalfragebogenPdfMock.mockClear();
 
     getOfficeApplicantWorkflowMock.mockResolvedValue(EXPORT_READY_WORKFLOW);
     loadBankDetailsDraftMock.mockResolvedValue(UNMASKED_BANK_DETAILS);
@@ -366,5 +387,104 @@ describe("generateApplicantExport", () => {
     const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
 
     expect(result.success).toBe(false);
+  });
+
+  // Follow-up hardening: PDF generation, document download, and ZIP
+  // serialization are the three steps wrapped in generateApplicantExport's
+  // own try/catch (lib/office/applicant-export-service.ts) so an
+  // unexpected throw there — as opposed to the anticipated, already-typed
+  // failure modes covered above — still produces the same safe, generic,
+  // German result instead of an uncaught exception. In every case here,
+  // office_record_applicant_export must never be called: a throw during
+  // assembly means no complete package exists, so no history row may be
+  // recorded for it (same "no orphan row" guarantee as every other
+  // failure path in this service).
+  describe("unexpected PDF/ZIP/document-assembly failures", () => {
+    const GENERIC_ERROR_MESSAGE = "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.";
+
+    function readyDetail() {
+      return buildOfficeApplicantDetail({
+        applicantId: APPLICANT_ID,
+        documents: [
+          {
+            requirementId: "r1",
+            documentType: "identity_document",
+            isRequired: true,
+            documentId: "d1",
+            status: "verified",
+            originalFilename: "Reisepass.pdf",
+            uploadedAt: "2026-08-01T00:00:00Z",
+            rejectionReason: null,
+          },
+        ],
+      });
+    }
+
+    test("the PDF generator throwing returns the safe generic result and never calls the recording RPC", async () => {
+      getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail: readyDetail() });
+      inMock.mockResolvedValue({
+        data: [{ id: "d1", storage_path: "p1", original_filename: "Reisepass.pdf" }],
+        error: null,
+      });
+      downloadMock.mockResolvedValue({ data: fakeBlob("bytes"), error: null });
+      generatePersonalfragebogenPdfMock.mockRejectedValueOnce(
+        new Error("SECRET_INTERNAL_PDFKIT_DETAIL_do_not_leak"),
+      );
+
+      const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+
+      expect(result).toEqual({ success: false, error: GENERIC_ERROR_MESSAGE });
+      expect(rpcMock).not.toHaveBeenCalled();
+    });
+
+    test("a document download that throws (not merely returns an error field) returns the safe generic result and never calls the recording RPC", async () => {
+      getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail: readyDetail() });
+      inMock.mockResolvedValue({
+        data: [{ id: "d1", storage_path: "p1", original_filename: "Reisepass.pdf" }],
+        error: null,
+      });
+      downloadMock.mockRejectedValueOnce(new Error("SECRET_INTERNAL_STORAGE_DETAIL_do_not_leak"));
+
+      const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+
+      expect(result).toEqual({ success: false, error: GENERIC_ERROR_MESSAGE });
+      expect(rpcMock).not.toHaveBeenCalled();
+    });
+
+    test("ZIP serialization (zip.generateAsync) throwing returns the safe generic result and never calls the recording RPC", async () => {
+      getOfficeApplicantDetailMock.mockResolvedValue({
+        status: "found",
+        detail: buildOfficeApplicantDetail({ applicantId: APPLICANT_ID, documents: [] }),
+      });
+      const generateAsyncSpy = vi
+        .spyOn(JSZip.prototype, "generateAsync")
+        .mockRejectedValueOnce(new Error("SECRET_INTERNAL_JSZIP_DETAIL_do_not_leak"));
+
+      try {
+        const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+
+        expect(result).toEqual({ success: false, error: GENERIC_ERROR_MESSAGE });
+        expect(rpcMock).not.toHaveBeenCalled();
+      } finally {
+        generateAsyncSpy.mockRestore();
+      }
+    });
+
+    test("the raw thrown error text never reaches the browser-facing result, regardless of which step failed", async () => {
+      getOfficeApplicantDetailMock.mockResolvedValue({
+        status: "found",
+        detail: buildOfficeApplicantDetail({ applicantId: APPLICANT_ID, documents: [] }),
+      });
+      generatePersonalfragebogenPdfMock.mockRejectedValueOnce(
+        new Error("filesystem path /var/secret, storage_path applicants/1/x.pdf, token abc123"),
+      );
+
+      const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+
+      expect(result.success).toBe(false);
+      if (result.success) return;
+      expect(result.error).toBe(GENERIC_ERROR_MESSAGE);
+      expect(result.error).not.toMatch(/var\/secret|storage_path|token|abc123/);
+    });
   });
 });

@@ -149,71 +149,104 @@ export async function generateApplicantExport(
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
-  const sections = buildPersonalfragebogenSections(detail, bankDetails);
-  const applicantName = formatApplicantName(detail.firstName, detail.lastName);
-  const pdfBuffer = await generatePersonalfragebogenPdf({ applicantName, sections });
+  // Steps 3-5 (PDF generation, document fetch + ZIP assembly, final ZIP
+  // buffer) are wrapped in one try/catch — none of pdfkit, jszip, or the
+  // Storage .download() call are trusted not to throw (as opposed to
+  // resolving with an { error } field), and an uncaught exception here
+  // would otherwise fall through to Next.js's own default 500 response,
+  // which is not on this project's German/generic-message convention.
+  // Deliberately narrow: it wraps only package assembly, not the
+  // RPC call below, which already has its own structured P0002/P0003
+  // error mapping and must keep working exactly as before. A throw
+  // anywhere in this block means the ZIP was never finished, so
+  // office_record_applicant_export (below) is never reached and no
+  // history row is ever created — same "no orphan row" guarantee as
+  // every other failure path in this function, just covering the
+  // unexpected/programming-error case too, not only the anticipated
+  // ones already handled inline (zip.folder() returning null, a
+  // Storage-reported download error).
+  let zipFilename: string;
+  let zipBuffer: Buffer;
 
-  // Skip missing documents (documentId null — never uploaded) and any
-  // not-yet-confirmed upload (pending_upload — its Storage object isn't
-  // guaranteed to exist/match, same DOWNLOADABLE_STATUSES boundary as
-  // document-review-service.ts). Every other active status (uploaded,
-  // verified, rejected) is included — office_get_applicant_documents
-  // never returns a superseded document in the first place.
-  const includedDocuments = detail.documents.filter(
-    (item): item is typeof item & { documentId: string } =>
-      item.documentId !== null && item.status !== null && item.status !== "pending_upload",
-  );
+  try {
+    const sections = buildPersonalfragebogenSections(detail, bankDetails);
+    const applicantName = formatApplicantName(detail.firstName, detail.lastName);
+    const pdfBuffer = await generatePersonalfragebogenPdf({ applicantName, sections });
 
-  const storageRows = await loadOwnedDocumentStorageRows(
-    applicantId,
-    includedDocuments.map((item) => item.documentId),
-  );
-  const storageRowById = new Map(storageRows.map((row) => [row.id, row]));
+    // Skip missing documents (documentId null — never uploaded) and any
+    // not-yet-confirmed upload (pending_upload — its Storage object isn't
+    // guaranteed to exist/match, same DOWNLOADABLE_STATUSES boundary as
+    // document-review-service.ts). Every other active status (uploaded,
+    // verified, rejected) is included — office_get_applicant_documents
+    // never returns a superseded document in the first place.
+    const includedDocuments = detail.documents.filter(
+      (item): item is typeof item & { documentId: string } =>
+        item.documentId !== null && item.status !== null && item.status !== "pending_upload",
+    );
 
-  const zip = new JSZip();
-  const documentsFolder = zip.folder(DOCUMENTS_FOLDER_NAME);
-  if (!documentsFolder) {
-    console.error("Failed to create Dokumente folder in export ZIP", { applicantId });
+    const storageRows = await loadOwnedDocumentStorageRows(
+      applicantId,
+      includedDocuments.map((item) => item.documentId),
+    );
+    const storageRowById = new Map(storageRows.map((row) => [row.id, row]));
+
+    const zip = new JSZip();
+    const documentsFolder = zip.folder(DOCUMENTS_FOLDER_NAME);
+    if (!documentsFolder) {
+      throw new Error("Failed to create Dokumente folder in export ZIP");
+    }
+
+    const supabase = createAdminClient();
+    const usedDocumentNames = new Set<string>();
+
+    for (const item of includedDocuments) {
+      const row = storageRowById.get(item.documentId);
+      if (!row) {
+        // Vanished between the detail load and this query — extremely
+        // unlikely (documents are never deleted) and handled the same as
+        // any other missing document: skipped, per the ticket's own
+        // "skip missing documents" rule, not a hard failure.
+        continue;
+      }
+
+      const { data: fileBlob, error: downloadError } = await supabase.storage
+        .from(DOCUMENT_BUCKET)
+        .download(row.storage_path);
+
+      if (downloadError || !fileBlob) {
+        console.error("Failed to download document for export, skipping", {
+          applicantId,
+          documentId: item.documentId,
+          code: downloadError?.name ?? "UNKNOWN",
+        });
+        continue;
+      }
+
+      const fileBuffer = Buffer.from(await fileBlob.arrayBuffer());
+      const filename = dedupeFilename(row.original_filename, usedDocumentNames);
+      documentsFolder.file(filename, fileBuffer);
+    }
+
+    const pdfFilename = buildPersonalfragebogenFilename(detail.firstName, detail.lastName);
+    zip.file(pdfFilename, pdfBuffer);
+
+    zipFilename = buildExportZipFilename(detail.firstName, detail.lastName, new Date());
+    zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+  } catch (error) {
+    // Technical detail (message/name only, never a raw stack dump into
+    // structured logs some downstream tool might forward elsewhere)
+    // stays server-side. The browser-facing result is always the same
+    // fixed, generic German message regardless of which step failed or
+    // what the underlying library said — never error.message,
+    // never a filesystem/Storage path, never an id/token, never a
+    // stack trace.
+    console.error("Failed to build export package (PDF/ZIP/document assembly)", {
+      applicantId,
+      name: error instanceof Error ? error.name : "UNKNOWN",
+      message: error instanceof Error ? error.message : String(error),
+    });
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
-
-  const supabase = createAdminClient();
-  const usedDocumentNames = new Set<string>();
-
-  for (const item of includedDocuments) {
-    const row = storageRowById.get(item.documentId);
-    if (!row) {
-      // Vanished between the detail load and this query — extremely
-      // unlikely (documents are never deleted) and handled the same as
-      // any other missing document: skipped, per the ticket's own
-      // "skip missing documents" rule, not a hard failure.
-      continue;
-    }
-
-    const { data: fileBlob, error: downloadError } = await supabase.storage
-      .from(DOCUMENT_BUCKET)
-      .download(row.storage_path);
-
-    if (downloadError || !fileBlob) {
-      console.error("Failed to download document for export, skipping", {
-        applicantId,
-        documentId: item.documentId,
-        code: downloadError?.name ?? "UNKNOWN",
-      });
-      continue;
-    }
-
-    const fileBuffer = Buffer.from(await fileBlob.arrayBuffer());
-    const filename = dedupeFilename(row.original_filename, usedDocumentNames);
-    documentsFolder.file(filename, fileBuffer);
-  }
-
-  const pdfFilename = buildPersonalfragebogenFilename(detail.firstName, detail.lastName);
-  zip.file(pdfFilename, pdfBuffer);
-
-  const now = new Date();
-  const zipFilename = buildExportZipFilename(detail.firstName, detail.lastName, now);
-  const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
 
   const supabaseAdmin = createAdminClient();
   const { error: rpcError } = await supabaseAdmin.rpc("office_record_applicant_export", {
