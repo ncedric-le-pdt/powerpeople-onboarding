@@ -2,6 +2,7 @@ import type {
   OfficeApplicantCurrentStatus,
   OfficeApplicantStatus,
 } from "@/lib/office/applicants-list-service";
+import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 
 // Central label maps — the only place a raw enum value from
 // office_list_applicants is translated into German display text. No
@@ -26,6 +27,18 @@ export const CURRENT_STATUS_LABELS: Record<OfficeApplicantCurrentStatus, string>
 
 export const CURRENT_STATUS_UNSPECIFIED_LABEL = "Noch nicht angegeben";
 
+export const OFFICE_WORKFLOW_STATUS_LABELS: Record<OfficeWorkflowStatus, string> = {
+  submitted: "Eingereicht",
+  in_review: "In Prüfung",
+  clarification_required: "Rückfrage erforderlich",
+  applicant_corrected: "Bewerber korrigiert",
+  approved: "Freigegeben",
+  export_ready: "Exportbereit",
+};
+
+/** null means no Office review workflow has started yet (the applicant is still 'in_progress') — not an error. */
+export const OFFICE_WORKFLOW_NOT_STARTED_LABEL = "–";
+
 export function formatApplicantStatusLabel(status: OfficeApplicantStatus): string {
   return APPLICANT_STATUS_LABELS[status];
 }
@@ -33,6 +46,11 @@ export function formatApplicantStatusLabel(status: OfficeApplicantStatus): strin
 /** null means the applicant hasn't reached Employment yet — not an error. */
 export function formatCurrentStatusLabel(currentStatus: OfficeApplicantCurrentStatus | null): string {
   return currentStatus === null ? CURRENT_STATUS_UNSPECIFIED_LABEL : CURRENT_STATUS_LABELS[currentStatus];
+}
+
+/** null means no Office review workflow has started yet — not an error. */
+export function formatWorkflowStatusLabel(status: OfficeWorkflowStatus | null): string {
+  return status === null ? OFFICE_WORKFLOW_NOT_STARTED_LABEL : OFFICE_WORKFLOW_STATUS_LABELS[status];
 }
 
 /** Both null (no name saved yet) and empty/whitespace-only names fall back to "–". */

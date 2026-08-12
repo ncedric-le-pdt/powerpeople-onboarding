@@ -111,6 +111,15 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     args: { p_applicant_id: ZERO_UUID, p_document_id: ZERO_UUID, p_office_user_id: ZERO_UUID, p_rejection_reason: "x" },
   },
   { name: "office_get_applicant_document_history", args: { p_applicant_id: ZERO_UUID } },
+  // office_transition_applicant_workflow/office_get_applicant_workflow/
+  // office_get_applicant_workflow_history (Ticket 5.13.4) — same
+  // deliberately-invalid-argument convention as every other entry here.
+  {
+    name: "office_transition_applicant_workflow",
+    args: { p_applicant_id: ZERO_UUID, p_target_status: "in_review", p_office_user_id: ZERO_UUID },
+  },
+  { name: "office_get_applicant_workflow", args: { p_applicant_id: ZERO_UUID } },
+  { name: "office_get_applicant_workflow_history", args: { p_applicant_id: ZERO_UUID } },
 ];
 
 const BUSINESS_TABLES = [
@@ -258,6 +267,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
     const historyResult = await client.rpc("office_get_applicant_document_history", {
       p_applicant_id: applicantId,
     });
+    expect(historyResult.error).toBeNull();
+  });
+
+  test("service_role can execute office_get_applicant_workflow and office_get_applicant_workflow_history (transition business-logic coverage lives in office-applicant-workflow.test.ts)", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+
+    const workflowResult = await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId });
+    expect(workflowResult.error).toBeNull();
+
+    const historyResult = await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId });
     expect(historyResult.error).toBeNull();
   });
 

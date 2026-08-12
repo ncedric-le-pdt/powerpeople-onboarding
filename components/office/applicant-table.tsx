@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
+import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
 import { SortButton } from "@/components/office/sort-button";
 import {
   formatApplicantName,
@@ -30,7 +31,7 @@ function ariaSortFor(params: ApplicantListParams, column: OfficeApplicantSortBy)
 export function ApplicantTable({ items, params }: ApplicantTableProps) {
   return (
     <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
-      <table className="w-full min-w-[900px] text-left text-sm">
+      <table className="w-full min-w-[1000px] text-left text-sm">
         <thead className="border-b border-brand-border bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
             <th scope="col" className="px-4 py-3" aria-sort={ariaSortFor(params, "name")}>
@@ -47,6 +48,9 @@ export function ApplicantTable({ items, params }: ApplicantTableProps) {
             </th>
             <th scope="col" className="px-4 py-3">
               Beschäftigungsstatus
+            </th>
+            <th scope="col" className="px-4 py-3">
+              Prüfstatus
             </th>
             <th scope="col" className="px-4 py-3" aria-sort={ariaSortFor(params, "last_activity")}>
               <SortButton current={params} column="last_activity" label="Letzte Aktivität" />
@@ -73,6 +77,9 @@ export function ApplicantTable({ items, params }: ApplicantTableProps) {
                 {formatProgress(item.progressPercentage, item.currentStep)}
               </td>
               <td className="px-4 py-3 text-brand-muted">{formatCurrentStatusLabel(item.currentStatus)}</td>
+              <td className="px-4 py-3">
+                <WorkflowStatusBadge status={item.workflowStatus} />
+              </td>
               <td className="px-4 py-3 text-brand-muted">{formatGermanDateTime(item.lastActivityAt)}</td>
               <td className="px-4 py-3 text-brand-muted">{formatGermanDate(item.createdAt)}</td>
               <td className="px-4 py-3 text-right">

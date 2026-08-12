@@ -1,0 +1,62 @@
+import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
+import { WorkflowActions } from "@/components/office/workflow-actions";
+import { formatGermanDateTime, formatWorkflowStatusLabel } from "@/lib/office/applicant-labels";
+import type { OfficeApplicantWorkflow, OfficeWorkflowEvent } from "@/lib/office/applicant-workflow-service";
+
+type ApplicantWorkflowSectionProps = {
+  applicantId: string;
+  workflow: OfficeApplicantWorkflow | null;
+  history: OfficeWorkflowEvent[];
+};
+
+/**
+ * "Prüfstatus" card (Ticket 5.13.4 §15) — placed near the top of the
+ * applicant detail page, separate from and never overloading the
+ * existing applicant technical-status badge in ApplicantDetailHeader.
+ * workflow === null means no Office review has started yet (the
+ * applicant is still 'in_progress') — rendered as an explicit message,
+ * not an empty/missing card, so the page layout stays consistent
+ * regardless of applicant state.
+ */
+export function ApplicantWorkflowSection({ applicantId, workflow, history }: ApplicantWorkflowSectionProps) {
+  return (
+    <section className="flex flex-col gap-4 rounded-xl border border-brand-border bg-white p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-base font-semibold text-brand-charcoal">Prüfstatus</h2>
+        <WorkflowStatusBadge status={workflow?.status ?? null} />
+      </div>
+
+      {workflow === null ? (
+        <p className="text-sm text-brand-muted">Die Bewerbung wurde noch nicht eingereicht.</p>
+      ) : (
+        <>
+          <p className="text-sm text-brand-muted">Letzte Änderung: {formatGermanDateTime(workflow.updatedAt)}</p>
+
+          {workflow.clarificationReason && (
+            <div className="rounded-lg bg-orange-50 p-3 text-sm text-brand-charcoal">
+              <span className="font-medium">Rückfragegrund:</span> {workflow.clarificationReason}
+            </div>
+          )}
+
+          <WorkflowActions applicantId={applicantId} status={workflow.status} />
+
+          {history.length > 0 && (
+            <div className="flex flex-col gap-2 border-t border-brand-border pt-3">
+              <h3 className="text-sm font-semibold text-brand-charcoal">Verlauf</h3>
+              <ul className="flex flex-col gap-1.5 text-sm text-brand-muted">
+                {history.map((event) => (
+                  <li key={event.eventId}>
+                    {formatGermanDateTime(event.createdAt)} —{" "}
+                    {event.fromStatus ? `${formatWorkflowStatusLabel(event.fromStatus)} → ` : ""}
+                    {formatWorkflowStatusLabel(event.toStatus)}
+                    {event.reason ? `: „${event.reason}“` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

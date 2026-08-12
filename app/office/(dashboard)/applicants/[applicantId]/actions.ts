@@ -8,6 +8,11 @@ import {
   type OfficeDocumentDownloadResult,
   type OfficeDocumentMutationResult,
 } from "@/lib/office/document-review-service";
+import {
+  transitionOfficeApplicantWorkflow,
+  type OfficeWorkflowMutationResult,
+  type OfficeWorkflowTargetStatus,
+} from "@/lib/office/applicant-workflow-service";
 
 const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
 
@@ -53,4 +58,17 @@ export async function requestDocumentDownloadAction(
   }
 
   return getOfficeDocumentDownloadUrl(applicantId, documentId);
+}
+
+export async function transitionWorkflowAction(
+  applicantId: string,
+  targetStatus: OfficeWorkflowTargetStatus,
+  clarificationReason?: string,
+): Promise<OfficeWorkflowMutationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  return transitionOfficeApplicantWorkflow(applicantId, session.userId, targetStatus, clarificationReason);
 }

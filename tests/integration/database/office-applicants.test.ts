@@ -113,6 +113,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_applicants", () => {
         "last_name",
         "progress_percentage",
         "status",
+        "workflow_status",
       ].sort(),
     );
   });
