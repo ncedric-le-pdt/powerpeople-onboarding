@@ -46,26 +46,37 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
     expect(completion.is_complete).toBe(false);
   });
 
-  test("non-EU, no permits: required_count=1 (infection_protection_instruction only)", async () => {
+  test("non-EU, no permit dates: required_count=1 (infection_protection_instruction only)", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: false, hasWorkPermit: false });
+    await saveValidAdditionalInfo(client, applicantId, {
+      residencePermitValidUntil: null,
+      workPermitValidUntil: null,
+    });
     await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
 
     const completion = await getCompletion(applicantId);
     expect(completion.required_count).toBe(1);
   });
 
-  test("non-EU, both permits: required_count=3", async () => {
+  // UX refinement ticket, Change 3: residence_permit/work_permit are
+  // always is_required=false (non-blocking) now, regardless of whether
+  // permit dates are supplied — so required_count stays at 1 for a
+  // non-EU applicant either way, unlike the old has_residence_permit/
+  // has_work_permit-driven required_count=3 case this replaces.
+  test("non-EU, both permit dates supplied: required_count is still 1 (permits are non-blocking)", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: true, hasWorkPermit: true });
+    await saveValidAdditionalInfo(client, applicantId, {
+      residencePermitValidUntil: "2028-01-01",
+      workPermitValidUntil: "2028-06-15",
+    });
     await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
 
     const completion = await getCompletion(applicantId);
-    expect(completion.required_count).toBe(3);
+    expect(completion.required_count).toBe(1);
   });
 
   test("optional school/university certificates are excluded from required_count", async () => {
@@ -213,21 +224,25 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
     expect(completion.is_complete).toBe(true); // vacuously true
   });
 
-  test("historical inapplicable permit rows are excluded after nationality/permit changes", async () => {
+  // residence_permit/work_permit are always is_required=false now (UX
+  // refinement ticket, Change 3), so they can no longer demonstrate this
+  // exclusion — identity_document (still EU-conditional and required)
+  // is used instead.
+  test("historical inapplicable identity_document row is excluded after a nationality change", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: true, hasWorkPermit: true });
+    await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
     await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
     let completion = await getCompletion(applicantId);
-    expect(completion.required_count).toBe(3);
+    // identity_document + infection_protection_instruction.
+    expect(completion.required_count).toBe(2);
 
-    // Now applicant no longer has a residence permit.
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: false, hasWorkPermit: true });
+    // Now the applicant is no longer an EU citizen.
+    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
     await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
     completion = await getCompletion(applicantId);
-    // residence_permit's historical row must no longer count.
-    expect(completion.required_count).toBe(2);
+    // identity_document's historical row must no longer count.
+    expect(completion.required_count).toBe(1);
   });
 
   test("missing applicant returns P0002", async () => {

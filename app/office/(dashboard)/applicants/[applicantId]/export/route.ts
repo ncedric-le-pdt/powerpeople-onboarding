@@ -1,8 +1,8 @@
 import { verifyOfficeSession } from "@/lib/office/session";
 import { generateApplicantExport } from "@/lib/office/applicant-export-service";
 
-// pdfkit/jszip both need real Node APIs (Buffer, node:fs) — this route
-// can never run on the Edge runtime.
+// jszip needs real Node APIs (Buffer) — this route can never run on the
+// Edge runtime.
 export const runtime = "nodejs";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

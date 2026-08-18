@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   createAdditionalInfoSchema,
   toAdditionalInfoPayload,
@@ -9,15 +9,14 @@ const baseValues = {
   insuranceType: "gesetzlich",
   insuranceStatus: "self",
   providerName: "AOK",
-  hasResidencePermit: "",
-  hasWorkPermit: "",
-  permitValidUntil: "",
+  residencePermitValidUntil: "",
+  workPermitValidUntil: "",
 };
 
 describe("createAdditionalInfoSchema(true) — EU applicant", () => {
   const schema = createAdditionalInfoSchema(true);
 
-  test("accepts a valid payload with permit fields empty", () => {
+  test("accepts a valid payload with permit date fields empty", () => {
     expect(schema.safeParse(baseValues).success).toBe(true);
   });
 
@@ -33,75 +32,72 @@ describe("createAdditionalInfoSchema(true) — EU applicant", () => {
     expect(schema.safeParse({ ...baseValues, providerName: "" }).success).toBe(false);
   });
 
-  test("permit answers are not required — any string (including empty) passes", () => {
-    expect(schema.safeParse({ ...baseValues, hasResidencePermit: "", hasWorkPermit: "" }).success).toBe(
-      true,
-    );
+  test("permit dates are not validated at all for an EU applicant — any string passes", () => {
+    expect(
+      schema.safeParse({ ...baseValues, residencePermitValidUntil: "not-a-date", workPermitValidUntil: "also-not" })
+        .success,
+    ).toBe(true);
   });
 });
 
 describe("createAdditionalInfoSchema(false) — non-EU applicant", () => {
   const schema = createAdditionalInfoSchema(false);
-  const nonEuValues = {
-    ...baseValues,
-    hasResidencePermit: "yes",
-    hasWorkPermit: "no",
-  };
 
-  test("accepts a valid payload with permit answers supplied", () => {
-    expect(schema.safeParse(nonEuValues).success).toBe(true);
+  test("accepts a valid payload with both permit dates empty (permits remain optional/non-blocking)", () => {
+    expect(schema.safeParse(baseValues).success).toBe(true);
   });
 
-  test("hasResidencePermit is required (rejected when empty)", () => {
-    expect(schema.safeParse({ ...nonEuValues, hasResidencePermit: "" }).success).toBe(false);
-  });
-
-  test("hasWorkPermit is required (rejected when empty)", () => {
-    expect(schema.safeParse({ ...nonEuValues, hasWorkPermit: "" }).success).toBe(false);
-  });
-
-  test.each(["yes", "no"])("hasResidencePermit accepts %s", (value) => {
-    expect(schema.safeParse({ ...nonEuValues, hasResidencePermit: value }).success).toBe(true);
-  });
-
-  test.each(["yes", "no"])("hasWorkPermit accepts %s", (value) => {
-    expect(schema.safeParse({ ...nonEuValues, hasWorkPermit: value }).success).toBe(true);
+  test("accepts a valid payload with both permit dates supplied", () => {
+    expect(
+      schema.safeParse({ ...baseValues, residencePermitValidUntil: "2027-01-01", workPermitValidUntil: "2028-06-15" })
+        .success,
+    ).toBe(true);
   });
 
   test("insurance fields remain required", () => {
-    expect(schema.safeParse({ ...nonEuValues, insuranceType: "" }).success).toBe(false);
+    expect(schema.safeParse({ ...baseValues, insuranceType: "" }).success).toBe(false);
   });
 
-  describe("permitValidUntil", () => {
-    beforeEach(() => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date(Date.UTC(2026, 7, 6)));
-    });
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    test("is optional — empty is valid (represents an unbefristet permit)", () => {
-      expect(schema.safeParse({ ...nonEuValues, permitValidUntil: "" }).success).toBe(true);
+  describe("residencePermitValidUntil / workPermitValidUntil — real calendar-date validation", () => {
+    test("empty is valid for both (represents an unbefristet permit or simply not yet supplied)", () => {
+      expect(
+        schema.safeParse({ ...baseValues, residencePermitValidUntil: "", workPermitValidUntil: "" }).success,
+      ).toBe(true);
     });
 
     test("accepts a valid future date", () => {
-      expect(schema.safeParse({ ...nonEuValues, permitValidUntil: "2027-01-01" }).success).toBe(
-        true,
-      );
+      expect(schema.safeParse({ ...baseValues, residencePermitValidUntil: "2027-01-01" }).success).toBe(true);
     });
 
-    test("rejects a malformed date", () => {
+    test("accepts a valid past date (an expired permit is still worth recording)", () => {
+      expect(schema.safeParse({ ...baseValues, workPermitValidUntil: "2020-01-01" }).success).toBe(true);
+    });
+
+    test("rejects a malformed residencePermitValidUntil", () => {
       expect(
-        schema.safeParse({ ...nonEuValues, permitValidUntil: "not-a-date" }).success,
+        schema.safeParse({ ...baseValues, residencePermitValidUntil: "not-a-date" }).success,
       ).toBe(false);
     });
 
+    test("rejects a malformed workPermitValidUntil", () => {
+      expect(schema.safeParse({ ...baseValues, workPermitValidUntil: "not-a-date" }).success).toBe(false);
+    });
+
     test("rejects an impossible calendar date", () => {
-      expect(schema.safeParse({ ...nonEuValues, permitValidUntil: "2027-02-30" }).success).toBe(
-        false,
-      );
+      expect(
+        schema.safeParse({ ...baseValues, residencePermitValidUntil: "2027-02-30" }).success,
+      ).toBe(false);
+    });
+
+    test("both dates are independent — one being invalid does not affect the other's own validity", () => {
+      const result = schema.safeParse({
+        ...baseValues,
+        residencePermitValidUntil: "not-a-date",
+        workPermitValidUntil: "2027-01-01",
+      });
+      expect(result.success).toBe(false);
+      if (result.success) return;
+      expect(result.error.issues.some((issue) => issue.path.includes("workPermitValidUntil"))).toBe(false);
     });
   });
 });
@@ -156,6 +152,12 @@ describe("schema shape does not include removed/out-of-scope fields", () => {
     const shape = createAdditionalInfoSchema(true).shape;
     expect(Object.keys(shape)).not.toContain("isEuCitizen");
   });
+
+  test("the old yes/no permit fields no longer exist", () => {
+    const shape = createAdditionalInfoSchema(true).shape;
+    expect(Object.keys(shape)).not.toContain("hasResidencePermit");
+    expect(Object.keys(shape)).not.toContain("hasWorkPermit");
+  });
 });
 
 describe("toAdditionalInfoPayload", () => {
@@ -163,32 +165,29 @@ describe("toAdditionalInfoPayload", () => {
     insuranceType: "gesetzlich",
     insuranceStatus: "self",
     providerName: "AOK",
-    hasResidencePermit: "yes",
-    hasWorkPermit: "no",
-    permitValidUntil: "2027-01-01",
+    residencePermitValidUntil: "2027-01-01",
+    workPermitValidUntil: "2028-06-15",
   };
 
-  test("EU applicant: forces all permit fields to null regardless of form state", () => {
+  test("EU applicant: forces both permit dates to null regardless of form state", () => {
     const payload = toAdditionalInfoPayload(values, true);
-    expect(payload.hasResidencePermit).toBeNull();
-    expect(payload.hasWorkPermit).toBeNull();
-    expect(payload.permitValidUntil).toBeNull();
+    expect(payload.residencePermitValidUntil).toBeNull();
+    expect(payload.workPermitValidUntil).toBeNull();
   });
 
-  test("non-EU applicant: converts yes/no permit answers to real booleans", () => {
+  test("non-EU applicant: preserves supplied permit dates", () => {
     const payload = toAdditionalInfoPayload(values, false);
-    expect(payload.hasResidencePermit).toBe(true);
-    expect(payload.hasWorkPermit).toBe(false);
+    expect(payload.residencePermitValidUntil).toBe("2027-01-01");
+    expect(payload.workPermitValidUntil).toBe("2028-06-15");
   });
 
-  test("non-EU applicant: converts empty permitValidUntil to null", () => {
-    const payload = toAdditionalInfoPayload({ ...values, permitValidUntil: "" }, false);
-    expect(payload.permitValidUntil).toBeNull();
-  });
-
-  test("non-EU applicant: preserves a supplied permitValidUntil", () => {
-    const payload = toAdditionalInfoPayload(values, false);
-    expect(payload.permitValidUntil).toBe("2027-01-01");
+  test("non-EU applicant: converts empty permit dates to null", () => {
+    const payload = toAdditionalInfoPayload(
+      { ...values, residencePermitValidUntil: "", workPermitValidUntil: "" },
+      false,
+    );
+    expect(payload.residencePermitValidUntil).toBeNull();
+    expect(payload.workPermitValidUntil).toBeNull();
   });
 
   test("insurance fields are preserved unchanged regardless of EU status", () => {

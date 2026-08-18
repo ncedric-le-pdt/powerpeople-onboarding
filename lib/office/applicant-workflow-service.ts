@@ -14,17 +14,15 @@ function isValidUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
 }
 
-/** The full state set, including 'submitted' — the only state never reachable as a client-requested transition target. */
+/** The full state set, including 'new' — the only state never reachable as a client-requested transition target. */
 export type OfficeWorkflowStatus =
-  | "submitted"
-  | "in_review"
-  | "clarification_required"
-  | "applicant_corrected"
-  | "approved"
+  | "new"
+  | "missing_info_requested"
+  | "supplied"
   | "export_ready";
 
-/** Every state a Server Action may ask office_transition_applicant_workflow to move *to* — never 'submitted', which only submit_applicant_onboarding itself ever sets. */
-export type OfficeWorkflowTargetStatus = Exclude<OfficeWorkflowStatus, "submitted">;
+/** Every state a Server Action may ask office_transition_applicant_workflow to move *to* — never 'new', which only submit_applicant_onboarding itself ever sets. */
+export type OfficeWorkflowTargetStatus = Exclude<OfficeWorkflowStatus, "new">;
 
 export type OfficeApplicantWorkflow = {
   status: OfficeWorkflowStatus;
@@ -157,11 +155,11 @@ export async function getOfficeApplicantWorkflowHistory(applicantId: string): Pr
  *
  * clarificationReason is required, trimmed, and length-capped here as
  * user-facing feedback *before* the RPC call whenever targetStatus is
- * 'clarification_required' — the RPC itself re-validates the same rule
+ * 'missing_info_requested' — the RPC itself re-validates the same rule
  * server-side regardless, so this is defense-in-depth, not the sole
  * guard. For every other target status the parameter is ignored (never
  * sent to the RPC), matching the RPC's own "only used when transitioning
- * into clarification_required" behavior.
+ * into missing_info_requested" behavior.
  */
 export async function transitionOfficeApplicantWorkflow(
   applicantId: string,
@@ -174,7 +172,7 @@ export async function transitionOfficeApplicantWorkflow(
   }
 
   let trimmedReason: string | null = null;
-  if (targetStatus === "clarification_required") {
+  if (targetStatus === "missing_info_requested") {
     trimmedReason = (clarificationReason ?? "").trim();
     if (trimmedReason === "" || trimmedReason.length > MAX_CLARIFICATION_REASON_LENGTH) {
       return { success: false, error: INVALID_REASON_ERROR_MESSAGE };

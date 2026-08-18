@@ -107,15 +107,21 @@ test.describe("Employment status branches", () => {
     await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
     await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Schüler/in" });
 
-    // Ticket 5.13.1: the real, functional upload control appears the
-    // instant the status is selected — no "Speichern und weiter" click
-    // happened yet — and it's classified Erforderlich, not Optional.
-    // Employment never shows more than one certificate card at a time,
-    // so an unscoped page-level text check is unambiguous here.
+    // Ticket 5.13.1: the certificate card appears the instant the
+    // status is selected — no "Speichern und weiter" click happened
+    // yet — and it's classified Erforderlich, not Optional. UX
+    // refinement ticket, Change 4: the actual upload control is now
+    // behind an explicit Jetzt/Später choice gate; "Jetzt hochladen"
+    // reveals it. Employment never shows more than one certificate
+    // card at a time, so an unscoped page-level text check is
+    // unambiguous here.
     await expect(page.getByRole("heading", { name: "Schulbescheinigung" })).toBeVisible();
-    await expect(page.getByLabel("Schulbescheinigung auswählen", { exact: false })).toBeVisible();
     await expect(page.getByText("Erforderlich", { exact: true })).toBeVisible();
     await expect(page.getByText("Optional", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Jetzt hochladen" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Jetzt hochladen" }).click();
+    await expect(page.getByLabel("Schulbescheinigung auswählen", { exact: false })).toBeVisible();
 
     // Missing the certificate must still never block saving/advancing.
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
@@ -138,11 +144,14 @@ test.describe("Employment status branches", () => {
     await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Student/in" });
 
     await expect(page.getByRole("heading", { name: "Immatrikulationsbescheinigung" })).toBeVisible();
+    await expect(page.getByText("Erforderlich", { exact: true })).toBeVisible();
+    await expect(page.getByText("Optional", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Jetzt hochladen" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Jetzt hochladen" }).click();
     await expect(
       page.getByLabel("Immatrikulationsbescheinigung auswählen", { exact: false }),
     ).toBeVisible();
-    await expect(page.getByText("Erforderlich", { exact: true })).toBeVisible();
-    await expect(page.getByText("Optional", { exact: true })).toHaveCount(0);
 
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
@@ -200,6 +209,7 @@ test.describe("Employment status branches", () => {
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByRole("button", { name: "Jetzt hochladen" }).click();
     await uploadInputFor(page, "Schulbescheinigung").setInputFiles({
       name: "e2e-school-certificate.png",
       mimeType: "image/png",

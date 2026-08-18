@@ -189,18 +189,16 @@ export type AdditionalInfoOverrides = Partial<{
   insuranceType: string;
   insuranceStatus: string;
   providerName: string;
-  hasResidencePermit: boolean | null;
-  hasWorkPermit: boolean | null;
-  permitValidUntil: string | null;
+  residencePermitValidUntil: string | null;
+  workPermitValidUntil: string | null;
 }>;
 
 const DEFAULT_ADDITIONAL_INFO: Required<AdditionalInfoOverrides> = {
   insuranceType: "gesetzlich",
   insuranceStatus: "self",
   providerName: "AOK",
-  hasResidencePermit: null,
-  hasWorkPermit: null,
-  permitValidUntil: null,
+  residencePermitValidUntil: null,
+  workPermitValidUntil: null,
 };
 
 export async function saveValidAdditionalInfo(
@@ -214,9 +212,8 @@ export async function saveValidAdditionalInfo(
     p_insurance_type: values.insuranceType,
     p_insurance_status: values.insuranceStatus,
     p_provider_name: values.providerName,
-    p_has_residence_permit: values.hasResidencePermit,
-    p_has_work_permit: values.hasWorkPermit,
-    p_permit_valid_until: values.permitValidUntil,
+    p_residence_permit_valid_until: values.residencePermitValidUntil,
+    p_work_permit_valid_until: values.workPermitValidUntil,
   });
 }
 
@@ -243,14 +240,16 @@ export async function completeEuApplicantProfile(
 
 /**
  * Same as completeEuApplicantProfile, but for a non-EU (Kamerun)
- * applicant — requires explicit residence/work permit answers.
+ * applicant. Residence/work permit dates are optional and non-blocking
+ * (UX refinement ticket, Change 3) — defaulting both to null exercises
+ * the common "submitted without either permit date" path.
  */
 export async function completeNonEuApplicantProfile(
   client: SupabaseClient,
   applicantId: string,
-  permits: { hasResidencePermit: boolean; hasWorkPermit: boolean } = {
-    hasResidencePermit: false,
-    hasWorkPermit: false,
+  permits: { residencePermitValidUntil: string | null; workPermitValidUntil: string | null } = {
+    residencePermitValidUntil: null,
+    workPermitValidUntil: null,
   },
 ): Promise<void> {
   expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" }));
@@ -259,8 +258,8 @@ export async function completeNonEuApplicantProfile(
   expectRpcSuccess(await saveValidBankDetails(client, applicantId));
   expectRpcSuccess(
     await saveValidAdditionalInfo(client, applicantId, {
-      hasResidencePermit: permits.hasResidencePermit,
-      hasWorkPermit: permits.hasWorkPermit,
+      residencePermitValidUntil: permits.residencePermitValidUntil,
+      workPermitValidUntil: permits.workPermitValidUntil,
     }),
   );
   expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));

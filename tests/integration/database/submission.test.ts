@@ -84,12 +84,27 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     expect(second[0].status).toBe("submitted");
   });
 
-  test("complete non-EU applicant: requires permit answers, then succeeds", async () => {
+  test("complete non-EU applicant: permit dates are optional, submission still succeeds", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await completeNonEuApplicantProfile(client, applicantId, {
-      hasResidencePermit: true,
-      hasWorkPermit: true,
+      residencePermitValidUntil: null,
+      workPermitValidUntil: null,
+    });
+
+    const result = await client.rpc("submit_applicant_onboarding", {
+      p_applicant_id: applicantId,
+      ...VALID_DECLARATIONS,
+    });
+    expectRpcSuccess(result);
+  });
+
+  test("complete non-EU applicant: submission also succeeds with both permit dates supplied", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    await completeNonEuApplicantProfile(client, applicantId, {
+      residencePermitValidUntil: "2028-01-01",
+      workPermitValidUntil: "2028-06-15",
     });
 
     const result = await client.rpc("submit_applicant_onboarding", {
@@ -337,7 +352,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     expectRpcError(
       await client.rpc("update_additional_info", {
         p_applicant_id: applicantId, p_insurance_type: "gesetzlich", p_insurance_status: "self",
-        p_provider_name: "AOK", p_has_residence_permit: null, p_has_work_permit: null, p_permit_valid_until: null,
+        p_provider_name: "AOK", p_residence_permit_valid_until: null, p_work_permit_valid_until: null,
       }),
       "P0003",
     );

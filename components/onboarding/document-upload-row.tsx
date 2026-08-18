@@ -173,6 +173,24 @@ export function DocumentUploadRow({
   const [busyDocumentId, setBusyDocumentId] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string | null>>({});
 
+  // "Jetzt hochladen" / "Später hochladen" choice gate — one consistent
+  // pattern shared by every non-blocking, inline-managed document type
+  // (Schulbescheinigung, Immatrikulationsbescheinigung, Aufenthaltstitel,
+  // Arbeitserlaubnis; see isVisuallyRequired's own doc comment for why
+  // `!requirement.isRequired` alone correctly identifies exactly these
+  // four). Only shown before anything has been uploaded yet — once at
+  // least one active document exists (or the row is read-only, or the
+  // document is actually required), the plain upload control renders
+  // directly, same as before this gate existed. Making either choice
+  // just reveals the same upload control below; "später" additionally
+  // shows a small acknowledgement note. This is local, transient UI
+  // state only — choosing "später" persists nothing server-side (the
+  // requirement simply stays unfulfilled, exactly as if the applicant
+  // had never seen this row at all), matching the ticket's own "the
+  // applicant may continue" non-blocking requirement.
+  const showLaterUploadChoice = !requirement.isRequired && !readOnly && activeDocuments.length === 0;
+  const [laterUploadChoice, setLaterUploadChoice] = useState<"now" | "later" | null>(null);
+
   const newFileInputId = useId();
   const replaceInputIdPrefix = useId();
 
@@ -315,7 +333,12 @@ export function DocumentUploadRow({
     }
   }
 
-  const canUploadNew = !readOnly && activeDocuments.length < requirement.maxFiles;
+  // Awaiting an explicit Jetzt/Später choice — the plain upload control
+  // (and its placeholder text) stay hidden until one is made.
+  const isAwaitingLaterUploadChoice = showLaterUploadChoice && laterUploadChoice === null;
+
+  const canUploadNew =
+    !readOnly && !isAwaitingLaterUploadChoice && activeDocuments.length < requirement.maxFiles;
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-brand-border p-4 sm:p-5">
@@ -348,7 +371,36 @@ export function DocumentUploadRow({
           : `Maximal ${requirement.maxFiles} Dateien`}
       </p>
 
-      {activeDocuments.length === 0 && (
+      {isAwaitingLaterUploadChoice && (
+        <div className="flex flex-col gap-2 rounded-lg bg-brand-bg-secondary p-3">
+          <p className="text-sm text-brand-charcoal">
+            Möchten Sie {label} jetzt hochladen oder später nachreichen?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              className="px-3 py-1.5 text-xs"
+              onClick={() => setLaterUploadChoice("now")}
+            >
+              Jetzt hochladen
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              className="px-3 py-1.5 text-xs"
+              onClick={() => setLaterUploadChoice("later")}
+            >
+              Später hochladen
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!isAwaitingLaterUploadChoice && laterUploadChoice === "later" && activeDocuments.length === 0 && (
+        <p className="text-sm text-brand-muted">Sie können {label} jederzeit nachreichen.</p>
+      )}
+
+      {!isAwaitingLaterUploadChoice && activeDocuments.length === 0 && (
         <p className="text-sm text-brand-muted">
           {displayRequired ? "Noch nicht hochgeladen." : "Keine Datei hochgeladen."}
         </p>

@@ -31,8 +31,6 @@ function profile(overrides: Partial<DocumentRequirementProfile>): DocumentRequir
   return {
     currentStatus: null,
     isEuCitizen: null,
-    hasResidencePermit: null,
-    hasWorkPermit: null,
     ...overrides,
   };
 }
@@ -90,16 +88,12 @@ describe("applicability — EU applicant", () => {
   });
 
   test("residence_permit does not apply", () => {
-    const applicable = deriveApplicableDocumentRequirements(
-      profile({ isEuCitizen: true, hasResidencePermit: true }),
-    );
+    const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: true }));
     expect(applicable.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
   });
 
   test("work_permit does not apply", () => {
-    const applicable = deriveApplicableDocumentRequirements(
-      profile({ isEuCitizen: true, hasWorkPermit: true }),
-    );
+    const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: true }));
     expect(applicable.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.WORK_PERMIT);
   });
 });
@@ -110,34 +104,34 @@ describe("applicability — non-EU applicant", () => {
     expect(applicable.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.IDENTITY_DOCUMENT);
   });
 
-  test("residence_permit applies only when hasResidencePermit=true", () => {
-    const withPermit = deriveApplicableDocumentRequirements(
-      profile({ isEuCitizen: false, hasResidencePermit: true }),
-    );
-    const withoutPermit = deriveApplicableDocumentRequirements(
-      profile({ isEuCitizen: false, hasResidencePermit: false }),
-    );
-    expect(withPermit.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
-    expect(withoutPermit.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
+  // UX refinement ticket: residence_permit/work_permit no longer depend
+  // on a prior yes/no answer — every non-EU applicant sees both,
+  // unconditionally, non-blocking (is_required=false).
+  test("residence_permit applies unconditionally for a non-EU applicant", () => {
+    const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: false }));
+    expect(applicable.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
   });
 
-  test("work_permit applies only when hasWorkPermit=true", () => {
-    const withPermit = deriveApplicableDocumentRequirements(
-      profile({ isEuCitizen: false, hasWorkPermit: true }),
+  test("work_permit applies unconditionally for a non-EU applicant", () => {
+    const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: false }));
+    expect(applicable.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.WORK_PERMIT);
+  });
+
+  test("both permit documents are isRequired=false (non-blocking)", () => {
+    const residencePermit = DOCUMENT_REQUIREMENT_DEFINITIONS.find(
+      (d) => d.documentType === DOCUMENT_TYPE.RESIDENCE_PERMIT,
     );
-    const withoutPermit = deriveApplicableDocumentRequirements(
-      profile({ isEuCitizen: false, hasWorkPermit: false }),
+    const workPermit = DOCUMENT_REQUIREMENT_DEFINITIONS.find(
+      (d) => d.documentType === DOCUMENT_TYPE.WORK_PERMIT,
     );
-    expect(withPermit.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.WORK_PERMIT);
-    expect(withoutPermit.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.WORK_PERMIT);
+    expect(residencePermit?.isRequired).toBe(false);
+    expect(workPermit?.isRequired).toBe(false);
   });
 });
 
 describe("applicability — null EU status", () => {
   test("identity_document, residence_permit, and work_permit all do not apply", () => {
-    const applicable = deriveApplicableDocumentRequirements(
-      profile({ isEuCitizen: null, hasResidencePermit: true, hasWorkPermit: true }),
-    );
+    const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: null }));
     const types = applicable.map((d) => d.documentType);
     expect(types).not.toContain(DOCUMENT_TYPE.IDENTITY_DOCUMENT);
     expect(types).not.toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
@@ -198,7 +192,7 @@ describe("applicability — always-applicable", () => {
   test("infection_protection_instruction applies regardless of profile", () => {
     const emptyProfile = deriveApplicableDocumentRequirements(profile({}));
     const fullProfile = deriveApplicableDocumentRequirements(
-      profile({ currentStatus: "employed", isEuCitizen: false, hasResidencePermit: false, hasWorkPermit: false }),
+      profile({ currentStatus: "employed", isEuCitizen: false }),
     );
     expect(emptyProfile.map((d) => d.documentType)).toContain(
       DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION,

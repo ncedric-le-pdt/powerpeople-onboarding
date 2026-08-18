@@ -26,7 +26,6 @@ const FULL_ITEM: OfficeApplicantListItem = {
   email: "anna@example.invalid",
   status: "in_progress",
   currentStep: 3,
-  progressPercentage: 40,
   currentStatus: "employed",
   lastActivityAt: "2026-08-01T14:30:00Z",
   createdAt: "2026-07-01T00:00:00Z",
@@ -48,7 +47,6 @@ describe("ApplicantTable", () => {
     expect(within(row).getByText("Anna Muster")).toBeInTheDocument();
     expect(within(row).getByText("anna@example.invalid")).toBeInTheDocument();
     expect(within(row).getByText("In Bearbeitung")).toBeInTheDocument();
-    expect(within(row).getByText("40 % · Schritt 3")).toBeInTheDocument();
     expect(within(row).getByText("Beschäftigt")).toBeInTheDocument();
     expect(within(row).getByText("01.08.2026, 16:30")).toBeInTheDocument();
     expect(within(row).getByText("01.07.2026")).toBeInTheDocument();
@@ -62,11 +60,15 @@ describe("ApplicantTable", () => {
   });
 
   test("a submitted applicant with an active workflow shows its Prüfstatus label", () => {
-    const inReview: OfficeApplicantListItem = { ...FULL_ITEM, status: "submitted", workflowStatus: "in_review" };
-    render(<ApplicantTable items={[inReview]} params={BASE_PARAMS} />);
+    const missingInfo: OfficeApplicantListItem = {
+      ...FULL_ITEM,
+      status: "submitted",
+      workflowStatus: "missing_info_requested",
+    };
+    render(<ApplicantTable items={[missingInfo]} params={BASE_PARAMS} />);
 
     const row = screen.getByRole("row", { name: /Anna Muster/ });
-    expect(within(row).getByText("In Prüfung")).toBeInTheDocument();
+    expect(within(row).getByText("In Nachreichung")).toBeInTheDocument();
   });
 
   test("handles null firstName/lastName/currentStatus/lastActivityAt gracefully", () => {
@@ -85,11 +87,61 @@ describe("ApplicantTable", () => {
     expect(screen.getByText("Noch nicht angegeben")).toBeInTheDocument();
   });
 
-  test("the action link targets /office/applicants/[applicantId]", () => {
+  test("the row link targets /office/applicants/[applicantId]", () => {
     render(<ApplicantTable items={[FULL_ITEM]} params={BASE_PARAMS} />);
 
-    const link = screen.getByRole("link", { name: "Öffnen" });
+    const link = screen.getByRole("link", { name: "Anna Muster öffnen" });
     expect(link).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111");
+  });
+
+  // UX refinement ticket, Change 7: clicking anywhere on a row navigates
+  // to the applicant's detail page. Implemented via the "stretched-link"
+  // pattern — one real <a> (visually "Öffnen") whose clickable area is
+  // stretched with `after:inset-0` to cover the entire row, which needs
+  // `position: relative` as the containing block.
+  test("the row is clickable anywhere via a stretched link, not just the Öffnen text", () => {
+    render(<ApplicantTable items={[FULL_ITEM]} params={BASE_PARAMS} />);
+
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(row.className).toContain("relative");
+
+    const link = screen.getByRole("link", { name: "Anna Muster öffnen" });
+    expect(link.className).toContain("after:absolute");
+    expect(link.className).toContain("after:inset-0");
+  });
+
+  // The visible text stays the short, familiar "Öffnen" — only the
+  // accessible name is disambiguated, so distinguishability doesn't cost
+  // visual real estate.
+  test("Öffnen remains the visible link text even though the accessible name includes the applicant's name", () => {
+    render(<ApplicantTable items={[FULL_ITEM]} params={BASE_PARAMS} />);
+
+    const link = screen.getByRole("link", { name: "Anna Muster öffnen" });
+    expect(link).toHaveTextContent("Öffnen");
+  });
+
+  // Screen-reader users browsing by link name (a common navigation mode)
+  // must be able to tell rows apart — a table of several identical
+  // "Öffnen" links would be indistinguishable without visual context.
+  test("each row's link has a distinct, applicant-specific accessible name", () => {
+    const second: OfficeApplicantListItem = {
+      ...FULL_ITEM,
+      applicantId: "22222222-2222-2222-2222-222222222222",
+      firstName: "Bernd",
+      lastName: "Zwei",
+    };
+    render(<ApplicantTable items={[FULL_ITEM, second]} params={BASE_PARAMS} />);
+
+    expect(screen.getByRole("link", { name: "Anna Muster öffnen" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Bernd Zwei öffnen" })).toBeInTheDocument();
+  });
+
+  test("a keyboard user can Tab to and activate the row link like any other link", () => {
+    render(<ApplicantTable items={[FULL_ITEM]} params={BASE_PARAMS} />);
+
+    const link = screen.getByRole("link", { name: "Anna Muster öffnen" });
+    link.focus();
+    expect(link).toHaveFocus();
   });
 
   test("sortable column headers communicate the active sort via aria-sort", () => {
@@ -108,9 +160,18 @@ describe("ApplicantTable", () => {
     expect(nameHeader).not.toHaveAttribute("aria-sort");
   });
 
-  test("non-sortable columns (E-Mail, Fortschritt, Beschäftigungsstatus) have no sort control", () => {
+  test("non-sortable columns (E-Mail, Beschäftigungsstatus) have no sort control", () => {
     render(<ApplicantTable items={[FULL_ITEM]} params={BASE_PARAMS} />);
 
     expect(screen.queryByRole("button", { name: /E-Mail/ })).not.toBeInTheDocument();
+  });
+
+  // UX refinement ticket, Change 6: Fortschritt (progressPercentage) is
+  // removed entirely, not just hidden — no column header, no cell value.
+  test("there is no Fortschritt column", () => {
+    render(<ApplicantTable items={[FULL_ITEM]} params={BASE_PARAMS} />);
+
+    expect(screen.queryByRole("columnheader", { name: "Fortschritt" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/%\s*·\s*Schritt/)).not.toBeInTheDocument();
   });
 });

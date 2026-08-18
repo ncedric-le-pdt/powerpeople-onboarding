@@ -13,18 +13,16 @@ vi.mock("@/lib/supabase/admin", () => ({
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 
 const FULL_ROW = {
-  count_submitted: 3,
-  count_in_review: 2,
-  count_clarification_required: 1,
-  count_applicant_corrected: 0,
-  count_approved: 1,
+  count_new: 3,
+  count_missing_info_requested: 1,
+  count_supplied: 0,
   count_export_ready: 4,
   attention_items: [
     {
       applicant_id: APPLICANT_ID,
       first_name: "Anna",
       last_name: "Muster",
-      reason: "clarification_required",
+      reason: "missing_info_requested",
       occurred_at: "2026-08-01T10:00:00Z",
       document_type: null,
       detail: "Bitte Ausweis nachreichen",
@@ -36,7 +34,7 @@ const FULL_ROW = {
       first_name: "Anna",
       last_name: "Muster",
       submitted_at: "2026-08-01T09:00:00Z",
-      workflow_status: "clarification_required",
+      workflow_status: "missing_info_requested",
     },
   ],
   export_ready_applicants: [
@@ -60,11 +58,9 @@ describe("getOfficeDashboardSummary", () => {
     const result = await getOfficeDashboardSummary();
 
     expect(result.counts).toEqual({
-      submitted: 3,
-      inReview: 2,
-      clarificationRequired: 1,
-      applicantCorrected: 0,
-      approved: 1,
+      new: 3,
+      missingInfoRequested: 1,
+      supplied: 0,
       exportReady: 4,
     });
     expect(result.attentionItems).toEqual([
@@ -72,7 +68,7 @@ describe("getOfficeDashboardSummary", () => {
         applicantId: APPLICANT_ID,
         firstName: "Anna",
         lastName: "Muster",
-        reason: "clarification_required",
+        reason: "missing_info_requested",
         occurredAt: "2026-08-01T10:00:00Z",
         documentType: null,
         detail: "Bitte Ausweis nachreichen",
@@ -84,7 +80,7 @@ describe("getOfficeDashboardSummary", () => {
         firstName: "Anna",
         lastName: "Muster",
         submittedAt: "2026-08-01T09:00:00Z",
-        workflowStatus: "clarification_required",
+        workflowStatus: "missing_info_requested",
       },
     ]);
     expect(result.exportReadyApplicants).toEqual([
@@ -102,11 +98,9 @@ describe("getOfficeDashboardSummary", () => {
     rpcMock.mockResolvedValue({
       data: [
         {
-          count_submitted: 0,
-          count_in_review: 0,
-          count_clarification_required: 0,
-          count_applicant_corrected: 0,
-          count_approved: 0,
+          count_new: 0,
+          count_missing_info_requested: 0,
+          count_supplied: 0,
           count_export_ready: 0,
           attention_items: [],
           recently_submitted: [],
@@ -119,11 +113,9 @@ describe("getOfficeDashboardSummary", () => {
     const result = await getOfficeDashboardSummary();
 
     expect(result.counts).toEqual({
-      submitted: 0,
-      inReview: 0,
-      clarificationRequired: 0,
-      applicantCorrected: 0,
-      approved: 0,
+      new: 0,
+      missingInfoRequested: 0,
+      supplied: 0,
       exportReady: 0,
     });
     expect(result.attentionItems).toEqual([]);
@@ -133,15 +125,15 @@ describe("getOfficeDashboardSummary", () => {
 
   test("string-typed count values (Postgres bigint over the wire) are coerced to numbers", async () => {
     rpcMock.mockResolvedValue({
-      data: [{ ...FULL_ROW, count_submitted: "3", count_export_ready: "4" }],
+      data: [{ ...FULL_ROW, count_new: "3", count_export_ready: "4" }],
       error: null,
     });
 
     const result = await getOfficeDashboardSummary();
 
-    expect(result.counts.submitted).toBe(3);
+    expect(result.counts.new).toBe(3);
     expect(result.counts.exportReady).toBe(4);
-    expect(typeof result.counts.submitted).toBe("number");
+    expect(typeof result.counts.new).toBe("number");
   });
 
   test("a null list field maps to an empty array, not null", async () => {

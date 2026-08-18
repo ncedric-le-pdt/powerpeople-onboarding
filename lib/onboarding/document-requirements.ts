@@ -23,8 +23,7 @@ export type DocumentRequirementCondition =
       value: "school_student" | "university_student" | "apprentice";
     }
   | { kind: "eu_citizen" }
-  | { kind: "non_eu_with_residence_permit" }
-  | { kind: "non_eu_with_work_permit" };
+  | { kind: "non_eu_citizen" };
 
 export type DocumentRequirementDefinition = {
   documentType: string;
@@ -36,11 +35,14 @@ export type DocumentRequirementDefinition = {
   category: "required" | "optional";
 };
 
+// hasResidencePermit/hasWorkPermit removed (UX refinement ticket) —
+// residence_permit/work_permit applicability no longer depends on a
+// prior yes/no answer, only on isEuCitizen, mirroring
+// seed_applicant_document_requirements' own simplified applicability
+// rule.
 export type DocumentRequirementProfile = {
   currentStatus: string | null;
   isEuCitizen: boolean | null;
-  hasResidencePermit: boolean | null;
-  hasWorkPermit: boolean | null;
 };
 
 export const DOCUMENT_TYPE = {
@@ -99,20 +101,30 @@ export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] =
   {
     documentType: DOCUMENT_TYPE.RESIDENCE_PERMIT,
     label: "Aufenthaltstitel",
-    description: "Vorder- und Rückseite des gültigen Aufenthaltstitels.",
-    isRequired: true,
+    // UX refinement ticket: no longer gated behind a yes/no question —
+    // shown to every non-EU applicant directly, paired with the
+    // "Aufenthaltstitel gültig bis" date on the Additional Info step.
+    // isRequired/category are "not required"/"optional" (same
+    // non-blocking precedent as school_certificate/
+    // university_enrollment_certificate below) — only its *visual*
+    // classification changes, via isVisuallyRequired, not this flag.
+    description:
+      "Sie können Ihren Aufenthaltstitel direkt hier hochladen. Sie kann auch später nachgereicht werden.",
+    isRequired: false,
     maxFiles: 2,
-    condition: { kind: "non_eu_with_residence_permit" },
-    category: "required",
+    condition: { kind: "non_eu_citizen" },
+    category: "optional",
   },
   {
     documentType: DOCUMENT_TYPE.WORK_PERMIT,
     label: "Arbeitserlaubnis",
-    description: "Nachweis der gültigen Arbeitserlaubnis.",
-    isRequired: true,
+    // Same reasoning as residence_permit above.
+    description:
+      "Sie können Ihre Arbeitserlaubnis direkt hier hochladen. Sie kann auch später nachgereicht werden.",
+    isRequired: false,
     maxFiles: 2,
-    condition: { kind: "non_eu_with_work_permit" },
-    category: "required",
+    condition: { kind: "non_eu_citizen" },
+    category: "optional",
   },
   {
     documentType: DOCUMENT_TYPE.SCHOOL_CERTIFICATE,
@@ -166,10 +178,8 @@ function conditionApplies(
       return profile.currentStatus === condition.value;
     case "eu_citizen":
       return profile.isEuCitizen === true;
-    case "non_eu_with_residence_permit":
-      return profile.isEuCitizen === false && profile.hasResidencePermit === true;
-    case "non_eu_with_work_permit":
-      return profile.isEuCitizen === false && profile.hasWorkPermit === true;
+    case "non_eu_citizen":
+      return profile.isEuCitizen === false;
   }
 }
 
@@ -195,11 +205,34 @@ export const EMPLOYMENT_MANAGED_DOCUMENT_TYPES = new Set<string>([
   DOCUMENT_TYPE.UNIVERSITY_ENROLLMENT_CERTIFICATE,
 ]);
 
-// Ticket 5.13.1: school_certificate/university_enrollment_certificate
-// are visually classified as required (badge, Review grouping) even
-// though the underlying database is_required stays false — this is a
-// display-only reclassification, deliberately not a completion/
-// blocking one. Real is_required=true documents (identity_document
+// Same idea as EMPLOYMENT_MANAGED_DOCUMENT_TYPES, but for the two
+// permit documents (UX refinement ticket): their upload control lives
+// inline on the Additional Info step now, not the separate Documents
+// page.
+export const ADDITIONAL_INFO_MANAGED_DOCUMENT_TYPES = new Set<string>([
+  DOCUMENT_TYPE.RESIDENCE_PERMIT,
+  DOCUMENT_TYPE.WORK_PERMIT,
+]);
+
+// The union of every document type managed inline on some other step
+// rather than the standalone Documents page — used by both
+// documents/page.tsx's exclusion filter and isVisuallyRequired below,
+// so the two "which document types get this cross-cutting treatment"
+// questions never drift apart from each other.
+export const INLINE_MANAGED_DOCUMENT_TYPES = new Set<string>([
+  ...EMPLOYMENT_MANAGED_DOCUMENT_TYPES,
+  ...ADDITIONAL_INFO_MANAGED_DOCUMENT_TYPES,
+]);
+
+// Ticket 5.13.1 (school/university certificates), extended by the UX
+// refinement ticket to the two permit documents: every one of the four
+// inline-managed, non-blocking document types is visually classified as
+// required (badge, Review grouping) even though the underlying database
+// is_required stays false — this is a display-only reclassification,
+// deliberately not a completion/blocking one, and the single shared
+// "Jetzt hochladen / Später hochladen" choice-gate pattern in
+// DocumentUploadRow is gated on this same non-required-but-inline-
+// managed condition. Real is_required=true documents (identity_document
 // etc.) still pass through unchanged via the `|| requirement.isRequired`
 // fallback, so every other document type's badge/grouping is
 // unaffected. Do not add a document type here to make it functionally
@@ -209,9 +242,7 @@ export function isVisuallyRequired(requirement: {
   documentType: string;
   isRequired: boolean;
 }): boolean {
-  return (
-    requirement.isRequired || EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(requirement.documentType)
-  );
+  return requirement.isRequired || INLINE_MANAGED_DOCUMENT_TYPES.has(requirement.documentType);
 }
 
 // Maps an applicant's current_status to the one certificate document

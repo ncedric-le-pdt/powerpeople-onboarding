@@ -9,11 +9,9 @@ type DashboardKpiCardsProps = {
 };
 
 const CARD_ORDER: { status: OfficeWorkflowStatus; count: keyof OfficeDashboardCounts }[] = [
-  { status: "submitted", count: "submitted" },
-  { status: "in_review", count: "inReview" },
-  { status: "clarification_required", count: "clarificationRequired" },
-  { status: "applicant_corrected", count: "applicantCorrected" },
-  { status: "approved", count: "approved" },
+  { status: "new", count: "new" },
+  { status: "missing_info_requested", count: "missingInfoRequested" },
+  { status: "supplied", count: "supplied" },
   { status: "export_ready", count: "exportReady" },
 ];
 
@@ -32,16 +30,17 @@ const BASE_LIST_PARAMS = {
 };
 
 /**
- * The six workflow-state KPI cards (Ticket 5.13.5 §3) — count, German
- * label (reused from applicant-labels.ts, never a raw enum value), and
- * a link to /office/applicants pre-filtered to that exact workflow
- * state (via the Prüfstatus select Ticket 5.13.5 also added there — the
- * link both filters *and* lands on a page where Office can see and
- * change that same filter, not a dead-end URL param).
+ * The four workflow-state KPI cards (Neu/In Nachreichung/Nachgereicht/
+ * Exportbereit — UX refinement ticket, Change 5) — count, German label
+ * (reused from applicant-labels.ts, never a raw enum value), and a link
+ * to /office/applicants pre-filtered to that exact workflow state (via
+ * the Prüfstatus select — the link both filters *and* lands on a page
+ * where Office can see and change that same filter, not a dead-end URL
+ * param).
  */
 export function DashboardKpiCards({ counts }: DashboardKpiCardsProps) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6">
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
       {CARD_ORDER.map(({ status, count }) => (
         <Link
           key={status}

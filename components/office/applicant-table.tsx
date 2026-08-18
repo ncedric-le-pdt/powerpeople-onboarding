@@ -7,7 +7,6 @@ import {
   formatCurrentStatusLabel,
   formatGermanDate,
   formatGermanDateTime,
-  formatProgress,
 } from "@/lib/office/applicant-labels";
 import type { ApplicantListParams } from "@/lib/office/applicant-list-params";
 import type { OfficeApplicantListItem, OfficeApplicantSortBy } from "@/lib/office/applicants-list-service";
@@ -24,9 +23,23 @@ function ariaSortFor(params: ApplicantListParams, column: OfficeApplicantSortBy)
 
 /**
  * Server-rendered table — the only client-side piece is SortButton
- * inside each sortable header. The "Öffnen" action links to
- * /office/applicants/[applicantId] (Ticket 5.13.2C's read-only detail
- * page).
+ * inside each sortable header. Each row navigates to
+ * /office/applicants/[applicantId] via the "stretched-link" pattern
+ * (UX refinement ticket, Change 7): the "Öffnen" text stays a single
+ * real `<a>` element, and an `::after` pseudo-element (`after:inset-0`)
+ * stretches its clickable area to cover the entire `<tr>` (which needs
+ * `position: relative` as the containing block for that). This is
+ * click-anywhere-on-the-row behavior built from exactly one real link —
+ * there is no separate row-level onClick handler, so there is no
+ * "nested interactive elements" conflict to create a double-navigation
+ * bug in the first place. Keyboard/screen-reader users still get one
+ * genuine, Tab-reachable link per row (native `<a>` semantics, no
+ * synthetic click handling), and its accessible name includes the
+ * applicant's name (not just "Öffnen") so multiple rows' links remain
+ * distinguishable when browsing by link name rather than by row.
+ * Nothing else in a row is interactive, so no other control needs
+ * `position: relative` / a higher z-index to stay clickable above the
+ * stretched link.
  */
 export function ApplicantTable({ items, params }: ApplicantTableProps) {
   return (
@@ -42,9 +55,6 @@ export function ApplicantTable({ items, params }: ApplicantTableProps) {
             </th>
             <th scope="col" className="px-4 py-3" aria-sort={ariaSortFor(params, "status")}>
               <SortButton current={params} column="status" label="Status" />
-            </th>
-            <th scope="col" className="px-4 py-3">
-              Fortschritt
             </th>
             <th scope="col" className="px-4 py-3">
               Beschäftigungsstatus
@@ -64,34 +74,33 @@ export function ApplicantTable({ items, params }: ApplicantTableProps) {
           </tr>
         </thead>
         <tbody className="divide-y divide-brand-border">
-          {items.map((item) => (
-            <tr key={item.applicantId} className="hover:bg-brand-bg-secondary/60">
-              <td className="px-4 py-3 font-medium text-brand-charcoal">
-                {formatApplicantName(item.firstName, item.lastName)}
-              </td>
-              <td className="px-4 py-3 text-brand-muted">{item.email}</td>
-              <td className="px-4 py-3">
-                <ApplicantStatusBadge status={item.status} />
-              </td>
-              <td className="px-4 py-3 text-brand-muted">
-                {formatProgress(item.progressPercentage, item.currentStep)}
-              </td>
-              <td className="px-4 py-3 text-brand-muted">{formatCurrentStatusLabel(item.currentStatus)}</td>
-              <td className="px-4 py-3">
-                <WorkflowStatusBadge status={item.workflowStatus} />
-              </td>
-              <td className="px-4 py-3 text-brand-muted">{formatGermanDateTime(item.lastActivityAt)}</td>
-              <td className="px-4 py-3 text-brand-muted">{formatGermanDate(item.createdAt)}</td>
-              <td className="px-4 py-3 text-right">
-                <Link
-                  href={`/office/applicants/${item.applicantId}`}
-                  className="font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
-                >
-                  Öffnen
-                </Link>
-              </td>
-            </tr>
-          ))}
+          {items.map((item) => {
+            const applicantName = formatApplicantName(item.firstName, item.lastName);
+            return (
+              <tr key={item.applicantId} className="relative hover:bg-brand-bg-secondary/60">
+                <td className="px-4 py-3 font-medium text-brand-charcoal">{applicantName}</td>
+                <td className="px-4 py-3 text-brand-muted">{item.email}</td>
+                <td className="px-4 py-3">
+                  <ApplicantStatusBadge status={item.status} />
+                </td>
+                <td className="px-4 py-3 text-brand-muted">{formatCurrentStatusLabel(item.currentStatus)}</td>
+                <td className="px-4 py-3">
+                  <WorkflowStatusBadge status={item.workflowStatus} />
+                </td>
+                <td className="px-4 py-3 text-brand-muted">{formatGermanDateTime(item.lastActivityAt)}</td>
+                <td className="px-4 py-3 text-brand-muted">{formatGermanDate(item.createdAt)}</td>
+                <td className="px-4 py-3 text-right">
+                  <Link
+                    href={`/office/applicants/${item.applicantId}`}
+                    aria-label={`${applicantName} öffnen`}
+                    className="font-medium text-brand-pink outline-none after:absolute after:inset-0 hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+                  >
+                    Öffnen
+                  </Link>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

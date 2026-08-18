@@ -22,7 +22,6 @@ export type OfficeApplicantListItem = {
   email: string;
   status: OfficeApplicantStatus;
   currentStep: number;
-  progressPercentage: number;
   currentStatus: OfficeApplicantCurrentStatus | null;
   lastActivityAt: string | null;
   createdAt: string;
@@ -60,7 +59,6 @@ type OfficeListApplicantsRpcItem = {
   email: string;
   status: OfficeApplicantStatus;
   current_step: number;
-  progress_percentage: number;
   current_status: OfficeApplicantCurrentStatus | null;
   last_activity_at: string | null;
   created_at: string;
@@ -145,7 +143,6 @@ export async function listOfficeApplicants(
       email: item.email,
       status: item.status,
       currentStep: item.current_step,
-      progressPercentage: item.progress_percentage,
       currentStatus: item.current_status,
       lastActivityAt: item.last_activity_at,
       createdAt: item.created_at,

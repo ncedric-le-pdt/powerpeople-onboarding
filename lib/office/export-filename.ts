@@ -56,8 +56,3 @@ export function formatExportDate(date: Date): string {
 export function buildExportZipFilename(firstName: string | null, lastName: string | null, date: Date): string {
   return `${buildApplicantNameSegment(firstName, lastName)}_${formatExportDate(date)}_Export.zip`;
 }
-
-/** e.g. "Cedric_Nguefack_Personalfragebogen.pdf" */
-export function buildPersonalfragebogenFilename(firstName: string | null, lastName: string | null): string {
-  return `${buildApplicantNameSegment(firstName, lastName)}_Personalfragebogen.pdf`;
-}

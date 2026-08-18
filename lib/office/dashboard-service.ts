@@ -6,9 +6,9 @@ const GENERIC_ERROR_MESSAGE = "Failed to load office dashboard summary";
 
 export type OfficeAttentionReason =
   | "document_rejected"
-  | "clarification_required"
-  | "applicant_corrected"
-  | "submitted";
+  | "missing_info_requested"
+  | "supplied"
+  | "new";
 
 export type OfficeAttentionItem = {
   applicantId: string;
@@ -18,7 +18,7 @@ export type OfficeAttentionItem = {
   occurredAt: string;
   /** Only populated for reason === "document_rejected". */
   documentType: string | null;
-  /** Rejection reason for document_rejected, clarification reason for clarification_required, otherwise null. */
+  /** Rejection reason for document_rejected, clarification reason for missing_info_requested, otherwise null. */
   detail: string | null;
 };
 
@@ -38,11 +38,9 @@ export type OfficeExportReadyItem = {
 };
 
 export type OfficeDashboardCounts = {
-  submitted: number;
-  inReview: number;
-  clarificationRequired: number;
-  applicantCorrected: number;
-  approved: number;
+  new: number;
+  missingInfoRequested: number;
+  supplied: number;
   exportReady: number;
 };
 
@@ -54,11 +52,9 @@ export type OfficeDashboardSummary = {
 };
 
 type OfficeGetDashboardSummaryRpcRow = {
-  count_submitted: number | string;
-  count_in_review: number | string;
-  count_clarification_required: number | string;
-  count_applicant_corrected: number | string;
-  count_approved: number | string;
+  count_new: number | string;
+  count_missing_info_requested: number | string;
+  count_supplied: number | string;
   count_export_ready: number | string;
   attention_items: unknown;
   recently_submitted: unknown;
@@ -153,11 +149,9 @@ export async function getOfficeDashboardSummary(): Promise<OfficeDashboardSummar
 
   return {
     counts: {
-      submitted: Number(row.count_submitted),
-      inReview: Number(row.count_in_review),
-      clarificationRequired: Number(row.count_clarification_required),
-      applicantCorrected: Number(row.count_applicant_corrected),
-      approved: Number(row.count_approved),
+      new: Number(row.count_new),
+      missingInfoRequested: Number(row.count_missing_info_requested),
+      supplied: Number(row.count_supplied),
       exportReady: Number(row.count_export_ready),
     },
     attentionItems: mapAttentionItems(row.attention_items),

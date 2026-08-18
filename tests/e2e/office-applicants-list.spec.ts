@@ -3,8 +3,7 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
 import { createSyntheticApplicant, saveValidPersonalData } from "../helpers/applicant-fixtures";
 
-// Ticket 5.13.2B: the read-only Office applicant list. Applicant detail
-// (5.13.2C) doesn't exist yet — no spec here follows the "Öffnen" link.
+// The read-only Office applicant list.
 //
 // Every fixture applicant is tagged with a per-test random `marker` in
 // its first/last name and/or email, and every assertion searches for
@@ -237,5 +236,59 @@ test.describe("Office applicant list", () => {
 
     await expect(page.getByText("Keine Ergebnisse")).toBeVisible();
     await expect(page.getByText("Keine Bewerber:innen entsprechen der aktuellen Suche oder den ausgewählten Filtern.")).toBeVisible();
+  });
+
+  // UX refinement ticket, Change 7: the entire row is clickable, not
+  // just the "Öffnen" link/text.
+  test("clicking anywhere on a row (not just the Öffnen link) navigates to the applicant's detail page", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2erowclick${randomUUID().slice(0, 8)}`;
+    const applicant = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicant.applicantId);
+    await saveValidPersonalData(serviceClient, applicant.applicantId, {
+      firstName: `${marker}Anna`,
+      lastName: "Klick",
+    });
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants?search=${marker}`);
+
+    const row = page.getByRole("row", { name: new RegExp(`${marker}Anna Klick`) });
+    await expect(row).toBeVisible();
+    // Click the applicant-name cell — deliberately not the Öffnen link
+    // itself — to prove the whole row is the click target. `force: true`
+    // is required and correct here, not a workaround: the stretched-link
+    // pattern makes the link's own `::after` the actual pointer-event
+    // receiver at this pixel *by design* (see applicant-table.tsx's own
+    // comment), which is exactly what this test means to exercise —
+    // Playwright's default actionability check has no way to know that
+    // "another element intercepts the click" is the intended behavior
+    // here rather than an accidental overlay, so it always treats it as
+    // blocked and never actually performs a plain click without `force`.
+    await row.getByText(`${marker}Anna Klick`).click({ force: true });
+
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+  });
+
+  test("the row link's accessible name includes the applicant's name, not a bare, indistinguishable Öffnen", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2erowname${randomUUID().slice(0, 8)}`;
+    const applicant = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicant.applicantId);
+    await saveValidPersonalData(serviceClient, applicant.applicantId, {
+      firstName: `${marker}Bernd`,
+      lastName: "Name",
+    });
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants?search=${marker}`);
+
+    await expect(page.getByRole("link", { name: `${marker}Bernd Name öffnen` })).toBeVisible();
   });
 });

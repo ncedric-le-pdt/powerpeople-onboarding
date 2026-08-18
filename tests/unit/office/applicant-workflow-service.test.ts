@@ -27,7 +27,7 @@ describe("getOfficeApplicantWorkflow", () => {
     rpcMock.mockResolvedValue({
       data: [
         {
-          status: "in_review",
+          status: "missing_info_requested",
           clarification_reason: null,
           last_changed_by: OFFICE_USER_ID,
           created_at: "2026-08-01T00:00:00Z",
@@ -40,7 +40,7 @@ describe("getOfficeApplicantWorkflow", () => {
     const result = await getOfficeApplicantWorkflow(APPLICANT_ID);
 
     expect(result).toEqual({
-      status: "in_review",
+      status: "missing_info_requested",
       clarificationReason: null,
       lastChangedBy: OFFICE_USER_ID,
       createdAt: "2026-08-01T00:00:00Z",
@@ -84,17 +84,17 @@ describe("getOfficeApplicantWorkflowHistory", () => {
         {
           event_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
           from_status: null,
-          to_status: "submitted",
+          to_status: "new",
           changed_by: null,
           reason: null,
           created_at: "2026-08-01T00:00:00Z",
         },
         {
           event_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-          from_status: "submitted",
-          to_status: "in_review",
+          from_status: "new",
+          to_status: "missing_info_requested",
           changed_by: OFFICE_USER_ID,
-          reason: null,
+          reason: "Bitte Ausweis nachreichen",
           created_at: "2026-08-02T00:00:00Z",
         },
       ],
@@ -107,17 +107,17 @@ describe("getOfficeApplicantWorkflowHistory", () => {
       {
         eventId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         fromStatus: null,
-        toStatus: "submitted",
+        toStatus: "new",
         changedBy: null,
         reason: null,
         createdAt: "2026-08-01T00:00:00Z",
       },
       {
         eventId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-        fromStatus: "submitted",
-        toStatus: "in_review",
+        fromStatus: "new",
+        toStatus: "missing_info_requested",
         changedBy: OFFICE_USER_ID,
-        reason: null,
+        reason: "Bitte Ausweis nachreichen",
         createdAt: "2026-08-02T00:00:00Z",
       },
     ]);
@@ -146,38 +146,38 @@ describe("transitionOfficeApplicantWorkflow", () => {
   test("a successful simple transition sends a null clarification reason", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "in_review");
+    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "supplied");
 
     expect(result).toEqual({ success: true });
     expect(rpcMock).toHaveBeenCalledWith("office_transition_applicant_workflow", {
       p_applicant_id: APPLICANT_ID,
-      p_target_status: "in_review",
+      p_target_status: "supplied",
       p_office_user_id: OFFICE_USER_ID,
       p_clarification_reason: null,
     });
   });
 
-  test("a clarification_required transition trims the reason before sending it", async () => {
+  test("a missing_info_requested transition trims the reason before sending it", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
     const result = await transitionOfficeApplicantWorkflow(
       APPLICANT_ID,
       OFFICE_USER_ID,
-      "clarification_required",
+      "missing_info_requested",
       "  Bitte Ausweis nachreichen  ",
     );
 
     expect(result).toEqual({ success: true });
     expect(rpcMock).toHaveBeenCalledWith("office_transition_applicant_workflow", {
       p_applicant_id: APPLICANT_ID,
-      p_target_status: "clarification_required",
+      p_target_status: "missing_info_requested",
       p_office_user_id: OFFICE_USER_ID,
       p_clarification_reason: "Bitte Ausweis nachreichen",
     });
   });
 
   test("a missing clarification reason never reaches the RPC", async () => {
-    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "clarification_required");
+    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "missing_info_requested");
 
     expect(result.success).toBe(false);
     expect(rpcMock).not.toHaveBeenCalled();
@@ -187,7 +187,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
     const result = await transitionOfficeApplicantWorkflow(
       APPLICANT_ID,
       OFFICE_USER_ID,
-      "clarification_required",
+      "missing_info_requested",
       "   ",
     );
 
@@ -199,7 +199,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
     const result = await transitionOfficeApplicantWorkflow(
       APPLICANT_ID,
       OFFICE_USER_ID,
-      "clarification_required",
+      "missing_info_requested",
       "x".repeat(2001),
     );
 
@@ -210,7 +210,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
   test("a clarification reason is ignored (not sent) for a non-clarification transition", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "approved", "this should be ignored");
+    await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "export_ready", "this should be ignored");
 
     expect(rpcMock).toHaveBeenCalledWith(
       "office_transition_applicant_workflow",
@@ -221,10 +221,10 @@ describe("transitionOfficeApplicantWorkflow", () => {
   test("a P0003 (state conflict) error maps to the stale-state message", async () => {
     rpcMock.mockResolvedValue({
       data: null,
-      error: { code: "P0003", message: "transition from submitted to approved is not allowed" },
+      error: { code: "P0003", message: "transition from new to supplied is not allowed" },
     });
 
-    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "approved");
+    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "export_ready");
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -235,7 +235,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
   test("a P0002 (not found) error maps to the generic message, not the raw detail", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0002", message: "workflow not found for internal-id-123" } });
 
-    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "in_review");
+    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "supplied");
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -244,7 +244,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
   });
 
   test("an invalid applicantId/officeUserId never reaches the RPC", async () => {
-    const result = await transitionOfficeApplicantWorkflow(INVALID_ID, OFFICE_USER_ID, "in_review");
+    const result = await transitionOfficeApplicantWorkflow(INVALID_ID, OFFICE_USER_ID, "supplied");
 
     expect(result.success).toBe(false);
     expect(rpcMock).not.toHaveBeenCalled();

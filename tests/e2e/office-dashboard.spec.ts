@@ -87,24 +87,18 @@ test.describe("Office dashboard overview", () => {
       expect(error).toBeNull();
     }
 
-    // Six distinct scenarios, created in a deliberate order so
+    // Four distinct scenarios, created in a deliberate order so
     // recently_submitted's ordering can be checked meaningfully.
     await submittedApplicant("Submitted");
-    const inReviewId = await submittedApplicant("InReview");
-    await transition(inReviewId, "in_review");
 
-    const clarificationId = await submittedApplicant("Clarification");
-    await transition(clarificationId, "in_review");
-    await transition(clarificationId, "clarification_required", "Bitte aktuellen Ausweis nachreichen");
+    const missingInfoId = await submittedApplicant("MissingInfo");
+    await transition(missingInfoId, "missing_info_requested", "Bitte aktuellen Ausweis nachreichen");
 
-    const correctedId = await submittedApplicant("Corrected");
-    await transition(correctedId, "in_review");
-    await transition(correctedId, "clarification_required", "x");
-    await transition(correctedId, "applicant_corrected");
+    const suppliedId = await submittedApplicant("Supplied");
+    await transition(suppliedId, "missing_info_requested", "x");
+    await transition(suppliedId, "supplied");
 
     const exportReadyId = await submittedApplicant("ExportReady");
-    await transition(exportReadyId, "in_review");
-    await transition(exportReadyId, "approved");
     await transition(exportReadyId, "export_ready");
 
     // A still in_progress applicant with a rejected identity_document —
@@ -206,36 +200,36 @@ test.describe("Office dashboard overview", () => {
 
     // 1-2. KPI cards render with their German labels (not asserting
     // exact counts — see this file's own header comment). Scoped by
-    // href, not role name text: "Eingereicht"/"In Prüfung" etc. also
+    // href, not role name text: "Neu"/"In Nachreichung" etc. also
     // appear as workflow-status badge text elsewhere on the page.
-    await expect(page.locator('a[href="/office/applicants?workflowStatus=submitted"]')).toBeVisible();
-    await expect(page.locator('a[href="/office/applicants?workflowStatus=in_review"]')).toBeVisible();
+    await expect(page.locator('a[href="/office/applicants?workflowStatus=new"]')).toBeVisible();
+    await expect(page.locator('a[href="/office/applicants?workflowStatus=missing_info_requested"]')).toBeVisible();
 
-    // 3. clarification_required appears in Benötigt Aufmerksamkeit with its
-    // reason. Sections are scoped by their exact heading, not hasText
-    // substring matching — a section's hasText matches its *entire*
-    // rendered text, and "Exportbereit"/status-badge labels appearing
-    // inside another section's rows would otherwise make more than one
-    // section match the same substring filter.
+    // 3. missing_info_requested appears in Benötigt Aufmerksamkeit with
+    // its reason. Sections are scoped by their exact heading, not
+    // hasText substring matching — a section's hasText matches its
+    // *entire* rendered text, and "Exportbereit"/status-badge labels
+    // appearing inside another section's rows would otherwise make more
+    // than one section match the same substring filter.
     function sectionByHeading(heading: string) {
       return page.locator("section").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
     }
     const attentionSection = sectionByHeading("Benötigt Aufmerksamkeit");
-    await expect(attentionSection.getByText(`${marker}Clarification Test`)).toBeVisible();
+    await expect(attentionSection.getByText(`${marker}MissingInfo Test`)).toBeVisible();
     await expect(attentionSection.getByText("Bitte aktuellen Ausweis nachreichen")).toBeVisible();
 
-    // 4. applicant_corrected appears in attention.
-    await expect(attentionSection.getByText(`${marker}Corrected Test`)).toBeVisible();
+    // 4. supplied appears in attention.
+    await expect(attentionSection.getByText(`${marker}Supplied Test`)).toBeVisible();
 
-    // A freshly submitted (not yet in_review) applicant also needs attention.
+    // A freshly submitted (still 'new') applicant also needs attention.
     await expect(attentionSection.getByText(`${marker}Submitted Test`)).toBeVisible();
 
     // 5. The current rejected document appears in attention, with its reason.
     await expect(attentionSection.getByText(`${marker}RejectedDoc Test`)).toBeVisible();
     await expect(attentionSection.getByText("Bild ist unscharf")).toBeVisible();
 
-    // in_review alone is not an attention reason.
-    await expect(attentionSection.getByText(`${marker}InReview Test`)).toHaveCount(0);
+    // export_ready alone is not an attention reason.
+    await expect(attentionSection.getByText(`${marker}ExportReady Test`)).toHaveCount(0);
 
     // 6. The superseded rejected document's applicant never appears
     // anywhere on the dashboard (still in_progress — not submitted, so
@@ -260,9 +254,9 @@ test.describe("Office dashboard overview", () => {
     await expect(exportSection.getByText(`${marker}Submitted Test`)).toHaveCount(0);
 
     // 9. Clicking an attention item opens the correct applicant detail page.
-    await attentionSection.getByText(`${marker}Clarification Test`).click();
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${clarificationId}$`));
-    await expect(page.getByRole("heading", { name: `${marker}Clarification Test` })).toBeVisible();
+    await attentionSection.getByText(`${marker}MissingInfo Test`).click();
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${missingInfoId}$`));
+    await expect(page.getByRole("heading", { name: `${marker}MissingInfo Test` })).toBeVisible();
   });
 
   test("a KPI card link filters the applicant list to that exact workflow status", async ({
@@ -299,17 +293,18 @@ test.describe("Office dashboard overview", () => {
     expect(submitError).toBeNull();
     const { error: transitionError } = await serviceClient.rpc("office_transition_applicant_workflow", {
       p_applicant_id: applicantId,
-      p_target_status: "in_review",
+      p_target_status: "missing_info_requested",
       p_office_user_id: officeUserId,
+      p_clarification_reason: "x",
     });
     expect(transitionError).toBeNull();
 
     await loginOffice(page);
     await page.goto("/office");
 
-    await page.locator('a[href="/office/applicants?workflowStatus=in_review"]').click();
-    await expect(page).toHaveURL(/\/office\/applicants\?workflowStatus=in_review/);
+    await page.locator('a[href="/office/applicants?workflowStatus=missing_info_requested"]').click();
+    await expect(page).toHaveURL(/\/office\/applicants\?workflowStatus=missing_info_requested/);
     await expect(page.getByText(`${marker} KpiTest`)).toBeVisible();
-    await expect(page.getByLabel("Prüfstatus")).toHaveValue("in_review");
+    await expect(page.getByLabel("Prüfstatus")).toHaveValue("missing_info_requested");
   });
 });

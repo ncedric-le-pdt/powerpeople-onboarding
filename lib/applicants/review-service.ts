@@ -31,7 +31,6 @@ import {
 import {
   INSURANCE_TYPE_OPTIONS,
   INSURANCE_STATUS_OPTIONS,
-  YES_NO_OPTIONS,
 } from "@/lib/onboarding/additional-info-options";
 import type { SubmitReviewPayload } from "@/lib/onboarding/review-schema";
 import { maskTrailing4 } from "@/lib/utils/masking";
@@ -282,28 +281,24 @@ function buildAdditionalInfoSection(
   // (draft.isEuCitizen === false) — an EU applicant's permit columns
   // are always null (enforced server-side by both update_personal_data
   // and update_additional_info), and a still-undetermined (null)
-  // applicant has no permit answers to show at all. Rather than render
-  // three "–" placeholders in either case, the rows are omitted
-  // entirely, per this ticket's explicit preference for hiding
-  // non-applicable permit rows over displaying them as empty.
+  // applicant has no permit dates to show at all. Each date is shown
+  // only when actually supplied (UX refinement ticket: residence/work
+  // permit are no longer yes/no questions — an applicant who hasn't
+  // supplied a date yet simply sees no row, not an empty "–" one),
+  // rather than the old fixed pair of "Gültiger Aufenthaltstitel"/
+  // "Gültige Arbeitserlaubnis" yes/no rows.
   if (draft.isEuCitizen === false) {
-    rows.push(
-      {
-        label: "Gültiger Aufenthaltstitel",
-        value: controlledLabel(draft.hasResidencePermit ?? "", YES_NO_OPTIONS),
-      },
-      {
-        label: "Gültige Arbeitserlaubnis",
-        value: controlledLabel(draft.hasWorkPermit ?? "", YES_NO_OPTIONS),
-      },
-    );
-
-    // "Show permit validity only when supplied" — permit_valid_until
-    // stays optional even for a non-EU applicant, so this row is
-    // included only when a value actually exists, rather than showing
-    // an empty "Gültig bis: –" row.
-    if (draft.permitValidUntil) {
-      rows.push({ label: "Gültig bis", value: formatGermanDate(draft.permitValidUntil) });
+    if (draft.residencePermitValidUntil) {
+      rows.push({
+        label: "Aufenthaltstitel gültig bis",
+        value: formatGermanDate(draft.residencePermitValidUntil),
+      });
+    }
+    if (draft.workPermitValidUntil) {
+      rows.push({
+        label: "Arbeitserlaubnis gültig bis",
+        value: formatGermanDate(draft.workPermitValidUntil),
+      });
     }
   }
 

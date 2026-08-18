@@ -5,7 +5,7 @@ import { DocumentsForm } from "@/components/onboarding/documents-form";
 import { getStepById } from "@/lib/onboarding/steps";
 import { loadApplicantDocumentsDraft } from "@/lib/applicants/document-service";
 import {
-  EMPLOYMENT_MANAGED_DOCUMENT_TYPES,
+  INLINE_MANAGED_DOCUMENT_TYPES,
   isActiveDocumentType,
 } from "@/lib/onboarding/document-requirements";
 
@@ -54,12 +54,13 @@ export default async function DocumentsPage({
   }
 
   // school_certificate/university_enrollment_certificate moved to the
-  // Employment step (Ticket 5.11.4) — their requirement rows and any
-  // uploaded documents are never deleted, only excluded from what this
-  // page displays. Filtering happens here, at the page → client-component
-  // boundary, so document-service.ts's loader stays the single generic
-  // source of truth for "currently applicable" that both this page and
-  // the Employment page rely on.
+  // Employment step (Ticket 5.11.4); residence_permit/work_permit moved
+  // to the Additional Info step (UX refinement ticket) — their
+  // requirement rows and any uploaded documents are never deleted, only
+  // excluded from what this page displays. Filtering happens here, at
+  // the page → client-component boundary, so document-service.ts's
+  // loader stays the single generic source of truth for "currently
+  // applicable" that this page and both other steps rely on.
   //
   // isActiveDocumentType (Ticket 5.11.8) is defense-in-depth, not the
   // primary mechanism — seed_applicant_document_requirements no longer
@@ -70,7 +71,7 @@ export default async function DocumentsPage({
   // exclusion explicitly at the presentation layer too.
   const visibleRequirements = draft.requirements.filter(
     (requirement) =>
-      !EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(requirement.documentType) &&
+      !INLINE_MANAGED_DOCUMENT_TYPES.has(requirement.documentType) &&
       isActiveDocumentType(requirement.documentType),
   );
 
@@ -80,7 +81,7 @@ export default async function DocumentsPage({
   const clientDocuments = draft.documents
     .filter(
       (document) =>
-        !EMPLOYMENT_MANAGED_DOCUMENT_TYPES.has(document.documentType) &&
+        !INLINE_MANAGED_DOCUMENT_TYPES.has(document.documentType) &&
         isActiveDocumentType(document.documentType),
     )
     .map((document) => ({

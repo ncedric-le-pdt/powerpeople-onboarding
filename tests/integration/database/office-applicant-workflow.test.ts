@@ -11,6 +11,15 @@ const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
 const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
 
+// UX refinement ticket, Change 5: the workflow was simplified from six
+// states (submitted/in_review/clarification_required/applicant_corrected/
+// approved/export_ready) to four (new/missing_info_requested/supplied/
+// export_ready), with five edges instead of six:
+//   new -> missing_info_requested | export_ready
+//   missing_info_requested -> supplied
+//   supplied -> missing_info_requested | export_ready
+// 'new' is never a client-requested transition target, same as
+// 'submitted' before it.
 describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow", () => {
   let client: SupabaseClient;
   let dbPool: Pool;
@@ -64,7 +73,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
   }
 
   describe("workflow initialization at submission (submit_applicant_onboarding)", () => {
-    test("submitting an applicant creates a workflow row at 'submitted' and one opening event with no actor", async () => {
+    test("submitting an applicant creates a workflow row at 'new' and one opening event with no actor", async () => {
       const { applicantId } = await submittedApplicant();
 
       const { data: workflowRow } = await client
@@ -72,7 +81,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
         .select("status, clarification_reason, last_changed_by")
         .eq("applicant_id", applicantId)
         .single();
-      expect(workflowRow!.status).toBe("submitted");
+      expect(workflowRow!.status).toBe("new");
       expect(workflowRow!.clarification_reason).toBeNull();
       expect(workflowRow!.last_changed_by).toBeNull();
 
@@ -82,7 +91,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
         .eq("applicant_id", applicantId);
       expect(events).toHaveLength(1);
       expect(events![0].from_status).toBeNull();
-      expect(events![0].to_status).toBe("submitted");
+      expect(events![0].to_status).toBe("new");
       expect(events![0].changed_by).toBeNull();
       expect(events![0].reason).toBeNull();
     });
@@ -128,17 +137,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
   });
 
   describe("office_transition_applicant_workflow — allowed transitions", () => {
-    test("submitted -> in_review records status, actor, and an event", async () => {
+    test("new -> missing_info_requested records status, actor, and an event", async () => {
       const { applicantId } = await submittedApplicant();
 
-      expectRpcSuccess(await transition(applicantId, "in_review"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
 
       const { data: row } = await client
         .from("applicant_office_workflow")
         .select("status, last_changed_by, updated_at")
         .eq("applicant_id", applicantId)
         .single();
-      expect(row!.status).toBe("in_review");
+      expect(row!.status).toBe("missing_info_requested");
       expect(row!.last_changed_by).toBe(officeUserId);
       expect(row!.updated_at).not.toBeNull();
 
@@ -148,23 +157,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
         .eq("applicant_id", applicantId)
         .order("created_at", { ascending: true });
       expect(events).toHaveLength(2);
-      expect(events![1].from_status).toBe("submitted");
-      expect(events![1].to_status).toBe("in_review");
+      expect(events![1].from_status).toBe("new");
+      expect(events![1].to_status).toBe("missing_info_requested");
       expect(events![1].changed_by).toBe(officeUserId);
     });
 
-    test("in_review -> clarification_required requires and stores a trimmed reason", async () => {
+    test("new -> missing_info_requested requires and stores a trimmed reason", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
 
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "  Bitte Ausweis nachreichen  "));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "  Bitte Ausweis nachreichen  "));
 
       const { data: row } = await client
         .from("applicant_office_workflow")
         .select("status, clarification_reason")
         .eq("applicant_id", applicantId)
         .single();
-      expect(row!.status).toBe("clarification_required");
+      expect(row!.status).toBe("missing_info_requested");
       expect(row!.clarification_reason).toBe("Bitte Ausweis nachreichen");
 
       const { data: events } = await client
@@ -175,57 +183,55 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       expect(events!.at(-1)!.reason).toBe("Bitte Ausweis nachreichen");
     });
 
-    test("clarification_required -> applicant_corrected (manual Office confirmation) preserves the original clarification reason", async () => {
+    test("missing_info_requested -> supplied (manual Office confirmation) preserves the original clarification reason", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "Bitte Ausweis nachreichen"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
 
-      expectRpcSuccess(await transition(applicantId, "applicant_corrected"));
+      expectRpcSuccess(await transition(applicantId, "supplied"));
 
       const { data: row } = await client
         .from("applicant_office_workflow")
         .select("status, clarification_reason")
         .eq("applicant_id", applicantId)
         .single();
-      expect(row!.status).toBe("applicant_corrected");
+      expect(row!.status).toBe("supplied");
       // Deliberately not cleared — stays as context (see the migration's own comment).
       expect(row!.clarification_reason).toBe("Bitte Ausweis nachreichen");
     });
 
-    test("applicant_corrected -> in_review", async () => {
+    test("supplied -> missing_info_requested (another correction required — loop back)", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "x"));
-      expectRpcSuccess(await transition(applicantId, "applicant_corrected"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
+      expectRpcSuccess(await transition(applicantId, "supplied"));
 
-      expectRpcSuccess(await transition(applicantId, "in_review"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Noch etwas fehlt"));
+
+      const { data: row } = await client
+        .from("applicant_office_workflow")
+        .select("status, clarification_reason")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(row!.status).toBe("missing_info_requested");
+      expect(row!.clarification_reason).toBe("Noch etwas fehlt");
+    });
+
+    test("new -> export_ready directly (nothing missing)", async () => {
+      const { applicantId } = await submittedApplicant();
+
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const { data: row } = await client
         .from("applicant_office_workflow")
         .select("status")
         .eq("applicant_id", applicantId)
         .single();
-      expect(row!.status).toBe("in_review");
+      expect(row!.status).toBe("export_ready");
     });
 
-    test("in_review -> approved", async () => {
+    test("supplied -> export_ready", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-
-      expectRpcSuccess(await transition(applicantId, "approved"));
-
-      const { data: row } = await client
-        .from("applicant_office_workflow")
-        .select("status")
-        .eq("applicant_id", applicantId)
-        .single();
-      expect(row!.status).toBe("approved");
-    });
-
-    test("approved -> export_ready", async () => {
-      const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "approved"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
+      expectRpcSuccess(await transition(applicantId, "supplied"));
 
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
@@ -239,59 +245,43 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
   });
 
   describe("office_transition_applicant_workflow — forbidden transitions", () => {
-    test("submitted -> approved is rejected (P0003)", async () => {
+    test("new -> supplied is rejected (P0003) — cannot skip missing_info_requested", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcError(await transition(applicantId, "approved"), "P0003");
+      expectRpcError(await transition(applicantId, "supplied"), "P0003");
     });
 
-    test("submitted -> export_ready is rejected (P0003)", async () => {
+    test("missing_info_requested -> export_ready is rejected (P0003)", async () => {
       const { applicantId } = await submittedApplicant();
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
+
       expectRpcError(await transition(applicantId, "export_ready"), "P0003");
     });
 
-    test("clarification_required -> approved is rejected (P0003)", async () => {
+    test("export_ready -> missing_info_requested is rejected (P0003) — terminal state", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "x"));
-
-      expectRpcError(await transition(applicantId, "approved"), "P0003");
-    });
-
-    test("approved -> in_review is rejected (P0003)", async () => {
-      const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "approved"));
-
-      expectRpcError(await transition(applicantId, "in_review"), "P0003");
-    });
-
-    test("export_ready -> in_review is rejected (P0003) — terminal state", async () => {
-      const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "approved"));
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
-      expectRpcError(await transition(applicantId, "in_review"), "P0003");
+      expectRpcError(await transition(applicantId, "missing_info_requested", "x"), "P0003");
     });
 
-    test("in_review -> applicant_corrected is rejected (P0003) — cannot skip clarification_required", async () => {
+    test("export_ready -> supplied is rejected (P0003) — terminal state", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
 
-      expectRpcError(await transition(applicantId, "applicant_corrected"), "P0003");
+      expectRpcError(await transition(applicantId, "supplied"), "P0003");
     });
 
     test("repeating an already-applied transition is rejected (P0003), not treated as idempotent", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
 
-      expectRpcError(await transition(applicantId, "in_review"), "P0003");
+      expectRpcError(await transition(applicantId, "missing_info_requested", "x"), "P0003");
     });
   });
 
   describe("office_transition_applicant_workflow — eligibility and validation", () => {
     test("an unknown applicant id is rejected with P0002", async () => {
-      expectRpcError(await transition(ZERO_UUID, "in_review"), "P0002");
+      expectRpcError(await transition(ZERO_UUID, "missing_info_requested", "x"), "P0002");
     });
 
     test("an applicant still in_progress is rejected with P0003 (no active review state)", async () => {
@@ -299,14 +289,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       tracker.track(applicantId);
       await completeEuApplicantProfile(client, applicantId);
 
-      expectRpcError(await transition(applicantId, "in_review"), "P0003");
+      expectRpcError(await transition(applicantId, "missing_info_requested", "x"), "P0003");
     });
 
     test("an archived applicant is rejected with P0003 — excluded from active workflow", async () => {
       const { applicantId } = await submittedApplicant();
       await dbPool.query("update public.applicants set status = 'archived' where id = $1", [applicantId]);
 
-      expectRpcError(await transition(applicantId, "in_review"), "P0003");
+      expectRpcError(await transition(applicantId, "missing_info_requested", "x"), "P0003");
     });
 
     test("an invalid target status is rejected with P0004", async () => {
@@ -314,41 +304,41 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       expectRpcError(await transition(applicantId, "not_a_real_status"), "P0004");
     });
 
-    test("clarification_required with a missing reason is rejected with P0004", async () => {
+    test("'new' is rejected as a target with P0004 — never a client-requested transition", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-
-      expectRpcError(await transition(applicantId, "clarification_required", null), "P0004");
+      expectRpcError(await transition(applicantId, "new"), "P0004");
     });
 
-    test("clarification_required with a whitespace-only reason is rejected with P0004", async () => {
+    test("missing_info_requested with a missing reason is rejected with P0004", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
 
-      expectRpcError(await transition(applicantId, "clarification_required", "   "), "P0004");
+      expectRpcError(await transition(applicantId, "missing_info_requested", null), "P0004");
+    });
+
+    test("missing_info_requested with a whitespace-only reason is rejected with P0004", async () => {
+      const { applicantId } = await submittedApplicant();
+
+      expectRpcError(await transition(applicantId, "missing_info_requested", "   "), "P0004");
     });
 
     test("a clarification reason over 2000 characters is rejected with P0004", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
 
-      expectRpcError(await transition(applicantId, "clarification_required", "x".repeat(2001)), "P0004");
+      expectRpcError(await transition(applicantId, "missing_info_requested", "x".repeat(2001)), "P0004");
     });
 
     test("a clarification reason at exactly 2000 characters is accepted", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
 
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "x".repeat(2000)));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x".repeat(2000)));
     });
 
     test("concurrent transition attempts: exactly one of two simultaneous calls succeeds", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
 
       const [first, second] = await Promise.all([
-        transition(applicantId, "approved"),
-        transition(applicantId, "approved"),
+        transition(applicantId, "export_ready"),
+        transition(applicantId, "export_ready"),
       ]);
       const results = [first, second];
       const succeeded = results.filter((r) => r.error === null);
@@ -362,7 +352,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
         .select("status")
         .eq("applicant_id", applicantId)
         .single();
-      expect(row!.status).toBe("approved");
+      expect(row!.status).toBe("export_ready");
     });
   });
 
@@ -372,7 +362,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
 
       const rows = expectRpcSuccess(await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId }));
       expect(rows).toHaveLength(1);
-      expect(rows[0].status).toBe("submitted");
+      expect(rows[0].status).toBe("new");
     });
 
     test("returns no rows for an applicant still in_progress", async () => {
@@ -391,9 +381,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
   describe("office_get_applicant_workflow_history", () => {
     test("returns every transition in chronological order", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "Bitte Ausweis nachreichen"));
-      expectRpcSuccess(await transition(applicantId, "applicant_corrected"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
+      expectRpcSuccess(await transition(applicantId, "supplied"));
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const history = expectRpcSuccess(
         await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId }),
@@ -401,13 +391,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
 
       expect(history).toHaveLength(4);
       expect(history.map((e) => e.to_status)).toEqual([
-        "submitted",
-        "in_review",
-        "clarification_required",
-        "applicant_corrected",
+        "new",
+        "missing_info_requested",
+        "supplied",
+        "export_ready",
       ]);
       expect(history[0].from_status).toBeNull();
-      expect(history[2].reason).toBe("Bitte Ausweis nachreichen");
+      expect(history[1].reason).toBe("Bitte Ausweis nachreichen");
     });
 
     test("an unknown applicant id is rejected with P0002", async () => {
@@ -421,13 +411,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
   describe("office_list_applicants — workflow_status column", () => {
     test("a submitted applicant's workflow_status reflects the current workflow state", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
 
       const rows = expectRpcSuccess(
         await client.rpc("office_list_applicants", { p_search: null, p_status: "submitted" }),
       ) as { items: { applicant_id: string; workflow_status: string | null }[] }[];
       const item = rows[0].items.find((i) => i.applicant_id === applicantId);
-      expect(item!.workflow_status).toBe("in_review");
+      expect(item!.workflow_status).toBe("missing_info_requested");
     });
 
     test("an in_progress applicant's workflow_status is null", async () => {

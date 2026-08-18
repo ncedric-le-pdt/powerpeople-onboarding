@@ -1,16 +1,20 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useForm, Controller } from "react-hook-form";
+import { useForm, useWatch, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { addressSchema, type AddressFormValues } from "@/lib/onboarding/address-schema";
 import { buildCountryOptions } from "@/lib/data/country-utils";
+import { lookupGermanPostalCodeCities } from "@/lib/data/postal-code-utils";
 import { saveAddressAction } from "@/app/onboarding/[resumeTokenId]/address/actions";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { SearchableCombobox } from "@/components/ui/searchable-combobox";
 import { Button } from "@/components/ui/button";
+
+const GERMANY_COUNTRY_NAME = "Deutschland";
 
 type AddressFormProps = {
   resumeTokenId: string;
@@ -58,11 +62,53 @@ export function AddressForm({ resumeTokenId, email, initialValues }: AddressForm
     register,
     control,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<AddressFormValues>({
     resolver: zodResolver(addressSchema),
     defaultValues: initialValues,
   });
+
+  const watchedPostalCode = useWatch({ control, name: "postalCode" });
+  const watchedCountry = useWatch({ control, name: "country" });
+  const watchedCity = useWatch({ control, name: "city" });
+
+  // Multi-locality PLZ candidates awaiting a manual choice (e.g. "01454"
+  // resolves to four different towns) — never guessed, per the ticket's
+  // own "do not silently choose an incorrect location" requirement.
+  // Derived during render (no extra state, no effect-driven setState —
+  // react-hooks/set-state-in-effect flags the latter): null whenever
+  // there's nothing to disambiguate — not Germany, not a multi-locality
+  // PLZ, or the applicant already picked/typed one of the candidates
+  // (comparing against the live `city` value is what makes the picker
+  // disappear again once resolved, without needing its own dismiss
+  // state).
+  const plzCityCandidates = useMemo<readonly string[] | null>(() => {
+    if (watchedCountry !== GERMANY_COUNTRY_NAME) {
+      return null;
+    }
+    const cities = lookupGermanPostalCodeCities(watchedPostalCode ?? "");
+    if (!cities || cities.length === 1 || cities.includes(watchedCity ?? "")) {
+      return null;
+    }
+    return cities;
+  }, [watchedPostalCode, watchedCountry, watchedCity]);
+
+  // Only the actual side effect (writing into react-hook-form's external
+  // form state via setValue) belongs in an effect — deriving *whether*
+  // to show the picker is handled entirely above, with no component
+  // state of its own.
+  useEffect(() => {
+    if (watchedCountry !== GERMANY_COUNTRY_NAME) {
+      return;
+    }
+    const cities = lookupGermanPostalCodeCities(watchedPostalCode ?? "");
+    if (cities && cities.length === 1) {
+      // Fast, clear feedback: a real, unambiguous PLZ fills Ort
+      // immediately, no extra click required.
+      setValue("city", cities[0], { shouldValidate: true, shouldDirty: true });
+    }
+  }, [watchedPostalCode, watchedCountry, setValue]);
 
   const onSubmit = async (data: AddressFormValues) => {
     setServerError(null);
@@ -133,6 +179,32 @@ export function AddressForm({ resumeTokenId, email, initialValues }: AddressForm
           {...register("city")}
         />
       </div>
+
+      {plzCityCandidates && (
+        <div className="flex flex-col gap-1.5 rounded-lg bg-brand-bg-secondary p-3">
+          <p className="text-sm text-brand-charcoal">
+            Für diese Postleitzahl gibt es mehrere Orte. Bitte wählen Sie den passenden aus.
+          </p>
+          <Select
+            label="Ort auswählen"
+            required
+            placeholder="Bitte wählen"
+            options={plzCityCandidates.map((cityOption) => ({ value: cityOption, label: cityOption }))}
+            value=""
+            onChange={(event) => {
+              const chosen = event.target.value;
+              if (chosen) {
+                // Setting city to one of the candidates is what makes
+                // plzCityCandidates itself re-derive to null (see
+                // above) — the picker disappears as a consequence, not
+                // via a separate dismiss call.
+                setValue("city", chosen, { shouldValidate: true, shouldDirty: true });
+              }
+            }}
+            disabled={isSubmitting}
+          />
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <Controller

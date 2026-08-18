@@ -85,9 +85,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_personal_data", () => {
     expectRpcError(result, "P0004");
   });
 
-  test("EU save clears any previously stored permit fields", async () => {
+  test("EU save clears any previously stored permit dates", async () => {
     const applicantId = await freshApplicant();
-    // First save as non-EU with permits set...
+    // First save as non-EU with both permit dates set...
     expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" }));
     expectRpcSuccess(
       await client.rpc("update_additional_info", {
@@ -95,9 +95,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_personal_data", () => {
         p_insurance_type: "gesetzlich",
         p_insurance_status: "self",
         p_provider_name: "AOK",
-        p_has_residence_permit: true,
-        p_has_work_permit: true,
-        p_permit_valid_until: "2027-01-01",
+        p_residence_permit_valid_until: "2027-01-01",
+        p_work_permit_valid_until: "2027-01-01",
       }),
     );
     // ...then switch nationality to EU.
@@ -105,15 +104,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_personal_data", () => {
 
     const { data } = await client
       .from("applicant_profiles")
-      .select("has_residence_permit, has_work_permit, permit_valid_until")
+      .select("residence_permit_valid_until, work_permit_valid_until")
       .eq("applicant_id", applicantId)
       .single();
-    expect(data?.has_residence_permit).toBeNull();
-    expect(data?.has_work_permit).toBeNull();
-    expect(data?.permit_valid_until).toBeNull();
+    expect(data?.residence_permit_valid_until).toBeNull();
+    expect(data?.work_permit_valid_until).toBeNull();
   });
 
-  test("non-EU save preserves existing permit fields unchanged", async () => {
+  test("non-EU save preserves existing permit dates unchanged", async () => {
     const applicantId = await freshApplicant();
     expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" }));
     expectRpcSuccess(
@@ -122,9 +120,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_personal_data", () => {
         p_insurance_type: "gesetzlich",
         p_insurance_status: "self",
         p_provider_name: "AOK",
-        p_has_residence_permit: true,
-        p_has_work_permit: false,
-        p_permit_valid_until: "2027-06-01",
+        p_residence_permit_valid_until: "2027-06-01",
+        p_work_permit_valid_until: null,
       }),
     );
 
@@ -136,12 +133,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_personal_data", () => {
 
     const { data } = await client
       .from("applicant_profiles")
-      .select("has_residence_permit, has_work_permit, permit_valid_until")
+      .select("residence_permit_valid_until, work_permit_valid_until")
       .eq("applicant_id", applicantId)
       .single();
-    expect(data?.has_residence_permit).toBe(true);
-    expect(data?.has_work_permit).toBe(false);
-    expect(data?.permit_valid_until).toBe("2027-06-01");
+    expect(data?.residence_permit_valid_until).toBe("2027-06-01");
+    expect(data?.work_permit_valid_until).toBeNull();
   });
 
   test("current_step advances monotonically to at least 2 and never decreases", async () => {

@@ -24,7 +24,7 @@ describe("parseApplicantListParams", () => {
         search: "anna",
         status: "submitted",
         currentStatus: "apprentice",
-        workflowStatus: "in_review",
+        workflowStatus: "missing_info_requested",
         page: "3",
         sort: "name",
         dir: "asc",
@@ -33,7 +33,7 @@ describe("parseApplicantListParams", () => {
       search: "anna",
       status: "submitted",
       currentStatus: "apprentice",
-      workflowStatus: "in_review",
+      workflowStatus: "missing_info_requested",
       page: 3,
       sortBy: "name",
       sortDir: "asc",
@@ -43,6 +43,18 @@ describe("parseApplicantListParams", () => {
   test("an unrecognized workflowStatus falls back to null", () => {
     expect(parseApplicantListParams({ workflowStatus: "not-a-status" }).workflowStatus).toBeNull();
   });
+
+  // UX refinement ticket, Change 5: in_review/clarification_required/
+  // applicant_corrected/approved were removed from the workflow-status
+  // set. A stale bookmarked/shared URL carrying one of these old values
+  // must degrade to "no filter", not reach office_list_applicants as an
+  // unsupported literal.
+  test.each(["in_review", "clarification_required", "applicant_corrected", "approved"])(
+    "a removed workflow status (%s) falls back to null",
+    (removedStatus) => {
+      expect(parseApplicantListParams({ workflowStatus: removedStatus }).workflowStatus).toBeNull();
+    },
+  );
 
   test("whitespace-only search is treated as absent", () => {
     expect(parseApplicantListParams({ search: "   " }).search).toBeNull();
@@ -97,8 +109,8 @@ describe("buildApplicantListHref", () => {
   });
 
   test("a workflowStatus override adds only the workflowStatus param", () => {
-    expect(buildApplicantListHref(defaults, { workflowStatus: "in_review" })).toBe(
-      "/office/applicants?workflowStatus=in_review",
+    expect(buildApplicantListHref(defaults, { workflowStatus: "missing_info_requested" })).toBe(
+      "/office/applicants?workflowStatus=missing_info_requested",
     );
   });
 

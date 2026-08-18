@@ -14,49 +14,80 @@ describe("ApplicantAdditionalInfoSection", () => {
   });
 
   test("permit rows are omitted entirely for an EU citizen", () => {
-    render(<ApplicantAdditionalInfoSection detail={buildOfficeApplicantDetail({ isEuCitizen: true })} />);
+    render(
+      <ApplicantAdditionalInfoSection
+        detail={buildOfficeApplicantDetail({
+          isEuCitizen: true,
+          residencePermitValidUntil: null,
+          workPermitValidUntil: null,
+        })}
+      />,
+    );
 
-    expect(screen.queryByText("Gültiger Aufenthaltstitel")).not.toBeInTheDocument();
-    expect(screen.queryByText("Gültige Arbeitserlaubnis")).not.toBeInTheDocument();
+    expect(screen.queryByText("Aufenthaltstitel gültig bis")).not.toBeInTheDocument();
+    expect(screen.queryByText("Arbeitserlaubnis gültig bis")).not.toBeInTheDocument();
   });
 
   test("permit rows are omitted for a still-undetermined (null) EU status", () => {
     render(<ApplicantAdditionalInfoSection detail={buildOfficeApplicantDetail({ isEuCitizen: null })} />);
 
-    expect(screen.queryByText("Gültiger Aufenthaltstitel")).not.toBeInTheDocument();
+    expect(screen.queryByText("Aufenthaltstitel gültig bis")).not.toBeInTheDocument();
   });
 
-  test("permit rows appear for a confirmed non-EU applicant, with booleans shown as Ja/Nein", () => {
+  test("residence permit date row appears only when a value exists, for a confirmed non-EU applicant", () => {
+    const { rerender } = render(
+      <ApplicantAdditionalInfoSection
+        detail={buildOfficeApplicantDetail({
+          isEuCitizen: false,
+          residencePermitValidUntil: null,
+          workPermitValidUntil: null,
+        })}
+      />,
+    );
+    expect(screen.queryByText("Aufenthaltstitel gültig bis")).not.toBeInTheDocument();
+
+    rerender(
+      <ApplicantAdditionalInfoSection
+        detail={buildOfficeApplicantDetail({
+          isEuCitizen: false,
+          residencePermitValidUntil: "2028-01-01",
+          workPermitValidUntil: null,
+        })}
+      />,
+    );
+    expect(screen.getByText("Aufenthaltstitel gültig bis")).toBeInTheDocument();
+    expect(screen.getByText("01.01.2028")).toBeInTheDocument();
+    expect(screen.queryByText("Arbeitserlaubnis gültig bis")).not.toBeInTheDocument();
+  });
+
+  test("work permit date row appears independently of the residence permit date row", () => {
     render(
       <ApplicantAdditionalInfoSection
         detail={buildOfficeApplicantDetail({
           isEuCitizen: false,
-          hasResidencePermit: true,
-          hasWorkPermit: false,
+          residencePermitValidUntil: null,
+          workPermitValidUntil: "2028-06-15",
         })}
       />,
     );
 
-    expect(screen.getByText("Gültiger Aufenthaltstitel")).toBeInTheDocument();
-    expect(screen.getByText("Gültige Arbeitserlaubnis")).toBeInTheDocument();
-    expect(screen.getByText("Ja")).toBeInTheDocument();
-    expect(screen.getByText("Nein")).toBeInTheDocument();
+    expect(screen.queryByText("Aufenthaltstitel gültig bis")).not.toBeInTheDocument();
+    expect(screen.getByText("Arbeitserlaubnis gültig bis")).toBeInTheDocument();
+    expect(screen.getByText("15.06.2028")).toBeInTheDocument();
   });
 
-  test("permit-validity date row only appears when a value actually exists", () => {
-    const { rerender } = render(
+  test("both permit date rows appear together when both are supplied", () => {
+    render(
       <ApplicantAdditionalInfoSection
-        detail={buildOfficeApplicantDetail({ isEuCitizen: false, permitValidUntil: null })}
+        detail={buildOfficeApplicantDetail({
+          isEuCitizen: false,
+          residencePermitValidUntil: "2028-01-01",
+          workPermitValidUntil: "2028-06-15",
+        })}
       />,
     );
-    expect(screen.queryByText("Gültig bis")).not.toBeInTheDocument();
 
-    rerender(
-      <ApplicantAdditionalInfoSection
-        detail={buildOfficeApplicantDetail({ isEuCitizen: false, permitValidUntil: "2028-01-01" })}
-      />,
-    );
-    expect(screen.getByText("Gültig bis")).toBeInTheDocument();
-    expect(screen.getByText("01.01.2028")).toBeInTheDocument();
+    expect(screen.getByText("Aufenthaltstitel gültig bis")).toBeInTheDocument();
+    expect(screen.getByText("Arbeitserlaubnis gültig bis")).toBeInTheDocument();
   });
 });

@@ -25,9 +25,8 @@ const baseInputShapeSchema = z.object({
   insuranceType: z.string(),
   insuranceStatus: z.string(),
   providerName: z.string(),
-  hasResidencePermit: z.string(),
-  hasWorkPermit: z.string(),
-  permitValidUntil: z.string(),
+  residencePermitValidUntil: z.string(),
+  workPermitValidUntil: z.string(),
 });
 
 const GENERIC_ERROR_MESSAGE =

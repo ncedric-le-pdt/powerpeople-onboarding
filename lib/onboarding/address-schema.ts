@@ -1,10 +1,24 @@
 import { z } from "zod";
 import { COUNTRY_NAMES } from "@/lib/data/country-utils";
+import { isKnownGermanPostalCode, isWellFormedGermanPostalCode } from "@/lib/data/postal-code-utils";
 import { optionalText, optionalFromSet, requiredText } from "@/lib/onboarding/form-validators";
 
 const MAX_TEXT_LENGTH = 100;
 const MAX_POSTAL_CODE_LENGTH = 12;
 const MAX_PHONE_LENGTH = 30;
+
+// Only Germany has a real, verifiable postal-code dataset behind it
+// (lib/data/german-postal-codes.ts) — every other COUNTRY_NAMES value
+// keeps the previous, lenient "any non-empty text" rule via the base
+// postalCode field below. This is a cross-field rule (its outcome
+// depends on the sibling `country` field), so it's implemented as a
+// superRefine on the whole object rather than inside the per-field
+// chain, which cannot see other fields.
+const GERMANY_COUNTRY_NAME = "Deutschland";
+
+const GERMAN_POSTAL_CODE_FORMAT_MESSAGE = "Die Postleitzahl muss aus genau 5 Ziffern bestehen.";
+const GERMAN_POSTAL_CODE_UNKNOWN_MESSAGE =
+  "Diese Postleitzahl existiert nicht. Bitte überprüfen Sie Ihre Eingabe.";
 
 // Same permissive character-class approach already established in
 // lib/validation/start-form.ts for the intake phone number — digits,
@@ -37,6 +51,27 @@ export const addressSchema = z.object({
     "Bitte wählen Sie ein Land aus der Liste aus.",
   ),
   contactPhone: requiredPhone("Bitte geben Sie Ihre Telefonnummer ein."),
+}).superRefine((values, ctx) => {
+  if (values.country !== GERMANY_COUNTRY_NAME) {
+    return;
+  }
+
+  if (!isWellFormedGermanPostalCode(values.postalCode)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["postalCode"],
+      message: GERMAN_POSTAL_CODE_FORMAT_MESSAGE,
+    });
+    return;
+  }
+
+  if (!isKnownGermanPostalCode(values.postalCode)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["postalCode"],
+      message: GERMAN_POSTAL_CODE_UNKNOWN_MESSAGE,
+    });
+  }
 });
 
 // Deliberately a flat all-string type — matches what the HTML form
