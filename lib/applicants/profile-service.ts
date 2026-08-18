@@ -448,18 +448,6 @@ export async function saveEmploymentCurrentStatus(
   return { success: true };
 }
 
-// Converts a nullable Postgres boolean into the form-safe string
-// representation the "Weitere Angaben" form uses for its two remaining
-// yes/no questions (hasResidencePermit, hasWorkPermit) — a
-// representation conversion only, not a business validation. isEuCitizen
-// is no longer converted this way (Ticket 5.11.6B) — it's not a form
-// field anymore, so AdditionalInfoDraft exposes it as the real
-// server-derived boolean | null instead.
-function booleanToYesNo(value: boolean | null): string | null {
-  if (value === null) return null;
-  return value ? "yes" : "no";
-}
-
 export type AdditionalInfoDraft = {
   insuranceType: string | null;
   insuranceStatus: string | null;
@@ -470,9 +458,15 @@ export type AdditionalInfoDraft = {
   // Used only to decide UI visibility and to configure
   // createAdditionalInfoSchema — never rendered as an editable field.
   isEuCitizen: boolean | null;
-  hasResidencePermit: string | null;
-  hasWorkPermit: string | null;
-  permitValidUntil: string | null;
+  // Residence/work permit are no longer yes/no questions (UX
+  // refinement ticket) — the applicant sees "Aufenthaltstitel/
+  // Arbeitserlaubnis gültig bis [Datum]" directly, each with its own
+  // inline document upload. Both dates stay optional regardless of EU
+  // status (no way to distinguish "permanent, no expiry" from "not yet
+  // answered"), same reasoning the single prior permitValidUntil column
+  // already established.
+  residencePermitValidUntil: string | null;
+  workPermitValidUntil: string | null;
 };
 
 /**
@@ -482,11 +476,8 @@ export type AdditionalInfoDraft = {
  * or other security columns. Emergency Contact is gone entirely
  * (Ticket 5.11.6A) — no emergency_* column is selected here.
  *
- * hasResidencePermit and hasWorkPermit are converted from nullable
- * Postgres booleans to the form-safe "yes"/"no"/null strings via
- * booleanToYesNo() — a representation conversion only, not a business
- * validation. isEuCitizen is returned as-is (a real boolean | null) —
- * see the AdditionalInfoDraft field comment for why.
+ * isEuCitizen is returned as-is (a real boolean | null) — see the
+ * AdditionalInfoDraft field comment for why.
  */
 export async function loadAdditionalInfoDraft(
   applicantId: string,
@@ -496,7 +487,7 @@ export async function loadAdditionalInfoDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "insurance_type, insurance_status, provider_name, is_eu_citizen, has_residence_permit, has_work_permit, permit_valid_until",
+      "insurance_type, insurance_status, provider_name, is_eu_citizen, residence_permit_valid_until, work_permit_valid_until",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -517,9 +508,8 @@ export async function loadAdditionalInfoDraft(
     insuranceStatus: data.insurance_status,
     providerName: data.provider_name,
     isEuCitizen: data.is_eu_citizen,
-    hasResidencePermit: booleanToYesNo(data.has_residence_permit),
-    hasWorkPermit: booleanToYesNo(data.has_work_permit),
-    permitValidUntil: data.permit_valid_until,
+    residencePermitValidUntil: data.residence_permit_valid_until,
+    workPermitValidUntil: data.work_permit_valid_until,
   };
 }
 
@@ -549,9 +539,8 @@ export async function saveAdditionalInfo(
     p_insurance_type: payload.insuranceType,
     p_insurance_status: payload.insuranceStatus,
     p_provider_name: payload.providerName,
-    p_has_residence_permit: payload.hasResidencePermit,
-    p_has_work_permit: payload.hasWorkPermit,
-    p_permit_valid_until: payload.permitValidUntil,
+    p_residence_permit_valid_until: payload.residencePermitValidUntil,
+    p_work_permit_valid_until: payload.workPermitValidUntil,
   });
 
   if (error) {

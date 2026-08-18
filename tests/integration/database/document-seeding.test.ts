@@ -5,7 +5,6 @@ import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClie
 import { TestApplicantTracker } from "../../helpers/test-data";
 import {
   createSyntheticApplicant,
-  saveValidAdditionalInfo,
   saveValidEmployment,
   saveValidPersonalData,
 } from "../../helpers/applicant-fixtures";
@@ -52,44 +51,37 @@ describe.skipIf(!hasIsolatedTestEnvironment)("seed_applicant_document_requiremen
     expect(types).toEqual(["identity_document", "infection_protection_instruction"]);
   });
 
-  test("non-EU applicant, neither permit: only infection_protection_instruction", async () => {
+  // UX refinement ticket, Change 3: residence_permit/work_permit
+  // applicability no longer depends on any prior yes/no answer — every
+  // non-EU applicant sees both, unconditionally and non-blocking
+  // (is_required=false), replacing the old four permit-answer-driven
+  // combinations this single test now covers.
+  test("non-EU applicant: infection_protection_instruction + residence_permit + work_permit, unconditionally", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: false, hasWorkPermit: false });
-
-    const types = await seededTypes(applicantId);
-    expect(types).toEqual(["infection_protection_instruction"]);
-  });
-
-  test("non-EU applicant, residence permit only", async () => {
-    const { applicantId } = await createSyntheticApplicant(client);
-    tracker.track(applicantId);
-    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: true, hasWorkPermit: false });
-
-    const types = await seededTypes(applicantId);
-    expect(types).toEqual(["infection_protection_instruction", "residence_permit"]);
-  });
-
-  test("non-EU applicant, work permit only", async () => {
-    const { applicantId } = await createSyntheticApplicant(client);
-    tracker.track(applicantId);
-    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: false, hasWorkPermit: true });
-
-    const types = await seededTypes(applicantId);
-    expect(types).toEqual(["infection_protection_instruction", "work_permit"]);
-  });
-
-  test("non-EU applicant, both permits", async () => {
-    const { applicantId } = await createSyntheticApplicant(client);
-    tracker.track(applicantId);
-    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: true, hasWorkPermit: true });
 
     const types = await seededTypes(applicantId);
     expect(types).toEqual(["infection_protection_instruction", "residence_permit", "work_permit"]);
+  });
+
+  test("non-EU applicant: residence_permit and work_permit are seeded as is_required=false", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
+    await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
+
+    const { data: rows } = await client
+      .from("applicant_document_requirements")
+      .select("document_type, is_required")
+      .eq("applicant_id", applicantId)
+      .in("document_type", ["residence_permit", "work_permit"]);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ document_type: "residence_permit", is_required: false }),
+        expect.objectContaining({ document_type: "work_permit", is_required: false }),
+      ]),
+    );
   });
 
   test("school_student: optional school_certificate seeded alongside identity_document (EU)", async () => {
@@ -144,7 +136,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("seed_applicant_document_requiremen
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: true, hasWorkPermit: true });
     await saveValidEmployment(client, applicantId, {
       currentStatus: "apprentice",
       apprenticeshipCompanyName: "Acme GmbH",
@@ -188,10 +179,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("seed_applicant_document_requiremen
     await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
     await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
 
-    // Switch to non-EU with both permits — identity_document stops
-    // being applicable, but its historical row must remain.
+    // Switch to non-EU — identity_document stops being applicable, but
+    // its historical row must remain.
     await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: true, hasWorkPermit: true });
     const currentlyApplicable = await seededTypes(applicantId);
     expect(currentlyApplicable).not.toContain("identity_document");
 

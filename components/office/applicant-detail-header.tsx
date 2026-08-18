@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
-import { formatApplicantName, formatGermanDateTime, formatProgress } from "@/lib/office/applicant-labels";
+import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 
 type ApplicantDetailHeaderProps = {
@@ -28,7 +28,7 @@ export function ApplicantDetailHeader({ detail }: ApplicantDetailHeaderProps) {
         </div>
         <div className="flex flex-col items-start gap-1.5 sm:items-end">
           <ApplicantStatusBadge status={detail.status} />
-          <p className="text-sm text-brand-muted">{formatProgress(detail.progressPercentage, detail.currentStep)}</p>
+          <p className="text-sm text-brand-muted">Schritt {detail.currentStep}</p>
           <p className="text-sm text-brand-muted">Letzte Aktivität: {formatGermanDateTime(detail.lastActivityAt)}</p>
         </div>
       </div>

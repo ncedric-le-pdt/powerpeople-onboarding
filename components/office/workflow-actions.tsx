@@ -23,10 +23,14 @@ type ArmedConfirm = {
 
 /**
  * The one client island on the Workflow/Prüfstatus card — every button
- * valid for the current state, per Ticket 5.13.4 §15. Every transition
- * goes through a confirmation step first (§16): a reused ConfirmDialog
- * for every transition except in_review -> clarification_required, which
- * needs a reason (ClarificationDialog). Nothing here optimistically
+ * valid for the current state. Mirrors the DB transition matrix exactly
+ * (office_transition_applicant_workflow, Ticket UX refinement Change 5):
+ * new -> missing_info_requested | export_ready;
+ * missing_info_requested -> supplied;
+ * supplied -> missing_info_requested | export_ready.
+ * Every transition goes through a confirmation step first: a reused
+ * ConfirmDialog for every transition except * -> missing_info_requested,
+ * which needs a reason (ClarificationDialog). Nothing here optimistically
  * updates the badge/card itself — success always calls router.refresh()
  * to re-fetch authoritative server state, exactly like
  * components/office/document-actions.tsx.
@@ -79,7 +83,7 @@ export function WorkflowActions({ applicantId, status }: WorkflowActionsProps) {
   async function handleClarificationSubmit() {
     setClarificationError(null);
     setIsSubmittingClarification(true);
-    const result = await transitionWorkflowAction(applicantId, "clarification_required", clarificationReason);
+    const result = await transitionWorkflowAction(applicantId, "missing_info_requested", clarificationReason);
     setIsSubmittingClarification(false);
     if (!result.success) {
       setClarificationError(result.error);
@@ -95,97 +99,67 @@ export function WorkflowActions({ applicantId, status }: WorkflowActionsProps) {
 
   return (
     <div className="flex flex-wrap gap-2">
-      {status === "submitted" && (
-        <Button
-          type="button"
-          onClick={() =>
-            openConfirm({
-              target: "in_review",
-              title: "Prüfung starten",
-              description: "Der Prüfstatus wird auf „In Prüfung“ gesetzt.",
-              confirmLabel: "Prüfung starten",
-              pendingLabel: "Wird gestartet…",
-            })
-          }
-        >
-          Prüfung starten
-        </Button>
-      )}
-
-      {status === "in_review" && (
+      {status === "new" && (
         <>
           <Button type="button" variant="secondary" onClick={openClarification}>
-            Rückfrage erforderlich
+            Informationen anfordern
           </Button>
           <Button
             type="button"
             onClick={() =>
               openConfirm({
-                target: "approved",
-                title: "Bewerber:in freigeben",
+                target: "export_ready",
+                title: "Als exportbereit markieren",
                 description:
-                  "Der Prüfstatus wird auf „Freigegeben“ gesetzt. Dies ändert nichts an offenen Dokumentprüfungen.",
-                confirmLabel: "Freigeben",
-                pendingLabel: "Wird freigegeben…",
+                  "Der Prüfstatus wird auf „Exportbereit“ gesetzt. Nichts fehlt — es wurde keine Nachreichung angefordert.",
+                confirmLabel: "Exportbereit markieren",
+                pendingLabel: "Wird markiert…",
               })
             }
           >
-            Freigeben
+            Exportbereit markieren
           </Button>
         </>
       )}
 
-      {status === "clarification_required" && (
+      {status === "missing_info_requested" && (
         <Button
           type="button"
           onClick={() =>
             openConfirm({
-              target: "applicant_corrected",
-              title: "Korrektur erhalten bestätigen",
+              target: "supplied",
+              title: "Nachreichung erhalten bestätigen",
               description:
-                "Bestätigen Sie, dass die angeforderte Korrektur außerhalb des Systems (z. B. per E-Mail oder Telefon) eingegangen ist.",
-              confirmLabel: "Korrektur erhalten bestätigen",
+                "Bestätigen Sie, dass die angeforderte Nachreichung außerhalb des Systems (z. B. per E-Mail oder Telefon) eingegangen ist.",
+              confirmLabel: "Nachreichung erhalten bestätigen",
               pendingLabel: "Wird bestätigt…",
             })
           }
         >
-          Korrektur erhalten bestätigen
+          Nachreichung erhalten bestätigen
         </Button>
       )}
 
-      {status === "applicant_corrected" && (
-        <Button
-          type="button"
-          onClick={() =>
-            openConfirm({
-              target: "in_review",
-              title: "Erneut prüfen",
-              description: "Der Prüfstatus wird erneut auf „In Prüfung“ gesetzt.",
-              confirmLabel: "Erneut prüfen",
-              pendingLabel: "Wird gestartet…",
-            })
-          }
-        >
-          Erneut prüfen
-        </Button>
-      )}
-
-      {status === "approved" && (
-        <Button
-          type="button"
-          onClick={() =>
-            openConfirm({
-              target: "export_ready",
-              title: "Als exportbereit markieren",
-              description:
-                "Der Prüfstatus wird auf „Exportbereit“ gesetzt. Es wird noch kein Export erzeugt (folgt in einem späteren Ticket).",
-              confirmLabel: "Exportbereit markieren",
-              pendingLabel: "Wird markiert…",
-            })
-          }
-        >
-          Exportbereit markieren
-        </Button>
+      {status === "supplied" && (
+        <>
+          <Button type="button" variant="secondary" onClick={openClarification}>
+            Erneut Informationen anfordern
+          </Button>
+          <Button
+            type="button"
+            onClick={() =>
+              openConfirm({
+                target: "export_ready",
+                title: "Als exportbereit markieren",
+                description: "Der Prüfstatus wird auf „Exportbereit“ gesetzt.",
+                confirmLabel: "Exportbereit markieren",
+                pendingLabel: "Wird markiert…",
+              })
+            }
+          >
+            Exportbereit markieren
+          </Button>
+        </>
       )}
 
       <ConfirmDialog

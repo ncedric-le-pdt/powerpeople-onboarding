@@ -29,11 +29,9 @@ export const CURRENT_STATUS_LABELS: Record<OfficeApplicantCurrentStatus, string>
 export const CURRENT_STATUS_UNSPECIFIED_LABEL = "Noch nicht angegeben";
 
 export const OFFICE_WORKFLOW_STATUS_LABELS: Record<OfficeWorkflowStatus, string> = {
-  submitted: "Eingereicht",
-  in_review: "In Prüfung",
-  clarification_required: "Rückfrage erforderlich",
-  applicant_corrected: "Bewerber korrigiert",
-  approved: "Freigegeben",
+  new: "Neu",
+  missing_info_requested: "In Nachreichung",
+  supplied: "Nachgereicht",
   export_ready: "Exportbereit",
 };
 
@@ -108,9 +106,4 @@ export function formatGermanDateTime(iso: string | null): string {
 export function formatGermanDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? "–" : GERMAN_DATE_FORMATTER.format(date);
-}
-
-/** Compact "40 % · Schritt 3" — never invents units the backend doesn't already express as plain numbers. */
-export function formatProgress(progressPercentage: number, currentStep: number): string {
-  return `${progressPercentage} % · Schritt ${currentStep}`;
 }

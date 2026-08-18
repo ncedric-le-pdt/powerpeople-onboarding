@@ -102,7 +102,9 @@ test.describe("Office Export v1", () => {
     return { applicantId, firstName: "Anaïs", lastName: "Testperson" };
   }
 
-  test("Exportieren downloads a ZIP with the PDF at the root and the document under Dokumente/, and records export history", async ({
+  // UX refinement ticket, Change 8: the ZIP contains only Dokumente/ —
+  // no Personalfragebogen PDF at the root any more.
+  test("Exportieren downloads a ZIP containing only Dokumente/, and records export history", async ({
     page,
     serviceClient,
     tracker,
@@ -115,10 +117,6 @@ test.describe("Office Export v1", () => {
     await page.goto(`/office/applicants/${applicantId}`);
 
     const workflowCard = page.locator("section", { hasText: "Prüfstatus" });
-    await workflowCard.getByRole("button", { name: "Prüfung starten" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Prüfung starten" }).click();
-    await workflowCard.getByRole("button", { name: "Freigeben" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Freigeben" }).click();
     await workflowCard.getByRole("button", { name: "Exportbereit markieren" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Exportbereit markieren" }).click();
     await expect(workflowCard.getByText("Exportbereit", { exact: true })).toBeVisible();
@@ -138,14 +136,11 @@ test.describe("Office Export v1", () => {
     const zip = await JSZip.loadAsync(zipBytes);
     const fileNames = Object.keys(zip.files);
 
-    expect(fileNames).toContain(`${firstName}_${lastName}_Personalfragebogen.pdf`);
     expect(fileNames).toContain("Dokumente/e2e-export-identity.png");
-    // Never a ZIP inside the ZIP.
+    expect(fileNames.every((name) => name === "Dokumente/" || name.startsWith("Dokumente/"))).toBe(true);
+    // Never a ZIP or a PDF inside the ZIP.
     expect(fileNames.some((name) => name.endsWith(".zip"))).toBe(false);
-
-    const pdfEntry = zip.file(`${firstName}_${lastName}_Personalfragebogen.pdf`)!;
-    const pdfBytes = await pdfEntry.async("uint8array");
-    expect(Buffer.from(pdfBytes.slice(0, 4)).toString("ascii")).toBe("%PDF");
+    expect(fileNames.some((name) => name.endsWith(".pdf"))).toBe(false);
 
     // History: exactly one append-only row, version 1.
     const { data: historyRows } = await serviceClient
@@ -191,7 +186,7 @@ test.describe("Office Export v1", () => {
     await page.goto(`/office/applicants/${applicantId}`);
 
     const workflowCard = page.locator("section", { hasText: "Prüfstatus" });
-    await expect(workflowCard.getByText("Eingereicht", { exact: true })).toBeVisible();
+    await expect(workflowCard.getByText("Neu", { exact: true })).toBeVisible();
     await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toHaveCount(0);
   });
 });

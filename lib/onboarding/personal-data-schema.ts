@@ -2,6 +2,7 @@ import { z } from "zod";
 import { COUNTRY_NAMES } from "@/lib/data/country-utils";
 import { GENDER_VALUES, MARITAL_STATUS_VALUES } from "@/lib/onboarding/personal-data-options";
 import { optionalText, optionalFromSet } from "@/lib/onboarding/form-validators";
+import { calculateAge } from "@/lib/utils/age";
 
 const MAX_NAME_LENGTH = 100;
 const MAX_TEXT_LENGTH = 100;
@@ -38,6 +39,16 @@ function isNotFutureDate(value: string): boolean {
   return asUtc <= todayUtc;
 }
 
+const MINIMUM_AGE_YEARS = 16;
+
+// Only actually evaluates the age once the date is already well-formed
+// (the earlier isValidCalendarDate refine reports malformed input on
+// its own) — guarding here avoids calculateAge running on a garbage
+// string and firing a second, unrelated-looking error alongside it.
+function isAtLeastMinimumAge(value: string): boolean {
+  return !isValidCalendarDate(value) || calculateAge(value) >= MINIMUM_AGE_YEARS;
+}
+
 function requiredName(message: string) {
   return z
     .string()
@@ -57,7 +68,8 @@ export const personalDataSchema = z.object({
     .string()
     .min(1, "Bitte geben Sie ein gültiges Geburtsdatum ein.")
     .refine(isValidCalendarDate, "Bitte geben Sie ein gültiges Geburtsdatum ein.")
-    .refine(isNotFutureDate, "Bitte geben Sie ein gültiges Geburtsdatum ein."),
+    .refine(isNotFutureDate, "Bitte geben Sie ein gültiges Geburtsdatum ein.")
+    .refine(isAtLeastMinimumAge, "Sie müssen mindestens 16 Jahre alt sein."),
   placeOfBirth: optionalText(MAX_TEXT_LENGTH),
   countryOfBirth: optionalFromSet(
     COUNTRY_NAMES,

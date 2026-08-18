@@ -172,17 +172,24 @@ describe("DocumentUploadRow — required/optional classification", () => {
     expect(screen.queryByText("Optional")).not.toBeInTheDocument();
   });
 
-  test("isRequired=false on an ordinary document type shows the Optional badge", () => {
+  test("isRequired=false on an ordinary document type shows the Optional badge", async () => {
+    const user = userEvent.setup();
     renderRow({
       requirement: requirement({ isRequired: false, documentType: "some_future_optional_type" }),
     });
 
     expect(screen.getByText("Optional")).toBeInTheDocument();
     expect(screen.queryByText("Erforderlich")).not.toBeInTheDocument();
+
+    // A zero-document, non-required row now shows the Jetzt/Später choice
+    // gate first (Ticket UX refinement, Change 4) — the old immediate
+    // placeholder text only reappears once a choice has been made.
+    await user.click(screen.getByRole("button", { name: "Später hochladen" }));
     expect(screen.getByText("Keine Datei hochgeladen.")).toBeInTheDocument();
   });
 
-  test("school_certificate shows Erforderlich even though isRequired is false", () => {
+  test("school_certificate shows Erforderlich even though isRequired is false", async () => {
+    const user = userEvent.setup();
     renderRow({
       requirement: requirement({
         isRequired: false,
@@ -192,6 +199,8 @@ describe("DocumentUploadRow — required/optional classification", () => {
 
     expect(screen.getByText("Erforderlich")).toBeInTheDocument();
     expect(screen.queryByText("Optional")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Später hochladen" }));
     expect(screen.getByText("Noch nicht hochgeladen.")).toBeInTheDocument();
   });
 
@@ -205,6 +214,74 @@ describe("DocumentUploadRow — required/optional classification", () => {
 
     expect(screen.getByText("Erforderlich")).toBeInTheDocument();
     expect(screen.queryByText("Optional")).not.toBeInTheDocument();
+  });
+});
+
+// UX refinement ticket, Change 4: every non-blocking document type
+// (school_certificate, university_enrollment_certificate, residence_permit,
+// work_permit) shares this one gate instead of four separate UX
+// implementations — gated purely on `!requirement.isRequired` with zero
+// active documents, per the component's own doc comment.
+describe("DocumentUploadRow — Jetzt/Später later-upload choice gate", () => {
+  test("shows the gate for a non-required, empty, editable row", () => {
+    renderRow({ requirement: requirement({ isRequired: false, documentType: "school_certificate" }) });
+
+    expect(
+      screen.getByText("Möchten Sie Schulbescheinigung jetzt hochladen oder später nachreichen?"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Jetzt hochladen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Später hochladen" })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/auswählen/)).not.toBeInTheDocument();
+  });
+
+  test("does not show the gate for a required document", () => {
+    renderRow({ requirement: requirement({ isRequired: true }) });
+
+    expect(screen.queryByRole("button", { name: "Jetzt hochladen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Später hochladen" })).not.toBeInTheDocument();
+  });
+
+  test("does not show the gate when the row is read-only", () => {
+    renderRow({
+      requirement: requirement({ isRequired: false, documentType: "school_certificate" }),
+      readOnly: true,
+    });
+
+    expect(screen.queryByRole("button", { name: "Jetzt hochladen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Später hochladen" })).not.toBeInTheDocument();
+  });
+
+  test("does not show the gate once a document already exists", () => {
+    renderRow({
+      requirement: requirement({ isRequired: false, documentType: "school_certificate" }),
+      activeDocuments: [activeDocument({ documentType: "school_certificate" })],
+    });
+
+    expect(screen.queryByRole("button", { name: "Jetzt hochladen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Später hochladen" })).not.toBeInTheDocument();
+  });
+
+  test("choosing Jetzt hochladen reveals the upload control", async () => {
+    const user = userEvent.setup();
+    renderRow({ requirement: requirement({ isRequired: false, documentType: "school_certificate" }) });
+
+    await user.click(screen.getByRole("button", { name: "Jetzt hochladen" }));
+
+    expect(screen.queryByRole("button", { name: "Jetzt hochladen" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Schulbescheinigung auswählen/)).toBeInTheDocument();
+  });
+
+  test("choosing Später hochladen shows an acknowledgement note and still leaves the upload control available for later, without blocking anything", async () => {
+    const user = userEvent.setup();
+    renderRow({ requirement: requirement({ isRequired: false, documentType: "school_certificate" }) });
+
+    await user.click(screen.getByRole("button", { name: "Später hochladen" }));
+
+    expect(screen.queryByRole("button", { name: "Später hochladen" })).not.toBeInTheDocument();
+    expect(screen.getByText("Sie können Schulbescheinigung jederzeit nachreichen.")).toBeInTheDocument();
+    // Choosing "später" is an acknowledgement, not a lockout — the
+    // applicant can still change their mind and upload immediately.
+    expect(screen.getByLabelText(/Schulbescheinigung auswählen/)).toBeInTheDocument();
   });
 });
 

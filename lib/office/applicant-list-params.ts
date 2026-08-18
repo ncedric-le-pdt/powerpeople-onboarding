@@ -26,11 +26,9 @@ const VALID_SORT_BY: readonly OfficeApplicantSortBy[] = ["name", "status", "last
 const VALID_SORT_DIR: readonly OfficeApplicantSortDir[] = ["asc", "desc"];
 
 const VALID_WORKFLOW_STATUSES: readonly OfficeWorkflowStatus[] = [
-  "submitted",
-  "in_review",
-  "clarification_required",
-  "applicant_corrected",
-  "approved",
+  "new",
+  "missing_info_requested",
+  "supplied",
   "export_ready",
 ];
 

@@ -8,7 +8,6 @@ import {
   formatCurrentStatusLabel,
   formatGermanDate,
   formatGermanDateTime,
-  formatProgress,
 } from "@/lib/office/applicant-labels";
 import type {
   OfficeApplicantCurrentStatus,
@@ -74,15 +73,5 @@ describe("formatGermanDate", () => {
 
   test("an unparseable value falls back to an em dash rather than throwing", () => {
     expect(formatGermanDate("not-a-date")).toBe("–");
-  });
-});
-
-describe("formatProgress", () => {
-  test("renders percentage and step compactly", () => {
-    expect(formatProgress(40, 3)).toBe("40 % · Schritt 3");
-  });
-
-  test("renders zero progress without special-casing", () => {
-    expect(formatProgress(0, 1)).toBe("0 % · Schritt 1");
   });
 });

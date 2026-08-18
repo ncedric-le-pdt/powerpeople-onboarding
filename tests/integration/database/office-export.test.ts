@@ -33,13 +33,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
     await deleteTestOfficeUser(client, officeEmail);
   });
 
-  async function transition(applicantId: string, targetStatus: string) {
+  async function transition(applicantId: string, targetStatus: string, clarificationReason: string | null = null) {
     return expectRpcSuccess(
       await client.rpc("office_transition_applicant_workflow", {
         p_applicant_id: applicantId,
         p_target_status: targetStatus,
         p_office_user_id: officeUserId,
-        p_clarification_reason: null,
+        p_clarification_reason: clarificationReason,
       }),
     );
   }
@@ -66,8 +66,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
         p_privacy_notice_version: "v1",
       }),
     );
-    await transition(applicantId, "in_review");
-    await transition(applicantId, "approved");
     await transition(applicantId, "export_ready");
     return { applicantId };
   }
@@ -102,7 +100,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
       expectRpcError(await recordExport(applicantId, "x.zip"), "P0003");
     });
 
-    test("approved (not yet export_ready) is rejected with P0003", async () => {
+    test("supplied (not yet export_ready) is rejected with P0003", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
       await completeEuApplicantProfile(client, applicantId);
@@ -115,8 +113,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
           p_privacy_notice_version: "v1",
         }),
       );
-      await transition(applicantId, "in_review");
-      await transition(applicantId, "approved");
+      await transition(applicantId, "missing_info_requested", "x");
+      await transition(applicantId, "supplied");
 
       expectRpcError(await recordExport(applicantId, "x.zip"), "P0003");
     });

@@ -81,6 +81,52 @@ describe("addressSchema — country", () => {
   });
 });
 
+describe("addressSchema — German postal code (country = Deutschland)", () => {
+  test("accepts a real, known PLZ", () => {
+    expect(addressSchema.safeParse({ ...validPayload, postalCode: "67547" }).success).toBe(true);
+  });
+
+  test("rejects a syntactically valid but nonexistent 5-digit PLZ", () => {
+    // 00000 is not a real German postal code (the lowest real ones
+    // start at 01xxx) — chosen deliberately so this can never coincide
+    // with a real, existing entry in the dataset.
+    const result = addressSchema.safeParse({ ...validPayload, postalCode: "00000" });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(
+      result.error.issues.some((issue) => issue.message === "Diese Postleitzahl existiert nicht. Bitte überprüfen Sie Ihre Eingabe."),
+    ).toBe(true);
+  });
+
+  test.each(["1234", "123456", "abcde", "1234a"])("rejects malformed PLZ %s (not exactly 5 digits)", (postalCode) => {
+    const result = addressSchema.safeParse({ ...validPayload, postalCode });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(
+      result.error.issues.some((issue) => issue.message === "Die Postleitzahl muss aus genau 5 Ziffern bestehen."),
+    ).toBe(true);
+  });
+
+  test("a malformed PLZ does not also fire the nonexistent-PLZ message (single, specific error)", () => {
+    const result = addressSchema.safeParse({ ...validPayload, postalCode: "1234" });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(
+      result.error.issues.some((issue) => issue.message === "Diese Postleitzahl existiert nicht. Bitte überprüfen Sie Ihre Eingabe."),
+    ).toBe(false);
+  });
+
+  test("a PLZ shared by multiple localities is still accepted by the schema itself (disambiguation is a UI concern)", () => {
+    expect(addressSchema.safeParse({ ...validPayload, postalCode: "01454", city: "Radeberg" }).success).toBe(true);
+  });
+
+  test("a non-German country skips the German PLZ rule entirely, keeping the previous lenient behavior", () => {
+    expect(
+      addressSchema.safeParse({ ...validPayload, country: "Kamerun", postalCode: "BP 1234" }).success,
+    ).toBe(true);
+  });
+});
+
 describe("addressSchema — contactPhone", () => {
   // Same permissive character class as start-form.ts's phone field — no
   // stricter German-specific format is implemented, so none is tested

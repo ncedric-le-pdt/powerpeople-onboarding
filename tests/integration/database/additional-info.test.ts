@@ -70,77 +70,70 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_additional_info", () => {
       });
     });
 
-    test("permit fields are forced null regardless of supplied values", async () => {
+    test("permit dates are forced null regardless of supplied values", async () => {
       const applicantId = await freshEuApplicant();
       expectRpcSuccess(
         await saveValidAdditionalInfo(client, applicantId, {
-          hasResidencePermit: true,
-          hasWorkPermit: true,
-          permitValidUntil: "2027-01-01",
+          residencePermitValidUntil: "2027-01-01",
+          workPermitValidUntil: "2027-06-15",
         }),
       );
       const { data } = await client
         .from("applicant_profiles")
-        .select("has_residence_permit, has_work_permit, permit_valid_until")
+        .select("residence_permit_valid_until, work_permit_valid_until")
         .eq("applicant_id", applicantId)
         .single();
-      expect(data?.has_residence_permit).toBeNull();
-      expect(data?.has_work_permit).toBeNull();
-      expect(data?.permit_valid_until).toBeNull();
+      expect(data?.residence_permit_valid_until).toBeNull();
+      expect(data?.work_permit_valid_until).toBeNull();
     });
   });
 
   describe("non-EU applicant", () => {
-    test("residence-permit answer is required", async () => {
+    // UX refinement ticket, Change 3: neither permit date is required —
+    // both remain entirely optional/non-blocking, regardless of EU
+    // status, replacing the old has_residence_permit/has_work_permit
+    // "answer is required" P0004 checks this describe block used to have.
+    test("both permit dates may be left null", async () => {
       const applicantId = await freshNonEuApplicant();
       const result = await saveValidAdditionalInfo(client, applicantId, {
-        hasResidencePermit: null,
-        hasWorkPermit: false,
+        residencePermitValidUntil: null,
+        workPermitValidUntil: null,
       });
-      expectRpcError(result, "P0004");
+      expectRpcSuccess(result);
     });
 
-    test("work-permit answer is required", async () => {
-      const applicantId = await freshNonEuApplicant();
-      const result = await saveValidAdditionalInfo(client, applicantId, {
-        hasResidencePermit: false,
-        hasWorkPermit: null,
-      });
-      expectRpcError(result, "P0004");
-    });
-
-    test("valid permit answers persist", async () => {
+    test("valid permit dates persist", async () => {
       const applicantId = await freshNonEuApplicant();
       expectRpcSuccess(
         await saveValidAdditionalInfo(client, applicantId, {
-          hasResidencePermit: true,
-          hasWorkPermit: false,
+          residencePermitValidUntil: "2028-01-01",
+          workPermitValidUntil: null,
         }),
       );
       const { data } = await client
         .from("applicant_profiles")
-        .select("has_residence_permit, has_work_permit")
+        .select("residence_permit_valid_until, work_permit_valid_until")
         .eq("applicant_id", applicantId)
         .single();
-      expect(data?.has_residence_permit).toBe(true);
-      expect(data?.has_work_permit).toBe(false);
+      expect(data?.residence_permit_valid_until).toBe("2028-01-01");
+      expect(data?.work_permit_valid_until).toBeNull();
     });
 
-    test("permit-valid-until is optional", async () => {
+    test("both permit dates supplied persist independently", async () => {
       const applicantId = await freshNonEuApplicant();
       expectRpcSuccess(
         await saveValidAdditionalInfo(client, applicantId, {
-          hasResidencePermit: true,
-          hasWorkPermit: true,
-          permitValidUntil: null,
+          residencePermitValidUntil: "2028-01-01",
+          workPermitValidUntil: "2028-06-15",
         }),
       );
       const { data } = await client
         .from("applicant_profiles")
-        .select("permit_valid_until")
+        .select("residence_permit_valid_until, work_permit_valid_until")
         .eq("applicant_id", applicantId)
         .single();
-      expect(data?.permit_valid_until).toBeNull();
+      expect(data?.residence_permit_valid_until).toBe("2028-01-01");
+      expect(data?.work_permit_valid_until).toBe("2028-06-15");
     });
 
     test("insurance enums cast correctly", async () => {
@@ -149,8 +142,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_additional_info", () => {
         await saveValidAdditionalInfo(client, applicantId, {
           insuranceType: "gesetzlich",
           insuranceStatus: "self",
-          hasResidencePermit: false,
-          hasWorkPermit: false,
         }),
       );
       const { data } = await client
@@ -169,9 +160,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_additional_info", () => {
         p_insurance_type: "not-a-real-enum",
         p_insurance_status: "self",
         p_provider_name: "AOK",
-        p_has_residence_permit: false,
-        p_has_work_permit: false,
-        p_permit_valid_until: null,
+        p_residence_permit_valid_until: null,
+        p_work_permit_valid_until: null,
       });
       expect(result.error).not.toBeNull();
     });

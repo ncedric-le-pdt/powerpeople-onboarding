@@ -11,7 +11,7 @@ const ITEM: OfficeRecentlySubmittedItem = {
   firstName: "Anna",
   lastName: "Muster",
   submittedAt: "2026-08-01T10:00:00Z",
-  workflowStatus: "in_review",
+  workflowStatus: "missing_info_requested",
 };
 
 describe("DashboardRecentSubmittedSection", () => {
@@ -25,7 +25,7 @@ describe("DashboardRecentSubmittedSection", () => {
     render(<DashboardRecentSubmittedSection items={[ITEM]} />);
 
     expect(screen.getByText("Anna Muster")).toBeInTheDocument();
-    expect(screen.getByText("In Prüfung")).toBeInTheDocument();
+    expect(screen.getByText("In Nachreichung")).toBeInTheDocument();
   });
 
   test("a null workflowStatus renders the not-started dash, not an error", () => {

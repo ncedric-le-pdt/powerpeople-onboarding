@@ -34,15 +34,7 @@ export const INSURANCE_STATUS_VALUES = new Set(
   INSURANCE_STATUS_OPTIONS.map((option) => option.value),
 );
 
-// Canonical form-level representation for the three boolean questions
-// (isEuCitizen, hasResidencePermit, hasWorkPermit). The underlying
-// database columns are boolean, but a native HTML <select> needs string
-// option values — "yes"/"no" are the form-safe stand-ins, converted to
-// actual booleans only at the payload boundary (toAdditionalInfoPayload),
-// never stored as real boolean values inside a <option value="...">.
-export const YES_NO_OPTIONS: AdditionalInfoOption[] = [
-  { value: "yes", label: "Ja" },
-  { value: "no", label: "Nein" },
-];
-
-export const YES_NO_VALUES = new Set(YES_NO_OPTIONS.map((option) => option.value));
+// YES_NO_OPTIONS/YES_NO_VALUES (the old hasResidencePermit/
+// hasWorkPermit yes/no question options) removed — the UX refinement
+// ticket replaced both with direct date + document-upload fields, and
+// nothing else in the project used this pair.

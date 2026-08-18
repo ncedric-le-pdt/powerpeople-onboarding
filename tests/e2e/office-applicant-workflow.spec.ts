@@ -41,7 +41,7 @@ test.describe("Office applicant review workflow", () => {
     expect(result.error).toBeNull();
   });
 
-  test("full lifecycle: submitted -> in_review -> clarification_required -> applicant_corrected -> in_review -> approved -> export_ready", async ({
+  test("full lifecycle: new -> missing_info_requested -> supplied -> missing_info_requested -> supplied -> export_ready", async ({
     page,
     serviceClient,
     tracker,
@@ -65,95 +65,92 @@ test.describe("Office applicant review workflow", () => {
     // 1-2. Submitted applicant shows the initial Prüfstatus. Badge-label
     // checks use exact matching throughout this test: once the Verlauf
     // history section has entries, the same label text also appears as
-    // a substring inside a history <li> (e.g. "12:00 — Eingereicht"),
-    // and only the badge <span>'s own text is ever exactly equal to the
-    // bare label.
+    // a substring inside a history <li> (e.g. "12:00 — Neu"), and only
+    // the badge <span>'s own text is ever exactly equal to the bare
+    // label.
     const workflowCard = page.locator("section", { hasText: "Prüfstatus" });
-    await expect(workflowCard.getByText("Eingereicht", { exact: true })).toBeVisible();
-    await expect(workflowCard.getByRole("button", { name: "Freigeben" })).toHaveCount(0);
+    await expect(workflowCard.getByText("Neu", { exact: true })).toBeVisible();
+    await expect(workflowCard.getByRole("button", { name: "Exportbereit markieren" })).toBeVisible();
 
-    // 3. Start review.
-    await workflowCard.getByRole("button", { name: "Prüfung starten" }).click();
-    await expect(page.getByRole("heading", { name: "Prüfung starten" })).toBeVisible();
-    await page.getByRole("dialog").getByRole("button", { name: "Prüfung starten" }).click();
-    await expect(page.getByRole("heading", { name: "Prüfung starten" })).toHaveCount(0);
-    await expect(workflowCard.getByText("In Prüfung", { exact: true })).toBeVisible();
-
-    // 4. Request clarification with a reason.
-    await expect(workflowCard.getByRole("button", { name: "Rückfrage erforderlich" })).toBeVisible();
-    await workflowCard.getByRole("button", { name: "Rückfrage erforderlich" }).click();
+    // 3. Request missing information with a reason.
+    await workflowCard.getByRole("button", { name: "Informationen anfordern" }).click();
     await expect(page.getByRole("heading", { name: "Rückfrage stellen" })).toBeVisible();
     await page.getByLabel(/Rückfragegrund/).fill("Bitte aktuellen Ausweis nachreichen");
     await page.getByRole("button", { name: "Rückfrage senden" }).click();
 
     await expect(page.getByRole("heading", { name: "Rückfrage stellen" })).toHaveCount(0);
-    await expect(workflowCard.getByText("Rückfrage erforderlich", { exact: true })).toBeVisible();
+    await expect(workflowCard.getByText("In Nachreichung", { exact: true })).toBeVisible();
     // The reason-highlight box combines the label and reason in one
     // block ("Rückfragegrund: <reason>") — a regex anchored to that
     // exact phrasing is what distinguishes it from the Verlauf entry
     // that separately quotes the same reason text.
     await expect(workflowCard.getByText(/Rückfragegrund:\s*Bitte aktuellen Ausweis nachreichen/)).toBeVisible();
-    // Forbidden from here: no direct path to "Freigeben".
-    await expect(workflowCard.getByRole("button", { name: "Freigeben" })).toHaveCount(0);
+    // Forbidden from here: no direct path to "Exportbereit markieren".
+    await expect(workflowCard.getByRole("button", { name: "Exportbereit markieren" })).toHaveCount(0);
 
-    // 5-6. Office manually confirms the correction was received
-    // (Ticket 5.13.4 §5 — explicit product decision: a manual,
-    // honestly-labeled Office confirmation, not simulated automatic
-    // applicant-side correction detection).
-    await workflowCard.getByRole("button", { name: "Korrektur erhalten bestätigen" }).click();
-    await expect(page.getByRole("heading", { name: "Korrektur erhalten bestätigen" })).toBeVisible();
-    await page.getByRole("dialog").getByRole("button", { name: "Korrektur erhalten bestätigen" }).click();
-    await expect(page.getByRole("heading", { name: "Korrektur erhalten bestätigen" })).toHaveCount(0);
-    await expect(workflowCard.getByText("Bewerber korrigiert", { exact: true })).toBeVisible();
+    // 4. Office manually confirms the missing information was received
+    // (an explicit, honestly-labeled Office confirmation, not simulated
+    // automatic applicant-side detection).
+    await workflowCard.getByRole("button", { name: "Nachreichung erhalten bestätigen" }).click();
+    await expect(page.getByRole("heading", { name: "Nachreichung erhalten bestätigen" })).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Nachreichung erhalten bestätigen" }).click();
+    await expect(page.getByRole("heading", { name: "Nachreichung erhalten bestätigen" })).toHaveCount(0);
+    await expect(workflowCard.getByText("Nachgereicht", { exact: true })).toBeVisible();
     // The original clarification reason stays visible as context.
     await expect(workflowCard.getByText(/Rückfragegrund:\s*Bitte aktuellen Ausweis nachreichen/)).toBeVisible();
 
-    // 7. Back to review.
-    await workflowCard.getByRole("button", { name: "Erneut prüfen" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Erneut prüfen" }).click();
-    await expect(workflowCard.getByText("In Prüfung", { exact: true })).toBeVisible();
+    // 5. Loop back: another correction is required.
+    await workflowCard.getByRole("button", { name: "Erneut Informationen anfordern" }).click();
+    await page.getByLabel(/Rückfragegrund/).fill("Es fehlt noch etwas anderes");
+    await page.getByRole("button", { name: "Rückfrage senden" }).click();
+    await expect(workflowCard.getByText("In Nachreichung", { exact: true })).toBeVisible();
 
-    // 8. Approve.
-    await workflowCard.getByRole("button", { name: "Freigeben" }).click();
-    await expect(page.getByRole("heading", { name: "Bewerber:in freigeben" })).toBeVisible();
-    await page.getByRole("dialog").getByRole("button", { name: "Freigeben" }).click();
-    await expect(workflowCard.getByText("Freigegeben", { exact: true })).toBeVisible();
+    // 6. Confirm the second correction too.
+    await workflowCard.getByRole("button", { name: "Nachreichung erhalten bestätigen" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Nachreichung erhalten bestätigen" }).click();
+    await expect(workflowCard.getByText("Nachgereicht", { exact: true })).toBeVisible();
 
-    // 9. Mark export-ready — terminal state for this ticket.
+    // 7. Mark export-ready — terminal state.
     await workflowCard.getByRole("button", { name: "Exportbereit markieren" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Exportbereit markieren" }).click();
     await expect(workflowCard.getByText("Exportbereit", { exact: true })).toBeVisible();
 
-    // 10. Terminal: no further workflow-transition action available —
-    // only "Exportieren" (Ticket 5.13.6), covered by its own dedicated
-    // spec (office-export.spec.ts).
+    // 8. Terminal: no further workflow-transition action available —
+    // only "Exportieren", covered by its own dedicated spec
+    // (office-export.spec.ts).
     await expect(workflowCard.getByRole("button")).toHaveCount(1);
     await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toBeVisible();
 
-    // Verlauf shows the full history, oldest first.
+    // Verlauf shows the full history, oldest first. "In Nachreichung ->
+    // Nachgereicht" occurs twice (once per confirmation), so the
+    // history is asserted by exact ordered list-item text rather than a
+    // single ambiguous text locator.
     await expect(workflowCard.getByText("Verlauf")).toBeVisible();
-    await expect(workflowCard.getByText(/Eingereicht → In Prüfung/)).toBeVisible();
-    await expect(workflowCard.getByText(/In Prüfung → Rückfrage erforderlich/)).toBeVisible();
-    await expect(workflowCard.getByText(/Rückfrage erforderlich → Bewerber korrigiert/)).toBeVisible();
-    await expect(workflowCard.getByText(/Bewerber korrigiert → In Prüfung/)).toBeVisible();
-    await expect(workflowCard.getByText(/In Prüfung → Freigegeben/)).toBeVisible();
-    await expect(workflowCard.getByText(/Freigegeben → Exportbereit/)).toBeVisible();
+    const historyItems = workflowCard.getByRole("listitem");
+    await expect(historyItems).toHaveCount(6);
+    await expect(historyItems.nth(0)).toContainText("Neu");
+    await expect(historyItems.nth(1)).toContainText("Neu → In Nachreichung");
+    await expect(historyItems.nth(2)).toContainText("In Nachreichung → Nachgereicht");
+    await expect(historyItems.nth(3)).toContainText("Nachgereicht → In Nachreichung");
+    await expect(historyItems.nth(4)).toContainText("In Nachreichung → Nachgereicht");
+    await expect(historyItems.nth(5)).toContainText("Nachgereicht → Exportbereit");
 
-    // Unlike document verify/reject (Ticket 5.13.3), this RPC's only
-    // target is the applicant itself — there is no second, separately-
-    // owned resource id to spoof, so "no cross-applicant mutation" here
-    // means: acting on an unrelated applicant's id never touches this
-    // applicant's already-terminal workflow row. The unrelated
-    // applicant is still 'in_progress' (no workflow row/eligibility
-    // yet), so the call is independently rejected too (P0003).
+    // Unlike document verify/reject, this RPC's only target is the
+    // applicant itself — there is no second, separately-owned resource
+    // id to spoof, so "no cross-applicant mutation" here means: acting
+    // on an unrelated applicant's id never touches this applicant's
+    // already-terminal workflow row. The unrelated applicant is still
+    // 'in_progress' (no workflow row/eligibility yet), so the call is
+    // independently rejected too (P0003).
     const { applicantId: otherApplicantId } = await createSyntheticApplicant(serviceClient, {
       email: `${marker}-other@example.invalid`,
     });
     tracker.track(otherApplicantId);
     const crossResult = await serviceClient.rpc("office_transition_applicant_workflow", {
       p_applicant_id: otherApplicantId,
-      p_target_status: "in_review",
+      p_target_status: "missing_info_requested",
       p_office_user_id: "00000000-0000-0000-0000-000000000000",
+      p_clarification_reason: "x",
     });
     expect(crossResult.error?.code).toBe("P0003");
 

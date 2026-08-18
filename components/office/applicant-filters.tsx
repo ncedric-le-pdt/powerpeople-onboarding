@@ -48,8 +48,8 @@ type ApplicantFiltersProps = {
  * page to 1 (via buildApplicantListHref's overrides), and every
  * navigation carries the *other* current filters forward untouched —
  * changing status never clears an active search, and vice versa. The
- * Prüfstatus select (Ticket 5.13.5) is what makes a dashboard KPI
- * card's deep link (e.g. "In Prüfung" → ?workflowStatus=in_review)
+ * Prüfstatus select is what makes a dashboard KPI card's deep link
+ * (e.g. "In Nachreichung" → ?workflowStatus=missing_info_requested)
  * land on a page that shows *and lets Office change* that same filter,
  * not just a URL param with no visible control for it.
  */

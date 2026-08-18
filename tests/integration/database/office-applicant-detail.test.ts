@@ -129,12 +129,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_detail", () =
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await saveValidAdditionalInfo(client, applicantId, { hasResidencePermit: true, hasWorkPermit: false });
+    await saveValidAdditionalInfo(client, applicantId, {
+      residencePermitValidUntil: "2028-01-01",
+      workPermitValidUntil: null,
+    });
 
     const row = await getDetail(applicantId);
     expect(row.is_eu_citizen).toBe(false);
-    expect(row.has_residence_permit).toBe(true);
-    expect(row.has_work_permit).toBe(false);
+    expect(row.residence_permit_valid_until).toBe("2028-01-01");
+    expect(row.work_permit_valid_until).toBeNull();
   });
 });
 

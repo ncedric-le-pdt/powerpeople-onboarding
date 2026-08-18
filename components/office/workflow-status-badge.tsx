@@ -3,11 +3,9 @@ import { formatWorkflowStatusLabel } from "@/lib/office/applicant-labels";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 
 const WORKFLOW_STATUS_STYLES: Record<OfficeWorkflowStatus, string> = {
-  submitted: "bg-blue-100 text-blue-800",
-  in_review: "bg-amber-100 text-amber-800",
-  clarification_required: "bg-orange-100 text-orange-800",
-  applicant_corrected: "bg-purple-100 text-purple-800",
-  approved: "bg-green-100 text-green-800",
+  new: "bg-blue-100 text-blue-800",
+  missing_info_requested: "bg-orange-100 text-orange-800",
+  supplied: "bg-purple-100 text-purple-800",
   export_ready: "bg-emerald-100 text-emerald-800",
 };
 

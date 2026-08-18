@@ -132,9 +132,9 @@ describe("personalDataSchema — date of birth", () => {
     ).toBe(true);
   });
 
-  test("accepts today as the boundary", () => {
+  test("accepts today as the not-future boundary (16 years ago today, so also meets the minimum age)", () => {
     expect(
-      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2026-08-06" }).success,
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2010-08-06" }).success,
     ).toBe(true);
   });
 
@@ -156,9 +156,9 @@ describe("personalDataSchema — date of birth", () => {
     ).toBe(false);
   });
 
-  test("accepts Feb 29 in a leap year", () => {
+  test("accepts Feb 29 in a leap year (2008, so also well over the minimum age)", () => {
     expect(
-      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2024-02-29" }).success,
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2008-02-29" }).success,
     ).toBe(true);
   });
 
@@ -166,6 +166,60 @@ describe("personalDataSchema — date of birth", () => {
     expect(
       personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "not-a-date" }).success,
     ).toBe(false);
+  });
+});
+
+describe("personalDataSchema — minimum age 16", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(Date.UTC(2026, 7, 6)));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("accepts exactly 16 years old today (calendar-accurate, not a 365*16 day count)", () => {
+    const result = personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2010-08-06" });
+    expect(result.success).toBe(true);
+  });
+
+  test("rejects one day too young (turns 16 tomorrow)", () => {
+    const result = personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2010-08-07" });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.issues.some((issue) => issue.message === "Sie müssen mindestens 16 Jahre alt sein.")).toBe(
+      true,
+    );
+  });
+
+  test("rejects a newborn (age 0)", () => {
+    const result = personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2026-08-06" });
+    expect(result.success).toBe(false);
+  });
+
+  test("accepts well over the minimum age", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "1990-05-15" }).success,
+    ).toBe(true);
+  });
+
+  test("the exact German message is used for an under-16 applicant", () => {
+    const result = personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "2015-01-01" });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.issues.map((issue) => issue.message)).toContain(
+      "Sie müssen mindestens 16 Jahre alt sein.",
+    );
+  });
+
+  test("does not fire the age message for an already-malformed date (avoids a confusing double error)", () => {
+    const result = personalDataSchema.safeParse({ ...validPayload, dateOfBirth: "not-a-date" });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.issues.some((issue) => issue.message === "Sie müssen mindestens 16 Jahre alt sein.")).toBe(
+      false,
+    );
   });
 });
 

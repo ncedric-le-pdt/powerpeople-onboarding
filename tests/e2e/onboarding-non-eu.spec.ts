@@ -9,21 +9,20 @@ import {
   clickSaveAndContinue,
 } from "../helpers/e2e/forms";
 import { uploadInputFor } from "../helpers/e2e/documents";
-import {
-  saveValidPersonalData,
-  saveValidAddress,
-  saveValidEmployment,
-  saveValidBankDetails,
-  saveValidAdditionalInfo,
-} from "../helpers/applicant-fixtures";
+import { saveValidPersonalData } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
 
-// Ticket 5.12.5 section 7: complete non-EU applicant journey (Kamerun)
-// through the real browser, plus a focused permit-combination matrix
-// seeded via the real RPCs directly (not by repeating the entire
-// 8-step journey four times — "where practical" per the ticket).
+// Non-EU applicant journey (Kamerun) through the real browser. UX
+// refinement ticket, Change 3: the old "Besitzen Sie einen gültigen
+// Aufenthaltstitel?" / "...eine gültige Arbeitserlaubnis?" yes/no
+// questions are gone — replaced by two date fields ("... gültig bis"),
+// each immediately followed by its own inline upload with an explicit
+// "Jetzt hochladen" / "Später hochladen" choice. Both are entirely
+// optional/non-blocking and live on the Additional Info step itself
+// (not the Documents step, which no longer shows either document type
+// at all for a non-EU applicant — see the Documents-step test below).
 test.describe("Non-EU applicant journey (Kamerun)", () => {
-  test("completes onboarding with both permits, uploads a permit document, and submits", async ({
+  test("completes onboarding with one permit uploaded now and the other deferred, then submits", async ({
     page,
     context,
     baseURL,
@@ -71,25 +70,24 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     await clickSaveAndContinue(page);
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/additional-info$`));
 
-    // Non-EU: permit questions are required.
-    await expect(page.getByLabel(/gültigen Aufenthaltstitel/)).toBeVisible();
-    await expect(page.getByLabel(/gültige Arbeitserlaubnis/)).toBeVisible();
+    // Non-EU: both permit date fields and their inline uploads are
+    // present, and neither yes/no question exists any more.
+    await expect(page.getByLabel("Aufenthaltstitel gültig bis", { exact: false })).toBeVisible();
+    await expect(page.getByLabel("Arbeitserlaubnis gültig bis", { exact: false })).toBeVisible();
+    await expect(page.getByLabel(/gültigen Aufenthaltstitel/)).toHaveCount(0);
+    await expect(page.getByLabel(/gültige Arbeitserlaubnis/)).toHaveCount(0);
+
     await fillAdditionalInfoStep(page, {
       insuranceType: "Gesetzlich versichert",
       insuranceStatus: "Selbst versichert",
       providerName: "AOK",
-      hasResidencePermit: "Ja",
-      hasWorkPermit: "Ja",
+      residencePermitValidUntil: "2028-01-01",
     });
-    await clickSaveAndContinue(page);
-    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/documents$`));
 
-    // Identity document is EU-only — must be absent. Both permit
-    // documents apply since both permits were answered "Ja".
-    await expect(page.getByRole("heading", { name: "Ausweisdokument" })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Aufenthaltstitel" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Arbeitserlaubnis" })).toBeVisible();
-
+    // Aufenthaltstitel renders first on the page — its "Jetzt hochladen"
+    // is the first of the two matching buttons. Choose it and upload
+    // immediately.
+    await page.getByRole("button", { name: "Jetzt hochladen" }).first().click();
     await uploadInputFor(page, "Aufenthaltstitel").setInputFiles({
       name: "e2e-residence-permit.png",
       mimeType: "image/png",
@@ -100,12 +98,28 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     });
     await expect(page.getByText("e2e-residence-permit.png")).toBeVisible({ timeout: 15_000 });
 
+    // Arbeitserlaubnis is now the only row still awaiting a choice —
+    // choose "Später hochladen" (no date, no upload) and confirm
+    // onboarding can still continue past this step.
+    await page.getByRole("button", { name: "Später hochladen" }).click();
+    await expect(page.getByText("Sie können Arbeitserlaubnis jederzeit nachreichen.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/documents$`));
+
+    // Identity document is EU-only — must be absent. Neither permit type
+    // appears here any more; both now live on Additional Info.
+    await expect(page.getByRole("heading", { name: "Ausweisdokument" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Aufenthaltstitel" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Arbeitserlaubnis" })).toHaveCount(0);
+
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/review$`));
 
-    // Non-EU: permit rows shown in Review.
-    await expect(page.getByText("Gültiger Aufenthaltstitel")).toBeVisible();
-    await expect(page.getByText("Gültige Arbeitserlaubnis")).toBeVisible();
+    // Review shows only the permit date that was actually supplied.
+    await expect(page.getByText("Aufenthaltstitel gültig bis")).toBeVisible();
+    await expect(page.getByText("01.01.2028")).toBeVisible();
+    await expect(page.getByText("Arbeitserlaubnis gültig bis")).toHaveCount(0);
 
     await page
       .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
@@ -123,92 +137,49 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     ).toBeVisible({ timeout: 15_000 });
   });
 
-  test("the residence-permit answer is required", async ({ page, context, baseURL, serviceClient, tracker }) => {
+  test("neither permit date is required — Additional Info can be saved with both left empty", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
     const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
     tracker.track(applicant.applicantId);
     expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Kamerun" }));
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/additional-info`);
-    await page.getByLabel("Versicherungsart", { exact: false }).selectOption({ label: "Gesetzlich versichert" });
-    await page.getByLabel("Versicherungsstatus", { exact: false }).selectOption({ label: "Selbst versichert" });
-    await page.getByLabel("Name der Krankenkasse", { exact: false }).fill("AOK");
-    await page.getByLabel(/gültige Arbeitserlaubnis/).selectOption({ label: "Nein" });
-    await page.getByRole("button", { name: "Speichern und weiter" }).click();
-
-    await expect(
-      page.getByText("Bitte geben Sie an, ob Sie einen Aufenthaltstitel besitzen."),
-    ).toBeVisible();
-  });
-
-  test("the work-permit answer is required", async ({ page, context, baseURL, serviceClient, tracker }) => {
-    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
-    tracker.track(applicant.applicantId);
-    expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Kamerun" }));
-
-    await page.goto(`/onboarding/${applicant.resumeTokenId}/additional-info`);
-    await page.getByLabel("Versicherungsart", { exact: false }).selectOption({ label: "Gesetzlich versichert" });
-    await page.getByLabel("Versicherungsstatus", { exact: false }).selectOption({ label: "Selbst versichert" });
-    await page.getByLabel("Name der Krankenkasse", { exact: false }).fill("AOK");
-    await page.getByLabel(/gültigen Aufenthaltstitel/).selectOption({ label: "Nein" });
-    await page.getByRole("button", { name: "Speichern und weiter" }).click();
-
-    await expect(
-      page.getByText("Bitte geben Sie an, ob Sie eine Arbeitserlaubnis besitzen."),
-    ).toBeVisible();
-  });
-
-  // Permit-combination matrix, seeded via the real RPCs directly rather
-  // than repeating the full 8-step browser journey four times — only
-  // the Documents page's requirement applicability (real, page-owned
-  // logic, not something a component test can reach) is verified live
-  // in the browser for each combination.
-  const permitCombinations: {
-    label: string;
-    hasResidencePermit: boolean;
-    hasWorkPermit: boolean;
-    expectResidenceDoc: boolean;
-    expectWorkDoc: boolean;
-  }[] = [
-    { label: "neither permit", hasResidencePermit: false, hasWorkPermit: false, expectResidenceDoc: false, expectWorkDoc: false },
-    { label: "residence permit only", hasResidencePermit: true, hasWorkPermit: false, expectResidenceDoc: true, expectWorkDoc: false },
-    { label: "work permit only", hasResidencePermit: false, hasWorkPermit: true, expectResidenceDoc: false, expectWorkDoc: true },
-    { label: "both permits", hasResidencePermit: true, hasWorkPermit: true, expectResidenceDoc: true, expectWorkDoc: true },
-  ];
-
-  for (const combo of permitCombinations) {
-    test(`document applicability for ${combo.label}`, async ({
-      page,
-      context,
-      baseURL,
-      serviceClient,
-      tracker,
-    }) => {
-      const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
-      tracker.track(applicant.applicantId);
-
-      expectRpcSuccess(
-        await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Kamerun" }),
-      );
-      expectRpcSuccess(await saveValidAddress(serviceClient, applicant.applicantId));
-      expectRpcSuccess(await saveValidEmployment(serviceClient, applicant.applicantId));
-      expectRpcSuccess(await saveValidBankDetails(serviceClient, applicant.applicantId));
-      expectRpcSuccess(
-        await saveValidAdditionalInfo(serviceClient, applicant.applicantId, {
-          hasResidencePermit: combo.hasResidencePermit,
-          hasWorkPermit: combo.hasWorkPermit,
-        }),
-      );
-
-      await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-
-      // Identity document never applies to a non-EU applicant, regardless
-      // of permit answers.
-      await expect(page.getByRole("heading", { name: "Ausweisdokument" })).toHaveCount(0);
-
-      const residenceHeading = page.getByRole("heading", { name: "Aufenthaltstitel" });
-      const workHeading = page.getByRole("heading", { name: "Arbeitserlaubnis" });
-      await expect(residenceHeading).toHaveCount(combo.expectResidenceDoc ? 1 : 0);
-      await expect(workHeading).toHaveCount(combo.expectWorkDoc ? 1 : 0);
+    await fillAdditionalInfoStep(page, {
+      insuranceType: "Gesetzlich versichert",
+      insuranceStatus: "Selbst versichert",
+      providerName: "AOK",
     });
-  }
+    await page.getByRole("button", { name: "Speichern und weiter" }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/documents$`));
+  });
+
+  // Document applicability for a non-EU applicant no longer varies by
+  // any prior yes/no answer (UX refinement ticket, Change 3) — both
+  // residence_permit and work_permit are seeded unconditionally, and
+  // neither is ever shown on the Documents step (both moved to
+  // Additional Info). This single test replaces the old four-combination
+  // matrix, which tested a concept that no longer exists.
+  test("Documents step never shows Ausweisdokument, Aufenthaltstitel, or Arbeitserlaubnis for a non-EU applicant", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Kamerun" }));
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
+
+    await expect(page.getByRole("heading", { name: "Ausweisdokument" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Aufenthaltstitel" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Arbeitserlaubnis" })).toHaveCount(0);
+  });
 });

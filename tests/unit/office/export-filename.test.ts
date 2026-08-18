@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from "vitest";
 import {
   buildApplicantNameSegment,
   buildExportZipFilename,
-  buildPersonalfragebogenFilename,
   formatExportDate,
 } from "@/lib/office/export-filename";
 
@@ -57,11 +56,5 @@ describe("buildExportZipFilename", () => {
     expect(buildExportZipFilename("Cedric", "Nguefack", new Date("2026-08-15T12:00:00Z"))).toBe(
       "Cedric_Nguefack_2026-08-15_Export.zip",
     );
-  });
-});
-
-describe("buildPersonalfragebogenFilename", () => {
-  test("matches the ticket's example exactly", () => {
-    expect(buildPersonalfragebogenFilename("Cedric", "Nguefack")).toBe("Cedric_Nguefack_Personalfragebogen.pdf");
   });
 });

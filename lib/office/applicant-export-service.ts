@@ -3,13 +3,7 @@ import JSZip from "jszip";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import { getOfficeApplicantWorkflow } from "@/lib/office/applicant-workflow-service";
-import { loadBankDetailsDraft } from "@/lib/applicants/profile-service";
-import {
-  buildPersonalfragebogenSections,
-  generatePersonalfragebogenPdf,
-} from "@/lib/office/personalfragebogen-pdf";
-import { buildExportZipFilename, buildPersonalfragebogenFilename } from "@/lib/office/export-filename";
-import { formatApplicantName } from "@/lib/office/applicant-labels";
+import { buildExportZipFilename } from "@/lib/office/export-filename";
 
 const GENERIC_ERROR_MESSAGE = "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.";
 const NOT_EXPORT_READY_ERROR_MESSAGE =
@@ -95,23 +89,24 @@ function dedupeFilename(filename: string, usedNames: Set<string>): string {
 }
 
 /**
- * Generates the complete Office export package for one applicant:
- * Personalfragebogen.pdf (built from live onboarding data, never a
- * screenshot) at the ZIP root, plus every one of the applicant's active
- * documents under Dokumente/ — then records the export in
+ * Generates the complete Office export package for one applicant: a ZIP
+ * containing only a Dokumente/ folder with every one of the applicant's
+ * active documents (UX refinement ticket, Change 8 — the previous
+ * Personalfragebogen.pdf at the ZIP root is gone; nothing in this
+ * codebase generates that PDF any more) — then records the export in
  * applicant_export_history via office_record_applicant_export.
  *
  * Ordering matters: the RPC (which validates export_ready and assigns
  * the version number) is called only *after* the ZIP is fully built in
- * memory. A failure anywhere during PDF/document assembly therefore
- * never creates a history row for a package that doesn't actually
- * exist — see the migration's own header comment for the same point
- * from the database side.
+ * memory. A failure anywhere during document assembly therefore never
+ * creates a history row for a package that doesn't actually exist —
+ * see the migration's own header comment for the same point from the
+ * database side.
  *
- * Nothing here writes to disk: the PDF and ZIP both live only as
- * in-memory Buffers for the lifetime of this call, satisfying the
- * ticket's "temporary files only, never permanently store" rule
- * trivially (there is no temp file to clean up).
+ * Nothing here writes to disk: the ZIP lives only as an in-memory
+ * Buffer for the lifetime of this call, satisfying the ticket's
+ * "temporary files only, never permanently store" rule trivially
+ * (there is no temp file to clean up).
  */
 export async function generateApplicantExport(
   applicantId: string,
@@ -143,36 +138,25 @@ export async function generateApplicantExport(
   }
   const { detail } = detailResult;
 
-  const bankDetails = await loadBankDetailsDraft(applicantId);
-  if (!bankDetails) {
-    console.error("Failed to load unmasked bank details for export", { applicantId });
-    return { success: false, error: GENERIC_ERROR_MESSAGE };
-  }
-
-  // Steps 3-5 (PDF generation, document fetch + ZIP assembly, final ZIP
-  // buffer) are wrapped in one try/catch — none of pdfkit, jszip, or the
-  // Storage .download() call are trusted not to throw (as opposed to
-  // resolving with an { error } field), and an uncaught exception here
-  // would otherwise fall through to Next.js's own default 500 response,
-  // which is not on this project's German/generic-message convention.
-  // Deliberately narrow: it wraps only package assembly, not the
-  // RPC call below, which already has its own structured P0002/P0003
-  // error mapping and must keep working exactly as before. A throw
-  // anywhere in this block means the ZIP was never finished, so
-  // office_record_applicant_export (below) is never reached and no
-  // history row is ever created — same "no orphan row" guarantee as
-  // every other failure path in this function, just covering the
-  // unexpected/programming-error case too, not only the anticipated
-  // ones already handled inline (zip.folder() returning null, a
-  // Storage-reported download error).
+  // Document fetch + ZIP assembly is wrapped in one try/catch — neither
+  // jszip nor the Storage .download() call are trusted not to throw (as
+  // opposed to resolving with an { error } field), and an uncaught
+  // exception here would otherwise fall through to Next.js's own
+  // default 500 response, which is not on this project's German/generic-
+  // message convention. Deliberately narrow: it wraps only package
+  // assembly, not the RPC call below, which already has its own
+  // structured P0002/P0003 error mapping and must keep working exactly
+  // as before. A throw anywhere in this block means the ZIP was never
+  // finished, so office_record_applicant_export (below) is never
+  // reached and no history row is ever created — same "no orphan row"
+  // guarantee as every other failure path in this function, just
+  // covering the unexpected/programming-error case too, not only the
+  // anticipated ones already handled inline (zip.folder() returning
+  // null, a Storage-reported download error).
   let zipFilename: string;
   let zipBuffer: Buffer;
 
   try {
-    const sections = buildPersonalfragebogenSections(detail, bankDetails);
-    const applicantName = formatApplicantName(detail.firstName, detail.lastName);
-    const pdfBuffer = await generatePersonalfragebogenPdf({ applicantName, sections });
-
     // Skip missing documents (documentId null — never uploaded) and any
     // not-yet-confirmed upload (pending_upload — its Storage object isn't
     // guaranteed to exist/match, same DOWNLOADABLE_STATUSES boundary as
@@ -227,9 +211,6 @@ export async function generateApplicantExport(
       documentsFolder.file(filename, fileBuffer);
     }
 
-    const pdfFilename = buildPersonalfragebogenFilename(detail.firstName, detail.lastName);
-    zip.file(pdfFilename, pdfBuffer);
-
     zipFilename = buildExportZipFilename(detail.firstName, detail.lastName, new Date());
     zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
   } catch (error) {
@@ -240,7 +221,7 @@ export async function generateApplicantExport(
     // what the underlying library said — never error.message,
     // never a filesystem/Storage path, never an id/token, never a
     // stack trace.
-    console.error("Failed to build export package (PDF/ZIP/document assembly)", {
+    console.error("Failed to build export package (ZIP/document assembly)", {
       applicantId,
       name: error instanceof Error ? error.name : "UNKNOWN",
       message: error instanceof Error ? error.message : String(error),

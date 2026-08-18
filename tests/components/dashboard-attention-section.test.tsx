@@ -6,11 +6,11 @@ import type { OfficeAttentionItem } from "@/lib/office/dashboard-service";
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 
-const CLARIFICATION_ITEM: OfficeAttentionItem = {
+const MISSING_INFO_ITEM: OfficeAttentionItem = {
   applicantId: APPLICANT_ID,
   firstName: "Anna",
   lastName: "Muster",
-  reason: "clarification_required",
+  reason: "missing_info_requested",
   occurredAt: "2026-08-01T10:00:00Z",
   documentType: null,
   detail: "Bitte Ausweis nachreichen",
@@ -34,10 +34,10 @@ describe("DashboardAttentionSection", () => {
   });
 
   test("renders the applicant name, reason label, and timestamp for each item", () => {
-    render(<DashboardAttentionSection items={[CLARIFICATION_ITEM]} />);
+    render(<DashboardAttentionSection items={[MISSING_INFO_ITEM]} />);
 
     expect(screen.getByText("Anna Muster")).toBeInTheDocument();
-    expect(screen.getByText("Rückfrage erforderlich")).toBeInTheDocument();
+    expect(screen.getByText("In Nachreichung")).toBeInTheDocument();
     expect(screen.getByText("„Bitte Ausweis nachreichen“")).toBeInTheDocument();
   });
 
@@ -50,7 +50,7 @@ describe("DashboardAttentionSection", () => {
   });
 
   test("each row links to the applicant detail page", () => {
-    render(<DashboardAttentionSection items={[CLARIFICATION_ITEM]} />);
+    render(<DashboardAttentionSection items={[MISSING_INFO_ITEM]} />);
 
     expect(screen.getByRole("link", { name: /Anna Muster/ })).toHaveAttribute(
       "href",
@@ -59,14 +59,14 @@ describe("DashboardAttentionSection", () => {
   });
 
   test("renders one row per item", () => {
-    render(<DashboardAttentionSection items={[CLARIFICATION_ITEM, REJECTED_DOC_ITEM]} />);
+    render(<DashboardAttentionSection items={[MISSING_INFO_ITEM, REJECTED_DOC_ITEM]} />);
 
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
 
   test("never exposes a raw reason value as visible text", () => {
-    render(<DashboardAttentionSection items={[CLARIFICATION_ITEM]} />);
+    render(<DashboardAttentionSection items={[MISSING_INFO_ITEM]} />);
 
-    expect(screen.queryByText("clarification_required")).not.toBeInTheDocument();
+    expect(screen.queryByText("missing_info_requested")).not.toBeInTheDocument();
   });
 });

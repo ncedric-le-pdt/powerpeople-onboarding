@@ -9,15 +9,14 @@ import {
   createAdditionalInfoSchema,
   type AdditionalInfoFormValues,
 } from "@/lib/onboarding/additional-info-schema";
-import {
-  INSURANCE_TYPE_OPTIONS,
-  INSURANCE_STATUS_OPTIONS,
-  YES_NO_OPTIONS,
-} from "@/lib/onboarding/additional-info-options";
+import { INSURANCE_TYPE_OPTIONS, INSURANCE_STATUS_OPTIONS } from "@/lib/onboarding/additional-info-options";
 import { saveAdditionalInfoAction } from "@/app/onboarding/[resumeTokenId]/additional-info/actions";
 import { Input } from "@/components/ui/input";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { DocumentUploadRow } from "@/components/onboarding/document-upload-row";
+import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
+import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
 
 type AdditionalInfoFormProps = {
   resumeTokenId: string;
@@ -27,6 +26,19 @@ type AdditionalInfoFormProps = {
   // applicant. Drives which fields render and which schema variant
   // validates the form; the applicant has no way to override it.
   isEuCitizen: boolean | null;
+  // Residence/work permit uploads (UX refinement ticket) — reuse the
+  // exact same secure document-upload architecture already established
+  // for school/university certificates on the Employment step (Ticket
+  // 5.11.4): DocumentUploadRow itself, unmodified, plus the same Server
+  // Actions it already calls. Both requirements are only ever non-null
+  // for a confirmed non-EU applicant — seed_applicant_document_requirements
+  // never seeds either row for an EU applicant.
+  residencePermitRequirement: DocumentRequirementRecord | null;
+  residencePermitDocuments: ClientDocumentRecord[];
+  workPermitRequirement: DocumentRequirementRecord | null;
+  workPermitDocuments: ClientDocumentRecord[];
+  permitDocumentsLoadFailed: boolean;
+  permitDocumentsReadOnly: boolean;
 };
 
 // Same fallback strategy as EmploymentForm's Select options (duplicated
@@ -54,6 +66,12 @@ export function AdditionalInfoForm({
   resumeTokenId,
   initialValues,
   isEuCitizen,
+  residencePermitRequirement,
+  residencePermitDocuments,
+  workPermitRequirement,
+  workPermitDocuments,
+  permitDocumentsLoadFailed,
+  permitDocumentsReadOnly,
 }: AdditionalInfoFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
@@ -76,20 +94,6 @@ export function AdditionalInfoForm({
         fallbackSelectOption,
       ),
     [initialValues.insuranceStatus],
-  );
-  const hasResidencePermitOptions = useMemo(
-    () =>
-      withUnknownValueFallback(
-        YES_NO_OPTIONS,
-        initialValues.hasResidencePermit,
-        fallbackSelectOption,
-      ),
-    [initialValues.hasResidencePermit],
-  );
-  const hasWorkPermitOptions = useMemo(
-    () =>
-      withUnknownValueFallback(YES_NO_OPTIONS, initialValues.hasWorkPermit, fallbackSelectOption),
-    [initialValues.hasWorkPermit],
   );
 
   // Only ever constructed once isEuCitizen is non-null — see the early
@@ -114,15 +118,14 @@ export function AdditionalInfoForm({
 
   // react-hook-form keeps a field's value in form state even after its
   // input unmounts (no shouldUnregister) — for an EU applicant the
-  // permit fields never render at all, so this forces them empty
+  // permit date fields never render at all, so this forces them empty
   // up front rather than relying on a mount/unmount transition (there
   // is none: isEuCitizen is fixed for the lifetime of this component
   // instance, set once server-side before the form ever mounts).
   useEffect(() => {
     if (isEuCitizen) {
-      setValue("hasResidencePermit", "", { shouldValidate: false, shouldDirty: false });
-      setValue("hasWorkPermit", "", { shouldValidate: false, shouldDirty: false });
-      setValue("permitValidUntil", "", { shouldValidate: false, shouldDirty: false });
+      setValue("residencePermitValidUntil", "", { shouldValidate: false, shouldDirty: false });
+      setValue("workPermitValidUntil", "", { shouldValidate: false, shouldDirty: false });
     }
   }, [isEuCitizen, setValue]);
 
@@ -219,45 +222,51 @@ export function AdditionalInfoForm({
             Aufenthalts- und Arbeitserlaubnis
           </h2>
 
-          <Controller
-            control={control}
-            name="hasResidencePermit"
-            render={({ field, fieldState }) => (
-              <Select
-                label="Besitzen Sie einen gültigen Aufenthaltstitel?"
-                placeholder="Bitte wählen"
-                required
-                options={hasResidencePermitOptions}
-                error={fieldState.error?.message}
-                disabled={isSubmitting}
-                {...field}
-              />
-            )}
+          <Input
+            label="Aufenthaltstitel gültig bis"
+            type="date"
+            error={errors.residencePermitValidUntil?.message}
+            disabled={isSubmitting}
+            {...register("residencePermitValidUntil")}
           />
-
-          <Controller
-            control={control}
-            name="hasWorkPermit"
-            render={({ field, fieldState }) => (
-              <Select
-                label="Besitzen Sie eine gültige Arbeitserlaubnis?"
-                placeholder="Bitte wählen"
-                required
-                options={hasWorkPermitOptions}
-                error={fieldState.error?.message}
-                disabled={isSubmitting}
-                {...field}
+          {permitDocumentsLoadFailed ? (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Der Upload ist aktuell nicht verfügbar. Bitte versuchen Sie es später erneut.
+            </p>
+          ) : (
+            residencePermitRequirement && (
+              <DocumentUploadRow
+                resumeTokenId={resumeTokenId}
+                requirement={residencePermitRequirement}
+                activeDocuments={residencePermitDocuments}
+                onDocumentsChanged={() => router.refresh()}
+                readOnly={permitDocumentsReadOnly}
               />
-            )}
-          />
+            )
+          )}
 
           <Input
-            label="Gültig bis"
+            label="Arbeitserlaubnis gültig bis"
             type="date"
-            error={errors.permitValidUntil?.message}
+            error={errors.workPermitValidUntil?.message}
             disabled={isSubmitting}
-            {...register("permitValidUntil")}
+            {...register("workPermitValidUntil")}
           />
+          {permitDocumentsLoadFailed ? (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Der Upload ist aktuell nicht verfügbar. Bitte versuchen Sie es später erneut.
+            </p>
+          ) : (
+            workPermitRequirement && (
+              <DocumentUploadRow
+                resumeTokenId={resumeTokenId}
+                requirement={workPermitRequirement}
+                activeDocuments={workPermitDocuments}
+                onDocumentsChanged={() => router.refresh()}
+                readOnly={permitDocumentsReadOnly}
+              />
+            )
+          )}
         </>
       )}
 

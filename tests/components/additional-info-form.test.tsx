@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { AdditionalInfoForm } from "@/components/onboarding/additional-info-form";
 import { saveAdditionalInfoAction } from "@/app/onboarding/[resumeTokenId]/additional-info/actions";
 import type { AdditionalInfoFormValues } from "@/lib/onboarding/additional-info-schema";
+import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
 
 vi.mock("@/app/onboarding/[resumeTokenId]/additional-info/actions", () => ({
   saveAdditionalInfoAction: vi.fn(),
@@ -15,6 +16,21 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock, refresh: vi.fn() }),
 }));
 
+// Isolates AdditionalInfoForm from DocumentUploadRow's own upload
+// machinery (Server Actions, XHR, Storage, and its own Jetzt/Später
+// choice gate) — same convention already established in
+// employment-form.test.tsx for the school/university certificate
+// upload. Only the props AdditionalInfoForm passes to it matter here.
+vi.mock("@/components/onboarding/document-upload-row", () => ({
+  DocumentUploadRow: (props: { requirement: DocumentRequirementRecord; readOnly: boolean }) => (
+    <div
+      data-testid="document-upload-row"
+      data-requirement-type={props.requirement.documentType}
+      data-read-only={String(props.readOnly)}
+    />
+  ),
+}));
+
 const mockedSaveAction = vi.mocked(saveAdditionalInfoAction);
 
 const RESUME_TOKEN_ID = "55555555-5555-4555-8555-555555555555";
@@ -23,20 +39,47 @@ const EMPTY_INITIAL_VALUES: AdditionalInfoFormValues = {
   insuranceType: "",
   insuranceStatus: "",
   providerName: "",
-  hasResidencePermit: "",
-  hasWorkPermit: "",
-  permitValidUntil: "",
+  residencePermitValidUntil: "",
+  workPermitValidUntil: "",
 };
+
+function permitRequirement(
+  documentType: "residence_permit" | "work_permit",
+  overrides: Partial<DocumentRequirementRecord> = {},
+): DocumentRequirementRecord {
+  return {
+    id: `req-${documentType}`,
+    documentType,
+    isRequired: false,
+    reason: null,
+    dueAt: null,
+    satisfiedAt: null,
+    maxFiles: 2,
+    ...overrides,
+  };
+}
 
 function renderForm(
   isEuCitizen: boolean | null,
-  initialValues: AdditionalInfoFormValues = EMPTY_INITIAL_VALUES,
+  overrides: Partial<{
+    initialValues: AdditionalInfoFormValues;
+    residencePermitRequirement: DocumentRequirementRecord | null;
+    workPermitRequirement: DocumentRequirementRecord | null;
+    permitDocumentsLoadFailed: boolean;
+    permitDocumentsReadOnly: boolean;
+  }> = {},
 ) {
   return render(
     <AdditionalInfoForm
       resumeTokenId={RESUME_TOKEN_ID}
-      initialValues={initialValues}
+      initialValues={overrides.initialValues ?? EMPTY_INITIAL_VALUES}
       isEuCitizen={isEuCitizen}
+      residencePermitRequirement={overrides.residencePermitRequirement ?? null}
+      residencePermitDocuments={[]}
+      workPermitRequirement={overrides.workPermitRequirement ?? null}
+      workPermitDocuments={[]}
+      permitDocumentsLoadFailed={overrides.permitDocumentsLoadFailed ?? false}
+      permitDocumentsReadOnly={overrides.permitDocumentsReadOnly ?? false}
     />,
   );
 }
@@ -61,7 +104,22 @@ describe("AdditionalInfoForm — EU applicant (isEuCitizen=true)", () => {
     expect(screen.queryByLabelText(/EU-Bürger/i)).not.toBeInTheDocument();
   });
 
-  test("no residence/work permit controls render", () => {
+  test("no residence/work permit controls render at all — no date fields, no upload rows", () => {
+    renderForm(true, {
+      residencePermitRequirement: permitRequirement("residence_permit"),
+      workPermitRequirement: permitRequirement("work_permit"),
+    });
+
+    expect(
+      screen.queryByLabelText("Aufenthaltstitel gültig bis", { exact: false }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Arbeitserlaubnis gültig bis", { exact: false }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryAllByTestId("document-upload-row")).toHaveLength(0);
+  });
+
+  test("the old yes/no permit questions no longer exist anywhere", () => {
     renderForm(true);
 
     expect(
@@ -70,7 +128,6 @@ describe("AdditionalInfoForm — EU applicant (isEuCitizen=true)", () => {
     expect(
       screen.queryByLabelText("Besitzen Sie eine gültige Arbeitserlaubnis?", { exact: false }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Gültig bis", { exact: false })).not.toBeInTheDocument();
   });
 
   test("insurance controls are visible", () => {
@@ -81,14 +138,15 @@ describe("AdditionalInfoForm — EU applicant (isEuCitizen=true)", () => {
     expect(screen.getByLabelText("Name der Krankenkasse", { exact: false })).toBeInTheDocument();
   });
 
-  test("permit values are forced absent (empty) from the submitted payload", async () => {
+  test("permit dates are forced absent (empty) from the submitted payload", async () => {
     const user = userEvent.setup();
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm(true, {
-      ...EMPTY_INITIAL_VALUES,
-      hasResidencePermit: "yes",
-      hasWorkPermit: "yes",
-      permitValidUntil: "2027-01-01",
+      initialValues: {
+        ...EMPTY_INITIAL_VALUES,
+        residencePermitValidUntil: "2027-01-01",
+        workPermitValidUntil: "2028-01-01",
+      },
     });
 
     await fillInsurance(user);
@@ -98,95 +156,53 @@ describe("AdditionalInfoForm — EU applicant (isEuCitizen=true)", () => {
     expect(mockedSaveAction).toHaveBeenCalledWith(
       RESUME_TOKEN_ID,
       expect.objectContaining({
-        hasResidencePermit: "",
-        hasWorkPermit: "",
-        permitValidUntil: "",
+        residencePermitValidUntil: "",
+        workPermitValidUntil: "",
       }),
     );
   });
 });
 
 describe("AdditionalInfoForm — non-EU applicant (isEuCitizen=false)", () => {
-  test("the residence-permit answer is required", async () => {
-    const user = userEvent.setup();
-    renderForm(false);
-
-    await fillInsurance(user);
-    await user.selectOptions(
-      screen.getByLabelText("Besitzen Sie eine gültige Arbeitserlaubnis?", { exact: false }),
-      "Nein",
-    );
-    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
-
-    expect(
-      await screen.findByText("Bitte geben Sie an, ob Sie einen Aufenthaltstitel besitzen."),
-    ).toBeInTheDocument();
-    expect(mockedSaveAction).not.toHaveBeenCalled();
-  });
-
-  test("the work-permit answer is required", async () => {
-    const user = userEvent.setup();
-    renderForm(false);
-
-    await fillInsurance(user);
-    await user.selectOptions(
-      screen.getByLabelText("Besitzen Sie einen gültigen Aufenthaltstitel?", { exact: false }),
-      "Nein",
-    );
-    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
-
-    expect(
-      await screen.findByText("Bitte geben Sie an, ob Sie eine Arbeitserlaubnis besitzen."),
-    ).toBeInTheDocument();
-    expect(mockedSaveAction).not.toHaveBeenCalled();
-  });
-
-  test("permit-expiry date is optional — form submits without it", async () => {
+  test("both permit date fields render, both optional — form submits without either", async () => {
     const user = userEvent.setup();
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm(false);
 
+    expect(screen.getByLabelText("Aufenthaltstitel gültig bis", { exact: false })).toBeInTheDocument();
+    expect(screen.getByLabelText("Arbeitserlaubnis gültig bis", { exact: false })).toBeInTheDocument();
+
     await fillInsurance(user);
-    await user.selectOptions(
-      screen.getByLabelText("Besitzen Sie einen gültigen Aufenthaltstitel?", { exact: false }),
-      "Ja",
-    );
-    await user.selectOptions(
-      screen.getByLabelText("Besitzen Sie eine gültige Arbeitserlaubnis?", { exact: false }),
-      "Nein",
-    );
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
     expect(mockedSaveAction).toHaveBeenCalledWith(
       RESUME_TOKEN_ID,
-      expect.objectContaining({ permitValidUntil: "" }),
+      expect.objectContaining({ residencePermitValidUntil: "", workPermitValidUntil: "" }),
     );
   });
 
-  test("a supplied permit-expiry date is preserved in the submitted payload", async () => {
+  test("supplied permit dates are preserved in the submitted payload", async () => {
     const user = userEvent.setup();
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm(false);
 
     await fillInsurance(user);
-    await user.selectOptions(
-      screen.getByLabelText("Besitzen Sie einen gültigen Aufenthaltstitel?", { exact: false }),
-      "Ja",
-    );
-    await user.selectOptions(
-      screen.getByLabelText("Besitzen Sie eine gültige Arbeitserlaubnis?", { exact: false }),
-      "Ja",
-    );
-    fireEvent.change(screen.getByLabelText("Gültig bis", { exact: false }), {
+    fireEvent.change(screen.getByLabelText("Aufenthaltstitel gültig bis", { exact: false }), {
       target: { value: "2027-06-01" },
+    });
+    fireEvent.change(screen.getByLabelText("Arbeitserlaubnis gültig bis", { exact: false }), {
+      target: { value: "2028-09-15" },
     });
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
     expect(mockedSaveAction).toHaveBeenCalledWith(
       RESUME_TOKEN_ID,
-      expect.objectContaining({ permitValidUntil: "2027-06-01" }),
+      expect.objectContaining({
+        residencePermitValidUntil: "2027-06-01",
+        workPermitValidUntil: "2028-09-15",
+      }),
     );
   });
 
@@ -197,20 +213,62 @@ describe("AdditionalInfoForm — non-EU applicant (isEuCitizen=false)", () => {
     expect(screen.getByLabelText("Versicherungsstatus", { exact: false })).toBeInTheDocument();
   });
 
-  test("correct payload conversion: yes/no answers reach the action as typed", async () => {
+  test("both permit upload rows render when their requirements are provided", () => {
+    renderForm(false, {
+      residencePermitRequirement: permitRequirement("residence_permit"),
+      workPermitRequirement: permitRequirement("work_permit"),
+    });
+
+    const rows = screen.getAllByTestId("document-upload-row");
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.dataset.requirementType).sort()).toEqual([
+      "residence_permit",
+      "work_permit",
+    ]);
+  });
+
+  test("no upload row renders for a permit whose requirement is null (not yet seeded)", () => {
+    renderForm(false, { residencePermitRequirement: permitRequirement("residence_permit") });
+
+    const rows = screen.getAllByTestId("document-upload-row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].dataset.requirementType).toBe("residence_permit");
+  });
+
+  test("permitDocumentsReadOnly is forwarded to both upload rows", () => {
+    renderForm(false, {
+      residencePermitRequirement: permitRequirement("residence_permit"),
+      workPermitRequirement: permitRequirement("work_permit"),
+      permitDocumentsReadOnly: true,
+    });
+
+    for (const row of screen.getAllByTestId("document-upload-row")) {
+      expect(row.dataset.readOnly).toBe("true");
+    }
+  });
+
+  test("a permit-documents load failure shows a fallback notice instead of the upload rows", () => {
+    renderForm(false, {
+      residencePermitRequirement: permitRequirement("residence_permit"),
+      workPermitRequirement: permitRequirement("work_permit"),
+      permitDocumentsLoadFailed: true,
+    });
+
+    expect(screen.queryAllByTestId("document-upload-row")).toHaveLength(0);
+    expect(
+      screen.getAllByText("Der Upload ist aktuell nicht verfügbar. Bitte versuchen Sie es später erneut.").length,
+    ).toBeGreaterThan(0);
+  });
+
+  test("correct payload: insurance and permit dates all reach the action as typed", async () => {
     const user = userEvent.setup();
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm(false);
 
     await fillInsurance(user);
-    await user.selectOptions(
-      screen.getByLabelText("Besitzen Sie einen gültigen Aufenthaltstitel?", { exact: false }),
-      "Ja",
-    );
-    await user.selectOptions(
-      screen.getByLabelText("Besitzen Sie eine gültige Arbeitserlaubnis?", { exact: false }),
-      "Nein",
-    );
+    fireEvent.change(screen.getByLabelText("Aufenthaltstitel gültig bis", { exact: false }), {
+      target: { value: "2027-01-01" },
+    });
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
@@ -218,9 +276,8 @@ describe("AdditionalInfoForm — non-EU applicant (isEuCitizen=false)", () => {
       insuranceType: "gesetzlich",
       insuranceStatus: "self",
       providerName: "AOK",
-      hasResidencePermit: "yes",
-      hasWorkPermit: "no",
-      permitValidUntil: "",
+      residencePermitValidUntil: "2027-01-01",
+      workPermitValidUntil: "",
     });
   });
 });

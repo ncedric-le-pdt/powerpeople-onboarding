@@ -11,11 +11,9 @@ import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
 type DashboardRow = {
-  count_submitted: number;
-  count_in_review: number;
-  count_clarification_required: number;
-  count_applicant_corrected: number;
-  count_approved: number;
+  count_new: number;
+  count_missing_info_requested: number;
+  count_supplied: number;
   count_export_ready: number;
   attention_items: {
     applicant_id: string;
@@ -151,15 +149,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
     //
     // A before/after temporal delta was tried here first and reliably
     // flaked under a full concurrent `npm run test:integration` run —
-    // not from a timing coincidence, but because 'submitted' specifically
-    // is the single highest-churn bucket in this entire test suite
-    // (nearly every other integration file creates and then deletes a
-    // 'submitted' applicant via submit_applicant_onboarding), so a
-    // concurrently-running file's own tracker cleanup can delete a
-    // 'submitted' row in the same instant this test adds one, netting to
-    // a delta of 0. No before/after comparison across two points in time
-    // can be made robust against that — only a single, atomic snapshot
-    // can.
+    // not from a timing coincidence, but because 'new' specifically is
+    // the single highest-churn bucket in this entire test suite (nearly
+    // every other integration file creates and then deletes a 'new'
+    // workflow row via submit_applicant_onboarding), so a
+    // concurrently-running file's own tracker cleanup can delete a 'new'
+    // row in the same instant this test adds one, netting to a delta of
+    // 0. No before/after comparison across two points in time can be
+    // made robust against that — only a single, atomic snapshot can.
     //
     // Comparing the RPC's counts against an independently-written SQL
     // aggregate over the *same* instant sidesteps the whole class of
@@ -192,11 +189,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
         const rpcResult = await snapshotClient.query("select * from public.office_get_dashboard_summary()");
         const reference = await snapshotClient.query(
           `select
-             count(*) filter (where w.status = 'submitted') as c_submitted,
-             count(*) filter (where w.status = 'in_review') as c_in_review,
-             count(*) filter (where w.status = 'clarification_required') as c_clarification_required,
-             count(*) filter (where w.status = 'applicant_corrected') as c_applicant_corrected,
-             count(*) filter (where w.status = 'approved') as c_approved,
+             count(*) filter (where w.status = 'new') as c_new,
+             count(*) filter (where w.status = 'missing_info_requested') as c_missing_info_requested,
+             count(*) filter (where w.status = 'supplied') as c_supplied,
              count(*) filter (where w.status = 'export_ready') as c_export_ready
            from public.applicant_office_workflow w
            join public.applicants a on a.id = w.applicant_id
@@ -207,19 +202,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
         const refRow = reference.rows[0];
         return {
           rpc: {
-            submitted: Number(row.count_submitted),
-            in_review: Number(row.count_in_review),
-            clarification_required: Number(row.count_clarification_required),
-            applicant_corrected: Number(row.count_applicant_corrected),
-            approved: Number(row.count_approved),
+            new: Number(row.count_new),
+            missing_info_requested: Number(row.count_missing_info_requested),
+            supplied: Number(row.count_supplied),
             export_ready: Number(row.count_export_ready),
           },
           reference: {
-            submitted: Number(refRow.c_submitted),
-            in_review: Number(refRow.c_in_review),
-            clarification_required: Number(refRow.c_clarification_required),
-            applicant_corrected: Number(refRow.c_applicant_corrected),
-            approved: Number(refRow.c_approved),
+            new: Number(refRow.c_new),
+            missing_info_requested: Number(refRow.c_missing_info_requested),
+            supplied: Number(refRow.c_supplied),
             export_ready: Number(refRow.c_export_ready),
           },
         };
@@ -228,25 +219,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       }
     }
 
-    test("all six counts match an independently-computed SQL aggregate, in one atomic snapshot", async () => {
+    test("all four counts match an independently-computed SQL aggregate, in one atomic snapshot", async () => {
       // Creates at least one row in every bucket first, so this isn't
       // just comparing two zeros.
       await submittedApplicant();
-      const { applicantId: sInReview } = await submittedApplicant();
-      expectRpcSuccess(await transition(sInReview, "in_review"));
-      const { applicantId: sClarification } = await submittedApplicant();
-      expectRpcSuccess(await transition(sClarification, "in_review"));
-      expectRpcSuccess(await transition(sClarification, "clarification_required", "x"));
-      const { applicantId: sCorrected } = await submittedApplicant();
-      expectRpcSuccess(await transition(sCorrected, "in_review"));
-      expectRpcSuccess(await transition(sCorrected, "clarification_required", "x"));
-      expectRpcSuccess(await transition(sCorrected, "applicant_corrected"));
-      const { applicantId: sApproved } = await submittedApplicant();
-      expectRpcSuccess(await transition(sApproved, "in_review"));
-      expectRpcSuccess(await transition(sApproved, "approved"));
+      const { applicantId: sMissingInfo } = await submittedApplicant();
+      expectRpcSuccess(await transition(sMissingInfo, "missing_info_requested", "x"));
+      const { applicantId: sSupplied } = await submittedApplicant();
+      expectRpcSuccess(await transition(sSupplied, "missing_info_requested", "x"));
+      expectRpcSuccess(await transition(sSupplied, "supplied"));
       const { applicantId: sExportReady } = await submittedApplicant();
-      expectRpcSuccess(await transition(sExportReady, "in_review"));
-      expectRpcSuccess(await transition(sExportReady, "approved"));
       expectRpcSuccess(await transition(sExportReady, "export_ready"));
 
       const { rpc, reference } = await snapshotCompare();
@@ -255,7 +237,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
 
     test("an archived applicant's workflow row is excluded from counts (verified via atomic snapshot)", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
       await dbPool.query("update public.applicants set status = 'archived' where id = $1", [applicantId]);
 
       const { rpc, reference } = await snapshotCompare();
@@ -264,46 +246,44 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
   });
 
   describe("Benötigt Aufmerksamkeit — attention_items", () => {
-    test("a freshly submitted applicant appears with reason 'submitted'", async () => {
+    test("a freshly submitted applicant appears with reason 'new'", async () => {
       const { applicantId } = await submittedApplicant();
 
       const summary = await dashboardSummary();
       const item = summary.attention_items.find((i) => i.applicant_id === applicantId);
       expect(item).toBeDefined();
-      expect(item!.reason).toBe("submitted");
+      expect(item!.reason).toBe("new");
       expect(item!.document_type).toBeNull();
     });
 
-    test("in_review is not an attention reason", async () => {
+    test("export_ready is not an attention reason", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const summary = await dashboardSummary();
       expect(summary.attention_items.some((i) => i.applicant_id === applicantId)).toBe(false);
     });
 
-    test("clarification_required appears with the clarification reason as detail", async () => {
+    test("missing_info_requested appears with the clarification reason as detail", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "Bitte Ausweis nachreichen"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
 
       const summary = await dashboardSummary();
       const item = summary.attention_items.find((i) => i.applicant_id === applicantId);
       expect(item).toBeDefined();
-      expect(item!.reason).toBe("clarification_required");
+      expect(item!.reason).toBe("missing_info_requested");
       expect(item!.detail).toBe("Bitte Ausweis nachreichen");
     });
 
-    test("applicant_corrected appears in attention_items", async () => {
+    test("supplied appears in attention_items", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "x"));
-      expectRpcSuccess(await transition(applicantId, "applicant_corrected"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
+      expectRpcSuccess(await transition(applicantId, "supplied"));
 
       const summary = await dashboardSummary();
       const item = summary.attention_items.find((i) => i.applicant_id === applicantId);
       expect(item).toBeDefined();
-      expect(item!.reason).toBe("applicant_corrected");
+      expect(item!.reason).toBe("supplied");
     });
 
     test("a rejected current document appears with reason 'document_rejected', document_type, and the rejection reason as detail", async () => {
@@ -366,8 +346,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
 
     test("an archived applicant's attention items are excluded", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "clarification_required", "x"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
 
       await dbPool.query("update public.applicants set status = 'archived' where id = $1", [applicantId]);
 
@@ -410,7 +389,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       ).toBe(false);
     });
 
-    test("attention items are prioritized: document_rejected before clarification_required before applicant_corrected before submitted", async () => {
+    test("attention items are prioritized: document_rejected before missing_info_requested before supplied before new", async () => {
       const { applicantId: rejectedApplicant, documentId } = await applicantWithUploadedDocument();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
@@ -421,23 +400,29 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
         }),
       );
 
-      const { applicantId: clarificationApplicant } = await submittedApplicant();
-      expectRpcSuccess(await transition(clarificationApplicant, "in_review"));
-      expectRpcSuccess(await transition(clarificationApplicant, "clarification_required", "x"));
+      const { applicantId: missingInfoApplicant } = await submittedApplicant();
+      expectRpcSuccess(await transition(missingInfoApplicant, "missing_info_requested", "x"));
 
-      const { applicantId: submittedOnlyApplicant } = await submittedApplicant();
+      const { applicantId: suppliedApplicant } = await submittedApplicant();
+      expectRpcSuccess(await transition(suppliedApplicant, "missing_info_requested", "x"));
+      expectRpcSuccess(await transition(suppliedApplicant, "supplied"));
+
+      const { applicantId: newOnlyApplicant } = await submittedApplicant();
 
       const summary = await dashboardSummary();
       const indexOf = (id: string) => summary.attention_items.findIndex((i) => i.applicant_id === id);
 
       const rejectedIndex = indexOf(rejectedApplicant);
-      const clarificationIndex = indexOf(clarificationApplicant);
-      const submittedIndex = indexOf(submittedOnlyApplicant);
+      const missingInfoIndex = indexOf(missingInfoApplicant);
+      const suppliedIndex = indexOf(suppliedApplicant);
+      const newIndex = indexOf(newOnlyApplicant);
       expect(rejectedIndex).toBeGreaterThanOrEqual(0);
-      expect(clarificationIndex).toBeGreaterThanOrEqual(0);
-      expect(submittedIndex).toBeGreaterThanOrEqual(0);
-      expect(rejectedIndex).toBeLessThan(clarificationIndex);
-      expect(clarificationIndex).toBeLessThan(submittedIndex);
+      expect(missingInfoIndex).toBeGreaterThanOrEqual(0);
+      expect(suppliedIndex).toBeGreaterThanOrEqual(0);
+      expect(newIndex).toBeGreaterThanOrEqual(0);
+      expect(rejectedIndex).toBeLessThan(missingInfoIndex);
+      expect(missingInfoIndex).toBeLessThan(suppliedIndex);
+      expect(suppliedIndex).toBeLessThan(newIndex);
     });
   });
 
@@ -448,7 +433,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       const summary = await dashboardSummary();
       const item = summary.recently_submitted.find((i) => i.applicant_id === applicantId);
       expect(item).toBeDefined();
-      expect(item!.workflow_status).toBe("submitted");
+      expect(item!.workflow_status).toBe("new");
       expect(item!.submitted_at).not.toBeNull();
     });
 
@@ -479,8 +464,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
   describe("Exportbereit — export_ready_applicants", () => {
     test("an export_ready applicant appears with the correct fields", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "approved"));
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const summary = await dashboardSummary();
@@ -489,10 +472,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       expect(item!.export_ready_at).not.toBeNull();
     });
 
-    test("an approved (not yet export_ready) applicant does not appear", async () => {
+    test("a supplied (not yet export_ready) applicant does not appear", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "approved"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
+      expectRpcSuccess(await transition(applicantId, "supplied"));
 
       const summary = await dashboardSummary();
       expect(summary.export_ready_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
@@ -504,11 +487,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       const summary = await dashboardSummary();
       expect(Object.keys(summary).sort()).toEqual(
         [
-          "count_submitted",
-          "count_in_review",
-          "count_clarification_required",
-          "count_applicant_corrected",
-          "count_approved",
+          "count_new",
+          "count_missing_info_requested",
+          "count_supplied",
           "count_export_ready",
           "attention_items",
           "recently_submitted",
@@ -526,8 +507,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
 
     test("no storage_path, iban, or tax_id anywhere in the response", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
-      expectRpcSuccess(await transition(applicantId, "approved"));
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const summary = await dashboardSummary();
@@ -541,17 +520,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
   describe("office_list_applicants — workflow_status filter", () => {
     test("filtering by workflow_status returns only matching applicants", async () => {
       const { applicantId: matching } = await submittedApplicant();
-      expectRpcSuccess(await transition(matching, "in_review"));
+      expectRpcSuccess(await transition(matching, "missing_info_requested", "x"));
       const { applicantId: nonMatching } = await submittedApplicant();
 
       const result = expectRpcSuccess(
-        await client.rpc("office_list_applicants", { p_workflow_status: "in_review", p_page_size: 100 }),
+        await client.rpc("office_list_applicants", { p_workflow_status: "missing_info_requested", p_page_size: 100 }),
       ) as { items: { applicant_id: string; workflow_status: string | null }[] }[];
       const ids = result[0].items.map((i) => i.applicant_id);
       expect(ids).toContain(matching);
       expect(ids).not.toContain(nonMatching);
       for (const item of result[0].items) {
-        expect(item.workflow_status).toBe("in_review");
+        expect(item.workflow_status).toBe("missing_info_requested");
       }
     });
 
@@ -562,12 +541,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
 
     test("workflow_status combines with an existing filter (status)", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "in_review"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
 
       const result = expectRpcSuccess(
         await client.rpc("office_list_applicants", {
           p_status: "submitted",
-          p_workflow_status: "in_review",
+          p_workflow_status: "missing_info_requested",
           p_page_size: 100,
         }),
       ) as { items: { applicant_id: string }[] }[];

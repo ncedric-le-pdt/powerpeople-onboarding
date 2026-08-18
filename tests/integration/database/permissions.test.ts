@@ -55,7 +55,7 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     name: "update_additional_info",
     args: {
       p_applicant_id: ZERO_UUID, p_insurance_type: "gesetzlich", p_insurance_status: "self",
-      p_provider_name: "x", p_has_residence_permit: null, p_has_work_permit: null, p_permit_valid_until: null,
+      p_provider_name: "x", p_residence_permit_valid_until: null, p_work_permit_valid_until: null,
     },
   },
   { name: "seed_applicant_document_requirements", args: { p_applicant_id: ZERO_UUID } },
@@ -116,7 +116,7 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   // deliberately-invalid-argument convention as every other entry here.
   {
     name: "office_transition_applicant_workflow",
-    args: { p_applicant_id: ZERO_UUID, p_target_status: "in_review", p_office_user_id: ZERO_UUID },
+    args: { p_applicant_id: ZERO_UUID, p_target_status: "missing_info_requested", p_office_user_id: ZERO_UUID },
   },
   { name: "office_get_applicant_workflow", args: { p_applicant_id: ZERO_UUID } },
   { name: "office_get_applicant_workflow_history", args: { p_applicant_id: ZERO_UUID } },

@@ -16,11 +16,10 @@ type ConfirmDialogProps = {
 };
 
 // Generic confirm/cancel dialog for every non-destructive, non-reason
-// workflow transition (Prüfung starten, Freigeben, Korrektur erhalten
-// bestätigen, Erneut prüfen, Exportbereit markieren) — Ticket 5.13.4 §16
-// requires *some* deliberate confirmation step for every transition, not
-// silent one-click buttons, but only clarification_required additionally
-// needs a reason field (see ClarificationDialog). Exactly one instance
+// workflow transition (Nachreichung erhalten bestätigen, Exportbereit
+// markieren) — every transition requires *some* deliberate confirmation
+// step, not silent one-click buttons, but only missing_info_requested
+// additionally needs a reason field (see ClarificationDialog). Exactly one instance
 // of this component ever exists per page (the Workflow card is a single,
 // not per-row, section), so unlike RejectDocumentDialog's per-document-
 // row instances, a single static element id here is safe — no

@@ -41,7 +41,7 @@ describe("ExportActions", () => {
   });
 
   test("renders nothing unless status is export_ready", () => {
-    const { container } = render(<ExportActions applicantId={APPLICANT_ID} status="approved" />);
+    const { container } = render(<ExportActions applicantId={APPLICANT_ID} status="supplied" />);
     expect(container).toBeEmptyDOMElement();
   });
 

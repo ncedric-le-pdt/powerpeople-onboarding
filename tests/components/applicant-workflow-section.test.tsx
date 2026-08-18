@@ -13,8 +13,8 @@ vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
 
 const APPLICANT_ID = "77777777-7777-7777-7777-777777777777";
 
-const IN_REVIEW_WORKFLOW: OfficeApplicantWorkflow = {
-  status: "in_review",
+const MISSING_INFO_WORKFLOW: OfficeApplicantWorkflow = {
+  status: "missing_info_requested",
   clarificationReason: null,
   lastChangedBy: "88888888-8888-8888-8888-888888888888",
   createdAt: "2026-08-01T10:00:00Z",
@@ -30,14 +30,14 @@ describe("ApplicantWorkflowSection", () => {
   });
 
   test("shows the current status badge and last-changed timestamp", () => {
-    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={IN_REVIEW_WORKFLOW} history={[]} />);
+    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={MISSING_INFO_WORKFLOW} history={[]} />);
 
-    expect(screen.getByText("In Prüfung")).toBeInTheDocument();
+    expect(screen.getByText("In Nachreichung")).toBeInTheDocument();
     expect(screen.getByText(/Letzte Änderung:/)).toBeInTheDocument();
   });
 
   test("shows the clarification reason when present", () => {
-    const workflow: OfficeApplicantWorkflow = { ...IN_REVIEW_WORKFLOW, clarificationReason: "Bitte Ausweis nachreichen" };
+    const workflow: OfficeApplicantWorkflow = { ...MISSING_INFO_WORKFLOW, clarificationReason: "Bitte Ausweis nachreichen" };
     render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={workflow} history={[]} />);
 
     expect(screen.getByText("Rückfragegrund:")).toBeInTheDocument();
@@ -45,20 +45,19 @@ describe("ApplicantWorkflowSection", () => {
   });
 
   test("does not show a clarification reason block when there is none", () => {
-    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={IN_REVIEW_WORKFLOW} history={[]} />);
+    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={MISSING_INFO_WORKFLOW} history={[]} />);
 
     expect(screen.queryByText("Rückfragegrund:")).not.toBeInTheDocument();
   });
 
   test("renders the action valid for the current state", () => {
-    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={IN_REVIEW_WORKFLOW} history={[]} />);
+    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={MISSING_INFO_WORKFLOW} history={[]} />);
 
-    expect(screen.getByRole("button", { name: "Rückfrage erforderlich" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Freigeben" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Nachreichung erhalten bestätigen" })).toBeInTheDocument();
   });
 
   test("no Verlauf block when history is empty", () => {
-    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={IN_REVIEW_WORKFLOW} history={[]} />);
+    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={MISSING_INFO_WORKFLOW} history={[]} />);
 
     expect(screen.queryByText("Verlauf")).not.toBeInTheDocument();
   });
@@ -68,41 +67,41 @@ describe("ApplicantWorkflowSection", () => {
       {
         eventId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         fromStatus: null,
-        toStatus: "submitted",
+        toStatus: "new",
         changedBy: null,
         reason: null,
         createdAt: "2026-08-01T10:00:00Z",
       },
       {
         eventId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-        fromStatus: "submitted",
-        toStatus: "in_review",
+        fromStatus: "new",
+        toStatus: "missing_info_requested",
         changedBy: "88888888-8888-8888-8888-888888888888",
-        reason: null,
+        reason: "Bitte Ausweis nachreichen",
         createdAt: "2026-08-02T12:00:00Z",
       },
       {
         eventId: "cccccccc-cccc-cccc-cccc-cccccccccccc",
-        fromStatus: "in_review",
-        toStatus: "clarification_required",
+        fromStatus: "missing_info_requested",
+        toStatus: "supplied",
         changedBy: "88888888-8888-8888-8888-888888888888",
-        reason: "Bitte Ausweis nachreichen",
+        reason: null,
         createdAt: "2026-08-03T09:00:00Z",
       },
     ];
-    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={IN_REVIEW_WORKFLOW} history={history} />);
+    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={MISSING_INFO_WORKFLOW} history={history} />);
 
     expect(screen.getByText("Verlauf")).toBeInTheDocument();
     const items = screen.getAllByRole("listitem");
     expect(items).toHaveLength(3);
-    expect(items[0]).toHaveTextContent("Eingereicht");
-    expect(items[1]).toHaveTextContent("Eingereicht → In Prüfung");
-    expect(items[2]).toHaveTextContent("In Prüfung → Rückfrage erforderlich");
-    expect(items[2]).toHaveTextContent("Bitte Ausweis nachreichen");
+    expect(items[0]).toHaveTextContent("Neu");
+    expect(items[1]).toHaveTextContent("Neu → In Nachreichung");
+    expect(items[1]).toHaveTextContent("Bitte Ausweis nachreichen");
+    expect(items[2]).toHaveTextContent("In Nachreichung → Nachgereicht");
   });
 
   test("the terminal export_ready state renders no workflow-transition buttons, only Exportieren (Ticket 5.13.6)", () => {
-    const workflow: OfficeApplicantWorkflow = { ...IN_REVIEW_WORKFLOW, status: "export_ready" };
+    const workflow: OfficeApplicantWorkflow = { ...MISSING_INFO_WORKFLOW, status: "export_ready" };
     render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={workflow} history={[]} />);
 
     expect(screen.getByText("Exportbereit")).toBeInTheDocument();

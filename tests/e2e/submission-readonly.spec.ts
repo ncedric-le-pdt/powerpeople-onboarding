@@ -72,6 +72,7 @@ test.describe("Review and submission", () => {
     await expect(schoolCard.getByText("Kein Dokument hochgeladen.")).toBeVisible();
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
+    await page.getByRole("button", { name: "Jetzt hochladen" }).click();
     await uploadInputFor(page, "Schulbescheinigung").setInputFiles(tinyPng("e2e-school-cert.png"));
     await expect(page.getByText("e2e-school-cert.png")).toBeVisible({ timeout: 15_000 });
 

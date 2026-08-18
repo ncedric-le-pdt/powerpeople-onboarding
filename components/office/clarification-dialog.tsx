@@ -13,10 +13,10 @@ type ClarificationDialogProps = {
   error: string | null;
 };
 
-// Reason-form dialog for in_review -> clarification_required — the only
-// workflow transition that needs more than a confirmation (Ticket 5.13.4
-// §7/§16). Same native <dialog> pattern as RejectDocumentDialog (Ticket
-// 5.13.3); a single static element id is safe here since exactly one
+// Reason-form dialog for new/supplied -> missing_info_requested — the
+// only workflow transition that needs more than a confirmation. Same
+// native <dialog> pattern as RejectDocumentDialog; a single static
+// element id is safe here since exactly one
 // instance of this component exists per page (the Workflow card is not
 // per-row).
 export function ClarificationDialog({

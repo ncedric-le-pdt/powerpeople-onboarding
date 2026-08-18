@@ -139,9 +139,8 @@ export type AdditionalInfoInput = {
   insuranceType: string;
   insuranceStatus: string;
   providerName: string;
-  hasResidencePermit?: "Ja" | "Nein";
-  hasWorkPermit?: "Ja" | "Nein";
-  permitValidUntil?: string;
+  residencePermitValidUntil?: string;
+  workPermitValidUntil?: string;
 };
 
 export async function fillAdditionalInfoStep(page: Page, input: AdditionalInfoInput): Promise<void> {
@@ -150,18 +149,11 @@ export async function fillAdditionalInfoStep(page: Page, input: AdditionalInfoIn
     .getByLabel("Versicherungsstatus", { exact: false })
     .selectOption({ label: input.insuranceStatus });
   await page.getByLabel("Name der Krankenkasse", { exact: false }).fill(input.providerName);
-  if (input.hasResidencePermit) {
-    await page
-      .getByLabel(/gültigen Aufenthaltstitel/)
-      .selectOption({ label: input.hasResidencePermit });
+  if (input.residencePermitValidUntil) {
+    await page.getByLabel("Aufenthaltstitel gültig bis", { exact: false }).fill(input.residencePermitValidUntil);
   }
-  if (input.hasWorkPermit) {
-    await page
-      .getByLabel(/gültige Arbeitserlaubnis/)
-      .selectOption({ label: input.hasWorkPermit });
-  }
-  if (input.permitValidUntil) {
-    await page.getByLabel("Gültig bis", { exact: false }).fill(input.permitValidUntil);
+  if (input.workPermitValidUntil) {
+    await page.getByLabel("Arbeitserlaubnis gültig bis", { exact: false }).fill(input.workPermitValidUntil);
   }
 }
 

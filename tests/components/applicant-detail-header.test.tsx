@@ -5,14 +5,22 @@ import { ApplicantDetailHeader } from "@/components/office/applicant-detail-head
 import { buildOfficeApplicantDetail } from "../helpers/office-applicant-detail-fixture";
 
 describe("ApplicantDetailHeader", () => {
-  test("renders the applicant's name, email, status badge, progress, and last activity", () => {
+  test("renders the applicant's name, email, status badge, step, and last activity", () => {
     render(<ApplicantDetailHeader detail={buildOfficeApplicantDetail()} />);
 
     expect(screen.getByRole("heading", { name: "Anna Muster" })).toBeInTheDocument();
     expect(screen.getByText("anna@example.invalid")).toBeInTheDocument();
     expect(screen.getByText("In Bearbeitung")).toBeInTheDocument();
-    expect(screen.getByText("40 % · Schritt 3")).toBeInTheDocument();
+    expect(screen.getByText("Schritt 3")).toBeInTheDocument();
     expect(screen.getByText(/Letzte Aktivität:/)).toBeInTheDocument();
+  });
+
+  // UX refinement ticket, Change 6: no percentage anywhere, only the
+  // plain step number.
+  test("never renders a percentage", () => {
+    render(<ApplicantDetailHeader detail={buildOfficeApplicantDetail()} />);
+
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
   });
 
   test("the back link is a real, keyboard-accessible link to /office/applicants", () => {

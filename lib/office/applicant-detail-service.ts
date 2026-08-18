@@ -26,7 +26,6 @@ export type OfficeApplicantDetail = {
   applicantId: string;
   status: OfficeApplicantStatus;
   currentStep: number;
-  progressPercentage: number;
   lastActivityAt: string | null;
   createdAt: string;
   submittedAt: string | null;
@@ -71,9 +70,8 @@ export type OfficeApplicantDetail = {
   insuranceStatus: string | null;
   providerName: string | null;
   isEuCitizen: boolean | null;
-  hasResidencePermit: boolean | null;
-  hasWorkPermit: boolean | null;
-  permitValidUntil: string | null;
+  residencePermitValidUntil: string | null;
+  workPermitValidUntil: string | null;
 
   informationCorrect: boolean;
   privacyNoticeAcknowledged: boolean;
@@ -92,7 +90,6 @@ type OfficeGetApplicantDetailRpcRow = {
   applicant_id: string;
   status: OfficeApplicantStatus;
   current_step: number;
-  progress_percentage: number;
   last_activity_at: string | null;
   created_at: string;
   submitted_at: string | null;
@@ -135,9 +132,8 @@ type OfficeGetApplicantDetailRpcRow = {
   insurance_status: string | null;
   provider_name: string | null;
   is_eu_citizen: boolean | null;
-  has_residence_permit: boolean | null;
-  has_work_permit: boolean | null;
-  permit_valid_until: string | null;
+  residence_permit_valid_until: string | null;
+  work_permit_valid_until: string | null;
 
   information_correct: boolean;
   privacy_notice_acknowledged: boolean;
@@ -177,7 +173,6 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     applicantId: row.applicant_id,
     status: row.status,
     currentStep: row.current_step,
-    progressPercentage: row.progress_percentage,
     lastActivityAt: row.last_activity_at,
     createdAt: row.created_at,
     submittedAt: row.submitted_at,
@@ -223,9 +218,8 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     insuranceStatus: row.insurance_status,
     providerName: row.provider_name,
     isEuCitizen: row.is_eu_citizen,
-    hasResidencePermit: row.has_residence_permit,
-    hasWorkPermit: row.has_work_permit,
-    permitValidUntil: row.permit_valid_until,
+    residencePermitValidUntil: row.residence_permit_valid_until,
+    workPermitValidUntil: row.work_permit_valid_until,
 
     informationCorrect: row.information_correct,
     privacyNoticeAcknowledged: row.privacy_notice_acknowledged,

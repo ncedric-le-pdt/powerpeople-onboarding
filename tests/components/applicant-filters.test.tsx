@@ -82,14 +82,14 @@ describe("ApplicantFilters", () => {
     const user = userEvent.setup();
     render(<ApplicantFilters current={{ ...BASE_PARAMS, page: 2 }} />);
 
-    await user.selectOptions(screen.getByLabelText("Prüfstatus"), "In Prüfung");
+    await user.selectOptions(screen.getByLabelText("Prüfstatus"), "In Nachreichung");
 
-    expect(pushMock).toHaveBeenCalledWith("/office/applicants?workflowStatus=in_review");
+    expect(pushMock).toHaveBeenCalledWith("/office/applicants?workflowStatus=missing_info_requested");
   });
 
   test("selecting 'Alle' on the workflow-status filter clears the workflowStatus param", async () => {
     const user = userEvent.setup();
-    render(<ApplicantFilters current={{ ...BASE_PARAMS, workflowStatus: "in_review" }} />);
+    render(<ApplicantFilters current={{ ...BASE_PARAMS, workflowStatus: "missing_info_requested" }} />);
 
     await user.selectOptions(screen.getByLabelText("Prüfstatus"), "Alle");
 

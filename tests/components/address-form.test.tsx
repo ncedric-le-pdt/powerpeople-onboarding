@@ -300,3 +300,72 @@ describe("AddressForm", () => {
     });
   });
 });
+
+describe("AddressForm — German postal code auto-fill", () => {
+  test("a real single-locality PLZ auto-fills Ort once the country is Deutschland", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "67547");
+    await selectCountry(user, "Deutschland");
+
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Worms"));
+  });
+
+  test("a nonexistent PLZ does not auto-fill anything and shows the schema's own error on submit", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Straße", { exact: false }), "Musterstraße");
+    await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "12a");
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "00000");
+    await selectCountry(user, "Deutschland");
+    await user.type(screen.getByLabelText("Telefonnummer", { exact: false }), "+49 151 23456789");
+
+    expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("");
+
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+    expect(
+      await screen.findByText("Diese Postleitzahl existiert nicht. Bitte überprüfen Sie Ihre Eingabe."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("a malformed PLZ does not attempt any lookup", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "123");
+    await selectCountry(user, "Deutschland");
+
+    expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("");
+    expect(screen.queryByLabelText("Ort auswählen", { exact: false })).not.toBeInTheDocument();
+  });
+
+  test("a multi-locality PLZ shows a selection instead of guessing, and choosing one fills Ort", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "01454");
+    await selectCountry(user, "Deutschland");
+
+    const picker = await screen.findByLabelText("Ort auswählen", { exact: false });
+    expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("");
+
+    await user.selectOptions(picker, "Radeberg");
+
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Radeberg"));
+    expect(screen.queryByLabelText("Ort auswählen", { exact: false })).not.toBeInTheDocument();
+  });
+
+  test("a non-German country never triggers the PLZ lookup or the multi-locality picker", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "01454");
+    await selectCountry(user, "Kamerun");
+
+    expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("");
+    expect(screen.queryByLabelText("Ort auswählen", { exact: false })).not.toBeInTheDocument();
+  });
+});

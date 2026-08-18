@@ -16,7 +16,6 @@ type OfficeApplicantItem = {
   email: string;
   status: string;
   current_step: number;
-  progress_percentage: number;
   current_status: string | null;
   last_activity_at: string | null;
   created_at: string;
@@ -111,7 +110,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_applicants", () => {
         "first_name",
         "last_activity_at",
         "last_name",
-        "progress_percentage",
         "status",
         "workflow_status",
       ].sort(),
