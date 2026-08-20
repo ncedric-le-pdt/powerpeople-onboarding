@@ -42,7 +42,7 @@ export async function startOnboardingAction(
     name: RESUME_TOKEN_COOKIE_NAME,
     value: result.resumeToken,
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: process.env.COOKIE_SECURE !== "false",
     sameSite: "lax",
     path: "/",
     maxAge: RESUME_TOKEN_COOKIE_MAX_AGE_SECONDS,
