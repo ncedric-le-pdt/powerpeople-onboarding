@@ -116,16 +116,21 @@ test.describe("Office applicant review workflow", () => {
     await expect(workflowCard.getByText("Exportbereit", { exact: true })).toBeVisible();
 
     // 8. Terminal: no further workflow-transition action available —
-    // only "Exportieren", covered by its own dedicated spec
-    // (office-export.spec.ts).
-    await expect(workflowCard.getByRole("button")).toHaveCount(1);
+    // only "Exportieren" (covered by its own dedicated spec,
+    // office-export.spec.ts) and "Exportverlauf" (Batch Export +
+    // Export History ticket, covered by office-batch-export.spec.ts).
+    await expect(workflowCard.getByRole("button")).toHaveCount(2);
     await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toBeVisible();
+    await expect(workflowCard.getByRole("button", { name: "Exportverlauf" })).toBeVisible();
 
     // Verlauf shows the full history, oldest first. "In Nachreichung ->
     // Nachgereicht" occurs twice (once per confirmation), so the
     // history is asserted by exact ordered list-item text rather than a
     // single ambiguous text locator.
-    await expect(workflowCard.getByText("Verlauf")).toBeVisible();
+    // Role+exact-name, not getByText("Verlauf") — that substring would
+    // also match the new "Exportverlauf" button (Batch Export + Export
+    // History ticket).
+    await expect(workflowCard.getByRole("heading", { name: "Verlauf", exact: true })).toBeVisible();
     const historyItems = workflowCard.getByRole("listitem");
     await expect(historyItems).toHaveCount(6);
     await expect(historyItems.nth(0)).toContainText("Neu");

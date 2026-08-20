@@ -136,7 +136,13 @@ test.describe("Office document review", () => {
     await expect(
       page.getByRole("row", { name: /Infektionsschutzbelehrung/ }).getByRole("button", { name: "Als geprüft markieren" }),
     ).toBeVisible();
-    await expect(page.getByText("Verlauf")).toBeVisible();
+    // Scoped to the <main> landmark, not a bare page.getByText("Verlauf")
+    // — the Office sidebar's own "Exportverlauf" nav link (Batch Export
+    // + Export History ticket) is present on every Office page and
+    // substring-matches "Verlauf" too; <main> excludes the <aside>
+    // sidebar entirely, so this only ever matches the document
+    // history's own heading.
+    await expect(page.getByRole("main").getByText("Verlauf")).toBeVisible();
     await expect(page.getByText("belehrung.png")).toBeVisible();
 
     // 9. Cross-applicant document IDs cannot be mutated — a document

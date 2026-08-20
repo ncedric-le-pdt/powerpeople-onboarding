@@ -1,7 +1,7 @@
 import "server-only";
 import JSZip from "jszip";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
+import { getOfficeApplicantDetail, type OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
 import { getOfficeApplicantWorkflow } from "@/lib/office/applicant-workflow-service";
 import { buildExportZipFilename } from "@/lib/office/export-filename";
 
@@ -9,8 +9,8 @@ const GENERIC_ERROR_MESSAGE = "Der Export konnte nicht erstellt werden. Bitte ve
 const NOT_EXPORT_READY_ERROR_MESSAGE =
   "Dieser Bewerber ist nicht mehr exportbereit. Bitte laden Sie die Seite neu.";
 
-const DOCUMENT_BUCKET = "applicant-documents";
-const DOCUMENTS_FOLDER_NAME = "Dokumente";
+export const DOCUMENT_BUCKET = "applicant-documents";
+export const DOCUMENTS_FOLDER_NAME = "Dokumente";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -36,7 +36,7 @@ type OwnedDocumentStorageRow = {
  * it's used immediately below to read the file server-side and then
  * discarded.
  */
-async function loadOwnedDocumentStorageRows(
+export async function loadOwnedDocumentStorageRows(
   applicantId: string,
   documentIds: string[],
 ): Promise<OwnedDocumentStorageRow[]> {
@@ -68,7 +68,7 @@ async function loadOwnedDocumentStorageRows(
  * one on extraction. Appends " (2)", " (3)", ... before the extension on
  * any repeat; the first occurrence of a name is never renamed.
  */
-function dedupeFilename(filename: string, usedNames: Set<string>): string {
+export function dedupeFilename(filename: string, usedNames: Set<string>): string {
   if (!usedNames.has(filename)) {
     usedNames.add(filename);
     return filename;
@@ -86,6 +86,81 @@ function dedupeFilename(filename: string, usedNames: Set<string>): string {
   }
   usedNames.add(candidate);
   return candidate;
+}
+
+export type CollectedApplicantDocument = { filename: string; buffer: Buffer };
+
+/**
+ * Downloads every includable document for one applicant from Storage,
+ * deduped against collisions within that applicant's own document set —
+ * the shared per-applicant step behind both the single-export
+ * Dokumente/ folder (generateApplicantExport, below) and each
+ * applicant's Dokumente/ subfolder inside a batch export
+ * (lib/office/batch-export-service.ts), so neither path re-implements
+ * this filtering/download/dedupe logic independently.
+ *
+ * Trusted not to touch JSZip at all — callers decide where the
+ * resulting files are mounted in whichever archive they're building.
+ * Not wrapped in its own try/catch: an unexpected throw (Storage
+ * .download() rejecting outright, as opposed to resolving with an
+ * {error} field) is intentionally left for the caller's own assembly
+ * try/catch to convert into a safe generic result, exactly like before
+ * this was extracted.
+ */
+export async function collectApplicantDocuments(
+  applicantId: string,
+  documents: OfficeApplicantDocumentItem[],
+): Promise<CollectedApplicantDocument[]> {
+  // Skip missing documents (documentId null — never uploaded) and any
+  // not-yet-confirmed upload (pending_upload — its Storage object isn't
+  // guaranteed to exist/match, same DOWNLOADABLE_STATUSES boundary as
+  // document-review-service.ts). Every other active status (uploaded,
+  // verified, rejected) is included — office_get_applicant_documents
+  // never returns a superseded document in the first place.
+  const includedDocuments = documents.filter(
+    (item): item is typeof item & { documentId: string } =>
+      item.documentId !== null && item.status !== null && item.status !== "pending_upload",
+  );
+
+  const storageRows = await loadOwnedDocumentStorageRows(
+    applicantId,
+    includedDocuments.map((item) => item.documentId),
+  );
+  const storageRowById = new Map(storageRows.map((row) => [row.id, row]));
+
+  const supabase = createAdminClient();
+  const usedDocumentNames = new Set<string>();
+  const collected: CollectedApplicantDocument[] = [];
+
+  for (const item of includedDocuments) {
+    const row = storageRowById.get(item.documentId);
+    if (!row) {
+      // Vanished between the detail load and this query — extremely
+      // unlikely (documents are never deleted) and handled the same as
+      // any other missing document: skipped, per the ticket's own
+      // "skip missing documents" rule, not a hard failure.
+      continue;
+    }
+
+    const { data: fileBlob, error: downloadError } = await supabase.storage
+      .from(DOCUMENT_BUCKET)
+      .download(row.storage_path);
+
+    if (downloadError || !fileBlob) {
+      console.error("Failed to download document for export, skipping", {
+        applicantId,
+        documentId: item.documentId,
+        code: downloadError?.name ?? "UNKNOWN",
+      });
+      continue;
+    }
+
+    const fileBuffer = Buffer.from(await fileBlob.arrayBuffer());
+    const filename = dedupeFilename(row.original_filename, usedDocumentNames);
+    collected.push({ filename, buffer: fileBuffer });
+  }
+
+  return collected;
 }
 
 /**
@@ -157,22 +232,7 @@ export async function generateApplicantExport(
   let zipBuffer: Buffer;
 
   try {
-    // Skip missing documents (documentId null — never uploaded) and any
-    // not-yet-confirmed upload (pending_upload — its Storage object isn't
-    // guaranteed to exist/match, same DOWNLOADABLE_STATUSES boundary as
-    // document-review-service.ts). Every other active status (uploaded,
-    // verified, rejected) is included — office_get_applicant_documents
-    // never returns a superseded document in the first place.
-    const includedDocuments = detail.documents.filter(
-      (item): item is typeof item & { documentId: string } =>
-        item.documentId !== null && item.status !== null && item.status !== "pending_upload",
-    );
-
-    const storageRows = await loadOwnedDocumentStorageRows(
-      applicantId,
-      includedDocuments.map((item) => item.documentId),
-    );
-    const storageRowById = new Map(storageRows.map((row) => [row.id, row]));
+    const collected = await collectApplicantDocuments(applicantId, detail.documents);
 
     const zip = new JSZip();
     const documentsFolder = zip.folder(DOCUMENTS_FOLDER_NAME);
@@ -180,35 +240,8 @@ export async function generateApplicantExport(
       throw new Error("Failed to create Dokumente folder in export ZIP");
     }
 
-    const supabase = createAdminClient();
-    const usedDocumentNames = new Set<string>();
-
-    for (const item of includedDocuments) {
-      const row = storageRowById.get(item.documentId);
-      if (!row) {
-        // Vanished between the detail load and this query — extremely
-        // unlikely (documents are never deleted) and handled the same as
-        // any other missing document: skipped, per the ticket's own
-        // "skip missing documents" rule, not a hard failure.
-        continue;
-      }
-
-      const { data: fileBlob, error: downloadError } = await supabase.storage
-        .from(DOCUMENT_BUCKET)
-        .download(row.storage_path);
-
-      if (downloadError || !fileBlob) {
-        console.error("Failed to download document for export, skipping", {
-          applicantId,
-          documentId: item.documentId,
-          code: downloadError?.name ?? "UNKNOWN",
-        });
-        continue;
-      }
-
-      const fileBuffer = Buffer.from(await fileBlob.arrayBuffer());
-      const filename = dedupeFilename(row.original_filename, usedDocumentNames);
-      documentsFolder.file(filename, fileBuffer);
+    for (const document of collected) {
+      documentsFolder.file(document.filename, document.buffer);
     }
 
     zipFilename = buildExportZipFilename(detail.firstName, detail.lastName, new Date());

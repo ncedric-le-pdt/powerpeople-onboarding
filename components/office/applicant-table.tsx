@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
 import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
@@ -14,6 +17,9 @@ import type { OfficeApplicantListItem, OfficeApplicantSortBy } from "@/lib/offic
 type ApplicantTableProps = {
   items: OfficeApplicantListItem[];
   params: ApplicantListParams;
+  selectedApplicantIds: ReadonlySet<string>;
+  onToggleApplicant: (applicantId: string) => void;
+  onToggleAllEligible: () => void;
 };
 
 function ariaSortFor(params: ApplicantListParams, column: OfficeApplicantSortBy): "ascending" | "descending" | undefined {
@@ -21,32 +27,102 @@ function ariaSortFor(params: ApplicantListParams, column: OfficeApplicantSortBy)
   return params.sortDir === "asc" ? "ascending" : "descending";
 }
 
+function isEligibleForBatchExport(item: OfficeApplicantListItem): boolean {
+  return item.workflowStatus === "export_ready";
+}
+
+type SelectAllEligibleCheckboxProps = {
+  eligibleCount: number;
+  selectedEligibleCount: number;
+  onToggleAllEligible: () => void;
+};
+
 /**
- * Server-rendered table — the only client-side piece is SortButton
- * inside each sortable header. Each row navigates to
- * /office/applicants/[applicantId] via the "stretched-link" pattern
- * (UX refinement ticket, Change 7): the "Öffnen" text stays a single
- * real `<a>` element, and an `::after` pseudo-element (`after:inset-0`)
- * stretches its clickable area to cover the entire `<tr>` (which needs
- * `position: relative` as the containing block for that). This is
- * click-anywhere-on-the-row behavior built from exactly one real link —
- * there is no separate row-level onClick handler, so there is no
- * "nested interactive elements" conflict to create a double-navigation
- * bug in the first place. Keyboard/screen-reader users still get one
- * genuine, Tab-reachable link per row (native `<a>` semantics, no
- * synthetic click handling), and its accessible name includes the
- * applicant's name (not just "Öffnen") so multiple rows' links remain
- * distinguishable when browsing by link name rather than by row.
- * Nothing else in a row is interactive, so no other control needs
- * `position: relative` / a higher z-index to stay clickable above the
- * stretched link.
+ * Tri-state "select all eligible on this page" header checkbox
+ * (Part A §4) — indeterminate isn't a JSX attribute, so it's set
+ * imperatively via a ref, same pattern as ConfirmDialog's own
+ * ref-driven native <dialog> control elsewhere in this codebase.
+ * Disabled with no eligible applicants on the current page at all
+ * (nothing to select), same "disabled, not hidden, with an accessible
+ * reason" posture as a single ineligible row's own checkbox.
  */
-export function ApplicantTable({ items, params }: ApplicantTableProps) {
+function SelectAllEligibleCheckbox({
+  eligibleCount,
+  selectedEligibleCount,
+  onToggleAllEligible,
+}: SelectAllEligibleCheckboxProps) {
+  const ref = useRef<HTMLInputElement>(null);
+  const allSelected = eligibleCount > 0 && selectedEligibleCount === eligibleCount;
+  const someSelected = selectedEligibleCount > 0 && !allSelected;
+
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.indeterminate = someSelected;
+    }
+  }, [someSelected]);
+
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={allSelected}
+      disabled={eligibleCount === 0}
+      onChange={onToggleAllEligible}
+      aria-label="Alle exportbereiten Bewerber:innen auf dieser Seite auswählen"
+      className="h-4 w-4 rounded border-brand-border accent-brand-pink disabled:cursor-not-allowed disabled:opacity-40"
+    />
+  );
+}
+
+/**
+ * Table rows navigate to /office/applicants/[applicantId] via the
+ * "stretched-link" pattern (UX refinement ticket, Change 7): the
+ * "Öffnen" text stays a single real `<a>` element, and an `::after`
+ * pseudo-element (`after:inset-0`) stretches its clickable area to
+ * cover the entire `<tr>` (which needs `position: relative` as the
+ * containing block for that). Batch selection (Part A) adds a second
+ * interactive control per row — the per-applicant checkbox — which
+ * now DOES need `position: relative` + a higher stacking context
+ * (`relative z-10` on its own <td>) to stay clickable above that same
+ * stretched-link overlay; the row's own onChange never calls
+ * preventDefault/stopPropagation because none is needed — the
+ * checkbox, not the pseudo-element, is the actual click target once
+ * it paints on top, so no navigation is ever triggered by clicking it.
+ * Keyboard/screen-reader users still get one genuine, Tab-reachable
+ * link per row for navigation, entirely independent of the checkbox's
+ * own Tab stop.
+ *
+ * Selection state itself is owned by the caller (a client component
+ * one level up, e.g. ApplicantBatchExportPanel) — this component is
+ * purely controlled, so it never has to reconcile its own selection
+ * state against changing `items` when filters/sort/pagination change;
+ * the owner's own remount-on-navigation strategy (see that component's
+ * own comment) is what actually guarantees stale selection never
+ * survives a navigation, this component just renders whatever it's
+ * given.
+ */
+export function ApplicantTable({
+  items,
+  params,
+  selectedApplicantIds,
+  onToggleApplicant,
+  onToggleAllEligible,
+}: ApplicantTableProps) {
+  const eligibleItems = items.filter(isEligibleForBatchExport);
+  const selectedEligibleCount = eligibleItems.filter((item) => selectedApplicantIds.has(item.applicantId)).length;
+
   return (
     <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[1000px] text-left text-sm">
         <thead className="border-b border-brand-border bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
+            <th scope="col" className="px-4 py-3">
+              <SelectAllEligibleCheckbox
+                eligibleCount={eligibleItems.length}
+                selectedEligibleCount={selectedEligibleCount}
+                onToggleAllEligible={onToggleAllEligible}
+              />
+            </th>
             <th scope="col" className="px-4 py-3" aria-sort={ariaSortFor(params, "name")}>
               <SortButton current={params} column="name" label="Bewerber:in" />
             </th>
@@ -76,8 +152,28 @@ export function ApplicantTable({ items, params }: ApplicantTableProps) {
         <tbody className="divide-y divide-brand-border">
           {items.map((item) => {
             const applicantName = formatApplicantName(item.firstName, item.lastName);
+            const eligible = isEligibleForBatchExport(item);
             return (
               <tr key={item.applicantId} className="relative hover:bg-brand-bg-secondary/60">
+                <td className="relative z-10 px-4 py-3">
+                  {eligible ? (
+                    <input
+                      type="checkbox"
+                      checked={selectedApplicantIds.has(item.applicantId)}
+                      onChange={() => onToggleApplicant(item.applicantId)}
+                      aria-label={`${applicantName} für den Batch-Export auswählen`}
+                      className="h-4 w-4 rounded border-brand-border accent-brand-pink"
+                    />
+                  ) : (
+                    <input
+                      type="checkbox"
+                      disabled
+                      aria-label={`${applicantName} nicht auswählbar – nur exportbereite Bewerber:innen können exportiert werden`}
+                      title="Nur exportbereite Bewerber:innen können ausgewählt werden."
+                      className="h-4 w-4 rounded border-brand-border opacity-40 disabled:cursor-not-allowed"
+                    />
+                  )}
+                </td>
                 <td className="px-4 py-3 font-medium text-brand-charcoal">{applicantName}</td>
                 <td className="px-4 py-3 text-brand-muted">{item.email}</td>
                 <td className="px-4 py-3">

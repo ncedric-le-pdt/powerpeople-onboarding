@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
 import { Card } from "@/components/ui/card";
 import { ApplicantFilters } from "@/components/office/applicant-filters";
-import { ApplicantTable } from "@/components/office/applicant-table";
+import { ApplicantBatchExportPanel } from "@/components/office/applicant-batch-export-panel";
 import { ApplicantPagination } from "@/components/office/applicant-pagination";
-import { parseApplicantListParams, type RawApplicantListSearchParams } from "@/lib/office/applicant-list-params";
+import {
+  buildApplicantListHref,
+  parseApplicantListParams,
+  type RawApplicantListSearchParams,
+} from "@/lib/office/applicant-list-params";
 import { listOfficeApplicants } from "@/lib/office/applicants-list-service";
 
 export const metadata: Metadata = {
@@ -72,7 +76,8 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
         </Card>
       ) : (
         <>
-          <ApplicantTable items={result.items} params={params} />
+          {/* key forces a fresh selection on every filter/sort/page change (Part A §7/§8) — see ApplicantBatchExportPanel's own comment. */}
+          <ApplicantBatchExportPanel key={buildApplicantListHref(params, {})} items={result.items} params={params} />
           <ApplicantPagination current={params} totalCount={result.totalCount} pageSize={result.pageSize} />
         </>
       )}
