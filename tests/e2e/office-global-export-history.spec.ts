@@ -76,6 +76,21 @@ test.describe("Global Export History", () => {
 
   test("the sidebar Exportverlauf link navigates to /office/export-history", async ({ page }) => {
     await loginOffice(page);
+
+    // On the mobile-chromium project the sidebar is an off-canvas drawer,
+    // closed by default (office-sidebar.tsx's own `md:hidden` menu
+    // button / `-translate-x-full` when closed) — same drawer behavior
+    // tests/e2e/office-auth.spec.ts's own "mobile viewport" describe
+    // block already exercises directly. The header's own "Menü öffnen"
+    // button is itself styled `md:hidden` (visible below the md
+    // breakpoint, hidden at/above it), so its visibility is a direct,
+    // CSS-accurate signal for whether the drawer needs opening first —
+    // simpler and more robust than inferring it from the link's own
+    // viewport intersection.
+    const menuButton = page.getByRole("button", { name: "Menü öffnen" });
+    if (await menuButton.isVisible()) {
+      await menuButton.click();
+    }
     await page.getByRole("link", { name: "Exportverlauf" }).click();
 
     await expect(page).toHaveURL(/\/office\/export-history$/);
