@@ -55,6 +55,24 @@ describe("OfficeSidebar", () => {
     expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
   });
 
+  test("renders the Exportverlauf nav item linking to /office/export-history", () => {
+    mockedUsePathname.mockReturnValue("/office");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const link = screen.getByRole("link", { name: "Exportverlauf" });
+    expect(link).toHaveAttribute("href", "/office/export-history");
+  });
+
+  test("marks the Exportverlauf link active when the current pathname matches its href", () => {
+    mockedUsePathname.mockReturnValue("/office/export-history");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const link = screen.getByRole("link", { name: "Exportverlauf" });
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: "Bewerber:innen" })).not.toHaveAttribute("aria-current");
+  });
+
   test("does not render a backdrop when closed", () => {
     mockedUsePathname.mockReturnValue("/office");
     const { container } = render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);

@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { getOfficeApplicantExportHistory } from "@/lib/office/export-history-service";
+import {
+  getOfficeApplicantExportHistory,
+  listOfficeExportHistory,
+  parseExportHistoryPage,
+} from "@/lib/office/export-history-service";
 
 // Pure unit tests — no real network/database. Same mocking convention as
 // tests/unit/office/applicant-workflow-service.test.ts.
@@ -84,5 +88,121 @@ describe("getOfficeApplicantExportHistory", () => {
     await expect(getOfficeApplicantExportHistory(APPLICANT_ID)).rejects.toThrow(
       "Failed to load office applicant export history",
     );
+  });
+});
+
+describe("listOfficeExportHistory", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+  });
+
+  test("maps a found page to the camelCase DTO, including applicant identity", async () => {
+    rpcMock.mockResolvedValue({
+      data: [
+        {
+          items: [
+            {
+              export_id: "eeeeeeee-1111-1111-1111-111111111111",
+              applicant_id: APPLICANT_ID,
+              first_name: "Anna",
+              last_name: "Muster",
+              generated_at: "2026-08-16T10:00:00Z",
+              generated_filename: "PowerPeople_Export_2026-08-16_1430.zip",
+              export_version: 1,
+              generated_by_name: "Sabine Büro",
+            },
+          ],
+          total_count: 1,
+        },
+      ],
+      error: null,
+    });
+
+    const result = await listOfficeExportHistory(1, 25);
+
+    expect(result).toEqual({
+      items: [
+        {
+          exportId: "eeeeeeee-1111-1111-1111-111111111111",
+          applicantId: APPLICANT_ID,
+          firstName: "Anna",
+          lastName: "Muster",
+          generatedAt: "2026-08-16T10:00:00Z",
+          generatedFilename: "PowerPeople_Export_2026-08-16_1430.zip",
+          exportVersion: 1,
+          generatedByName: "Sabine Büro",
+        },
+      ],
+      totalCount: 1,
+      page: 1,
+      pageSize: 25,
+    });
+    expect(rpcMock).toHaveBeenCalledWith("office_list_export_history", { p_page: 1, p_page_size: 25 });
+  });
+
+  test("defaults to page 1 / page size 25 when called with no arguments", async () => {
+    rpcMock.mockResolvedValue({ data: [{ items: [], total_count: 0 }], error: null });
+
+    await listOfficeExportHistory();
+
+    expect(rpcMock).toHaveBeenCalledWith("office_list_export_history", { p_page: 1, p_page_size: 25 });
+  });
+
+  test("an empty page (e.g. no exports anywhere yet) is a normal result, not an error", async () => {
+    rpcMock.mockResolvedValue({ data: [{ items: [], total_count: 0 }], error: null });
+
+    const result = await listOfficeExportHistory(1, 25);
+
+    expect(result.items).toEqual([]);
+    expect(result.totalCount).toBe(0);
+  });
+
+  test("an RPC error throws a generic error, never the raw backend detail", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "UNKNOWN", message: "internal detail, must never leak" },
+    });
+
+    await expect(listOfficeExportHistory(1, 25)).rejects.toThrow("Failed to list office export history");
+  });
+
+  test("a response missing the guaranteed one-row shape throws, rather than silently returning empty", async () => {
+    rpcMock.mockResolvedValue({ data: [], error: null });
+
+    await expect(listOfficeExportHistory(1, 25)).rejects.toThrow("Failed to list office export history");
+  });
+
+  test("total_count arriving as a string (Postgres bigint) is coerced to a number", async () => {
+    rpcMock.mockResolvedValue({ data: [{ items: [], total_count: "42" }], error: null });
+
+    const result = await listOfficeExportHistory(1, 25);
+
+    expect(result.totalCount).toBe(42);
+  });
+});
+
+describe("parseExportHistoryPage", () => {
+  test("undefined falls back to page 1", () => {
+    expect(parseExportHistoryPage(undefined)).toBe(1);
+  });
+
+  test("a valid numeric string is parsed", () => {
+    expect(parseExportHistoryPage("3")).toBe(3);
+  });
+
+  test("takes the first value of an array param", () => {
+    expect(parseExportHistoryPage(["2", "5"])).toBe(2);
+  });
+
+  test("a non-numeric value falls back to page 1", () => {
+    expect(parseExportHistoryPage("not-a-number")).toBe(1);
+  });
+
+  test("zero falls back to page 1 (pages are 1-indexed)", () => {
+    expect(parseExportHistoryPage("0")).toBe(1);
+  });
+
+  test("a negative value falls back to page 1", () => {
+    expect(parseExportHistoryPage("-3")).toBe(1);
   });
 });

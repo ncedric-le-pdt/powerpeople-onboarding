@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
-import { LayoutDashboard, Users, X } from "lucide-react";
+import { History, LayoutDashboard, Users, X } from "lucide-react";
 import type { ComponentType } from "react";
 
 type OfficeNavItem = {
@@ -13,13 +13,16 @@ type OfficeNavItem = {
 };
 
 // Ticket 5.13.2B adds the second real destination (Bewerber:innen).
-// Document review, exports, and every other future module are still
-// deferred — no placeholder links are added just to populate this list.
-// The active-highlighting logic below already generalizes to any
-// number of items, so future tickets only need to extend this array.
+// Batch Export + Export History adds the third (Exportverlauf) — the
+// global, cross-applicant history view at /office/export-history,
+// distinct from and in addition to the per-applicant Exportverlauf
+// dialog on the applicant detail page. The active-highlighting logic
+// below already generalizes to any number of items, so future tickets
+// only need to extend this array.
 const NAV_ITEMS: OfficeNavItem[] = [
   { label: "Dashboard", href: "/office", icon: LayoutDashboard },
   { label: "Bewerber:innen", href: "/office/applicants", icon: Users },
+  { label: "Exportverlauf", href: "/office/export-history", icon: History },
 ];
 
 type OfficeSidebarProps = {

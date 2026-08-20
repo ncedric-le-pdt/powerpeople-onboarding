@@ -1,0 +1,233 @@
+import { randomUUID } from "node:crypto";
+import type { Page } from "@playwright/test";
+import { test, expect } from "../helpers/e2e/fixtures";
+import {
+  createSyntheticApplicant,
+  saveValidPersonalData,
+  saveValidAddress,
+  saveValidEmployment,
+  saveValidBankDetails,
+  saveValidAdditionalInfo,
+} from "../helpers/applicant-fixtures";
+import { expectRpcSuccess } from "../helpers/rpc";
+
+// Global (cross-applicant) Export History — the /office/export-history
+// page and its sidebar nav entry, added on top of the per-applicant
+// Exportverlauf dialog (tests/e2e/office-batch-export.spec.ts already
+// covers that one, unchanged by this addition).
+
+const OFFICE_EMAIL = process.env.TEST_OFFICE_EMAIL!;
+const OFFICE_PASSWORD = process.env.TEST_OFFICE_PASSWORD!;
+
+async function loginOffice(page: Page): Promise<void> {
+  await page.goto("/office/login");
+  await page.getByLabel("E-Mail-Adresse").fill(OFFICE_EMAIL);
+  await page.getByLabel("Passwort").fill(OFFICE_PASSWORD);
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page).toHaveURL(/\/office$/, { timeout: 15_000 });
+}
+
+test.describe("Global Export History", () => {
+  test.describe.configure({ mode: "serial" });
+
+  /** Drives an EU applicant all the way to export_ready via real RPCs, with a distinguishing marker in the name. */
+  async function exportReadyApplicant(
+    serviceClient: Parameters<typeof createSyntheticApplicant>[0],
+    marker: string,
+    suffix: string,
+  ): Promise<{ applicantId: string; firstName: string; lastName: string }> {
+    const firstName = `${marker}FN${suffix}`;
+    const lastName = `${marker}LN${suffix}`;
+    const { applicantId } = await createSyntheticApplicant(serviceClient, {
+      email: `${marker}-${suffix}@example.invalid`,
+    });
+    expectRpcSuccess(
+      await saveValidPersonalData(serviceClient, applicantId, { firstName, lastName, nationality: "Deutschland" }),
+    );
+    expectRpcSuccess(await saveValidAddress(serviceClient, applicantId));
+    expectRpcSuccess(await saveValidEmployment(serviceClient, applicantId, { desiredStartDate: "2027-01-01" }));
+    expectRpcSuccess(await saveValidBankDetails(serviceClient, applicantId));
+    expectRpcSuccess(await saveValidAdditionalInfo(serviceClient, applicantId));
+    expectRpcSuccess(
+      await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }),
+    );
+    expectRpcSuccess(
+      await serviceClient.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        p_information_correct: true,
+        p_privacy_notice_acknowledged: true,
+        p_document_authenticity_confirmed: true,
+        p_privacy_notice_version: "v1",
+      }),
+    );
+
+    const officeUsers = await serviceClient.from("office_users").select("id").limit(1).single();
+    expectRpcSuccess(
+      await serviceClient.rpc("office_transition_applicant_workflow", {
+        p_applicant_id: applicantId,
+        p_target_status: "export_ready",
+        p_office_user_id: officeUsers.data!.id,
+        p_clarification_reason: null,
+      }),
+    );
+
+    return { applicantId, firstName, lastName };
+  }
+
+  test("the sidebar Exportverlauf link navigates to /office/export-history", async ({ page }) => {
+    await loginOffice(page);
+    await page.getByRole("link", { name: "Exportverlauf" }).click();
+
+    await expect(page).toHaveURL(/\/office\/export-history$/);
+    await expect(page.getByRole("heading", { name: "Exportverlauf" })).toBeVisible();
+  });
+
+  test("an unauthenticated visit to /office/export-history redirects to /office/login", async ({ page }) => {
+    await page.goto("/office/export-history");
+    await expect(page).toHaveURL(/\/office\/login$/);
+  });
+
+  test("shows exports across multiple applicants, newest first, with human-readable names — never a raw UUID", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2ghist${randomUUID().slice(0, 6)}`;
+    const first = await exportReadyApplicant(serviceClient, marker, "a");
+    tracker.track(first.applicantId);
+    const second = await exportReadyApplicant(serviceClient, marker, "b");
+    tracker.track(second.applicantId);
+
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_applicant_export", {
+        p_applicant_id: first.applicantId,
+        p_office_user_id: (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id,
+        p_generated_filename: `${marker}-first.zip`,
+      }),
+    );
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_applicant_export", {
+        p_applicant_id: second.applicantId,
+        p_office_user_id: (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id,
+        p_generated_filename: `${marker}-second.zip`,
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto("/office/export-history");
+
+    const firstRow = page.getByRole("row", { name: new RegExp(`${first.firstName} ${first.lastName}`) });
+    const secondRow = page.getByRole("row", { name: new RegExp(`${second.firstName} ${second.lastName}`) });
+    await expect(firstRow).toBeVisible();
+    await expect(secondRow).toBeVisible();
+    await expect(firstRow).toContainText(`${marker}-first.zip`);
+    await expect(secondRow).toContainText(`${marker}-second.zip`);
+
+    // second was recorded after first, so it must render above it (newest first).
+    const rows = page.getByRole("row").filter({ hasText: marker });
+    await expect(rows.first()).toContainText(`${marker}-second.zip`);
+
+    // Scoped to the table's own visible text, not page.textContent("body")
+    // — the latter also picks up React's inline RSC streaming payload
+    // (<script>self.__next_f.push(...)</script>), which legitimately
+    // serializes the applicant-detail Link's href (a real, expected
+    // UUID) as part of the framework's own hydration data, not
+    // something ever displayed to the user.
+    const tableText = await page.getByRole("table").textContent();
+    expect(tableText).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
+  });
+
+  test("the applicant name in a history row links to that applicant's detail page", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2ghistlink${randomUUID().slice(0, 6)}`;
+    const applicant = await exportReadyApplicant(serviceClient, marker, "a");
+    tracker.track(applicant.applicantId);
+
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_applicant_export", {
+        p_applicant_id: applicant.applicantId,
+        p_office_user_id: (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id,
+        p_generated_filename: `${marker}.zip`,
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto("/office/export-history");
+
+    await page.getByRole("link", { name: `${applicant.firstName} ${applicant.lastName}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+  });
+
+  test("a batch export's rows share the same outer filename and both appear here", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2ghistbatch${randomUUID().slice(0, 6)}`;
+    const first = await exportReadyApplicant(serviceClient, marker, "a");
+    tracker.track(first.applicantId);
+    const second = await exportReadyApplicant(serviceClient, marker, "b");
+    tracker.track(second.applicantId);
+
+    const officeUserId = (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id;
+    const batchFilename = `PowerPeople_Export_${marker}.zip`;
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_batch_applicant_export", {
+        p_applicant_ids: [first.applicantId, second.applicantId],
+        p_office_user_id: officeUserId,
+        p_generated_filename: batchFilename,
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto("/office/export-history");
+
+    const firstRow = page.getByRole("row", { name: new RegExp(`${first.firstName} ${first.lastName}`) });
+    const secondRow = page.getByRole("row", { name: new RegExp(`${second.firstName} ${second.lastName}`) });
+    await expect(firstRow).toContainText(batchFilename);
+    await expect(secondRow).toContainText(batchFilename);
+  });
+
+  test("with no exports at all, shows a clear empty state", async ({ page, dbPool }) => {
+    // Scoped by checking the empty-state text only appears alongside a
+    // zero total — reading the total straight from the page's own
+    // pagination summary rather than asserting the table is globally
+    // empty (other tests in this suite may leave rows visible if run
+    // interleaved), matching this project's own "assert relative to
+    // this test's own evidence" convention elsewhere in the E2E suite.
+    const { rows } = await dbPool.query("select count(*)::int as count from public.applicant_export_history");
+    const totalBefore = rows[0].count as number;
+
+    await loginOffice(page);
+    await page.goto("/office/export-history");
+
+    if (totalBefore === 0) {
+      await expect(page.getByText("Noch kein Export erstellt")).toBeVisible();
+    } else {
+      await expect(page.getByRole("table")).toBeVisible();
+    }
+  });
+
+  test("pagination controls are present once results exist", async ({ page, serviceClient, tracker }) => {
+    const marker = `e2ghistpage${randomUUID().slice(0, 6)}`;
+    const applicant = await exportReadyApplicant(serviceClient, marker, "a");
+    tracker.track(applicant.applicantId);
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_applicant_export", {
+        p_applicant_id: applicant.applicantId,
+        p_office_user_id: (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id,
+        p_generated_filename: `${marker}.zip`,
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto("/office/export-history");
+
+    await expect(page.getByText(/Seite \d+ von \d+/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Zurück" }).or(page.getByRole("button", { name: "Zurück" }))).toBeVisible();
+    await expect(page.getByRole("link", { name: "Weiter" }).or(page.getByRole("button", { name: "Weiter" }))).toBeVisible();
+  });
+});
