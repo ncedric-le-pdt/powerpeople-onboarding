@@ -3,6 +3,8 @@ import {
   buildApplicantNameSegment,
   buildExportZipFilename,
   formatExportDate,
+  formatExportTime,
+  buildBatchExportZipFilename,
 } from "@/lib/office/export-filename";
 
 vi.mock("server-only", () => ({}));
@@ -56,5 +58,29 @@ describe("buildExportZipFilename", () => {
     expect(buildExportZipFilename("Cedric", "Nguefack", new Date("2026-08-15T12:00:00Z"))).toBe(
       "Cedric_Nguefack_2026-08-15_Export.zip",
     );
+  });
+});
+
+describe("formatExportTime", () => {
+  test("formats as HHmm in UTC, zero-padded", () => {
+    expect(formatExportTime(new Date("2026-08-15T09:05:00Z"))).toBe("0905");
+  });
+
+  test("pads a midnight UTC instant", () => {
+    expect(formatExportTime(new Date("2026-08-15T00:00:00Z"))).toBe("0000");
+  });
+});
+
+describe("buildBatchExportZipFilename", () => {
+  test("matches the ticket's suggested pattern exactly", () => {
+    expect(buildBatchExportZipFilename(new Date("2026-08-15T14:30:00Z"))).toBe(
+      "PowerPeople_Export_2026-08-15_1430.zip",
+    );
+  });
+
+  test("two batches generated in different minutes get distinct filenames", () => {
+    const first = buildBatchExportZipFilename(new Date("2026-08-15T14:30:00Z"));
+    const second = buildBatchExportZipFilename(new Date("2026-08-15T14:31:00Z"));
+    expect(first).not.toBe(second);
   });
 });

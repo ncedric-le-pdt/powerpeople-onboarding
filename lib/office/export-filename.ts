@@ -56,3 +56,21 @@ export function formatExportDate(date: Date): string {
 export function buildExportZipFilename(firstName: string | null, lastName: string | null, date: Date): string {
   return `${buildApplicantNameSegment(firstName, lastName)}_${formatExportDate(date)}_Export.zip`;
 }
+
+/** HHmm in UTC — same convention/timezone as formatExportDate, so the two always agree on one read of the clock. */
+export function formatExportTime(date: Date): string {
+  const hours = String(date.getUTCHours()).padStart(2, "0");
+  const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+  return `${hours}${minutes}`;
+}
+
+/**
+ * e.g. "PowerPeople_Export_2026-08-15_1430.zip" — the outer batch ZIP's
+ * own filename (Ticket: Batch Export). Unlike buildExportZipFilename,
+ * this identifies a batch, not one applicant, so it carries no name
+ * segment; HHmm is included (unlike the single-export filename) because
+ * more than one batch export can plausibly happen on the same day.
+ */
+export function buildBatchExportZipFilename(date: Date): string {
+  return `PowerPeople_Export_${formatExportDate(date)}_${formatExportTime(date)}.zip`;
+}

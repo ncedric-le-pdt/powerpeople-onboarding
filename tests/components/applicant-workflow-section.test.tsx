@@ -9,6 +9,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
   transitionWorkflowAction: vi.fn(),
+  getExportHistoryAction: vi.fn(),
 }));
 
 const APPLICANT_ID = "77777777-7777-7777-7777-777777777777";
@@ -100,12 +101,19 @@ describe("ApplicantWorkflowSection", () => {
     expect(items[2]).toHaveTextContent("In Nachreichung → Nachgereicht");
   });
 
-  test("the terminal export_ready state renders no workflow-transition buttons, only Exportieren (Ticket 5.13.6)", () => {
+  test("the terminal export_ready state renders no workflow-transition buttons, only Exportieren and Exportverlauf", () => {
     const workflow: OfficeApplicantWorkflow = { ...MISSING_INFO_WORKFLOW, status: "export_ready" };
     render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={workflow} history={[]} />);
 
     expect(screen.getByText("Exportbereit")).toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Exportieren" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Exportverlauf" })).toBeInTheDocument();
+  });
+
+  test("Exportverlauf is not shown before export_ready (no export is possible yet)", () => {
+    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={MISSING_INFO_WORKFLOW} history={[]} />);
+
+    expect(screen.queryByRole("button", { name: "Exportverlauf" })).not.toBeInTheDocument();
   });
 });

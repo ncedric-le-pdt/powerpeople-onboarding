@@ -13,8 +13,10 @@ import {
   type OfficeWorkflowMutationResult,
   type OfficeWorkflowTargetStatus,
 } from "@/lib/office/applicant-workflow-service";
+import { getOfficeApplicantExportHistory, type OfficeExportHistoryEntry } from "@/lib/office/export-history-service";
 
 const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
+const EXPORT_HISTORY_ERROR_MESSAGE = "Der Exportverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
 
 // Every action here re-verifies the Office session itself — the
 // protected (dashboard) layout gate is what stops an unauthenticated
@@ -71,4 +73,33 @@ export async function transitionWorkflowAction(
   }
 
   return transitionOfficeApplicantWorkflow(applicantId, session.userId, targetStatus, clarificationReason);
+}
+
+export type OfficeExportHistoryActionResult =
+  | { success: true; entries: OfficeExportHistoryEntry[] }
+  | { success: false; error: string };
+
+/**
+ * Loaded on demand (Exportverlauf dialog opening), not alongside the
+ * rest of the page's initial data — unlike getOfficeApplicantWorkflowHistory,
+ * which the page loads eagerly since its own Verlauf section is always
+ * visible. getOfficeApplicantExportHistory's own thrown Error (any RPC/
+ * infrastructure failure) is caught here and converted into the same
+ * fixed, generic result shape every other action in this file already
+ * returns instead of letting it reject the Server Action call — the
+ * dialog needs a clean error *state* to render, not an uncaught
+ * rejection to handle itself.
+ */
+export async function getExportHistoryAction(applicantId: string): Promise<OfficeExportHistoryActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  try {
+    const entries = await getOfficeApplicantExportHistory(applicantId);
+    return { success: true, entries };
+  } catch {
+    return { success: false, error: EXPORT_HISTORY_ERROR_MESSAGE };
+  }
 }

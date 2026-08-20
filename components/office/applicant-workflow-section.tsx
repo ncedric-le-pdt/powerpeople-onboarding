@@ -1,6 +1,7 @@
 import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
 import { WorkflowActions } from "@/components/office/workflow-actions";
 import { ExportActions } from "@/components/office/export-actions";
+import { ExportHistoryDialog } from "@/components/office/export-history-dialog";
 import { formatGermanDateTime, formatWorkflowStatusLabel } from "@/lib/office/applicant-labels";
 import type { OfficeApplicantWorkflow, OfficeWorkflowEvent } from "@/lib/office/applicant-workflow-service";
 
@@ -41,6 +42,12 @@ export function ApplicantWorkflowSection({ applicantId, workflow, history }: App
 
           <WorkflowActions applicantId={applicantId} status={workflow.status} />
           <ExportActions applicantId={applicantId} status={workflow.status} />
+          {/* export_ready is terminal (Ticket 5.13.4/5.13.6) — the same status ExportActions itself gates on, so this is only ever shown once an export has become possible for this applicant. */}
+          {workflow.status === "export_ready" && (
+            <div className="flex justify-start">
+              <ExportHistoryDialog applicantId={applicantId} />
+            </div>
+          )}
 
           {history.length > 0 && (
             <div className="flex flex-col gap-2 border-t border-brand-border pt-3">
