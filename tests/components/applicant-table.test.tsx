@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from "react";
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApplicantTable } from "@/components/office/applicant-table";
 import type { ApplicantListParams } from "@/lib/office/applicant-list-params";
 import type { OfficeApplicantListItem } from "@/lib/office/applicants-list-service";
 
+const routerPush = vi.fn();
+
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: routerPush }),
 }));
 
 const BASE_PARAMS: ApplicantListParams = {
@@ -60,6 +62,10 @@ function renderTable(
 }
 
 describe("ApplicantTable", () => {
+  beforeEach(() => {
+    routerPush.mockClear();
+  });
+
   test("renders an empty table (header only) when items is empty", () => {
     renderTable({ items: [] });
 
@@ -121,20 +127,85 @@ describe("ApplicantTable", () => {
     expect(link).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111");
   });
 
+  test("each row's Öffnen link has its own distinct href, not a shared/repeated one", () => {
+    const second: OfficeApplicantListItem = {
+      ...FULL_ITEM,
+      applicantId: "22222222-2222-2222-2222-222222222222",
+      firstName: "Bernd",
+      lastName: "Zwei",
+    };
+    const third: OfficeApplicantListItem = {
+      ...FULL_ITEM,
+      applicantId: "33333333-3333-3333-3333-333333333333",
+      firstName: "Clara",
+      lastName: "Drei",
+    };
+    renderTable({ items: [FULL_ITEM, second, third] });
+
+    expect(screen.getByRole("link", { name: "Anna Muster öffnen" })).toHaveAttribute(
+      "href",
+      "/office/applicants/11111111-1111-1111-1111-111111111111",
+    );
+    expect(screen.getByRole("link", { name: "Bernd Zwei öffnen" })).toHaveAttribute(
+      "href",
+      "/office/applicants/22222222-2222-2222-2222-222222222222",
+    );
+    expect(screen.getByRole("link", { name: "Clara Drei öffnen" })).toHaveAttribute(
+      "href",
+      "/office/applicants/33333333-3333-3333-3333-333333333333",
+    );
+
+    const allHrefs = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
+    expect(new Set(allHrefs).size).toBe(allHrefs.length);
+  });
+
   // UX refinement ticket, Change 7: clicking anywhere on a row navigates
-  // to the applicant's detail page. Implemented via the "stretched-link"
-  // pattern — one real <a> (visually "Öffnen") whose clickable area is
-  // stretched with `after:inset-0` to cover the entire row, which needs
-  // `position: relative` as the containing block.
-  test("the row is clickable anywhere via a stretched link, not just the Öffnen text", () => {
+  // to the applicant's detail page. Implemented via a plain row-level
+  // onClick + router.push — not a "stretched-link" CSS overlay, which
+  // turned out to be unreliable across browsers for table rows and
+  // could hijack clicks meant for a different row (see
+  // applicant-table.tsx's own comment on isInteractiveElement).
+  test("clicking an ordinary cell navigates to that row's applicant via router.push", async () => {
+    const user = userEvent.setup();
     renderTable();
 
-    const row = screen.getByRole("row", { name: /Anna Muster/ });
-    expect(row.className).toContain("relative");
+    await user.click(screen.getByText("anna@example.invalid"));
 
-    const link = screen.getByRole("link", { name: "Anna Muster öffnen" });
-    expect(link.className).toContain("after:absolute");
-    expect(link.className).toContain("after:inset-0");
+    expect(routerPush).toHaveBeenCalledWith("/office/applicants/11111111-1111-1111-1111-111111111111");
+    expect(routerPush).toHaveBeenCalledTimes(1);
+  });
+
+  test("clicking an ordinary cell in each of several rows navigates to that row's own applicant, not a shared one", async () => {
+    const user = userEvent.setup();
+    const second: OfficeApplicantListItem = {
+      ...FULL_ITEM,
+      applicantId: "22222222-2222-2222-2222-222222222222",
+      firstName: "Bernd",
+      lastName: "Zwei",
+      email: "bernd@example.invalid",
+    };
+    renderTable({ items: [FULL_ITEM, second] });
+
+    await user.click(screen.getByText("bernd@example.invalid"));
+    expect(routerPush).toHaveBeenCalledWith("/office/applicants/22222222-2222-2222-2222-222222222222");
+
+    await user.click(screen.getByText("anna@example.invalid"));
+    expect(routerPush).toHaveBeenCalledWith("/office/applicants/11111111-1111-1111-1111-111111111111");
+
+    expect(routerPush).toHaveBeenCalledTimes(2);
+  });
+
+  // The click on "Öffnen" bubbles up to the row's own onClick handler
+  // (jsdom dispatches real bubbling events); isInteractiveElement must
+  // recognize the click originated inside the <a> and skip the
+  // redundant router.push, so it's never called twice for one click.
+  test("clicking the Öffnen link itself does not also trigger the row's onClick a second time", async () => {
+    const user = userEvent.setup();
+    renderTable();
+
+    await user.click(screen.getByRole("link", { name: "Anna Muster öffnen" }));
+
+    expect(routerPush).not.toHaveBeenCalled();
   });
 
   // The visible text stays the short, familiar "Öffnen" — only the
@@ -214,6 +285,7 @@ describe("ApplicantTable", () => {
 
       expect(onToggleApplicant).toHaveBeenCalledWith("11111111-1111-1111-1111-111111111111");
       expect(onToggleApplicant).toHaveBeenCalledTimes(1);
+      expect(routerPush).not.toHaveBeenCalled();
     });
 
     test("a checked checkbox reflects the selectedApplicantIds prop", () => {
@@ -258,6 +330,7 @@ describe("ApplicantTable", () => {
 
       expect(onToggleAllEligible).toHaveBeenCalledTimes(1);
       expect(onToggleApplicant).not.toHaveBeenCalled();
+      expect(routerPush).not.toHaveBeenCalled();
     });
 
     test('"select all eligible" is checked when every eligible applicant on the page is already selected', () => {
@@ -289,13 +362,5 @@ describe("ApplicantTable", () => {
       expect(linkClickSpy).not.toHaveBeenCalled();
     });
 
-    test("the checkbox cell sits above the stretched row link (relative z-10)", () => {
-      renderTable({ items: [EXPORT_READY_ITEM] });
-
-      const checkbox = screen.getByRole("checkbox", { name: /Anna Muster für den Batch-Export auswählen/ });
-      const cell = checkbox.closest("td");
-      expect(cell?.className).toContain("relative");
-      expect(cell?.className).toContain("z-10");
-    });
   });
 });

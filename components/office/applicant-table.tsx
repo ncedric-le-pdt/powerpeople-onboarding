@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
 import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
@@ -74,23 +75,23 @@ function SelectAllEligibleCheckbox({
   );
 }
 
+/** True when the click originated inside an element that handles its own interaction (checkbox, link, button) — those must never also trigger row navigation. */
+function isInteractiveElement(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest("a, button, input, label, select, textarea") !== null;
+}
+
 /**
- * Table rows navigate to /office/applicants/[applicantId] via the
- * "stretched-link" pattern (UX refinement ticket, Change 7): the
- * "Öffnen" text stays a single real `<a>` element, and an `::after`
- * pseudo-element (`after:inset-0`) stretches its clickable area to
- * cover the entire `<tr>` (which needs `position: relative` as the
- * containing block for that). Batch selection (Part A) adds a second
- * interactive control per row — the per-applicant checkbox — which
- * now DOES need `position: relative` + a higher stacking context
- * (`relative z-10` on its own <td>) to stay clickable above that same
- * stretched-link overlay; the row's own onChange never calls
- * preventDefault/stopPropagation because none is needed — the
- * checkbox, not the pseudo-element, is the actual click target once
- * it paints on top, so no navigation is ever triggered by clicking it.
- * Keyboard/screen-reader users still get one genuine, Tab-reachable
- * link per row for navigation, entirely independent of the checkbox's
- * own Tab stop.
+ * Table rows navigate to /office/applicants/[applicantId] via a plain
+ * row-level onClick (router.push), not the old "stretched-link"
+ * `::after`/`position: relative` overlay pattern — that pattern's
+ * clickable area depends on the `<tr>` reliably being the containing
+ * block for an absolutely positioned descendant, which browsers don't
+ * resolve consistently for table-row boxes; when it fails, the overlay
+ * can bleed across row boundaries and hijack clicks meant for a
+ * different row. handleRowClick ignores clicks that originate inside
+ * an interactive element (checkbox, the "Öffnen" link itself) so those
+ * keep their own behavior — checkboxes never navigate, and "Öffnen"
+ * stays a real, Tab-reachable `<a>` for keyboard/screen-reader users.
  *
  * Selection state itself is owned by the caller (a client component
  * one level up, e.g. ApplicantBatchExportPanel) — this component is
@@ -108,8 +109,16 @@ export function ApplicantTable({
   onToggleApplicant,
   onToggleAllEligible,
 }: ApplicantTableProps) {
+  const router = useRouter();
   const eligibleItems = items.filter(isEligibleForBatchExport);
   const selectedEligibleCount = eligibleItems.filter((item) => selectedApplicantIds.has(item.applicantId)).length;
+
+  function handleRowClick(applicantId: string) {
+    return (event: React.MouseEvent<HTMLTableRowElement>) => {
+      if (isInteractiveElement(event.target)) return;
+      router.push(`/office/applicants/${applicantId}`);
+    };
+  }
 
   return (
     <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
@@ -154,8 +163,12 @@ export function ApplicantTable({
             const applicantName = formatApplicantName(item.firstName, item.lastName);
             const eligible = isEligibleForBatchExport(item);
             return (
-              <tr key={item.applicantId} className="relative hover:bg-brand-bg-secondary/60">
-                <td className="relative z-10 px-4 py-3">
+              <tr
+                key={item.applicantId}
+                onClick={handleRowClick(item.applicantId)}
+                className="cursor-pointer hover:bg-brand-bg-secondary/60"
+              >
+                <td className="px-4 py-3">
                   {eligible ? (
                     <input
                       type="checkbox"
@@ -189,7 +202,7 @@ export function ApplicantTable({
                   <Link
                     href={`/office/applicants/${item.applicantId}`}
                     aria-label={`${applicantName} öffnen`}
-                    className="font-medium text-brand-pink outline-none after:absolute after:inset-0 hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+                    className="font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
                   >
                     Öffnen
                   </Link>
