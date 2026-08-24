@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { toPublicStorageUrl } from "@/lib/supabase/urls";
 import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
 
 const GENERIC_ERROR_MESSAGE =
@@ -669,5 +670,5 @@ export async function createDocumentDownloadUrl(
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
-  return { success: true, signedUrl: data.signedUrl };
+  return { success: true, signedUrl: toPublicStorageUrl(data.signedUrl) };
 }

@@ -84,11 +84,15 @@ function sameOrigin(a: string, b: string): boolean {
  *      code change to this guard, reviewed on its own, not an
  *      environment-variable escape hatch.
  *   4. TEST_SUPABASE_URL must not be the same origin as
- *      NEXT_PUBLIC_SUPABASE_URL, when the latter happens to be present
- *      in the environment — redundant with check 3 today (the app's
- *      URL is always hosted), but kept as defense-in-depth for any
- *      future local full-stack dev workflow where both could
- *      coincidentally be local.
+ *      NEXT_PUBLIC_SUPABASE_URL or SUPABASE_INTERNAL_URL, when either
+ *      happens to be present in the environment — redundant with check
+ *      3 today (the app's URL is always hosted), but kept as defense-
+ *      in-depth for any future local full-stack dev workflow where both
+ *      could coincidentally be local. SUPABASE_INTERNAL_URL is what
+ *      server-side code actually reaches Supabase through when it's
+ *      set (see lib/supabase/urls.ts) — self-hosted production sets it
+ *      to a different origin than NEXT_PUBLIC_SUPABASE_URL, so both
+ *      must be checked.
  *   5. TEST_DATABASE_URL, if set, must also resolve to localhost/
  *      127.0.0.1 — same reasoning as check 3, applied to the direct
  *      Postgres connection string used only for cleanup (see
@@ -137,6 +141,19 @@ export function assertSafeTestEnvironment(): TestEnvironmentConfig {
   if (appSupabaseUrl && appSupabaseUrl.trim() !== "" && sameOrigin(supabaseUrl, appSupabaseUrl)) {
     throw new UnsafeTestEnvironmentError(
       "TEST_SUPABASE_URL has the same origin as NEXT_PUBLIC_SUPABASE_URL — refusing to run " +
+        "destructive integration tests against the app's own configured Supabase project.",
+    );
+  }
+
+  // Same check against SUPABASE_INTERNAL_URL: server-side code (see
+  // lib/supabase/urls.ts's getSupabaseInternalUrl) reaches Supabase
+  // through this variable when it's set, not NEXT_PUBLIC_SUPABASE_URL —
+  // self-hosted production sets both to different origins, so the check
+  // above alone no longer covers what the app's server actually talks to.
+  const appInternalUrl = process.env.SUPABASE_INTERNAL_URL;
+  if (appInternalUrl && appInternalUrl.trim() !== "" && sameOrigin(supabaseUrl, appInternalUrl)) {
+    throw new UnsafeTestEnvironmentError(
+      "TEST_SUPABASE_URL has the same origin as SUPABASE_INTERNAL_URL — refusing to run " +
         "destructive integration tests against the app's own configured Supabase project.",
     );
   }

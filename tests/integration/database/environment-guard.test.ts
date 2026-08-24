@@ -79,6 +79,7 @@ describe("assertSafeTestEnvironment", () => {
       process.env.TEST_SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
       process.env.TEST_SUPABASE_ANON_KEY = "test-anon-key";
       delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+      delete process.env.SUPABASE_INTERNAL_URL;
       try {
         expect(() => assertSafeTestEnvironment()).not.toThrow();
       } finally {
@@ -101,6 +102,25 @@ describe("assertSafeTestEnvironment", () => {
     }
   });
 
+  test("throws when TEST_SUPABASE_URL has the same origin as SUPABASE_INTERNAL_URL (defense-in-depth)", () => {
+    // Server-side code reaches Supabase through SUPABASE_INTERNAL_URL when
+    // it's set (see lib/supabase/urls.ts's getSupabaseInternalUrl), not
+    // NEXT_PUBLIC_SUPABASE_URL — self-hosted production sets both to
+    // different origins, so this guard must check both independently.
+    const snapshot = { ...process.env };
+    process.env.TEST_ENVIRONMENT = "true";
+    process.env.TEST_SUPABASE_URL = "http://127.0.0.1:54321";
+    process.env.TEST_SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.TEST_SUPABASE_ANON_KEY = "test-anon-key";
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    process.env.SUPABASE_INTERNAL_URL = "http://127.0.0.1:54321";
+    try {
+      expect(() => assertSafeTestEnvironment()).toThrow(UnsafeTestEnvironmentError);
+    } finally {
+      process.env = snapshot;
+    }
+  });
+
   test("throws when TEST_DATABASE_URL is set but not local", () => {
     const snapshot = { ...process.env };
     process.env.TEST_ENVIRONMENT = "true";
@@ -109,6 +129,7 @@ describe("assertSafeTestEnvironment", () => {
     process.env.TEST_SUPABASE_ANON_KEY = "test-anon-key";
     process.env.TEST_DATABASE_URL = "postgresql://user:pass@some-hosted-db.example.com:5432/postgres";
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.SUPABASE_INTERNAL_URL;
     try {
       expect(() => assertSafeTestEnvironment()).toThrow(UnsafeTestEnvironmentError);
     } finally {
