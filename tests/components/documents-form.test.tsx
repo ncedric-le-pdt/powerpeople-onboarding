@@ -54,6 +54,7 @@ function req(overrides: Partial<DocumentRequirementRecord> = {}): DocumentRequir
     dueAt: null,
     satisfiedAt: null,
     maxFiles: 2,
+    openForPostSubmissionReupload: false,
     ...overrides,
   };
 }

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
-import { History, LayoutDashboard, Users, X } from "lucide-react";
+import { History, LayoutDashboard, MessageSquare, Users, X } from "lucide-react";
 import type { ComponentType } from "react";
 
 type OfficeNavItem = {
@@ -16,13 +16,17 @@ type OfficeNavItem = {
 // Batch Export + Export History adds the third (Exportverlauf) — the
 // global, cross-applicant history view at /office/export-history,
 // distinct from and in addition to the per-applicant Exportverlauf
-// dialog on the applicant detail page. The active-highlighting logic
-// below already generalizes to any number of items, so future tickets
-// only need to extend this array.
+// dialog on the applicant detail page. Reminder & Missing Documents
+// Workflow adds the fourth (Kommunikationsverlauf) — the identical
+// global/per-applicant split, this time for reminder and Nachreichung
+// history. The active-highlighting logic below already generalizes to
+// any number of items, so future tickets only need to extend this
+// array.
 const NAV_ITEMS: OfficeNavItem[] = [
   { label: "Dashboard", href: "/office", icon: LayoutDashboard },
   { label: "Bewerber:innen", href: "/office/applicants", icon: Users },
   { label: "Exportverlauf", href: "/office/export-history", icon: History },
+  { label: "Kommunikationsverlauf", href: "/office/communication-history", icon: MessageSquare },
 ];
 
 type OfficeSidebarProps = {

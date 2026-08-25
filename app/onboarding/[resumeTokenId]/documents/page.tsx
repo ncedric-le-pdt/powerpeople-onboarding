@@ -69,9 +69,24 @@ export default async function DocumentsPage({
   // excludes them structurally. This filter guards against a historical
   // obsolete row ever surfacing here regardless, and documents the
   // exclusion explicitly at the presentation layer too.
+  //
+  // openForPostSubmissionReupload (Mannheim pilot ticket) overrides the
+  // inline-managed exclusion specifically: once Office sends
+  // "Nachreichung anfordern" for a submitted applicant, Documents
+  // becomes the one restricted-reupload surface for whichever type(s)
+  // were actually requested, regardless of which step normally manages
+  // that type while in_progress — an applicant with an open request for
+  // e.g. residence_permit sees it here, not on the (still fully
+  // read-only) Additional Info step. For an in_progress applicant this
+  // flag is always false (see document-service.ts's own comment), so
+  // this changes nothing about the normal in-progress flow.
+  const openRequirementIds = new Set(
+    draft.requirements.filter((requirement) => requirement.openForPostSubmissionReupload).map((r) => r.id),
+  );
+
   const visibleRequirements = draft.requirements.filter(
     (requirement) =>
-      !INLINE_MANAGED_DOCUMENT_TYPES.has(requirement.documentType) &&
+      (!INLINE_MANAGED_DOCUMENT_TYPES.has(requirement.documentType) || requirement.openForPostSubmissionReupload) &&
       isActiveDocumentType(requirement.documentType),
   );
 
@@ -81,7 +96,8 @@ export default async function DocumentsPage({
   const clientDocuments = draft.documents
     .filter(
       (document) =>
-        !INLINE_MANAGED_DOCUMENT_TYPES.has(document.documentType) &&
+        (!INLINE_MANAGED_DOCUMENT_TYPES.has(document.documentType) ||
+          (document.requirementId !== null && openRequirementIds.has(document.requirementId))) &&
         isActiveDocumentType(document.documentType),
     )
     .map((document) => ({

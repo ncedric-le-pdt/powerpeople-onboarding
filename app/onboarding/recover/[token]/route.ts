@@ -63,7 +63,20 @@ export async function GET(
   });
 
   let targetStepNumber: number;
-  if (TERMINAL_STATUSES.has(result.status)) {
+  if (result.redirectTarget === "documents") {
+    // Reminder-issued token (automatic 48h reminder or Office's
+    // "Nachreichung anfordern") — always land on Documents regardless of
+    // current_step or status, since that's the one place the applicant
+    // can act on what the reminder was actually about. Takes precedence
+    // over the terminal-status branch below: a submitted applicant with
+    // an open document request still needs to reach Documents, not the
+    // read-only Review page.
+    const documentsStep = getStepById("documents");
+    if (!documentsStep) {
+      throw new Error("Missing 'documents' step configuration");
+    }
+    targetStepNumber = documentsStep.number;
+  } else if (TERMINAL_STATUSES.has(result.status)) {
     const reviewStep = getStepById("review");
     if (!reviewStep) {
       throw new Error("Missing 'review' step configuration");

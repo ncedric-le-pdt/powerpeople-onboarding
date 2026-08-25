@@ -1,0 +1,1143 @@
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Pool } from "pg";
+import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import { TestApplicantTracker } from "../../helpers/test-data";
+import {
+  createSyntheticApplicant,
+  saveValidAddress,
+  saveValidAdditionalInfo,
+  saveValidBankDetails,
+  saveValidEmployment,
+  saveValidPersonalData,
+} from "../../helpers/applicant-fixtures";
+import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
+import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
+import { generateResumeToken, generateResumeTokenId, hashResumeToken } from "@/lib/applicants/tokens";
+
+const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
+
+function futureExpiry(days = 3): string {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () => {
+  let client: SupabaseClient;
+  let dbPool: Pool;
+  const tracker = new TestApplicantTracker();
+  let officeUserId: string;
+  const officeEmail = generateSyntheticOfficeEmail();
+
+  beforeAll(async () => {
+    client = createTestServiceRoleClient();
+    dbPool = createTestDatabasePool();
+    const officeUser = await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!" });
+    officeUserId = officeUser.userId;
+  });
+
+  afterEach(async () => {
+    await tracker.cleanup(client, dbPool);
+  });
+
+  afterAll(async () => {
+    await deleteTestOfficeUser(client, officeEmail);
+  });
+
+  async function freshEuApplicant() {
+    const { applicantId, email } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" }));
+    expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
+    return { applicantId, email };
+  }
+
+  async function requirementIdFor(applicantId: string, documentType: string): Promise<string> {
+    const { data } = await client
+      .from("applicant_document_requirements")
+      .select("id")
+      .eq("applicant_id", applicantId)
+      .eq("document_type", documentType)
+      .single();
+    return data!.id as string;
+  }
+
+  async function uploadAndConfirm(applicantId: string, requirementId: string): Promise<string> {
+    const fixture = tinyPngFixture();
+    const prep = expectRpcSuccess(
+      await client.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: requirementId,
+        p_original_filename: fixture.filename,
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      }),
+    ) as { document_id: string; storage_path: string }[];
+    await uploadTinyFixture(client, prep[0].storage_path);
+    tracker.trackStoragePath(prep[0].storage_path);
+    await client.rpc("confirm_document_upload", {
+      p_applicant_id: applicantId,
+      p_document_id: prep[0].document_id,
+    });
+    return prep[0].document_id;
+  }
+
+  async function submitApplicant(applicantId: string) {
+    expectRpcSuccess(await saveValidAddress(client, applicantId));
+    expectRpcSuccess(await saveValidEmployment(client, applicantId, { desiredStartDate: "2027-01-01" }));
+    expectRpcSuccess(await saveValidBankDetails(client, applicantId));
+    expectRpcSuccess(await saveValidAdditionalInfo(client, applicantId));
+    await uploadAndConfirm(applicantId, await requirementIdFor(applicantId, "identity_document"));
+    await uploadAndConfirm(applicantId, await requirementIdFor(applicantId, "infection_protection_instruction"));
+    expectRpcSuccess(
+      await client.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        p_information_correct: true,
+        p_privacy_notice_acknowledged: true,
+        p_document_authenticity_confirmed: true,
+        p_privacy_notice_version: "test-v1",
+      }),
+    );
+  }
+
+  // -----------------------------------------------------------------
+  // create_applicant_reminder_recovery_token / consume (redirect_target)
+  // -----------------------------------------------------------------
+  describe("create_applicant_reminder_recovery_token", () => {
+    test("issues a token directly by applicant_id, no email lookup, and consumption redirects to documents", async () => {
+      const { applicantId } = await freshEuApplicant();
+      const rawToken = generateResumeToken();
+      const tokenHash = hashResumeToken(rawToken);
+
+      const created = expectRpcSuccess(
+        await client.rpc("create_applicant_reminder_recovery_token", {
+          p_applicant_id: applicantId,
+          p_token_hash: tokenHash,
+          p_expires_at: futureExpiry(),
+        }),
+      ) as { recovery_token_id: string }[];
+      expect(created[0].recovery_token_id).toBeTruthy();
+
+      const consumed = expectRpcSuccess(
+        await client.rpc("consume_applicant_recovery_token", {
+          p_token_hash: tokenHash,
+          p_new_resume_token_id: generateResumeTokenId(),
+          p_new_resume_token_hash: hashResumeToken(generateResumeToken()),
+        }),
+      ) as { redirect_target: string | null }[];
+      expect(consumed[0].redirect_target).toBe("documents");
+    });
+
+    test("a self-service (email-based) token still has redirect_target null — existing behavior unchanged", async () => {
+      const { email } = await freshEuApplicant();
+      const rawToken = generateResumeToken();
+      const tokenHash = hashResumeToken(rawToken);
+
+      await client.rpc("create_applicant_recovery_token", {
+        p_normalized_email: email.toLowerCase(),
+        p_token_hash: tokenHash,
+        p_expires_at: futureExpiry(1 / 24 / 2), // 30 minutes, matching the self-service lifetime
+      });
+
+      const consumed = expectRpcSuccess(
+        await client.rpc("consume_applicant_recovery_token", {
+          p_token_hash: tokenHash,
+          p_new_resume_token_id: generateResumeTokenId(),
+          p_new_resume_token_hash: hashResumeToken(generateResumeToken()),
+        }),
+      ) as { redirect_target: string | null }[];
+      expect(consumed[0].redirect_target).toBeNull();
+    });
+
+    test("issuing a reminder token invalidates a prior unconsumed token for the same applicant", async () => {
+      const { applicantId } = await freshEuApplicant();
+
+      await client.rpc("create_applicant_reminder_recovery_token", {
+        p_applicant_id: applicantId,
+        p_token_hash: hashResumeToken(generateResumeToken()),
+        p_expires_at: futureExpiry(),
+      });
+      await client.rpc("create_applicant_reminder_recovery_token", {
+        p_applicant_id: applicantId,
+        p_token_hash: hashResumeToken(generateResumeToken()),
+        p_expires_at: futureExpiry(),
+      });
+
+      const { rows } = await dbPool.query(
+        "select count(*)::int as n from public.applicant_recovery_tokens where applicant_id = $1 and consumed_at is null",
+        [applicantId],
+      );
+      expect(rows[0].n).toBe(1);
+    });
+
+    test("an unknown applicant_id is rejected (P0002)", async () => {
+      const result = await client.rpc("create_applicant_reminder_recovery_token", {
+        p_applicant_id: "00000000-0000-0000-0000-000000000000",
+        p_token_hash: hashResumeToken(generateResumeToken()),
+        p_expires_at: futureExpiry(),
+      });
+      expectRpcError(result, "P0002");
+    });
+
+    test("anon cannot execute create_applicant_reminder_recovery_token", async () => {
+      const { applicantId } = await freshEuApplicant();
+      const anon = createTestAnonClient();
+      const result = await anon.rpc("create_applicant_reminder_recovery_token", {
+        p_applicant_id: applicantId,
+        p_token_hash: hashResumeToken(generateResumeToken()),
+        p_expires_at: futureExpiry(),
+      });
+      expectPermissionDenied(result);
+    });
+  });
+
+  // -----------------------------------------------------------------
+  // office_record_document_reminder — manual-only now (see the
+  // migration's own header for why: the automatic path uses
+  // claim_automatic_document_reminder/finalize_automatic_document_reminder
+  // instead, tested separately below).
+  // -----------------------------------------------------------------
+  describe("office_record_document_reminder", () => {
+    test("records a manual reminder successfully, immediately as 'sent'", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_record_document_reminder", {
+          p_applicant_id: applicantId,
+          p_sent_by: officeUserId,
+          p_reminder_type: "office_missing_documents_request",
+          p_recipient_email: email,
+          p_missing_document_types: ["identity_document", "infection_protection_instruction"],
+          p_recovery_token_id: null,
+        }),
+      ) as { reminder_id: string; sent_at: string }[];
+      expect(result[0].reminder_id).toBeTruthy();
+      expect(result[0].sent_at).toBeTruthy();
+
+      const { rows } = await dbPool.query(
+        "select status from public.applicant_document_reminders where id = $1",
+        [result[0].reminder_id],
+      );
+      expect(rows[0].status).toBe("sent");
+    });
+
+    test("manual reminders are never capped — repeated calls all succeed", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+
+      for (let i = 0; i < 3; i += 1) {
+        expectRpcSuccess(
+          await client.rpc("office_record_document_reminder", {
+            p_applicant_id: applicantId,
+            p_sent_by: officeUserId,
+            p_reminder_type: "office_missing_documents_request",
+            p_recipient_email: email,
+            p_missing_document_types: ["identity_document"],
+            p_recovery_token_id: null,
+          }),
+        );
+      }
+
+      const { rows } = await dbPool.query(
+        "select count(*)::int as n from public.applicant_document_reminders where applicant_id = $1 and reminder_type = 'office_missing_documents_request'",
+        [applicantId],
+      );
+      expect(rows[0].n).toBe(3);
+    });
+
+    test("'automatic_reminder' is rejected (P0004) — that path only goes through claim_automatic_document_reminder now", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const result = await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: null,
+        p_reminder_type: "automatic_reminder",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+      expectRpcError(result, "P0004");
+    });
+
+    test("an invalid reminder_type is rejected (P0004)", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const result = await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "not_a_real_type",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+      expectRpcError(result, "P0004");
+    });
+
+    test("an empty missing_document_types array is rejected (P0004)", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const result = await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: [],
+        p_recovery_token_id: null,
+      });
+      expectRpcError(result, "P0004");
+    });
+
+    test("anon cannot execute office_record_document_reminder", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const anon = createTestAnonClient();
+      const result = await anon.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+      expectPermissionDenied(result);
+    });
+  });
+
+  // -----------------------------------------------------------------
+  // claim_automatic_document_reminder / finalize_automatic_document_reminder
+  // -----------------------------------------------------------------
+  describe("claim_automatic_document_reminder / finalize_automatic_document_reminder", () => {
+    async function claim(applicantId: string, email: string): Promise<string | null> {
+      const result = expectRpcSuccess(
+        await client.rpc("claim_automatic_document_reminder", {
+          p_applicant_id: applicantId,
+          p_recipient_email: email,
+          p_missing_document_types: ["identity_document"],
+        }),
+      ) as { reminder_id: string }[];
+      return result[0]?.reminder_id ?? null;
+    }
+
+    async function statusOf(reminderId: string): Promise<{ status: string; sent_at: string | null }> {
+      const { rows } = await dbPool.query(
+        "select status, sent_at from public.applicant_document_reminders where id = $1",
+        [reminderId],
+      );
+      return rows[0];
+    }
+
+    test("claiming reserves a 'claimed' row with no sent_at yet", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const reminderId = await claim(applicantId, email);
+      expect(reminderId).toBeTruthy();
+
+      const row = await statusOf(reminderId!);
+      expect(row.status).toBe("claimed");
+      expect(row.sent_at).toBeNull();
+    });
+
+    test("finalizing as 'sent' sets sent_at and the recovery_token_id", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const reminderId = await claim(applicantId, email);
+
+      const minted = await client.rpc("create_applicant_reminder_recovery_token", {
+        p_applicant_id: applicantId,
+        p_token_hash: hashResumeToken(generateResumeToken()),
+        p_expires_at: futureExpiry(),
+      });
+      const recoveryTokenId = (minted.data as { recovery_token_id: string }[])[0].recovery_token_id;
+
+      expectRpcSuccess(
+        await client.rpc("finalize_automatic_document_reminder", {
+          p_reminder_id: reminderId,
+          p_status: "sent",
+          p_recovery_token_id: recoveryTokenId,
+        }),
+      );
+
+      const { rows } = await dbPool.query(
+        "select status, sent_at, recovery_token_id from public.applicant_document_reminders where id = $1",
+        [reminderId],
+      );
+      expect(rows[0].status).toBe("sent");
+      expect(rows[0].sent_at).toBeTruthy();
+      expect(rows[0].recovery_token_id).toBe(recoveryTokenId);
+    });
+
+    test("finalizing as 'failed' leaves sent_at null", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const reminderId = await claim(applicantId, email);
+
+      expectRpcSuccess(
+        await client.rpc("finalize_automatic_document_reminder", {
+          p_reminder_id: reminderId,
+          p_status: "failed",
+          p_recovery_token_id: null,
+        }),
+      );
+
+      const row = await statusOf(reminderId!);
+      expect(row.status).toBe("failed");
+      expect(row.sent_at).toBeNull();
+    });
+
+    test("a second claim attempt while the first is still 'claimed' is rejected — returns no row, not an error", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const first = await claim(applicantId, email);
+      expect(first).toBeTruthy();
+
+      const second = await claim(applicantId, email);
+      expect(second).toBeNull();
+    });
+
+    test("once finalized 'sent', no future claim ever succeeds again for that applicant", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const first = await claim(applicantId, email);
+      await client.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: first,
+        p_status: "sent",
+        p_recovery_token_id: null,
+      });
+
+      const second = await claim(applicantId, email);
+      expect(second).toBeNull();
+    });
+
+    test("once finalized 'failed', a fresh claim succeeds again — the retry this design exists to allow", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const first = await claim(applicantId, email);
+      await client.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: first,
+        p_status: "failed",
+        p_recovery_token_id: null,
+      });
+
+      const second = await claim(applicantId, email);
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(first);
+    });
+
+    test("two concurrent claim attempts for the same applicant: exactly one succeeds — the database-level guarantee, not just an application check", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+
+      const [a, b] = await Promise.all([claim(applicantId, email), claim(applicantId, email)]);
+      const claimed = [a, b].filter((id) => id !== null);
+      expect(claimed).toHaveLength(1);
+    });
+
+    test("a stale 'claimed' row (older than the staleness threshold) is reaped as 'failed' by the next claim attempt, which then succeeds", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const first = await claim(applicantId, email);
+
+      // Simulate an abandoned claim: the process that claimed it crashed
+      // before ever finalizing. No RPC can produce this state (finalize
+      // is the only way to transition out of 'claimed') — direct SQL
+      // backdating is the same established pattern this file already
+      // uses for a state nothing else can construct.
+      await dbPool.query(
+        "update public.applicant_document_reminders set created_at = now() - interval '31 minutes' where id = $1",
+        [first],
+      );
+
+      const second = await claim(applicantId, email);
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(first);
+
+      const firstRow = await statusOf(first!);
+      expect(firstRow.status).toBe("failed");
+    });
+
+    test("a fresh (non-stale) 'claimed' row is never reaped — only genuinely abandoned claims are", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const first = await claim(applicantId, email);
+
+      const second = await claim(applicantId, email);
+      expect(second).toBeNull();
+
+      const firstRow = await statusOf(first!);
+      expect(firstRow.status).toBe("claimed");
+    });
+
+    test("finalize with an invalid status is rejected (P0004)", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const reminderId = await claim(applicantId, email);
+
+      const result = await client.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: reminderId,
+        p_status: "not_a_real_status",
+        p_recovery_token_id: null,
+      });
+      expectRpcError(result, "P0004");
+    });
+
+    test("finalizing an already-finalized (or nonexistent) reminder_id is rejected (P0002)", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const reminderId = await claim(applicantId, email);
+      await client.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: reminderId,
+        p_status: "sent",
+        p_recovery_token_id: null,
+      });
+
+      const second = await client.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: reminderId,
+        p_status: "sent",
+        p_recovery_token_id: null,
+      });
+      expectRpcError(second, "P0002");
+    });
+
+    test("claiming for an unknown applicant is rejected (P0002)", async () => {
+      const result = await client.rpc("claim_automatic_document_reminder", {
+        p_applicant_id: "00000000-0000-0000-0000-000000000000",
+        p_recipient_email: "a@example.invalid",
+        p_missing_document_types: ["identity_document"],
+      });
+      expectRpcError(result, "P0002");
+    });
+
+    test("claiming with an empty missing_document_types array is rejected (P0004)", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const result = await client.rpc("claim_automatic_document_reminder", {
+        p_applicant_id: applicantId,
+        p_recipient_email: email,
+        p_missing_document_types: [],
+      });
+      expectRpcError(result, "P0004");
+    });
+
+    test("anon cannot execute claim_automatic_document_reminder or finalize_automatic_document_reminder", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const anon = createTestAnonClient();
+      expectPermissionDenied(
+        await anon.rpc("claim_automatic_document_reminder", {
+          p_applicant_id: applicantId,
+          p_recipient_email: email,
+          p_missing_document_types: ["identity_document"],
+        }),
+      );
+      expectPermissionDenied(
+        await anon.rpc("finalize_automatic_document_reminder", {
+          p_reminder_id: "00000000-0000-0000-0000-000000000000",
+          p_status: "sent",
+          p_recovery_token_id: null,
+        }),
+      );
+    });
+  });
+
+  // -----------------------------------------------------------------
+  // office_get_applicant_document_reminders
+  // -----------------------------------------------------------------
+  describe("office_get_applicant_document_reminders", () => {
+    test("returns history newest first, resolving sent_by to the office user's name and leaving it null for automatic, including status", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const claimed = expectRpcSuccess(
+        await client.rpc("claim_automatic_document_reminder", {
+          p_applicant_id: applicantId,
+          p_recipient_email: email,
+          p_missing_document_types: ["identity_document"],
+        }),
+      ) as { reminder_id: string }[];
+      await client.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: claimed[0].reminder_id,
+        p_status: "sent",
+        p_recovery_token_id: null,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document", "infection_protection_instruction"],
+        p_recovery_token_id: null,
+      });
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_get_applicant_document_reminders", { p_applicant_id: applicantId }),
+      ) as {
+        reminder_type: string;
+        status: string;
+        sent_by_name: string | null;
+        missing_document_types: string[];
+        created_at: string;
+        sent_at: string | null;
+      }[];
+
+      expect(result).toHaveLength(2);
+      expect(result[0].reminder_type).toBe("office_missing_documents_request");
+      expect(result[0].status).toBe("sent");
+      expect(result[0].sent_by_name).toBe("Test Office User");
+      expect(result[0].missing_document_types).toEqual(["identity_document", "infection_protection_instruction"]);
+      expect(result[1].reminder_type).toBe("automatic_reminder");
+      expect(result[1].status).toBe("sent");
+      expect(result[1].sent_by_name).toBeNull();
+      expect(result[1].sent_at).toBeTruthy();
+    });
+
+    test("a still-'claimed' (not yet finalized) automatic attempt is visible too, with a null sent_at", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      await client.rpc("claim_automatic_document_reminder", {
+        p_applicant_id: applicantId,
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+      });
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_get_applicant_document_reminders", { p_applicant_id: applicantId }),
+      ) as { status: string; sent_at: string | null }[];
+
+      expect(result).toHaveLength(1);
+      expect(result[0].status).toBe("claimed");
+      expect(result[0].sent_at).toBeNull();
+    });
+
+    test("an applicant with no reminders returns an empty array, not an error", async () => {
+      const { applicantId } = await freshEuApplicant();
+      const result = expectRpcSuccess(
+        await client.rpc("office_get_applicant_document_reminders", { p_applicant_id: applicantId }),
+      );
+      expect(result).toEqual([]);
+    });
+
+    test("an unknown applicant is rejected (P0002)", async () => {
+      const result = await client.rpc("office_get_applicant_document_reminders", {
+        p_applicant_id: "00000000-0000-0000-0000-000000000000",
+      });
+      expectRpcError(result, "P0002");
+    });
+
+    test("anon cannot execute office_get_applicant_document_reminders", async () => {
+      const { applicantId } = await freshEuApplicant();
+      const anon = createTestAnonClient();
+      const result = await anon.rpc("office_get_applicant_document_reminders", { p_applicant_id: applicantId });
+      expectPermissionDenied(result);
+    });
+  });
+
+  // -----------------------------------------------------------------
+  // office_list_document_reminder_history (global, cross-applicant)
+  // -----------------------------------------------------------------
+  describe("office_list_document_reminder_history", () => {
+    test("returns entries across multiple applicants, newest first, with applicant identity and sent_by resolved", async () => {
+      const first = await freshEuApplicant();
+      const second = await freshEuApplicant();
+
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: first.applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: first.email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: second.applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: second.email,
+        p_missing_document_types: ["infection_protection_instruction"],
+        p_recovery_token_id: null,
+      });
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 25 }),
+      ) as { items: { applicant_id: string; sent_by_name: string | null; status: string }[]; total_count: number }[];
+
+      const { items, total_count } = result[0];
+      expect(total_count).toBeGreaterThanOrEqual(2);
+      const secondIndex = items.findIndex((item) => item.applicant_id === second.applicantId);
+      const firstIndex = items.findIndex((item) => item.applicant_id === first.applicantId);
+      expect(secondIndex).toBeGreaterThanOrEqual(0);
+      expect(firstIndex).toBeGreaterThan(secondIndex);
+      expect(items[secondIndex].sent_by_name).toBe("Test Office User");
+      expect(items[secondIndex].status).toBe("sent");
+    });
+
+    test("includes automatic entries alongside manual ones, sent_by_name null for automatic", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const claimed = expectRpcSuccess(
+        await client.rpc("claim_automatic_document_reminder", {
+          p_applicant_id: applicantId,
+          p_recipient_email: email,
+          p_missing_document_types: ["identity_document"],
+        }),
+      ) as { reminder_id: string }[];
+      await client.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: claimed[0].reminder_id,
+        p_status: "sent",
+        p_recovery_token_id: null,
+      });
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 25 }),
+      ) as { items: { applicant_id: string; reminder_type: string; sent_by_name: string | null }[] }[];
+
+      const entry = result[0].items.find((item) => item.applicant_id === applicantId);
+      expect(entry).toBeDefined();
+      expect(entry!.reminder_type).toBe("automatic_reminder");
+      expect(entry!.sent_by_name).toBeNull();
+    });
+
+    test("respects pagination (page_size limits items, total_count still reflects the full set)", async () => {
+      const applicants = await Promise.all([freshEuApplicant(), freshEuApplicant(), freshEuApplicant()]);
+      for (const applicant of applicants) {
+        await client.rpc("office_record_document_reminder", {
+          p_applicant_id: applicant.applicantId,
+          p_sent_by: officeUserId,
+          p_reminder_type: "office_missing_documents_request",
+          p_recipient_email: applicant.email,
+          p_missing_document_types: ["identity_document"],
+          p_recovery_token_id: null,
+        });
+      }
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 2 }),
+      ) as { items: unknown[]; total_count: number }[];
+
+      expect(result[0].items).toHaveLength(2);
+      expect(result[0].total_count).toBeGreaterThanOrEqual(3);
+    });
+
+    test("an out-of-range page returns an empty items array, not an error", async () => {
+      const result = expectRpcSuccess(
+        await client.rpc("office_list_document_reminder_history", { p_page: 999999, p_page_size: 25 }),
+      ) as { items: unknown[] }[];
+      expect(result[0].items).toEqual([]);
+    });
+
+    test("page < 1 is rejected (P0004)", async () => {
+      const result = await client.rpc("office_list_document_reminder_history", { p_page: 0, p_page_size: 25 });
+      expectRpcError(result, "P0004");
+    });
+
+    test("page_size out of the 1-100 range is rejected (P0004)", async () => {
+      const result = await client.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 101 });
+      expectRpcError(result, "P0004");
+    });
+
+    test("anon cannot execute office_list_document_reminder_history", async () => {
+      const anon = createTestAnonClient();
+      const result = await anon.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 25 });
+      expectPermissionDenied(result);
+    });
+  });
+
+  // -----------------------------------------------------------------
+  // Scoped post-submission re-upload: applicant_has_open_document_request /
+  // applicant_open_document_request_requirement_ids, and the four
+  // document-mutation RPCs' widened guard.
+  // -----------------------------------------------------------------
+  describe("scoped post-submission re-upload authorization", () => {
+    test("applicant_has_open_document_request is false with no reminder ever sent", async () => {
+      const { applicantId } = await freshEuApplicant();
+      const requirementId = await requirementIdFor(applicantId, "identity_document");
+
+      const result = expectRpcSuccess(
+        await client.rpc("applicant_has_open_document_request", {
+          p_applicant_id: applicantId,
+          p_requirement_id: requirementId,
+        }),
+      );
+      expect(result).toBe(false);
+    });
+
+    test("applicant_has_open_document_request is true once requested and unfulfilled, false again once verified", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const requirementId = await requirementIdFor(applicantId, "identity_document");
+
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+
+      const open = expectRpcSuccess(
+        await client.rpc("applicant_has_open_document_request", {
+          p_applicant_id: applicantId,
+          p_requirement_id: requirementId,
+        }),
+      );
+      expect(open).toBe(true);
+
+      const documentId = await uploadAndConfirm(applicantId, requirementId);
+      await client.rpc("office_verify_applicant_document", {
+        p_applicant_id: applicantId,
+        p_document_id: documentId,
+        p_office_user_id: officeUserId,
+      });
+
+      const afterVerified = expectRpcSuccess(
+        await client.rpc("applicant_has_open_document_request", {
+          p_applicant_id: applicantId,
+          p_requirement_id: requirementId,
+        }),
+      );
+      expect(afterVerified).toBe(false);
+    });
+
+    test("applicant_open_document_request_requirement_ids returns exactly the requested, still-open requirement", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      const identityRequirementId = await requirementIdFor(applicantId, "identity_document");
+      const infectionRequirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
+
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+
+      const result = expectRpcSuccess(
+        await client.rpc("applicant_open_document_request_requirement_ids", { p_applicant_id: applicantId }),
+      ) as { requirement_id: string }[];
+      expect(result.map((r) => r.requirement_id)).toEqual([identityRequirementId]);
+      expect(result.map((r) => r.requirement_id)).not.toContain(infectionRequirementId);
+    });
+
+    test("a submitted applicant with an open request can upload for that exact requirement", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      await submitApplicant(applicantId);
+
+      // Office finds the uploaded identity_document unsatisfactory during
+      // review and rejects it via the real review RPC (documents remain
+      // in 'uploaded' status, not yet verified, right after submission —
+      // see uploadAndConfirm, which never verifies).
+      const { data: existingDoc } = await client
+        .from("applicant_documents")
+        .select("id")
+        .eq("applicant_id", applicantId)
+        .eq("document_type", "identity_document")
+        .single();
+      expectRpcSuccess(
+        await client.rpc("office_reject_applicant_document", {
+          p_applicant_id: applicantId,
+          p_document_id: existingDoc!.id,
+          p_office_user_id: officeUserId,
+          p_rejection_reason: "Bild ist unscharf, bitte erneut hochladen.",
+        }),
+      );
+
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+
+      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const fixture = tinyPngFixture();
+      const result = await client.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: requirementId,
+        p_original_filename: fixture.filename,
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      });
+      expectRpcSuccess(result);
+    });
+
+    test("a submitted applicant with NO open request is still rejected for that requirement (P0003) — the exception is scoped, not a blanket unlock", async () => {
+      const { applicantId } = await freshEuApplicant();
+      await submitApplicant(applicantId);
+
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
+      const fixture = tinyPngFixture();
+      const result = await client.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: requirementId,
+        p_original_filename: fixture.filename,
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      });
+      expectRpcError(result, "P0003");
+    });
+
+    test("a completed applicant is still fully rejected, even with an open request — the exception applies only to 'submitted'", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      await submitApplicant(applicantId);
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+      await dbPool.query("update public.applicants set status = 'completed' where id = $1", [applicantId]);
+
+      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const fixture = tinyPngFixture();
+      const result = await client.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: requirementId,
+        p_original_filename: fixture.filename,
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      });
+      expectRpcError(result, "P0003");
+    });
+
+    test("an in_progress applicant is unaffected — full upload access exactly as before this migration", async () => {
+      const { applicantId } = await freshEuApplicant();
+      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const fixture = tinyPngFixture();
+      const result = await client.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: requirementId,
+        p_original_filename: fixture.filename,
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      });
+      expectRpcSuccess(result);
+    });
+
+    test("confirm_document_upload, supersede_document, and confirm_document_replacement all honor the same scoped exception", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      await submitApplicant(applicantId);
+
+      const { data: existingDoc } = await client
+        .from("applicant_documents")
+        .select("id")
+        .eq("applicant_id", applicantId)
+        .eq("document_type", "identity_document")
+        .single();
+      expectRpcSuccess(
+        await client.rpc("office_reject_applicant_document", {
+          p_applicant_id: applicantId,
+          p_document_id: existingDoc!.id,
+          p_office_user_id: officeUserId,
+          p_rejection_reason: "Bild ist unscharf, bitte erneut hochladen.",
+        }),
+      );
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+
+      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const fixture = tinyPngFixture();
+
+      // prepare + confirm (new document)
+      const prep = expectRpcSuccess(
+        await client.rpc("prepare_document_upload", {
+          p_applicant_id: applicantId,
+          p_requirement_id: requirementId,
+          p_original_filename: fixture.filename,
+          p_mime_type: fixture.mimeType,
+          p_file_size: fixture.fileSize,
+          p_replaced_document_id: null,
+        }),
+      ) as { document_id: string; storage_path: string }[];
+      await uploadTinyFixture(client, prep[0].storage_path);
+      tracker.trackStoragePath(prep[0].storage_path);
+      expectRpcSuccess(
+        await client.rpc("confirm_document_upload", {
+          p_applicant_id: applicantId,
+          p_document_id: prep[0].document_id,
+        }),
+      );
+
+      // supersede_document
+      expectRpcSuccess(
+        await client.rpc("supersede_document", {
+          p_applicant_id: applicantId,
+          p_document_id: prep[0].document_id,
+        }),
+      );
+
+      // confirm_document_replacement: prepare a replacement for the
+      // still-rejected original document, then confirm the swap.
+      const replacementPrep = expectRpcSuccess(
+        await client.rpc("prepare_document_upload", {
+          p_applicant_id: applicantId,
+          p_requirement_id: requirementId,
+          p_original_filename: fixture.filename,
+          p_mime_type: fixture.mimeType,
+          p_file_size: fixture.fileSize,
+          p_replaced_document_id: existingDoc!.id,
+        }),
+      ) as { document_id: string; storage_path: string }[];
+      await uploadTinyFixture(client, replacementPrep[0].storage_path);
+      tracker.trackStoragePath(replacementPrep[0].storage_path);
+      expectRpcSuccess(
+        await client.rpc("confirm_document_replacement", {
+          p_applicant_id: applicantId,
+          p_new_document_id: replacementPrep[0].document_id,
+          p_replaced_document_id: existingDoc!.id,
+        }),
+      );
+    });
+  });
+
+  // -----------------------------------------------------------------
+  // internal_list_automatic_reminder_candidates
+  // -----------------------------------------------------------------
+  describe("internal_list_automatic_reminder_candidates", () => {
+    // first_activity_at, not created_at (the corrected trigger — see the
+    // migration's own header for why created_at was explicitly rejected
+    // as an approximation).
+    async function backdateFirstActivity(applicantId: string, hoursAgo: number) {
+      await dbPool.query(
+        "update public.applicants set first_activity_at = now() - interval '1 hour' * $2 where id = $1",
+        [applicantId, hoursAgo],
+      );
+    }
+
+    async function claimAndFinalize(applicantId: string, email: string, status: "sent" | "failed") {
+      const claimed = expectRpcSuccess(
+        await client.rpc("claim_automatic_document_reminder", {
+          p_applicant_id: applicantId,
+          p_recipient_email: email,
+          p_missing_document_types: ["identity_document"],
+        }),
+      ) as { reminder_id: string }[];
+      await client.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: claimed[0].reminder_id,
+        p_status: status,
+        p_recovery_token_id: null,
+      });
+    }
+
+    test("a freshly created applicant has first_activity_at set to (effectively) created_at", async () => {
+      const { applicantId } = await freshEuApplicant();
+      const { rows } = await dbPool.query(
+        "select created_at, first_activity_at from public.applicants where id = $1",
+        [applicantId],
+      );
+      expect(rows[0].first_activity_at).not.toBeNull();
+      expect(new Date(rows[0].first_activity_at).getTime()).toBeCloseTo(new Date(rows[0].created_at).getTime(), -2);
+    });
+
+    test("an applicant whose first activity was less than 48 hours ago is not a candidate", async () => {
+      const { applicantId } = await freshEuApplicant();
+      await backdateFirstActivity(applicantId, 47);
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates"),
+      ) as { applicant_id: string }[];
+      expect(result.map((r) => r.applicant_id)).not.toContain(applicantId);
+    });
+
+    test("an in_progress applicant whose first activity was 48+ hours ago is a candidate", async () => {
+      const { applicantId } = await freshEuApplicant();
+      await backdateFirstActivity(applicantId, 49);
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates"),
+      ) as { applicant_id: string; email: string; current_status: string | null; is_eu_citizen: boolean | null }[];
+      const candidate = result.find((r) => r.applicant_id === applicantId);
+      expect(candidate).toBeDefined();
+      expect(candidate!.is_eu_citizen).toBe(true);
+    });
+
+    test("last_activity_at moving forward (subsequent activity) does not change first_activity_at or candidacy", async () => {
+      const { applicantId } = await freshEuApplicant();
+      await backdateFirstActivity(applicantId, 49);
+      // A subsequent save touches last_activity_at (see update_personal_data's
+      // own convention) but must never touch first_activity_at.
+      expectRpcSuccess(await saveValidAddress(client, applicantId));
+
+      const { rows } = await dbPool.query("select first_activity_at from public.applicants where id = $1", [
+        applicantId,
+      ]);
+      const hoursAgo = (Date.now() - new Date(rows[0].first_activity_at).getTime()) / (1000 * 60 * 60);
+      expect(hoursAgo).toBeGreaterThan(48);
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates"),
+      ) as { applicant_id: string; email: string }[];
+      expect(result.map((r) => r.applicant_id)).toContain(applicantId);
+    });
+
+    test("a submitted applicant is never a candidate, however long ago their first activity was", async () => {
+      const { applicantId } = await freshEuApplicant();
+      await submitApplicant(applicantId);
+      await backdateFirstActivity(applicantId, 200);
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates"),
+      ) as { applicant_id: string }[];
+      expect(result.map((r) => r.applicant_id)).not.toContain(applicantId);
+    });
+
+    test("an applicant with a 'sent' automatic reminder on file is never a candidate again", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      await backdateFirstActivity(applicantId, 49);
+      await claimAndFinalize(applicantId, email, "sent");
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates"),
+      ) as { applicant_id: string }[];
+      expect(result.map((r) => r.applicant_id)).not.toContain(applicantId);
+    });
+
+    test("an applicant with a still-'claimed' (in-flight) automatic reminder is not a candidate — no second concurrent claim", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      await backdateFirstActivity(applicantId, 49);
+      await client.rpc("claim_automatic_document_reminder", {
+        p_applicant_id: applicantId,
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+      });
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates"),
+      ) as { applicant_id: string }[];
+      expect(result.map((r) => r.applicant_id)).not.toContain(applicantId);
+    });
+
+    test("an applicant whose only automatic attempt 'failed' is still a candidate — this is exactly the retry path", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      await backdateFirstActivity(applicantId, 49);
+      await claimAndFinalize(applicantId, email, "failed");
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates"),
+      ) as { applicant_id: string }[];
+      expect(result.map((r) => r.applicant_id)).toContain(applicantId);
+    });
+
+    test("an applicant with only a manual reminder on file is still a candidate for the automatic one", async () => {
+      const { applicantId, email } = await freshEuApplicant();
+      await backdateFirstActivity(applicantId, 49);
+      await client.rpc("office_record_document_reminder", {
+        p_applicant_id: applicantId,
+        p_sent_by: officeUserId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      });
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates"),
+      ) as { applicant_id: string }[];
+      expect(result.map((r) => r.applicant_id)).toContain(applicantId);
+    });
+
+    test("anon cannot execute internal_list_automatic_reminder_candidates", async () => {
+      const anon = createTestAnonClient();
+      const result = await anon.rpc("internal_list_automatic_reminder_candidates");
+      expectPermissionDenied(result);
+    });
+  });
+});
+
+if (!hasIsolatedTestEnvironment) {
+  test.skip("document reminder workflow RPC tests skipped: run `supabase start` and populate .env.test.local", () => {});
+}

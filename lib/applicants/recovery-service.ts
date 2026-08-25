@@ -102,6 +102,7 @@ export type ConsumeApplicantRecoveryResult =
       resumeToken: string;
       status: string;
       currentStep: number;
+      redirectTarget: string | null;
     }
   | { success: false };
 
@@ -153,5 +154,76 @@ export async function consumeApplicantRecovery(
     resumeToken: newResumeToken,
     status: result.status,
     currentStep: result.current_step,
+    redirectTarget: result.redirect_target,
   };
+}
+
+// ---------------------------------------------------------------------
+// Reminder-issued recovery tokens
+// ---------------------------------------------------------------------
+// Deliberately a separate function from requestApplicantRecovery above,
+// same reasoning as consumeApplicantRecovery's own separation: a
+// different flow (known applicant_id in, raw token out — no email
+// lookup, since the caller here is the reminder workflow itself, which
+// already knows exactly which applicant it's reminding) with its own
+// input/output shape. Both still write into the same
+// applicant_recovery_tokens table and are read back through the exact
+// same consumeApplicantRecovery/route.ts above — this is a second entry
+// point into one resume mechanism, not a second mechanism.
+
+// 3 days: long enough that an applicant who doesn't open the email
+// immediately still has a realistic window to act on it (unlike the
+// 30-minute self-service "I lost my link" token, which is answering a
+// completely different, immediate request). A fresh reminder — automatic
+// or manual — always issues a fresh token anyway, so this is not "how
+// long until the applicant is locked out", only "how stale can one
+// specific email's link get before a new one would be needed".
+const REMINDER_RECOVERY_TOKEN_LIFETIME_DAYS = 3;
+
+export type CreateReminderRecoveryTokenResult =
+  | { success: true; rawToken: string; recoveryTokenId: string }
+  | { success: false };
+
+/**
+ * Issues a fresh recovery token directly for a known applicant_id, via
+ * create_applicant_reminder_recovery_token. Same invalidate-prior-token
+ * behavior as the email-based path (only one unconsumed token per
+ * applicant at a time, regardless of how it was issued) — calling this
+ * while a self-service or earlier reminder token is still unconsumed
+ * silently supersedes it, which is correct: only the newest link should
+ * work.
+ */
+export async function createReminderRecoveryToken(
+  applicantId: string,
+): Promise<CreateReminderRecoveryTokenResult> {
+  const supabase = createAdminClient();
+
+  const rawToken = generateResumeToken();
+  const tokenHash = hashResumeToken(rawToken);
+  const expiresAt = new Date(
+    Date.now() + REMINDER_RECOVERY_TOKEN_LIFETIME_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+
+  const { data, error } = await supabase.rpc("create_applicant_reminder_recovery_token", {
+    p_applicant_id: applicantId,
+    p_token_hash: tokenHash,
+    p_expires_at: expiresAt,
+  });
+
+  if (error) {
+    console.error("Failed to create applicant reminder recovery token", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return { success: false };
+  }
+
+  const result = data?.[0];
+  if (!result?.recovery_token_id) {
+    console.error("Failed to create applicant reminder recovery token", {
+      code: "UNEXPECTED_RESPONSE_SHAPE",
+    });
+    return { success: false };
+  }
+
+  return { success: true, rawToken, recoveryTokenId: result.recovery_token_id };
 }
