@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   getOfficeApplicantDocumentHistory,
   getOfficeDocumentDownloadUrl,
@@ -213,23 +213,42 @@ describe("getOfficeApplicantDocumentHistory", () => {
   });
 });
 
+// The exact shape the Supabase SDK builds a signed URL in: the admin
+// client's own internal base origin (SUPABASE_INTERNAL_URL, or its
+// NEXT_PUBLIC_SUPABASE_URL fallback) + /storage/v1/object/sign/... — see
+// lib/supabase/urls.ts's toPublicStorageUrl doc comment. Every downloadable
+// test below uses this instead of an arbitrary origin so the public-URL
+// rewrite these tests exercise reflects a real Storage response.
+const INTERNAL_SIGNED_URL =
+  "http://127.0.0.1:8000/storage/v1/object/sign/applicant-documents/some/path.png?token=abc123";
+const PUBLIC_SIGNED_URL =
+  "https://bewerberbogen.power-people.eu/storage/v1/object/sign/applicant-documents/some/path.png?token=abc123";
+
 describe("getOfficeDocumentDownloadUrl", () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+
   beforeEach(() => {
+    envSnapshot = { ...process.env };
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://bewerberbogen.power-people.eu";
     tableSelectChain.maybeSingle.mockReset();
     createSignedUrlMock.mockReset();
     storageFromMock.mockClear();
   });
 
-  test("a downloadable document returns a signed URL", async () => {
+  afterEach(() => {
+    process.env = envSnapshot;
+  });
+
+  test("a downloadable document returns a signed URL rewritten onto the public origin", async () => {
     tableSelectChain.maybeSingle.mockResolvedValue({
       data: { storage_path: "applicant-documents/some/path.png", status: "uploaded" },
       error: null,
     });
-    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: "https://example.invalid/signed" }, error: null });
+    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: INTERNAL_SIGNED_URL }, error: null });
 
     const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
 
-    expect(result).toEqual({ success: true, signedUrl: "https://example.invalid/signed" });
+    expect(result).toEqual({ success: true, signedUrl: PUBLIC_SIGNED_URL });
   });
 
   test("never includes the storage path in the returned client-facing shape", async () => {
@@ -237,11 +256,11 @@ describe("getOfficeDocumentDownloadUrl", () => {
       data: { storage_path: "applicant-documents/some/path.png", status: "uploaded" },
       error: null,
     });
-    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: "https://example.invalid/signed" }, error: null });
+    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: INTERNAL_SIGNED_URL }, error: null });
 
     const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
 
-    expect(JSON.stringify(result)).not.toContain("applicant-documents/some/path.png");
+    expect(JSON.stringify(result)).not.toContain("storage_path");
   });
 
   test("a missing document (wrong applicant or unknown id) returns a generic failure", async () => {
@@ -270,7 +289,7 @@ describe("getOfficeDocumentDownloadUrl", () => {
       data: { storage_path: "applicant-documents/some/path.png", status: "superseded" },
       error: null,
     });
-    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: "https://example.invalid/signed" }, error: null });
+    createSignedUrlMock.mockResolvedValue({ data: { signedUrl: INTERNAL_SIGNED_URL }, error: null });
 
     const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
 

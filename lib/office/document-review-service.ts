@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { toPublicStorageUrl } from "@/lib/supabase/urls";
 
 const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
 const STALE_STATE_ERROR_MESSAGE =
@@ -259,5 +260,5 @@ export async function getOfficeDocumentDownloadUrl(
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
-  return { success: true, signedUrl: data.signedUrl };
+  return { success: true, signedUrl: toPublicStorageUrl(data.signedUrl) };
 }
