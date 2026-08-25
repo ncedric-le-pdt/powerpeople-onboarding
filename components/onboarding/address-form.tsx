@@ -73,18 +73,33 @@ export function AddressForm({ resumeTokenId, email, initialValues }: AddressForm
   const watchedCountry = useWatch({ control, name: "country" });
   const watchedCity = useWatch({ control, name: "city" });
 
+  // The German PLZ lookup applies whenever the applicant hasn't
+  // explicitly picked a different country yet — not only once they've
+  // already selected "Deutschland". "Land" renders below "Postleitzahl"/
+  // "Stadt" in this form, so a real applicant filling the page top-to-
+  // bottom types their postal code well before reaching the country
+  // field; gating on an exact "Deutschland" match meant the lookup could
+  // never fire for that (the normal) fill order, since `country` starts
+  // as "" (app/onboarding/[resumeTokenId]/address/page.tsx's own
+  // `draft?.country ?? ""`). Once the applicant *has* explicitly chosen
+  // a non-German country, a coincidentally 5-digit-numeric postal code
+  // must not trigger a German-specific lookup — this only suppresses
+  // that one explicit-non-Germany case.
+  const countryAllowsGermanPostalLookup =
+    watchedCountry === GERMANY_COUNTRY_NAME || watchedCountry === "";
+
   // Multi-locality PLZ candidates awaiting a manual choice (e.g. "01454"
   // resolves to four different towns) — never guessed, per the ticket's
   // own "do not silently choose an incorrect location" requirement.
   // Derived during render (no extra state, no effect-driven setState —
   // react-hooks/set-state-in-effect flags the latter): null whenever
-  // there's nothing to disambiguate — not Germany, not a multi-locality
-  // PLZ, or the applicant already picked/typed one of the candidates
-  // (comparing against the live `city` value is what makes the picker
-  // disappear again once resolved, without needing its own dismiss
-  // state).
+  // there's nothing to disambiguate — country already set to something
+  // other than Germany, not a multi-locality PLZ, or the applicant
+  // already picked/typed one of the candidates (comparing against the
+  // live `city` value is what makes the picker disappear again once
+  // resolved, without needing its own dismiss state).
   const plzCityCandidates = useMemo<readonly string[] | null>(() => {
-    if (watchedCountry !== GERMANY_COUNTRY_NAME) {
+    if (!countryAllowsGermanPostalLookup) {
       return null;
     }
     const cities = lookupGermanPostalCodeCities(watchedPostalCode ?? "");
@@ -92,23 +107,29 @@ export function AddressForm({ resumeTokenId, email, initialValues }: AddressForm
       return null;
     }
     return cities;
-  }, [watchedPostalCode, watchedCountry, watchedCity]);
+  }, [watchedPostalCode, countryAllowsGermanPostalLookup, watchedCity]);
 
   // Only the actual side effect (writing into react-hook-form's external
   // form state via setValue) belongs in an effect — deriving *whether*
   // to show the picker is handled entirely above, with no component
   // state of its own.
   useEffect(() => {
-    if (watchedCountry !== GERMANY_COUNTRY_NAME) {
+    if (!countryAllowsGermanPostalLookup) {
       return;
     }
     const cities = lookupGermanPostalCodeCities(watchedPostalCode ?? "");
     if (cities && cities.length === 1) {
       // Fast, clear feedback: a real, unambiguous PLZ fills Ort
-      // immediately, no extra click required.
+      // immediately, no extra click required. A recognized German PLZ
+      // is itself strong evidence of the country too — set it alongside
+      // Ort whenever the applicant hasn't already chosen one (never
+      // overrides an explicit non-empty choice).
       setValue("city", cities[0], { shouldValidate: true, shouldDirty: true });
+      if (watchedCountry === "") {
+        setValue("country", GERMANY_COUNTRY_NAME, { shouldValidate: true, shouldDirty: true });
+      }
     }
-  }, [watchedPostalCode, watchedCountry, setValue]);
+  }, [watchedPostalCode, countryAllowsGermanPostalLookup, watchedCountry, setValue]);
 
   const onSubmit = async (data: AddressFormValues) => {
     setServerError(null);

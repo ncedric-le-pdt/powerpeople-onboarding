@@ -13,11 +13,11 @@ const validPayload = {
   firstName: "Anaïs",
   lastName: "Müller-Lüdenscheid",
   dateOfBirth: "1990-05-15",
-  placeOfBirth: "",
-  countryOfBirth: "",
+  placeOfBirth: "Berlin",
+  countryOfBirth: "Deutschland",
   nationality: "Deutschland",
-  gender: "",
-  maritalStatus: "",
+  gender: "Männlich",
+  maritalStatus: "Ledig",
 };
 
 describe("personalDataSchema — valid payload", () => {
@@ -32,13 +32,26 @@ describe("personalDataSchema — valid payload", () => {
 });
 
 describe("personalDataSchema — required fields", () => {
-  test.each(["firstName", "lastName", "dateOfBirth", "nationality"])(
-    "rejects when %s is empty",
-    (field) => {
-      const result = personalDataSchema.safeParse({ ...validPayload, [field]: "" });
-      expect(result.success).toBe(false);
-    },
-  );
+  // Mannheim pilot ticket: every field on this first step is mandatory —
+  // placeOfBirth/countryOfBirth/gender/maritalStatus join the fields
+  // that were already required.
+  test.each([
+    "firstName",
+    "lastName",
+    "dateOfBirth",
+    "placeOfBirth",
+    "countryOfBirth",
+    "nationality",
+    "gender",
+    "maritalStatus",
+  ])("rejects when %s is empty", (field) => {
+    const result = personalDataSchema.safeParse({ ...validPayload, [field]: "" });
+    expect(result.success).toBe(false);
+  });
+
+  test("accepts the full payload when every field is filled", () => {
+    expect(personalDataSchema.safeParse(validPayload).success).toBe(true);
+  });
 });
 
 describe("personalDataSchema — nationality", () => {
@@ -55,7 +68,7 @@ describe("personalDataSchema — nationality", () => {
     ).toBe(false);
   });
 
-  test("countryOfBirth remains optional and independent of nationality", () => {
+  test("countryOfBirth is independent of nationality — need not match it", () => {
     const result = personalDataSchema.safeParse({
       ...validPayload,
       nationality: "Deutschland",
@@ -64,9 +77,18 @@ describe("personalDataSchema — nationality", () => {
     expect(result.success).toBe(true);
   });
 
-  test("countryOfBirth may be left empty regardless of nationality", () => {
+  // Mannheim pilot ticket: countryOfBirth is now required, unlike before.
+  test("rejects an empty countryOfBirth regardless of nationality", () => {
     const result = personalDataSchema.safeParse({ ...validPayload, countryOfBirth: "" });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
+  });
+
+  test("rejects an unrecognized countryOfBirth", () => {
+    const result = personalDataSchema.safeParse({
+      ...validPayload,
+      countryOfBirth: "Not A Real Country",
+    });
+    expect(result.success).toBe(false);
   });
 });
 
@@ -224,44 +246,32 @@ describe("personalDataSchema — minimum age 16", () => {
 });
 
 describe("toPersonalDataPayload", () => {
+  // Mannheim pilot ticket: every field on this step is now required, so
+  // toPersonalDataPayload no longer converts any "" -> null — there is
+  // no longer an optional-field boundary to convert at all. This mirrors
+  // nationality's own pre-existing "always a non-null string" behavior,
+  // now shared by every field on the type.
   const baseValues: PersonalDataFormValues = {
     firstName: "Anaïs",
     lastName: "Müller",
     dateOfBirth: "1990-05-15",
-    placeOfBirth: "",
-    countryOfBirth: "",
+    placeOfBirth: "Berlin",
+    countryOfBirth: "Deutschland",
     nationality: "Deutschland",
-    gender: "",
-    maritalStatus: "",
+    gender: "Männlich",
+    maritalStatus: "Ledig",
   };
 
-  test("converts empty optional strings to null", () => {
-    expect(toPersonalDataPayload(baseValues)).toMatchObject({
-      placeOfBirth: null,
-      countryOfBirth: null,
-      gender: null,
-      maritalStatus: null,
-    });
-  });
-
-  test("preserves populated optional fields", () => {
-    const payload = toPersonalDataPayload({
-      ...baseValues,
+  test("passes every field through unchanged — no field is optional anymore", () => {
+    expect(toPersonalDataPayload(baseValues)).toEqual({
+      firstName: "Anaïs",
+      lastName: "Müller",
+      dateOfBirth: "1990-05-15",
       placeOfBirth: "Berlin",
       countryOfBirth: "Deutschland",
+      nationality: "Deutschland",
       gender: "Männlich",
       maritalStatus: "Ledig",
     });
-    expect(payload).toMatchObject({
-      placeOfBirth: "Berlin",
-      countryOfBirth: "Deutschland",
-      gender: "Männlich",
-      maritalStatus: "Ledig",
-    });
-  });
-
-  test("nationality is always a non-null required string, never converted", () => {
-    const payload = toPersonalDataPayload(baseValues);
-    expect(payload.nationality).toBe("Deutschland");
   });
 });

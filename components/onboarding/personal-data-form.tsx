@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { SearchableCombobox } from "@/components/ui/searchable-combobox";
 import { Button } from "@/components/ui/button";
+import { DateOfBirthInput } from "@/components/onboarding/date-of-birth-input";
 
 type PersonalDataFormProps = {
   resumeTokenId: string;
@@ -134,17 +135,25 @@ export function PersonalDataForm({
         />
       </div>
 
-      <Input
-        label="Geburtsdatum"
-        type="date"
-        required
-        error={errors.dateOfBirth?.message}
-        {...register("dateOfBirth")}
+      <Controller
+        control={control}
+        name="dateOfBirth"
+        render={({ field, fieldState }) => (
+          <DateOfBirthInput
+            label="Geburtsdatum"
+            required
+            value={field.value}
+            onChange={field.onChange}
+            error={fieldState.error?.message}
+            disabled={isSubmitting}
+          />
+        )}
       />
 
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <Input
           label="Geburtsort"
+          required
           error={errors.placeOfBirth?.message}
           {...register("placeOfBirth")}
         />
@@ -155,6 +164,7 @@ export function PersonalDataForm({
             <SearchableCombobox
               id="countryOfBirth"
               label="Geburtsland"
+              required
               value={field.value}
               onChange={field.onChange}
               options={countryOptions}
@@ -194,6 +204,7 @@ export function PersonalDataForm({
           render={({ field, fieldState }) => (
             <Select
               label="Geschlecht"
+              required
               placeholder="Bitte wählen"
               options={genderOptions}
               error={fieldState.error?.message}
@@ -210,6 +221,7 @@ export function PersonalDataForm({
         render={({ field, fieldState }) => (
           <Select
             label="Familienstand"
+            required
             placeholder="Bitte wählen"
             options={maritalStatusOptions}
             error={fieldState.error?.message}

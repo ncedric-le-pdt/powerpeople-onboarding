@@ -192,6 +192,33 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
       expectRpcError(result, "P0004");
     });
 
+    // Mannheim pilot ticket: place_of_birth/country_of_birth/gender/
+    // marital_status move from optional to required (personal-data-schema.ts
+    // and 20260825050000_require_personal_data_fields_for_submission.sql).
+    // update_personal_data itself still just persists whatever it's given
+    // (see personal-data.test.ts — no completeness enforcement there by
+    // design), so this exercises the actual bug scenario: a column left
+    // null in the database, caught only at the final submission gate.
+    test.each([
+      ["place_of_birth"],
+      ["country_of_birth"],
+      ["gender"],
+      ["marital_status"],
+    ])("missing personal data field %s rejects with P0004", async (column) => {
+      const { applicantId } = await createSyntheticApplicant(client);
+      tracker.track(applicantId);
+      await completeEuApplicantProfile(client, applicantId);
+      await dbPool.query(
+        `update public.applicant_profiles set ${column} = null where applicant_id = $1`,
+        [applicantId],
+      );
+      const result = await client.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        ...VALID_DECLARATIONS,
+      });
+      expectRpcError(result, "P0004");
+    });
+
     test("Tax ID left null still allows a successful submission (Tax ID is optional)", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);

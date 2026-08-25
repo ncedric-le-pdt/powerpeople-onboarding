@@ -29,34 +29,41 @@ export async function selectFromCombobox(
   await listbox.getByRole("option").first().click();
 }
 
+// Geburtsdatum is a <fieldset><legend>Geburtsdatum</legend> grouping
+// three independently-labeled segments (Tag/Monat/Jahr) — see
+// components/onboarding/date-of-birth-input.tsx. No single "Geburtsdatum"
+// input exists any more to .fill() directly.
+export async function fillDateOfBirth(page: Page, isoDate: string): Promise<void> {
+  const [year, month, day] = isoDate.split("-");
+  const group = page.getByRole("group", { name: "Geburtsdatum" });
+  await group.getByLabel("Tag", { exact: false }).selectOption(day);
+  await group.getByLabel("Monat", { exact: false }).selectOption(month);
+  await group.getByLabel("Jahr", { exact: false }).fill(year);
+}
+
+// Mannheim pilot ticket: every field on this step is now mandatory —
+// placeOfBirth/countryOfBirth/gender/maritalStatus are no longer
+// optional here either, matching lib/onboarding/personal-data-schema.ts.
 export type PersonalDataInput = {
   firstName: string;
   lastName: string;
   dateOfBirth: string;
-  placeOfBirth?: string;
-  countryOfBirth?: string;
+  placeOfBirth: string;
+  countryOfBirth: string;
   nationality: string;
-  gender?: string;
-  maritalStatus?: string;
+  gender: string;
+  maritalStatus: string;
 };
 
 export async function fillPersonalDataStep(page: Page, input: PersonalDataInput): Promise<void> {
   await page.getByLabel("Vorname", { exact: false }).fill(input.firstName);
   await page.getByLabel("Nachname", { exact: false }).fill(input.lastName);
-  await page.getByLabel("Geburtsdatum", { exact: false }).fill(input.dateOfBirth);
-  if (input.placeOfBirth) {
-    await page.getByLabel("Geburtsort", { exact: false }).fill(input.placeOfBirth);
-  }
-  if (input.countryOfBirth) {
-    await selectFromCombobox(page, "Geburtsland", input.countryOfBirth);
-  }
+  await fillDateOfBirth(page, input.dateOfBirth);
+  await page.getByLabel("Geburtsort", { exact: false }).fill(input.placeOfBirth);
+  await selectFromCombobox(page, "Geburtsland", input.countryOfBirth);
   await selectFromCombobox(page, "Staatsangehörigkeit", input.nationality);
-  if (input.gender) {
-    await page.getByLabel("Geschlecht", { exact: false }).selectOption({ label: input.gender });
-  }
-  if (input.maritalStatus) {
-    await page.getByLabel("Familienstand", { exact: false }).selectOption({ label: input.maritalStatus });
-  }
+  await page.getByLabel("Geschlecht", { exact: false }).selectOption({ label: input.gender });
+  await page.getByLabel("Familienstand", { exact: false }).selectOption({ label: input.maritalStatus });
 }
 
 export type AddressInput = {

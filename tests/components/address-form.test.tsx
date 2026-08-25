@@ -54,8 +54,10 @@ async function selectCountry(user: ReturnType<typeof userEvent.setup>, countryNa
 async function fillRequiredFields(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText("Straße", { exact: false }), "Musterstraße");
   await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "12a");
+  // 10115 is a real, single-locality Berlin PLZ — Stadt (and Land) are
+  // auto-filled by this point, so they're not typed manually here.
   await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "10115");
-  await user.type(screen.getByLabelText("Stadt", { exact: false }), "Berlin");
+  await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Berlin"));
   await selectCountry(user, "Deutschland");
   await user.type(screen.getByLabelText("Telefonnummer", { exact: false }), "+49 151 23456789");
 }
@@ -118,7 +120,7 @@ describe("AddressForm", () => {
     await user.type(screen.getByLabelText("Straße", { exact: false }), "Musterstraße");
     await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "12a");
     await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "10115");
-    await user.type(screen.getByLabelText("Stadt", { exact: false }), "Berlin");
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Berlin"));
     await selectCountry(user, "Deutschland");
 
     const phoneInput = screen.getByLabelText("Telefonnummer", { exact: false });
@@ -149,7 +151,10 @@ describe("AddressForm", () => {
     await user.type(screen.getByLabelText("Straße", { exact: false }), "Musterstraße");
     await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "12a");
     await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "10115");
-    await user.type(screen.getByLabelText("Stadt", { exact: false }), "Berlin");
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Berlin"));
+    // Explicitly choosing a different country must override the PLZ's
+    // own auto-filled "Deutschland" guess — an explicit choice always
+    // wins.
     await selectCountry(user, "Kamerun");
     await user.type(screen.getByLabelText("Telefonnummer", { exact: false }), "+49 151 23456789");
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
@@ -167,7 +172,11 @@ describe("AddressForm", () => {
 
     await user.type(screen.getByLabelText("Straße", { exact: false }), "Musterstraße");
     await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "12a");
-    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "10115");
+    // An unrecognized PLZ, deliberately: a real one would auto-fill
+    // country to "Deutschland" (see the auto-fill describe block below),
+    // which would defeat this test's own premise of country staying
+    // unset.
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "00000");
     await user.type(screen.getByLabelText("Stadt", { exact: false }), "Berlin");
     await user.type(screen.getByLabelText("Telefonnummer", { exact: false }), "+49 151 23456789");
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
@@ -185,7 +194,7 @@ describe("AddressForm", () => {
     await user.type(screen.getByLabelText("Straße", { exact: false }), "Musterstraße");
     await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "12a");
     await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "10115");
-    await user.type(screen.getByLabelText("Stadt", { exact: false }), "Berlin");
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Berlin"));
     await selectCountry(user, "Deutschland");
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
@@ -202,7 +211,7 @@ describe("AddressForm", () => {
     await user.type(screen.getByLabelText("Straße", { exact: false }), "Musterstraße");
     await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "12a");
     await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "10115");
-    await user.type(screen.getByLabelText("Stadt", { exact: false }), "Berlin");
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Berlin"));
     await selectCountry(user, "Deutschland");
     await user.type(screen.getByLabelText("Telefonnummer", { exact: false }), "call me maybe");
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
@@ -283,7 +292,10 @@ describe("AddressForm", () => {
     await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "5b");
     await user.type(screen.getByLabelText("Adresszusatz", { exact: false }), "Hinterhaus");
     await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "80331");
-    await user.type(screen.getByLabelText("Stadt", { exact: false }), "München");
+    // 80331 is a real, single-locality Munich PLZ, so Stadt (and Land)
+    // are already auto-filled at this point — no manual typing needed,
+    // matching how an applicant would actually experience this form.
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("München"));
     await selectCountry(user, "Deutschland");
     await user.type(screen.getByLabelText("Telefonnummer", { exact: false }), "+49 89 1234567");
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
@@ -367,5 +379,84 @@ describe("AddressForm — German postal code auto-fill", () => {
 
     expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("");
     expect(screen.queryByLabelText("Ort auswählen", { exact: false })).not.toBeInTheDocument();
+  });
+
+  // Production regression: this is the actual bug. A real applicant
+  // fills the form top-to-bottom — Postleitzahl/Stadt render *above*
+  // Land — so country is still "" (its real default for a fresh
+  // applicant, see address/page.tsx's own `draft?.country ?? ""`) at
+  // the moment the PLZ is typed. The auto-fill must fire right then,
+  // without requiring the applicant to have already picked "Deutschland"
+  // first.
+  test("a real PLZ auto-fills Ort immediately, before the country field has been touched at all", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "67547");
+
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Worms"));
+  });
+
+  // A recognized German PLZ is itself strong evidence of the country —
+  // filling it in alongside Ort means the applicant doesn't have to
+  // separately go pick "Deutschland" for the fields to be consistent.
+  test("a real PLZ also fills in Land as Deutschland, when the applicant hasn't chosen a country yet", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "67547");
+
+    await waitFor(() => expect(screen.getByLabelText("Land", { exact: false })).toHaveValue("🇩🇪 Deutschland"));
+  });
+
+  test("the multi-locality picker also appears before the country field has been touched", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "01454");
+
+    const picker = await screen.findByLabelText("Ort auswählen", { exact: false });
+    expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("");
+
+    await user.selectOptions(picker, "Radeberg");
+    await waitFor(() => expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("Radeberg"));
+  });
+
+  // An explicit non-German country choice must never be silently
+  // overridden by a later, coincidentally 5-digit-numeric postal code —
+  // the auto-fill only ever fills a blank country, never replaces one
+  // the applicant already picked.
+  test("an already-chosen non-German country is not overridden by a later PLZ entry", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await selectCountry(user, "Kamerun");
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "67547");
+
+    expect(screen.getByLabelText("Land", { exact: false })).toHaveValue("🇨🇲 Kamerun");
+    expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("");
+  });
+
+  test("an unknown PLZ fails gracefully even before the country field has been touched", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Straße", { exact: false }), "Musterstraße");
+    await user.type(screen.getByLabelText("Hausnummer", { exact: false }), "12a");
+    await user.type(screen.getByLabelText("Postleitzahl", { exact: false }), "00000");
+    await user.type(screen.getByLabelText("Telefonnummer", { exact: false }), "+49 151 23456789");
+
+    expect(screen.getByLabelText("Stadt", { exact: false })).toHaveValue("");
+    expect(screen.queryByLabelText("Ort auswählen", { exact: false })).not.toBeInTheDocument();
+
+    // Land was never touched, so it's still empty — the required-field
+    // error is expected here too, but that's unrelated to this test's
+    // point (the unknown-PLZ error rendering safely, with no crash).
+    await selectCountry(user, "Deutschland");
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+    expect(
+      await screen.findByText("Diese Postleitzahl existiert nicht. Bitte überprüfen Sie Ihre Eingabe."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
   });
 });
