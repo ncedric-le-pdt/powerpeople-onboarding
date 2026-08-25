@@ -281,3 +281,211 @@ describe("getOfficeApplicantDetail", () => {
     expect(result.detail.documents).toEqual([]);
   });
 });
+
+// Mannheim pilot ticket: Office document visibility cleanup. FULL_DETAIL_ROW
+// is current_status="employed", is_eu_citizen=true — so identity_document
+// and infection_protection_instruction are currently applicable, while
+// residence_permit/work_permit (non-EU only) and school_certificate/
+// university_enrollment_certificate (student statuses only) are not. This
+// never touches office_get_applicant_documents or seed_applicant_document_
+// requirements — it's a pure filter over the DTO this function already
+// assembles.
+function documentRow(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    requirement_id: "10000000-0000-0000-0000-000000000000",
+    document_type: "identity_document",
+    is_required: true,
+    document_id: null,
+    status: null,
+    original_filename: null,
+    uploaded_at: null,
+    rejection_reason: null,
+    ...overrides,
+  };
+}
+
+describe("getOfficeApplicantDetail — document visibility filter", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+  });
+
+  test("a required, currently-applicable document stays visible even when missing", async () => {
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] },
+      documents: { data: [documentRow({ document_type: "identity_document", is_required: true, document_id: null })] },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.documents.map((d) => d.documentType)).toContain("identity_document");
+  });
+
+  test("a required, currently-applicable, uploaded document stays visible", async () => {
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] },
+      documents: {
+        data: [
+          documentRow({
+            document_type: "infection_protection_instruction",
+            is_required: true,
+            document_id: "aaaaaaaa-0000-0000-0000-000000000000",
+            status: "uploaded",
+          }),
+        ],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.documents.map((d) => d.documentType)).toContain("infection_protection_instruction");
+  });
+
+  test("an irrelevant document type (not applicable, never uploaded) is hidden", async () => {
+    // school_certificate: FULL_DETAIL_ROW's current_status is "employed",
+    // not "school_student" — a stale row (e.g. left over from a prior
+    // status), never uploaded.
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] },
+      documents: {
+        data: [
+          documentRow({
+            requirement_id: "20000000-0000-0000-0000-000000000000",
+            document_type: "school_certificate",
+            is_required: false,
+            document_id: null,
+          }),
+        ],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.documents).toEqual([]);
+  });
+
+  test("a normally-optional document that was uploaded anyway stays visible, even if no longer applicable", async () => {
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] },
+      documents: {
+        data: [
+          documentRow({
+            requirement_id: "30000000-0000-0000-0000-000000000000",
+            document_type: "school_certificate",
+            is_required: false,
+            document_id: "bbbbbbbb-0000-0000-0000-000000000000",
+            status: "uploaded",
+            original_filename: "zeugnis.pdf",
+          }),
+        ],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.documents.map((d) => d.documentType)).toContain("school_certificate");
+  });
+
+  test("a currently-applicable optional document with nothing uploaded yet stays visible (not hidden just for being optional)", async () => {
+    const nonEuRow = { ...FULL_DETAIL_ROW, is_eu_citizen: false };
+    mockRpcResponses({
+      detail: { data: [nonEuRow] },
+      documents: {
+        data: [
+          documentRow({
+            requirement_id: "40000000-0000-0000-0000-000000000000",
+            document_type: "residence_permit",
+            is_required: false,
+            document_id: null,
+          }),
+        ],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    // Applicable (non-EU) but never uploaded, is_required=false — still
+    // shown, matching "do not hide a document merely because it is
+    // currently missing if it is [currently applicable to the applicant]".
+    expect(result.detail.documents.map((d) => d.documentType)).toContain("residence_permit");
+  });
+
+  test("that same optional document is hidden once EU status no longer applies and nothing was uploaded", async () => {
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] }, // is_eu_citizen: true here
+      documents: {
+        data: [
+          documentRow({
+            requirement_id: "50000000-0000-0000-0000-000000000000",
+            document_type: "residence_permit",
+            is_required: false,
+            document_id: null,
+          }),
+        ],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.documents).toEqual([]);
+  });
+
+  test("a mixed set: only the applicable-or-uploaded rows survive, in canonical order", async () => {
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] }, // employed, EU citizen
+      documents: {
+        data: [
+          documentRow({
+            requirement_id: "60000000-0000-0000-0000-000000000000",
+            document_type: "infection_protection_instruction",
+            is_required: true,
+            document_id: null,
+          }),
+          documentRow({
+            requirement_id: "70000000-0000-0000-0000-000000000000",
+            document_type: "identity_document",
+            is_required: true,
+            document_id: "cccccccc-0000-0000-0000-000000000000",
+            status: "uploaded",
+          }),
+          // Stale, never applicable now, never uploaded — must be hidden.
+          documentRow({
+            requirement_id: "80000000-0000-0000-0000-000000000000",
+            document_type: "university_enrollment_certificate",
+            is_required: false,
+            document_id: null,
+          }),
+          // Stale but was uploaded — must stay visible.
+          documentRow({
+            requirement_id: "90000000-0000-0000-0000-000000000000",
+            document_type: "work_permit",
+            is_required: false,
+            document_id: "dddddddd-0000-0000-0000-000000000000",
+            status: "verified",
+          }),
+        ],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.documents.map((d) => d.documentType)).toEqual([
+      "identity_document",
+      "work_permit",
+      "infection_protection_instruction",
+    ]);
+  });
+});

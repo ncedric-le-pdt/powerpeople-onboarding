@@ -109,6 +109,99 @@ test.describe("Office applicant detail", () => {
     await expect(page.getByText("Hochgeladen", { exact: true })).toBeVisible();
     expect(bodyText).not.toContain("applicant-documents/");
     expect(bodyText).not.toContain(prep.storage_path);
+
+    // Mannheim pilot ticket: the Datenschutz label is shortened and never
+    // leaks the internal dev-placeholder version string, regardless of
+    // page state.
+    await expect(page.getByText("Datenschutz", { exact: true })).toBeVisible();
+    await expect(page.getByText("Datenschutz-Version")).toHaveCount(0);
+    expect(bodyText.toLowerCase()).not.toContain("draft-v1");
+    expect(bodyText.toLowerCase()).not.toContain("draft v1");
+  });
+
+  // Mannheim pilot ticket: Office document visibility cleanup. A document
+  // type that no longer applies to the applicant's current profile and
+  // was never uploaded must be hidden entirely; one that's no longer
+  // applicable but WAS uploaded must stay visible (with its review
+  // actions intact); a newly-applicable, still-missing required document
+  // must also stay visible. seed_applicant_document_requirements is
+  // additive-only (upsert, never delete) — this reproduces the exact
+  // staleness scenario described in this ticket's architecture report by
+  // changing the applicant's nationality after requirements were already
+  // seeded for the old value, without ever re-seeding away the old rows.
+  test("a document type no longer applicable is hidden once never uploaded, but stays visible if it was uploaded before going stale", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2estale${randomUUID().slice(0, 8)}`;
+    const { applicantId } = await createSyntheticApplicant(serviceClient, {
+      email: `${marker}@example.invalid`,
+    });
+    tracker.track(applicantId);
+    await saveValidPersonalData(serviceClient, applicantId, {
+      firstName: `${marker}Jean`,
+      lastName: "Muster",
+      nationality: "Kamerun", // non-EU: residence_permit/work_permit apply
+    });
+
+    await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
+
+    // Upload work_permit while it's still genuinely applicable.
+    const { data: workPermitReq } = await serviceClient
+      .from("applicant_document_requirements")
+      .select("id")
+      .eq("applicant_id", applicantId)
+      .eq("document_type", "work_permit");
+    const workPermitRequirementId = workPermitReq![0].id as string;
+    const fixture = tinyPngFixture();
+    const prep = (
+      await serviceClient.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: workPermitRequirementId,
+        p_original_filename: fixture.filename,
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      })
+    ).data![0] as { document_id: string; storage_path: string };
+    await uploadTinyFixture(serviceClient, prep.storage_path);
+    tracker.trackStoragePath(prep.storage_path);
+    await serviceClient.rpc("confirm_document_upload", {
+      p_applicant_id: applicantId,
+      p_document_id: prep.document_id,
+    });
+
+    // residence_permit is left untouched — applicable, seeded, never
+    // uploaded.
+
+    // Now switch to an EU nationality. residence_permit/work_permit stop
+    // applying; identity_document newly applies. Re-seeding (as a real
+    // visit to /documents would trigger) never deletes the now-stale
+    // residence_permit/work_permit rows — it only adds identity_document.
+    await saveValidPersonalData(serviceClient, applicantId, {
+      firstName: `${marker}Jean`,
+      lastName: "Muster",
+      nationality: "Deutschland",
+    });
+    await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants/${applicantId}`);
+
+    // Newly applicable, required, still missing — visible.
+    await expect(page.getByText("Ausweisdokument")).toBeVisible();
+    // Always applicable, required, still missing — visible.
+    await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
+
+    // Stale, was uploaded before going stale — stays visible, and its
+    // review action (Öffnen) is still present.
+    const workPermitRow = page.getByRole("row", { name: /Arbeitserlaubnis/ });
+    await expect(workPermitRow).toBeVisible();
+    await expect(workPermitRow.getByRole("button", { name: "Öffnen" })).toBeVisible();
+
+    // Stale, never uploaded — hidden entirely.
+    await expect(page.getByText("Aufenthaltstitel")).toHaveCount(0);
   });
 
   // Both not-found tests assert the rendered UI, not response.status().

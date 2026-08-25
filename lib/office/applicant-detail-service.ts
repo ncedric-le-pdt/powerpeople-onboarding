@@ -1,7 +1,10 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { maskTrailing4 } from "@/lib/utils/masking";
-import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
+import {
+  DOCUMENT_REQUIREMENT_DEFINITIONS,
+  deriveApplicableDocumentRequirements,
+} from "@/lib/onboarding/document-requirements";
 import type {
   OfficeApplicantCurrentStatus,
   OfficeApplicantStatus,
@@ -305,13 +308,50 @@ export async function getOfficeApplicantDetail(applicantId: string): Promise<Off
   }
 
   const documentRows = (documentsResult.data ?? []) as OfficeGetApplicantDocumentsRpcRow[];
+  const mappedDetail = mapDetailRow(detailRow);
+
+  // Mannheim pilot ticket (Office document visibility cleanup): a row
+  // stays visible only when it's currently applicable to this applicant
+  // OR already has a document on it — never both-false. This is a
+  // display-only filter over the DTO already assembled below; it never
+  // touches office_get_applicant_documents, seed_applicant_document_
+  // requirements, or is_required itself.
+  //
+  // "Currently applicable" is deliberately NOT the same thing as
+  // row.isRequired — is_required is false in the DB for several types
+  // (residence_permit, work_permit, school_certificate, university_
+  // enrollment_certificate) even when they fully apply to this
+  // applicant right now (see document-requirements.ts's own
+  // isVisuallyRequired), so filtering on isRequired alone would wrongly
+  // hide a currently-relevant, still-missing optional document. Instead
+  // this recomputes true current applicability with the exact same
+  // pure function the applicant-facing app already uses
+  // (deriveApplicableDocumentRequirements), fed by this applicant's own
+  // current profile — the same values office_get_applicant_documents'
+  // own migration comment describes as what a requirement row can lag
+  // behind once seeded (e.g. a status change after
+  // seed_applicant_document_requirements last ran, which is additive-
+  // only and never deletes a now-inapplicable row). That staleness is a
+  // pre-existing condition of the seeding RPC, not something introduced
+  // or fixed here — this filter only prevents it from ever reaching the
+  // Office UI when nothing was ever uploaded for it.
+  const applicableDocumentTypes = new Set(
+    deriveApplicableDocumentRequirements({
+      currentStatus: mappedDetail.currentStatus,
+      isEuCitizen: mappedDetail.isEuCitizen,
+    }).map((definition) => definition.documentType),
+  );
 
   return {
     status: "found",
     detail: {
-      ...mapDetailRow(detailRow),
+      ...mappedDetail,
       documents: documentRows
         .map(mapDocumentRow)
+        .filter(
+          (document) =>
+            applicableDocumentTypes.has(document.documentType) || document.documentId !== null,
+        )
         .sort((a, b) => canonicalDocumentOrderIndex(a.documentType) - canonicalDocumentOrderIndex(b.documentType)),
     },
   };
