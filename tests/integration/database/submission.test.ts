@@ -7,6 +7,10 @@ import {
   completeEuApplicantProfile,
   completeNonEuApplicantProfile,
   createSyntheticApplicant,
+  saveValidAddress,
+  saveValidAdditionalInfo,
+  saveValidBankDetails,
+  saveValidEmployment,
   saveValidPersonalData,
 } from "../../helpers/applicant-fixtures";
 import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
@@ -198,6 +202,39 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
         .eq("applicant_id", applicantId)
         .single();
       expect(data?.tax_id).toBeNull();
+
+      const result = await client.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        ...VALID_DECLARATIONS,
+      });
+      expectRpcSuccess(result);
+    });
+
+    // Regression test (production bug, 20260825000000_fix_desired_start_date_
+    // completeness_check.sql): Ticket 5.11.3 made desiredStartDate optional
+    // at the schema level (lib/onboarding/employment-schema.ts — "empty is
+    // always valid"), but submit_applicant_onboarding kept requiring it
+    // non-null until this fix, so a real applicant who legitimately left it
+    // blank could never submit. completeEuApplicantProfile always supplies
+    // a date (see its own call to saveValidEmployment), so this exercises
+    // update_employment directly with desiredStartDate left at its default
+    // null instead, to reproduce exactly what a real "left it blank"
+    // applicant's stored row looks like.
+    test("desired start date left blank still allows a successful submission (desired start date is optional)", async () => {
+      const { applicantId } = await createSyntheticApplicant(client);
+      tracker.track(applicantId);
+      await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
+      await saveValidAddress(client, applicantId);
+      expectRpcSuccess(await saveValidEmployment(client, applicantId));
+      await saveValidBankDetails(client, applicantId);
+      await saveValidAdditionalInfo(client, applicantId);
+
+      const { data } = await client
+        .from("applicant_profiles")
+        .select("desired_start_date")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(data?.desired_start_date).toBeNull();
 
       const result = await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
