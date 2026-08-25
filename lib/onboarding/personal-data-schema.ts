@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { COUNTRY_NAMES } from "@/lib/data/country-utils";
 import { GENDER_VALUES, MARITAL_STATUS_VALUES } from "@/lib/onboarding/personal-data-options";
-import { optionalText, optionalFromSet } from "@/lib/onboarding/form-validators";
+import { optionalFromSet, requiredText } from "@/lib/onboarding/form-validators";
 import { calculateAge } from "@/lib/utils/age";
 
 const MAX_NAME_LENGTH = 100;
@@ -70,11 +70,21 @@ export const personalDataSchema = z.object({
     .refine(isValidCalendarDate, "Bitte geben Sie ein gültiges Geburtsdatum ein.")
     .refine(isNotFutureDate, "Bitte geben Sie ein gültiges Geburtsdatum ein.")
     .refine(isAtLeastMinimumAge, "Sie müssen mindestens 16 Jahre alt sein."),
-  placeOfBirth: optionalText(MAX_TEXT_LENGTH),
+  // Required (Mannheim pilot ticket): every field on this first step is
+  // now mandatory — this is the one onboarding step collected in full
+  // before an applicant can be considered pilot-ready, unlike every
+  // later step, which stays exactly as optional/conditional as before.
+  placeOfBirth: requiredText(MAX_TEXT_LENGTH, "Bitte geben Sie Ihren Geburtsort ein."),
+  // Same "optionalFromSet + refine non-empty" composition nationality
+  // already used below, applied here for the same reason: a stored
+  // value outside the current COUNTRY_NAMES set is still *displayed*
+  // via personal-data-form.tsx's withUnknownValueFallback, so nothing
+  // is silently hidden — this only blocks saving without picking a
+  // supported value.
   countryOfBirth: optionalFromSet(
     COUNTRY_NAMES,
     "Bitte wählen Sie ein Land aus der Liste aus.",
-  ),
+  ).refine((value) => value !== "", "Bitte wählen Sie ein Land aus der Liste aus."),
   // Required (Ticket 5.11.6B) — nationality is now the sole,
   // authoritative source for EU/non-EU classification, so an empty or
   // unrecognized value can no longer be saved. A stored value that
@@ -88,11 +98,14 @@ export const personalDataSchema = z.object({
     COUNTRY_NAMES,
     "Bitte wählen Sie eine Staatsangehörigkeit aus der Liste aus.",
   ).refine((value) => value !== "", "Bitte wählen Sie eine Staatsangehörigkeit aus der Liste aus."),
-  gender: optionalFromSet(GENDER_VALUES, "Bitte wählen Sie eine gültige Option aus."),
+  gender: optionalFromSet(GENDER_VALUES, "Bitte wählen Sie eine gültige Option aus.").refine(
+    (value) => value !== "",
+    "Bitte wählen Sie eine gültige Option aus.",
+  ),
   maritalStatus: optionalFromSet(
     MARITAL_STATUS_VALUES,
     "Bitte wählen Sie eine gültige Option aus.",
-  ),
+  ).refine((value) => value !== "", "Bitte wählen Sie eine gültige Option aus."),
 });
 
 // Deliberately a flat all-string type — matches what the HTML form
@@ -105,21 +118,18 @@ export type PersonalDataPayload = {
   firstName: string;
   lastName: string;
   dateOfBirth: string;
-  placeOfBirth: string | null;
-  countryOfBirth: string | null;
-  // Required (Ticket 5.11.6B) — the schema's own refine() guarantees a
-  // non-empty, canonical value by the time toPersonalDataPayload runs, so
-  // unlike every other field on this type there is no "" -> null
-  // conversion to perform for nationality.
+  // Every field below is required (Mannheim pilot ticket) or already
+  // was (nationality, Ticket 5.11.6B) — the schema's own refine() calls
+  // guarantee a non-empty, canonical value by the time
+  // toPersonalDataPayload runs, so there is no "" -> null conversion to
+  // perform for any field on this step anymore.
+  placeOfBirth: string;
+  countryOfBirth: string;
   nationality: string;
-  gender: string | null;
-  maritalStatus: string | null;
+  gender: string;
+  maritalStatus: string;
 };
 
-// Converts empty optional fields to null at the client/server boundary,
-// right before they're sent to be saved — kept separate from the Zod
-// schema itself so the schema's validated shape stays a plain, simple
-// all-string object.
 export function toPersonalDataPayload(
   values: PersonalDataFormValues,
 ): PersonalDataPayload {
@@ -127,10 +137,10 @@ export function toPersonalDataPayload(
     firstName: values.firstName,
     lastName: values.lastName,
     dateOfBirth: values.dateOfBirth,
-    placeOfBirth: values.placeOfBirth === "" ? null : values.placeOfBirth,
-    countryOfBirth: values.countryOfBirth === "" ? null : values.countryOfBirth,
+    placeOfBirth: values.placeOfBirth,
+    countryOfBirth: values.countryOfBirth,
     nationality: values.nationality,
-    gender: values.gender === "" ? null : values.gender,
-    maritalStatus: values.maritalStatus === "" ? null : values.maritalStatus,
+    gender: values.gender,
+    maritalStatus: values.maritalStatus,
   };
 }

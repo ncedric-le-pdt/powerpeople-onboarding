@@ -43,6 +43,7 @@ test.describe("EU applicant journey (Deutschland)", () => {
       lastName: "Testperson",
       dateOfBirth: "1990-05-15",
       placeOfBirth: "Berlin",
+      countryOfBirth: "Deutschland",
       nationality: "Deutschland",
       gender: "Männlich",
       maritalStatus: "Ledig",
