@@ -92,6 +92,7 @@ function requirement(overrides: Partial<DocumentRequirementRecord> = {}): Docume
     dueAt: null,
     satisfiedAt: null,
     maxFiles: 2,
+    openForPostSubmissionReupload: false,
     ...overrides,
   };
 }

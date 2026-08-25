@@ -81,12 +81,16 @@ describe("ApplicantDocumentsSection", () => {
     ).toBeInTheDocument();
   });
 
-  test("a required, not-yet-uploaded document shows the type label, 'Nicht hochgeladen', and no actions", () => {
+  test("a required, not-yet-uploaded document shows the type label, 'Nicht hochgeladen', and no row actions", () => {
     render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[NOT_UPLOADED]} history={[]} />);
 
     expect(screen.getByText("Ausweisdokument")).toBeInTheDocument();
     expect(screen.getByText("Nicht hochgeladen")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    // Scoped to the document row itself — the section as a whole now
+    // also renders the "Nachreichung anfordern"/"Kommunikationsverlauf"
+    // buttons, which are unrelated to this specific row's own actions.
+    const row = screen.getByText("Ausweisdokument").closest("tr")!;
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
   });
 
   test("an uploaded (reviewable) document shows Öffnen, Als geprüft markieren, and Ablehnen", () => {

@@ -60,6 +60,7 @@ function schoolCertificateRequirement(
     dueAt: null,
     satisfiedAt: null,
     maxFiles: 1,
+    openForPostSubmissionReupload: false,
     ...overrides,
   };
 }

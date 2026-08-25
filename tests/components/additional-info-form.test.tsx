@@ -55,6 +55,7 @@ function permitRequirement(
     dueAt: null,
     satisfiedAt: null,
     maxFiles: 2,
+    openForPostSubmissionReupload: false,
     ...overrides,
   };
 }

@@ -1,6 +1,8 @@
 import { Fragment } from "react";
 import { DetailSection } from "@/components/office/detail-section";
 import { DocumentActions } from "@/components/office/document-actions";
+import { MissingDocumentsRequestDialog } from "@/components/office/missing-documents-request-dialog";
+import { DocumentReminderHistoryDialog } from "@/components/office/document-reminder-history-dialog";
 import {
   displayValue,
   formatDocumentStatusLabel,
@@ -46,6 +48,10 @@ export function ApplicantDocumentsSection({ applicantId, documents, history }: A
 
   return (
     <DetailSection title="Dokumente">
+      <div className="mb-4 flex flex-wrap gap-3">
+        <MissingDocumentsRequestDialog applicantId={applicantId} />
+        <DocumentReminderHistoryDialog applicantId={applicantId} />
+      </div>
       {documents.length === 0 ? (
         <p className="text-sm text-brand-muted">
           Für diese:n Bewerber:in liegen noch keine Dokumentanforderungen vor.

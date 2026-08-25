@@ -79,6 +79,7 @@ function reviewRequirement(overrides: Partial<DocumentRequirementRecord> = {}): 
     dueAt: null,
     satisfiedAt: null,
     maxFiles: 2,
+    openForPostSubmissionReupload: false,
     ...overrides,
   };
 }

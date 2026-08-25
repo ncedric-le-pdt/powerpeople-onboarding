@@ -14,6 +14,14 @@ import {
   type OfficeWorkflowTargetStatus,
 } from "@/lib/office/applicant-workflow-service";
 import { getOfficeApplicantExportHistory, type OfficeExportHistoryEntry } from "@/lib/office/export-history-service";
+import {
+  getOfficeApplicantDocumentReminders,
+  previewOfficeMissingDocumentsRequest,
+  sendOfficeDocumentReminderRequest,
+  type OfficeDocumentReminderEntry,
+} from "@/lib/office/document-reminder-service";
+import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
+import type { MissingDocument } from "@/lib/applicants/reminder-service";
 
 const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
 const EXPORT_HISTORY_ERROR_MESSAGE = "Der Exportverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
@@ -102,4 +110,80 @@ export async function getExportHistoryAction(applicantId: string): Promise<Offic
   } catch {
     return { success: false, error: EXPORT_HISTORY_ERROR_MESSAGE };
   }
+}
+
+const REMINDER_HISTORY_ERROR_MESSAGE =
+  "Der Kommunikationsverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
+const APPLICANT_NOT_FOUND_ERROR_MESSAGE =
+  "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
+
+export type OfficeDocumentReminderHistoryActionResult =
+  | { success: true; entries: OfficeDocumentReminderEntry[] }
+  | { success: false; error: string };
+
+/** Loaded on demand (Kommunikationsverlauf dialog opening), same posture as getExportHistoryAction above. */
+export async function getDocumentReminderHistoryAction(
+  applicantId: string,
+): Promise<OfficeDocumentReminderHistoryActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  try {
+    const entries = await getOfficeApplicantDocumentReminders(applicantId);
+    return { success: true, entries };
+  } catch {
+    return { success: false, error: REMINDER_HISTORY_ERROR_MESSAGE };
+  }
+}
+
+export type PreviewMissingDocumentsRequestActionResult =
+  | { success: true; missingDocuments: MissingDocument[] }
+  | { success: false; error: string };
+
+/**
+ * Read-only preview for the "Nachreichung anfordern" confirm dialog —
+ * "Office sees what will be requested before sending" (the ticket's own
+ * requirement). No side effects; sendMissingDocumentsRequestAction below
+ * recomputes this independently at actual send time rather than trusting
+ * whatever this call returned moments earlier.
+ */
+export async function previewMissingDocumentsRequestAction(
+  applicantId: string,
+): Promise<PreviewMissingDocumentsRequestActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  return previewOfficeMissingDocumentsRequest(applicantId);
+}
+
+export type SendMissingDocumentsRequestActionResult =
+  | { success: true; missingDocuments: MissingDocument[] }
+  | { success: false; error: string };
+
+/**
+ * The actual "Nachreichung anfordern" send. Loads the applicant's
+ * current email via getOfficeApplicantDetail (the same read every other
+ * section on this page already uses) rather than trusting a
+ * browser-supplied recipient address — the email that receives this
+ * request is always the applicant's own current, server-verified
+ * address.
+ */
+export async function sendMissingDocumentsRequestAction(
+  applicantId: string,
+): Promise<SendMissingDocumentsRequestActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  const detailResult = await getOfficeApplicantDetail(applicantId);
+  if (detailResult.status !== "found") {
+    return { success: false, error: APPLICANT_NOT_FOUND_ERROR_MESSAGE };
+  }
+
+  return sendOfficeDocumentReminderRequest(applicantId, session.userId, detailResult.detail.email);
 }

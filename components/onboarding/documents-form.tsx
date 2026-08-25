@@ -76,7 +76,14 @@ export function DocumentsForm({
     router.refresh();
   }
 
-  const requiredRequirements = requirements.filter((requirement) => requirement.isRequired);
+  // openForPostSubmissionReupload (Mannheim pilot ticket): a normally-
+  // inline-managed, non-required type reaches this page at all only
+  // once page.tsx's own filter has already let it through for exactly
+  // this reason, so including it here too is safe and correct — it is
+  // never true for an in_progress applicant.
+  const requiredRequirements = requirements.filter(
+    (requirement) => requirement.isRequired || requirement.openForPostSubmissionReupload,
+  );
 
   function activeDocumentsFor(requirementId: string): ClientDocumentRecord[] {
     return documents.filter(
@@ -102,7 +109,13 @@ export function DocumentsForm({
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">Dokumente</h1>
 
-      {isReadOnly && (
+      {isReadOnly && requirements.some((requirement) => requirement.openForPostSubmissionReupload) && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Diese Bewerbung wurde bereits eingereicht. Sie können nur die unten gekennzeichneten, angeforderten
+          Dokumente hochladen — alle anderen Angaben bleiben unverändert.
+        </p>
+      )}
+      {isReadOnly && !requirements.some((requirement) => requirement.openForPostSubmissionReupload) && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
           Diese Bewerbung wurde bereits eingereicht. Änderungen an Dokumenten sind nicht mehr möglich.
         </p>
@@ -123,7 +136,7 @@ export function DocumentsForm({
             requirement={requirement}
             activeDocuments={activeDocumentsFor(requirement.id)}
             onDocumentsChanged={handleDocumentsChanged}
-            readOnly={isReadOnly}
+            readOnly={isReadOnly && !requirement.openForPostSubmissionReupload}
           />
         ))}
       </section>

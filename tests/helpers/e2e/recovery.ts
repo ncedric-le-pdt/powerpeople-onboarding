@@ -62,6 +62,41 @@ export function recoveryUrlPath(rawToken: string): string {
   return `/onboarding/recover/${encodeURIComponent(rawToken)}`;
 }
 
+// Same rationale as mintRecoveryToken above, adapted for the reminder
+// workflow's own token RPC (create_applicant_reminder_recovery_token),
+// which is issued by applicant_id rather than email and always carries
+// redirect_target='documents'. This is the only legitimate way to
+// obtain a raw reminder-recovery token for E2E browser-level testing,
+// since the real production paths (runAutomaticReminders,
+// sendOfficeMissingDocumentsRequest) only ever email it via Resend,
+// which is unconfigured in this test environment.
+export async function mintReminderRecoveryToken(
+  client: SupabaseClient,
+  applicantId: string,
+  expiresInDays = 3,
+): Promise<{ rawToken: string; recoveryTokenId: string }> {
+  const rawToken = generateResumeToken();
+  const tokenHash = hashResumeToken(rawToken);
+  const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000).toISOString();
+
+  const { data, error } = await client.rpc("create_applicant_reminder_recovery_token", {
+    p_applicant_id: applicantId,
+    p_token_hash: tokenHash,
+    p_expires_at: expiresAt,
+  });
+
+  if (error) {
+    throw new Error(`Failed to mint reminder recovery token, code: ${error.code ?? "UNKNOWN"}`);
+  }
+
+  const row = data?.[0] as { recovery_token_id: string } | undefined;
+  if (!row) {
+    throw new Error("Failed to mint reminder recovery token: no row returned");
+  }
+
+  return { rawToken, recoveryTokenId: row.recovery_token_id };
+}
+
 /**
  * Backdates a minted token's created_at/expires_at so it reads as
  * already-expired, while still satisfying the

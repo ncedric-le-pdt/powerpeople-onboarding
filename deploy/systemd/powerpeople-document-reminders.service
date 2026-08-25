@@ -1,0 +1,39 @@
+# Triggers the 48-hour automatic document-reminder job by calling the
+# app's own internal Route Handler (app/api/internal/document-reminders/run/
+# route.ts) over the loopback interface only — never a public URL. The
+# route itself is not reachable from the public internet: the app process
+# binds to 127.0.0.1:3000 only (see the main powerpeople-onboarding.service
+# unit), and nginx never proxies this path. The bearer-secret check inside
+# the route is defense-in-depth on top of that network boundary, not the
+# sole protection.
+#
+# Type=oneshot: this unit runs to completion and exits — it is not a
+# long-lived daemon. Triggered on a schedule by the companion
+# powerpeople-document-reminders.timer (see that file), never enabled to
+# start on its own.
+#
+# --fail makes curl exit non-zero on an HTTP error status (401/503/5xx),
+# so a bad response shows up as a failed systemd unit (visible via
+# `systemctl status`/`journalctl`) instead of silently succeeding.
+# --max-time bounds a single run — the underlying job processes candidates
+# sequentially and normally completes well within this, but a stuck
+# candidate (e.g. a slow/hanging Resend call) must not block the timer's
+# next scheduled run indefinitely.
+#
+# DOCUMENT_REMINDER_CRON_SECRET is read from the same .env.local the
+# application itself already loads — the exact same secret value must be
+# present in both, and it is compared with a constant-time check on the
+# route side (see that route's own comment). No other environment
+# variable from that file is used here.
+[Unit]
+Description=PowerPeople document-reminder job trigger
+After=powerpeople-onboarding.service
+Requires=powerpeople-onboarding.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/home/cedric/powerpeople-onboarding/.env.local
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 120 \
+  --request POST \
+  --header "Authorization: Bearer ${DOCUMENT_REMINDER_CRON_SECRET}" \
+  http://127.0.0.1:3000/api/internal/document-reminders/run

@@ -1,0 +1,26 @@
+# Schedules powerpeople-document-reminders.service (see that file).
+#
+# OnUnitActiveSec (not OnCalendar): the next run is scheduled 15 minutes
+# after the *previous run's own completion*, not on a fixed wall-clock
+# grid — this is what actually prevents overlapping runs, not any locking
+# inside the service/route itself. A run that takes longer than 15 minutes
+# (it should not; see the service unit's own --max-time) simply pushes the
+# next run's start back by that same amount, rather than starting a second
+# one concurrently.
+#
+# 15 minutes against a 48-hour eligibility window is generous precision —
+# nothing in this feature needs closer to the hour, let alone the minute.
+#
+# Persistent=true: if the VM was down/rebooting when a run would have
+# fired, one run happens shortly after the timer unit is next started,
+# rather than silently skipping straight to the next scheduled interval.
+[Unit]
+Description=Run the PowerPeople document-reminder job every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

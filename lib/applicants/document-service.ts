@@ -40,6 +40,19 @@ export type DocumentRequirementRecord = {
   dueAt: string | null;
   satisfiedAt: string | null;
   maxFiles: number;
+  /**
+   * True only for a submitted applicant, and only for a requirement
+   * Office explicitly requested via "Nachreichung anfordern" that does
+   * not yet have a verified document — see
+   * applicant_open_document_request_requirement_ids and the four
+   * document-mutation RPCs' own scoped guard
+   * (supabase/migrations/20260826090000_document_reminder_workflow.sql).
+   * Always false for an in_progress applicant, who already has full
+   * upload access through the ordinary path this flag has nothing to
+   * do with. This is a display hint only — the database RPCs remain
+   * the sole authoritative enforcement regardless of what this says.
+   */
+  openForPostSubmissionReupload: boolean;
 };
 
 export type ApplicantDocumentStatus =
@@ -122,6 +135,16 @@ export async function loadApplicantDocumentsDraft(
     p_applicant_id: applicantId,
   });
 
+  // Fetched unconditionally (not gated on applicant status here) — for
+  // an in_progress applicant this set is normally empty and irrelevant
+  // anyway (they already have full upload access through the ordinary
+  // in_progress path), so there is no meaningful cost to always asking
+  // rather than adding a second status lookup just to skip it.
+  const openRequestRequirementIdsPromise = supabase.rpc(
+    "applicant_open_document_request_requirement_ids",
+    { p_applicant_id: applicantId },
+  );
+
   let requirementRows: {
     id: string;
     document_type: string;
@@ -149,7 +172,10 @@ export async function loadApplicantDocumentsDraft(
     requirementRows = data ?? [];
   }
 
-  const completionResult = await completionPromise;
+  const [completionResult, openRequestRequirementIdsResult] = await Promise.all([
+    completionPromise,
+    openRequestRequirementIdsPromise,
+  ]);
 
   if (completionResult.error) {
     console.error("Failed to load applicant document completion", {
@@ -157,6 +183,19 @@ export async function loadApplicantDocumentsDraft(
     });
     return null;
   }
+
+  if (openRequestRequirementIdsResult.error) {
+    console.error("Failed to load open document request requirement ids", {
+      code: openRequestRequirementIdsResult.error.code ?? "UNKNOWN",
+    });
+    return null;
+  }
+
+  const openRequestRequirementIds = new Set(
+    (openRequestRequirementIdsResult.data ?? []).map(
+      (row: { requirement_id: string }) => row.requirement_id,
+    ),
+  );
 
   const completionRow = completionResult.data?.[0];
   if (!completionRow) {
@@ -175,6 +214,7 @@ export async function loadApplicantDocumentsDraft(
       dueAt: row.due_at,
       satisfiedAt: row.satisfied_at,
       maxFiles: Number(row.max_files),
+      openForPostSubmissionReupload: openRequestRequirementIds.has(row.id),
     }))
     .sort((a, b) => canonicalOrderIndex(a.documentType) - canonicalOrderIndex(b.documentType));
 

@@ -141,8 +141,11 @@ test.describe("Office document review", () => {
     // + Export History ticket) is present on every Office page and
     // substring-matches "Verlauf" too; <main> excludes the <aside>
     // sidebar entirely, so this only ever matches the document
-    // history's own heading.
-    await expect(page.getByRole("main").getByText("Verlauf")).toBeVisible();
+    // history's own heading. exact: true additionally excludes the
+    // Reminder & Missing Documents Workflow ticket's own
+    // "Kommunikationsverlauf" trigger button and dialog heading, which
+    // also live in <main> and also substring-match "Verlauf".
+    await expect(page.getByRole("main").getByText("Verlauf", { exact: true })).toBeVisible();
     await expect(page.getByText("belehrung.png")).toBeVisible();
 
     // 9. Cross-applicant document IDs cannot be mutated — a document

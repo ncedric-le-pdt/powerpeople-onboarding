@@ -1,0 +1,331 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { loadApplicantDocumentsDraft } from "@/lib/applicants/document-service";
+import { createReminderRecoveryToken } from "@/lib/applicants/recovery-service";
+import { buildApplicantRecoveryUrl } from "@/lib/applicants/recovery-links";
+import {
+  DOCUMENT_REQUIREMENT_DEFINITIONS,
+  isVisuallyRequired,
+} from "@/lib/onboarding/document-requirements";
+import {
+  sendDocumentReminderEmail,
+  sendOfficeMissingDocumentsRequestEmail,
+} from "@/lib/email/send-document-reminder-emails";
+
+const GENERIC_ERROR_MESSAGE =
+  "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
+const NOTHING_MISSING_ERROR_MESSAGE =
+  "Für diese:n Bewerber:in fehlen derzeit keine erforderlichen Dokumente.";
+
+// Same local Map-from-canonical-catalog pattern already established in
+// three other files (document-service.ts, applicant-detail-labels.ts,
+// applicant-detail-service.ts) — not imported from any of them, since
+// none is a good home for a reminder-specific label lookup and this
+// project's own convention is a small local map per consuming file
+// rather than a shared label-lookup module.
+const DOCUMENT_TYPE_LABELS = new Map(
+  DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition.label]),
+);
+
+function formatDocumentTypeLabel(documentType: string): string {
+  return DOCUMENT_TYPE_LABELS.get(documentType) ?? documentType;
+}
+
+export type MissingDocument = {
+  requirementId: string;
+  documentType: string;
+  label: string;
+};
+
+/**
+ * A requirement "needs attention" exactly when it is not satisfied by
+ * get_document_completion's own authoritative rule (at least one active
+ * document with status 'uploaded' or 'verified') — reusing that exact
+ * definition rather than inventing a second one, so "missing" here
+ * means the identical thing it means everywhere else completion is
+ * computed in this app. This deliberately also covers a requirement
+ * whose only active document is 'rejected' or stuck at 'pending_upload'
+ * — both genuinely need the applicant's attention, not just a bare
+ * absence of any document at all.
+ *
+ * Filtered by isVisuallyRequired (not raw isRequired) — the same
+ * distinction the Office document-visibility cleanup ticket already
+ * established: several currently-applicable document types are
+ * is_required=false in the database while still being exactly what the
+ * applicant's own Documents/Review pages call "Erforderlich". The
+ * reminder's missing-document list must match what the applicant
+ * themselves currently sees as still needed, not the narrower raw
+ * database flag.
+ *
+ * Returns null only on an underlying load failure (mirrors
+ * loadApplicantDocumentsDraft's own null-on-failure convention) — never
+ * null for "applicant not found", which the caller is expected to have
+ * already ruled out.
+ */
+export async function computeMissingOrRejectedDocuments(
+  applicantId: string,
+): Promise<MissingDocument[] | null> {
+  const draft = await loadApplicantDocumentsDraft(applicantId);
+  if (!draft) {
+    return null;
+  }
+
+  return draft.requirements.filter(isVisuallyRequired).flatMap((requirement) => {
+    const activeDocumentsForRequirement = draft.documents.filter(
+      (document) => document.requirementId === requirement.id,
+    );
+    const isSatisfied = activeDocumentsForRequirement.some(
+      (document) => document.status === "uploaded" || document.status === "verified",
+    );
+    if (isSatisfied) {
+      return [];
+    }
+    return [
+      {
+        requirementId: requirement.id,
+        documentType: requirement.documentType,
+        label: formatDocumentTypeLabel(requirement.documentType),
+      },
+    ];
+  });
+}
+
+type ReminderResumeLink = { resumeUrl: string; recoveryTokenId: string };
+
+async function issueReminderResumeLink(applicantId: string): Promise<ReminderResumeLink | null> {
+  const tokenResult = await createReminderRecoveryToken(applicantId);
+  if (!tokenResult.success) {
+    return null;
+  }
+  try {
+    const resumeUrl = buildApplicantRecoveryUrl(tokenResult.rawToken);
+    return { resumeUrl, recoveryTokenId: tokenResult.recoveryTokenId };
+  } catch {
+    console.error("Failed to build reminder resume URL", { code: "INVALID_URL_CONFIG" });
+    return null;
+  }
+}
+
+/**
+ * Records one reminder in applicant_document_reminders via
+ * office_record_document_reminder — called only after the email has
+ * already sent successfully (see that RPC's own header comment for why:
+ * a failed send must never create a history row, so the next automatic
+ * run or manual click naturally retries with no separate retry
+ * bookkeeping). Never throws — a recording failure after a successful
+ * send is logged and swallowed, matching this codebase's established
+ * "the email already went out, a history-write failure is not the
+ * applicant's problem" posture; it does mean a future automatic run
+ * could re-send if recording specifically failed, which is an accepted,
+ * rare edge case rather than a reason to fail the whole operation after
+ * the applicant has already received the email.
+ */
+async function recordReminder(input: {
+  applicantId: string;
+  sentBy: string | null;
+  reminderType: "automatic_reminder" | "office_missing_documents_request";
+  recipientEmail: string;
+  missingDocumentTypes: string[];
+  recoveryTokenId: string | null;
+}): Promise<void> {
+  const supabase = createAdminClient();
+  const { error } = await supabase.rpc("office_record_document_reminder", {
+    p_applicant_id: input.applicantId,
+    p_sent_by: input.sentBy,
+    p_reminder_type: input.reminderType,
+    p_recipient_email: input.recipientEmail,
+    p_missing_document_types: input.missingDocumentTypes,
+    p_recovery_token_id: input.recoveryTokenId,
+  });
+
+  if (error) {
+    console.error("Failed to record document reminder", { code: error.code ?? "UNKNOWN" });
+  }
+}
+
+// ---------------------------------------------------------------------
+// Automatic 48-hour reminder
+// ---------------------------------------------------------------------
+
+type AutomaticReminderCandidateRow = {
+  applicant_id: string;
+  email: string;
+};
+
+export type RunAutomaticRemindersSummary = {
+  candidateCount: number;
+  sentCount: number;
+  skippedNoMissingDocumentsCount: number;
+  failedCount: number;
+};
+
+/**
+ * Entry point for the scheduled job (the internal API route). Reads
+ * candidates via internal_list_automatic_reminder_candidates (already
+ * status/48h/never-reminded filtered at the database layer — see that
+ * RPC's own header comment for why no business logic beyond plain
+ * column filters lives there), then for each candidate independently:
+ * computes the current missing-document list, skips if there is
+ * nothing missing, otherwise issues a resume link, sends the email, and
+ * only on success records it — which is also what makes the
+ * automatic-only-once guarantee self-healing under a failed send (see
+ * recordReminder's own comment).
+ *
+ * One candidate's failure never aborts the batch — every candidate is
+ * processed independently, and the summary reports counts rather than
+ * throwing, so a single bad row (e.g. a transient Resend outage) never
+ * blocks reminders that would otherwise succeed for every other
+ * candidate in the same run.
+ */
+export async function runAutomaticReminders(): Promise<RunAutomaticRemindersSummary> {
+  const supabase = createAdminClient();
+  const summary: RunAutomaticRemindersSummary = {
+    candidateCount: 0,
+    sentCount: 0,
+    skippedNoMissingDocumentsCount: 0,
+    failedCount: 0,
+  };
+
+  const { data, error } = await supabase.rpc("internal_list_automatic_reminder_candidates");
+
+  if (error) {
+    console.error("Failed to list automatic reminder candidates", { code: error.code ?? "UNKNOWN" });
+    return summary;
+  }
+
+  const candidates = (data ?? []) as AutomaticReminderCandidateRow[];
+  summary.candidateCount = candidates.length;
+
+  for (const candidate of candidates) {
+    const missing = await computeMissingOrRejectedDocuments(candidate.applicant_id);
+    if (missing === null) {
+      summary.failedCount += 1;
+      continue;
+    }
+    if (missing.length === 0) {
+      summary.skippedNoMissingDocumentsCount += 1;
+      continue;
+    }
+
+    const resumeLink = await issueReminderResumeLink(candidate.applicant_id);
+    if (!resumeLink) {
+      summary.failedCount += 1;
+      continue;
+    }
+
+    const sendResult = await sendDocumentReminderEmail({
+      recipientEmail: candidate.email,
+      resumeUrl: resumeLink.resumeUrl,
+      missingDocumentLabels: missing.map((document) => document.label),
+    });
+
+    if (!sendResult.success) {
+      summary.failedCount += 1;
+      continue;
+    }
+
+    await recordReminder({
+      applicantId: candidate.applicant_id,
+      sentBy: null,
+      reminderType: "automatic_reminder",
+      recipientEmail: candidate.email,
+      missingDocumentTypes: missing.map((document) => document.documentType),
+      recoveryTokenId: resumeLink.recoveryTokenId,
+    });
+    summary.sentCount += 1;
+  }
+
+  return summary;
+}
+
+// ---------------------------------------------------------------------
+// Office "Nachreichung anfordern"
+// ---------------------------------------------------------------------
+
+export type PreviewMissingDocumentsResult =
+  | { success: true; missingDocuments: MissingDocument[] }
+  | { success: false; error: string };
+
+/**
+ * Read-only preview for the confirm dialog — "Office sees what will be
+ * requested before sending" (this ticket's own requirement). Computes
+ * the same live missing-document list sendOfficeMissingDocumentsRequest
+ * will recompute independently at actual send time; this function has
+ * no side effects and the two are never assumed to agree by construction
+ * (the send path never trusts a client-supplied list from this preview).
+ */
+export async function previewMissingDocumentsForRequest(
+  applicantId: string,
+): Promise<PreviewMissingDocumentsResult> {
+  const missing = await computeMissingOrRejectedDocuments(applicantId);
+  if (missing === null) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+  if (missing.length === 0) {
+    return { success: false, error: NOTHING_MISSING_ERROR_MESSAGE };
+  }
+  return { success: true, missingDocuments: missing };
+}
+
+export type SendOfficeMissingDocumentsRequestResult =
+  | { success: true; missingDocuments: MissingDocument[] }
+  | { success: false; error: string };
+
+/**
+ * The manual "Nachreichung anfordern" send. officeUserId must already
+ * be the server-verified caller's id (lib/office/session.ts's
+ * verifyOfficeSession()) — this function trusts its caller on that
+ * exactly like every other Office mutation in this codebase. Allowed
+ * for an applicant in any status with something currently missing —
+ * per this ticket's explicit requirement, this includes an already-
+ * submitted applicant (Office reviewing after submission and finding a
+ * missing/rejected required document), which is exactly what
+ * applicant_has_open_document_request (set by recordReminder below,
+ * once this call succeeds) then narrowly authorizes on the upload
+ * RPCs — nothing else about a submitted applicant's onboarding becomes
+ * editable.
+ *
+ * Recomputes the missing-document list fresh here rather than trusting
+ * whatever previewMissingDocumentsForRequest showed moments earlier —
+ * the list that actually gets emailed and recorded is always freshly
+ * derived, never client-supplied.
+ */
+export async function sendOfficeMissingDocumentsRequest(
+  applicantId: string,
+  officeUserId: string,
+  recipientEmail: string,
+): Promise<SendOfficeMissingDocumentsRequestResult> {
+  const missing = await computeMissingOrRejectedDocuments(applicantId);
+  if (missing === null) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+  if (missing.length === 0) {
+    return { success: false, error: NOTHING_MISSING_ERROR_MESSAGE };
+  }
+
+  const resumeLink = await issueReminderResumeLink(applicantId);
+  if (!resumeLink) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const sendResult = await sendOfficeMissingDocumentsRequestEmail({
+    recipientEmail,
+    resumeUrl: resumeLink.resumeUrl,
+    missingDocumentLabels: missing.map((document) => document.label),
+  });
+
+  if (!sendResult.success) {
+    return { success: false, error: sendResult.error };
+  }
+
+  await recordReminder({
+    applicantId,
+    sentBy: officeUserId,
+    reminderType: "office_missing_documents_request",
+    recipientEmail,
+    missingDocumentTypes: missing.map((document) => document.documentType),
+    recoveryTokenId: resumeLink.recoveryTokenId,
+  });
+
+  return { success: true, missingDocuments: missing };
+}
