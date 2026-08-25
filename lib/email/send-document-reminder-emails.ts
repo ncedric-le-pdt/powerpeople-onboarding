@@ -43,6 +43,18 @@ async function sendReminderEmail(input: {
   html: string;
   text: string;
   operationName: string;
+  /**
+   * Passed through as Resend's own Idempotency-Key header when set —
+   * defense-in-depth on top of the database's own claim/finalize state
+   * machine (see the migration's section 5 header comment), for the
+   * narrow window between a confirmed Resend send and this process
+   * recording that outcome. Only ever set for the automatic reminder
+   * (see sendDocumentReminderEmail below) — a manual "Nachreichung
+   * anfordern" send is intentionally unlimited/repeatable, so it must
+   * never carry a stable key that could cause Resend to silently
+   * suppress a second, genuinely-intended send.
+   */
+  idempotencyKey?: string;
 }): Promise<SendReminderEmailResult> {
   const recipientEmail = normalizeEmail(input.recipientEmail);
 
@@ -65,13 +77,16 @@ async function sendReminderEmail(input: {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
-  const { data, error } = await resend.emails.send({
-    from: senderAddress,
-    to: recipientEmail,
-    subject: input.subject,
-    html: input.html,
-    text: input.text,
-  });
+  const { data, error } = await resend.emails.send(
+    {
+      from: senderAddress,
+      to: recipientEmail,
+      subject: input.subject,
+      html: input.html,
+      text: input.text,
+    },
+    input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined,
+  );
 
   if (error) {
     console.error(input.operationName, { code: error.name });
@@ -83,9 +98,18 @@ async function sendReminderEmail(input: {
 
 export type SendDocumentReminderEmailInput = DocumentReminderEmailInput & {
   recipientEmail: string;
+  /**
+   * A stable, per-applicant Resend idempotency key (never per-attempt —
+   * see runAutomaticReminders' own call site for why). Required, not
+   * optional, for this specific email type: every automatic-reminder
+   * call site already has the applicant_id needed to build one, and
+   * omitting it here would silently drop the one guarantee this
+   * parameter exists to provide.
+   */
+  idempotencyKey: string;
 };
 
-/** Sends the automatic 48-hour reminder email. Does not touch applicant_document_reminders — the caller records history only after this succeeds. */
+/** Sends the automatic 48-hour reminder email. Does not touch applicant_document_reminders — the caller finalizes the claim only after this succeeds or fails (see reminder-service.ts). */
 export async function sendDocumentReminderEmail(
   input: SendDocumentReminderEmailInput,
 ): Promise<SendReminderEmailResult> {
@@ -100,6 +124,7 @@ export async function sendDocumentReminderEmail(
     html,
     text,
     operationName: "Failed to send automatic document reminder email",
+    idempotencyKey: input.idempotencyKey,
   });
 }
 

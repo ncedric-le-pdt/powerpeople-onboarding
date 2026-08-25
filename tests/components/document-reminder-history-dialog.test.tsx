@@ -18,18 +18,22 @@ const APPLICANT_ID = "77777777-7777-7777-7777-777777777777";
 const AUTOMATIC_ENTRY: OfficeDocumentReminderEntry = {
   reminderId: "rrrrrrrr-1111-1111-1111-111111111111",
   reminderType: "automatic_reminder",
+  status: "sent",
   sentByName: null,
   recipientEmail: "anna@example.invalid",
   missingDocumentLabels: ["Ausweisdokument"],
+  createdAt: "2026-08-16T10:00:00Z",
   sentAt: "2026-08-16T10:00:00Z",
 };
 
 const MANUAL_ENTRY: OfficeDocumentReminderEntry = {
   reminderId: "rrrrrrrr-2222-2222-2222-222222222222",
   reminderType: "office_missing_documents_request",
+  status: "sent",
   sentByName: "Sabine Büro",
   recipientEmail: "anna@example.invalid",
   missingDocumentLabels: ["Arbeitserlaubnis", "Aufenthaltstitel"],
+  createdAt: "2026-08-17T09:00:00Z",
   sentAt: "2026-08-17T09:00:00Z",
 };
 
@@ -117,6 +121,48 @@ describe("DocumentReminderHistoryDialog", () => {
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent("Sabine Büro");
     expect(items[1]).toHaveTextContent("Automatische Erinnerung");
+  });
+
+  test("a sent entry shows no separate status line — the absence of one already means success", async () => {
+    const user = userEvent.setup();
+    getDocumentReminderHistoryActionMock.mockResolvedValue({ success: true, entries: [AUTOMATIC_ENTRY] });
+
+    render(<DocumentReminderHistoryDialog applicantId={APPLICANT_ID} />);
+    await user.click(screen.getByRole("button", { name: "Kommunikationsverlauf" }));
+
+    const row = (await screen.findByText("Ausweisdokument", { exact: false })).closest("li")!;
+    expect(row).not.toHaveTextContent("Status:");
+  });
+
+  test("a failed automatic attempt is clearly labeled, not shown as if it had succeeded", async () => {
+    const user = userEvent.setup();
+    getDocumentReminderHistoryActionMock.mockResolvedValue({
+      success: true,
+      entries: [{ ...AUTOMATIC_ENTRY, status: "failed", sentAt: null }],
+    });
+
+    render(<DocumentReminderHistoryDialog applicantId={APPLICANT_ID} />);
+    await user.click(screen.getByRole("button", { name: "Kommunikationsverlauf" }));
+
+    const row = (await screen.findByText("Ausweisdokument", { exact: false })).closest("li")!;
+    expect(row).toHaveTextContent("Fehlgeschlagen");
+    // The date shown is still createdAt (when the attempt happened),
+    // not a blank/broken render just because sentAt is null.
+    expect(row).toHaveTextContent("16.08.2026");
+  });
+
+  test("a still-claimed (in-flight) attempt is labeled distinctly from a sent or failed one", async () => {
+    const user = userEvent.setup();
+    getDocumentReminderHistoryActionMock.mockResolvedValue({
+      success: true,
+      entries: [{ ...AUTOMATIC_ENTRY, status: "claimed", sentAt: null }],
+    });
+
+    render(<DocumentReminderHistoryDialog applicantId={APPLICANT_ID} />);
+    await user.click(screen.getByRole("button", { name: "Kommunikationsverlauf" }));
+
+    const row = (await screen.findByText("Ausweisdokument", { exact: false })).closest("li")!;
+    expect(row).toHaveTextContent("Wird gesendet");
   });
 
   test("an error result shows a safe error message", async () => {

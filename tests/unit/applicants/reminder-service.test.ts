@@ -184,20 +184,32 @@ describe("computeMissingOrRejectedDocuments", () => {
 });
 
 describe("runAutomaticReminders", () => {
-  function mockCandidates(rows: { applicant_id: string; email: string }[]) {
+  // claim: undefined uses the default "successfully claimed" stub;
+  // null simulates claim_automatic_document_reminder returning zero
+  // rows (already claimed/sent by another run — see that RPC's own
+  // header comment for why this is a plain empty result, not a thrown
+  // error).
+  function mockRpc(options: {
+    candidates: { applicant_id: string; email: string }[];
+    claim?: { reminder_id: string } | null;
+  }) {
+    const claimRow = options.claim === undefined ? { reminder_id: "claim-1" } : options.claim;
     rpcMock.mockImplementation((name: string) => {
       if (name === "internal_list_automatic_reminder_candidates") {
-        return Promise.resolve({ data: rows, error: null });
+        return Promise.resolve({ data: options.candidates, error: null });
       }
-      if (name === "office_record_document_reminder") {
-        return Promise.resolve({ data: [{ reminder_id: "r1", sent_at: "2026-08-01T00:00:00Z" }], error: null });
+      if (name === "claim_automatic_document_reminder") {
+        return Promise.resolve({ data: claimRow ? [claimRow] : [], error: null });
+      }
+      if (name === "finalize_automatic_document_reminder") {
+        return Promise.resolve({ data: null, error: null });
       }
       throw new Error(`unexpected RPC: ${name}`);
     });
   }
 
   test("an empty candidate list sends nothing", async () => {
-    mockCandidates([]);
+    mockRpc({ candidates: [] });
 
     const summary = await runAutomaticReminders();
 
@@ -205,13 +217,14 @@ describe("runAutomaticReminders", () => {
       candidateCount: 0,
       sentCount: 0,
       skippedNoMissingDocumentsCount: 0,
+      skippedAlreadyClaimedCount: 0,
       failedCount: 0,
     });
     expect(sendDocumentReminderEmailMock).not.toHaveBeenCalled();
   });
 
-  test("a candidate with nothing missing is skipped — no email sent, nothing recorded", async () => {
-    mockCandidates([{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }]);
+  test("a candidate with nothing missing is skipped — no claim attempted, nothing sent", async () => {
+    mockRpc({ candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
       documents: [document({ status: "uploaded" })],
@@ -223,11 +236,14 @@ describe("runAutomaticReminders", () => {
     expect(summary.skippedNoMissingDocumentsCount).toBe(1);
     expect(summary.sentCount).toBe(0);
     expect(sendDocumentReminderEmailMock).not.toHaveBeenCalled();
-    expect(rpcMock).not.toHaveBeenCalledWith("office_record_document_reminder", expect.anything());
+    expect(rpcMock).not.toHaveBeenCalledWith("claim_automatic_document_reminder", expect.anything());
   });
 
-  test("a candidate with a missing document gets a reminder sent and recorded", async () => {
-    mockCandidates([{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }]);
+  test("a candidate with a missing document is claimed before anything is sent, then finalized as sent with a stable per-applicant idempotency key", async () => {
+    mockRpc({
+      candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+      claim: { reminder_id: "claim-1" },
+    });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
       documents: [],
@@ -243,22 +259,54 @@ describe("runAutomaticReminders", () => {
     const summary = await runAutomaticReminders();
 
     expect(summary.sentCount).toBe(1);
-    expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
-      expect.objectContaining({ recipientEmail: "a@example.invalid", missingDocumentLabels: ["Ausweisdokument"] }),
-    );
     expect(rpcMock).toHaveBeenCalledWith(
-      "office_record_document_reminder",
+      "claim_automatic_document_reminder",
       expect.objectContaining({
         p_applicant_id: APPLICANT_ID,
-        p_sent_by: null,
-        p_reminder_type: "automatic_reminder",
-        p_recovery_token_id: "token-id",
+        p_recipient_email: "a@example.invalid",
+        p_missing_document_types: ["identity_document"],
       }),
     );
+    expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientEmail: "a@example.invalid",
+        missingDocumentLabels: ["Ausweisdokument"],
+        idempotencyKey: `automatic-document-reminder:${APPLICANT_ID}`,
+      }),
+    );
+    expect(rpcMock).toHaveBeenCalledWith(
+      "finalize_automatic_document_reminder",
+      expect.objectContaining({ p_reminder_id: "claim-1", p_status: "sent", p_recovery_token_id: "token-id" }),
+    );
+    // The old, now-removed automatic path through office_record_document_reminder
+    // must never be called for the automatic reminder type.
+    expect(rpcMock).not.toHaveBeenCalledWith("office_record_document_reminder", expect.anything());
   });
 
-  test("a failed send is never recorded — the next run can naturally retry", async () => {
-    mockCandidates([{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }]);
+  test("a candidate already claimed or sent by another run is skipped, not treated as a failure", async () => {
+    mockRpc({
+      candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+      claim: null,
+    });
+    loadApplicantDocumentsDraftMock.mockResolvedValue({
+      requirements: [requirement()],
+      documents: [],
+      completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+    });
+
+    const summary = await runAutomaticReminders();
+
+    expect(summary.skippedAlreadyClaimedCount).toBe(1);
+    expect(summary.sentCount).toBe(0);
+    expect(summary.failedCount).toBe(0);
+    expect(sendDocumentReminderEmailMock).not.toHaveBeenCalled();
+  });
+
+  test("a failed send finalizes the claim as failed — this is what frees the applicant up for a future retry, not an unrecorded send", async () => {
+    mockRpc({
+      candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+      claim: { reminder_id: "claim-1" },
+    });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
       documents: [],
@@ -275,14 +323,42 @@ describe("runAutomaticReminders", () => {
 
     expect(summary.failedCount).toBe(1);
     expect(summary.sentCount).toBe(0);
-    expect(rpcMock).not.toHaveBeenCalledWith("office_record_document_reminder", expect.anything());
+    expect(rpcMock).toHaveBeenCalledWith(
+      "finalize_automatic_document_reminder",
+      expect.objectContaining({ p_reminder_id: "claim-1", p_status: "failed" }),
+    );
+  });
+
+  test("a resume-link failure after a successful claim also finalizes it as failed, never leaving the claim stuck", async () => {
+    mockRpc({
+      candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+      claim: { reminder_id: "claim-1" },
+    });
+    loadApplicantDocumentsDraftMock.mockResolvedValue({
+      requirements: [requirement()],
+      documents: [],
+      completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+    });
+    createReminderRecoveryTokenMock.mockResolvedValue({ success: false });
+
+    const summary = await runAutomaticReminders();
+
+    expect(summary.failedCount).toBe(1);
+    expect(sendDocumentReminderEmailMock).not.toHaveBeenCalled();
+    expect(rpcMock).toHaveBeenCalledWith(
+      "finalize_automatic_document_reminder",
+      expect.objectContaining({ p_reminder_id: "claim-1", p_status: "failed", p_recovery_token_id: null }),
+    );
   });
 
   test("one candidate's failure never blocks another candidate's successful reminder", async () => {
-    mockCandidates([
-      { applicant_id: "aaaaaaaa-0000-0000-0000-000000000000", email: "fails@example.invalid" },
-      { applicant_id: "bbbbbbbb-0000-0000-0000-000000000000", email: "succeeds@example.invalid" },
-    ]);
+    mockRpc({
+      candidates: [
+        { applicant_id: "aaaaaaaa-0000-0000-0000-000000000000", email: "fails@example.invalid" },
+        { applicant_id: "bbbbbbbb-0000-0000-0000-000000000000", email: "succeeds@example.invalid" },
+      ],
+      claim: { reminder_id: "claim-1" },
+    });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
       documents: [],

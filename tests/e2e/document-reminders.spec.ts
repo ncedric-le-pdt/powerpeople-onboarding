@@ -314,13 +314,22 @@ test.describe("Office Nachreichung anfordern", () => {
       fullName: "E2E Test Office User",
     });
 
-    expectRpcSuccess(
-      await serviceClient.rpc("office_record_document_reminder", {
+    // The automatic path is a claim-before-send state machine now (not
+    // a direct office_record_document_reminder insert, which the
+    // migration restricts to manual reminders only) — seed it the same
+    // way runAutomaticReminders() itself would: claim, then finalize as
+    // 'sent'.
+    const claimed = expectRpcSuccess(
+      await serviceClient.rpc("claim_automatic_document_reminder", {
         p_applicant_id: applicant.applicantId,
-        p_sent_by: null,
-        p_reminder_type: "automatic_reminder",
         p_recipient_email: applicant.email,
         p_missing_document_types: ["identity_document"],
+      }),
+    ) as { reminder_id: string }[];
+    expectRpcSuccess(
+      await serviceClient.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: claimed[0].reminder_id,
+        p_status: "sent",
         p_recovery_token_id: null,
       }),
     );
@@ -351,5 +360,150 @@ test.describe("Office Nachreichung anfordern", () => {
     await expect(manualEntry).toContainText(applicant.email);
     await expect(manualEntry).toContainText("Ausweisdokument");
     await expect(manualEntry).toContainText("Infektionsschutzbelehrung");
+  });
+});
+
+test.describe("Global Kommunikationsverlauf", () => {
+  // Shared Office test account — same contention rationale/serial mode
+  // as every other Office E2E spec file.
+  test.describe.configure({ mode: "serial" });
+
+  test("the sidebar Kommunikationsverlauf link navigates to /office/communication-history", async ({ page }) => {
+    await loginOffice(page);
+
+    // Mobile-chromium sidebar drawer handling, same established pattern
+    // as office-global-export-history.spec.ts's own identical test.
+    const menuButton = page.getByRole("button", { name: "Menü öffnen" });
+    if (await menuButton.isVisible()) {
+      await menuButton.click();
+    }
+    await page.getByRole("link", { name: "Kommunikationsverlauf" }).click();
+
+    await expect(page).toHaveURL(/\/office\/communication-history$/);
+    await expect(page.getByRole("heading", { name: "Kommunikationsverlauf" })).toBeVisible();
+  });
+
+  test("an unauthenticated visit to /office/communication-history redirects to /office/login", async ({ page }) => {
+    await page.goto("/office/communication-history");
+    await expect(page).toHaveURL(/\/office\/login$/);
+  });
+
+  test("shows automatic and manual entries across multiple applicants, with type, status, recipient, missing documents, and who triggered it", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const automaticApplicant = await createSyntheticApplicant(serviceClient);
+    tracker.track(automaticApplicant.applicantId);
+    expectRpcSuccess(await saveValidPersonalData(serviceClient, automaticApplicant.applicantId, { nationality: "Deutschland" }));
+    expectRpcSuccess(
+      await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: automaticApplicant.applicantId }),
+    );
+    const claimed = expectRpcSuccess(
+      await serviceClient.rpc("claim_automatic_document_reminder", {
+        p_applicant_id: automaticApplicant.applicantId,
+        p_recipient_email: automaticApplicant.email,
+        p_missing_document_types: ["identity_document"],
+      }),
+    ) as { reminder_id: string }[];
+    expectRpcSuccess(
+      await serviceClient.rpc("finalize_automatic_document_reminder", {
+        p_reminder_id: claimed[0].reminder_id,
+        p_status: "sent",
+        p_recovery_token_id: null,
+      }),
+    );
+
+    const manualApplicant = await createSyntheticApplicant(serviceClient);
+    tracker.track(manualApplicant.applicantId);
+    expectRpcSuccess(await saveValidPersonalData(serviceClient, manualApplicant.applicantId, { nationality: "Deutschland" }));
+    expectRpcSuccess(
+      await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: manualApplicant.applicantId }),
+    );
+    const officeUser = await ensureTestOfficeUser(serviceClient, {
+      email: OFFICE_EMAIL,
+      password: OFFICE_PASSWORD,
+      fullName: "E2E Test Office User",
+    });
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_document_reminder", {
+        p_applicant_id: manualApplicant.applicantId,
+        p_sent_by: officeUser.userId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: manualApplicant.email,
+        p_missing_document_types: ["identity_document", "infection_protection_instruction"],
+        p_recovery_token_id: null,
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto("/office/communication-history");
+
+    const automaticRow = page.getByRole("row", { name: new RegExp(automaticApplicant.email) });
+    await expect(automaticRow).toContainText("Automatische Erinnerung");
+    await expect(automaticRow).toContainText("Gesendet");
+    await expect(automaticRow).toContainText("Ausweisdokument");
+    await expect(automaticRow).toContainText("Automatisch");
+
+    const manualRow = page.getByRole("row", { name: new RegExp(manualApplicant.email) });
+    await expect(manualRow).toContainText("Nachreichung");
+    await expect(manualRow).toContainText("Gesendet");
+    await expect(manualRow).toContainText("Ausweisdokument");
+    await expect(manualRow).toContainText("Infektionsschutzbelehrung");
+    await expect(manualRow).toContainText("E2E Test Office User");
+
+    // The applicant name links to that applicant's own detail page.
+    await automaticRow.getByRole("link").click();
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${automaticApplicant.applicantId}$`));
+  });
+
+  test("with no reminders at all, shows a clear empty state", async ({ page, dbPool }) => {
+    // Scoped by checking the empty-state text only appears alongside a
+    // zero total — same established convention as
+    // office-global-export-history.spec.ts's own identical test, since
+    // other tests in this suite may leave rows visible if run
+    // interleaved.
+    const { rows } = await dbPool.query("select count(*)::int as count from public.applicant_document_reminders");
+    const totalBefore = rows[0].count as number;
+
+    await loginOffice(page);
+    await page.goto("/office/communication-history");
+
+    if (totalBefore === 0) {
+      await expect(page.getByText("Noch keine Erinnerung oder Nachreichung")).toBeVisible();
+    } else {
+      await expect(page.getByRole("table")).toBeVisible();
+    }
+  });
+
+  test("pagination controls are present once results exist", async ({ page, serviceClient, tracker }) => {
+    const applicant = await createSyntheticApplicant(serviceClient);
+    tracker.track(applicant.applicantId);
+    expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Deutschland" }));
+    expectRpcSuccess(
+      await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: applicant.applicantId }),
+    );
+    const officeUser = await ensureTestOfficeUser(serviceClient, {
+      email: OFFICE_EMAIL,
+      password: OFFICE_PASSWORD,
+      fullName: "E2E Test Office User",
+    });
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_document_reminder", {
+        p_applicant_id: applicant.applicantId,
+        p_sent_by: officeUser.userId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: applicant.email,
+        p_missing_document_types: ["identity_document"],
+        p_recovery_token_id: null,
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto("/office/communication-history");
+
+    await expect(page.getByText(/Seite \d+ von \d+/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Zurück" }).or(page.getByRole("button", { name: "Zurück" }))).toBeVisible();
+    await expect(page.getByRole("link", { name: "Weiter" }).or(page.getByRole("button", { name: "Weiter" }))).toBeVisible();
   });
 });

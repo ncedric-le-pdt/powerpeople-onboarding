@@ -2,7 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { formatGermanDateTime } from "@/lib/office/applicant-labels";
+import {
+  formatDocumentReminderStatusLabel,
+  formatDocumentReminderTriggeredBy,
+  formatGermanDateTime,
+} from "@/lib/office/applicant-labels";
 import { getDocumentReminderHistoryAction } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import type { OfficeDocumentReminderEntry } from "@/lib/office/document-reminder-service";
 
@@ -15,14 +19,11 @@ type LoadState =
   | { status: "loaded"; entries: OfficeDocumentReminderEntry[] }
   | { status: "error"; message: string };
 
-/** office_get_applicant_document_reminders already resolves sent_by to a name server-side — null there means either a genuinely automatic reminder or a manual one whose office account no longer resolves to a name; reminderType is what actually distinguishes those two cases here. */
-const UNKNOWN_OFFICE_USER_LABEL = "Unbekannt";
-
 function reminderTypeLabel(entry: OfficeDocumentReminderEntry): string {
   if (entry.reminderType === "automatic_reminder") {
     return "Automatische Erinnerung";
   }
-  return `Nachreichung angefordert von ${entry.sentByName ?? UNKNOWN_OFFICE_USER_LABEL}`;
+  return `Nachreichung angefordert von ${formatDocumentReminderTriggeredBy(entry.reminderType, entry.sentByName)}`;
 }
 
 /**
@@ -109,13 +110,18 @@ export function DocumentReminderHistoryDialog({ applicantId }: DocumentReminderH
               {state.entries.map((entry) => (
                 <li key={entry.reminderId} className="rounded-lg border border-brand-border p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-brand-charcoal">{formatGermanDateTime(entry.sentAt)}</span>
+                    <span className="font-medium text-brand-charcoal">{formatGermanDateTime(entry.createdAt)}</span>
                     <span className="text-xs text-brand-muted">{reminderTypeLabel(entry)}</span>
                   </div>
                   <p className="mt-1 text-brand-muted">An: {entry.recipientEmail}</p>
                   <p className="mt-1 text-xs text-brand-muted">
                     Angeforderte Dokumente: {entry.missingDocumentLabels.join(", ")}
                   </p>
+                  {entry.status !== "sent" && (
+                    <p className="mt-1 text-xs font-medium text-amber-700">
+                      Status: {formatDocumentReminderStatusLabel(entry.status)}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>

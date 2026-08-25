@@ -107,23 +107,22 @@ async function issueReminderResumeLink(applicantId: string): Promise<ReminderRes
 }
 
 /**
- * Records one reminder in applicant_document_reminders via
- * office_record_document_reminder — called only after the email has
- * already sent successfully (see that RPC's own header comment for why:
- * a failed send must never create a history row, so the next automatic
- * run or manual click naturally retries with no separate retry
- * bookkeeping). Never throws — a recording failure after a successful
- * send is logged and swallowed, matching this codebase's established
- * "the email already went out, a history-write failure is not the
- * applicant's problem" posture; it does mean a future automatic run
- * could re-send if recording specifically failed, which is an accepted,
- * rare edge case rather than a reason to fail the whole operation after
- * the applicant has already received the email.
+ * Records one *manual* reminder in applicant_document_reminders via
+ * office_record_document_reminder, immediately, after the email has
+ * already sent successfully — that RPC now only accepts
+ * 'office_missing_documents_request' (see its own header comment): the
+ * automatic path below uses a claim-before-send state machine instead,
+ * specifically so a successful send can never go unrecorded. Never
+ * throws — a recording failure after a successful manual send is logged
+ * and swallowed, matching this codebase's established "the email
+ * already went out, a history-write failure is not the applicant's
+ * problem" posture. Manual sends are intentionally unlimited (no
+ * exclusivity to protect), so this remaining, narrow gap is accepted
+ * for the manual path only — Office can simply send again if needed.
  */
-async function recordReminder(input: {
+async function recordManualReminder(input: {
   applicantId: string;
-  sentBy: string | null;
-  reminderType: "automatic_reminder" | "office_missing_documents_request";
+  sentBy: string;
   recipientEmail: string;
   missingDocumentTypes: string[];
   recoveryTokenId: string | null;
@@ -132,7 +131,7 @@ async function recordReminder(input: {
   const { error } = await supabase.rpc("office_record_document_reminder", {
     p_applicant_id: input.applicantId,
     p_sent_by: input.sentBy,
-    p_reminder_type: input.reminderType,
+    p_reminder_type: "office_missing_documents_request",
     p_recipient_email: input.recipientEmail,
     p_missing_document_types: input.missingDocumentTypes,
     p_recovery_token_id: input.recoveryTokenId,
@@ -156,20 +155,78 @@ export type RunAutomaticRemindersSummary = {
   candidateCount: number;
   sentCount: number;
   skippedNoMissingDocumentsCount: number;
+  /** Another concurrent/prior run already claimed or sent this applicant's automatic reminder — not a failure, the exclusivity working as designed. */
+  skippedAlreadyClaimedCount: number;
   failedCount: number;
 };
 
 /**
+ * Reserves one automatic-reminder attempt for an applicant via
+ * claim_automatic_document_reminder — before any email is sent. Returns
+ * null when the RPC reports no claim (another run already owns this
+ * applicant, or a genuine RPC error), which the caller treats
+ * identically: this candidate is not this run's to send.
+ */
+async function claimAutomaticReminder(
+  applicantId: string,
+  recipientEmail: string,
+  missingDocumentTypes: string[],
+): Promise<{ reminderId: string } | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("claim_automatic_document_reminder", {
+    p_applicant_id: applicantId,
+    p_recipient_email: recipientEmail,
+    p_missing_document_types: missingDocumentTypes,
+  });
+
+  if (error) {
+    console.error("Failed to claim automatic document reminder", { code: error.code ?? "UNKNOWN" });
+    return null;
+  }
+
+  const row = (data as { reminder_id: string }[] | null)?.[0];
+  return row ? { reminderId: row.reminder_id } : null;
+}
+
+/**
+ * Transitions a claimed automatic-reminder row to its terminal outcome.
+ * Never throws — this runs after the email has already been sent (or
+ * definitively failed to send); a finalize failure here is logged and
+ * left for the claim to age past the staleness threshold and be reaped
+ * as 'failed' by a future run's own claim attempt (see the migration's
+ * claim_automatic_document_reminder for that reap logic), rather than
+ * blocking the batch or attempting a risky retry loop from here.
+ */
+async function finalizeAutomaticReminder(
+  reminderId: string,
+  status: "sent" | "failed",
+  recoveryTokenId: string | null,
+): Promise<void> {
+  const supabase = createAdminClient();
+  const { error } = await supabase.rpc("finalize_automatic_document_reminder", {
+    p_reminder_id: reminderId,
+    p_status: status,
+    p_recovery_token_id: recoveryTokenId,
+  });
+
+  if (error) {
+    console.error("Failed to finalize automatic document reminder", { code: error.code ?? "UNKNOWN" });
+  }
+}
+
+/**
  * Entry point for the scheduled job (the internal API route). Reads
  * candidates via internal_list_automatic_reminder_candidates (already
- * status/48h/never-reminded filtered at the database layer — see that
- * RPC's own header comment for why no business logic beyond plain
- * column filters lives there), then for each candidate independently:
- * computes the current missing-document list, skips if there is
- * nothing missing, otherwise issues a resume link, sends the email, and
- * only on success records it — which is also what makes the
- * automatic-only-once guarantee self-healing under a failed send (see
- * recordReminder's own comment).
+ * status/48h-since-first-activity/no-active-reminder filtered at the
+ * database layer — see that RPC's own header comment), then for each
+ * candidate independently: computes the current missing-document list,
+ * skips if there is nothing missing, otherwise *claims* the attempt
+ * before doing anything else observable, issues a resume link, sends
+ * the email (with a stable per-applicant Resend idempotency key, see
+ * sendDocumentReminderEmail's own input type), and finalizes the claim
+ * to 'sent' or 'failed' — never leaving a successful send unrecorded,
+ * which was the exact gap this claim/finalize design (see the
+ * migration's section 5 header comment) closes at the database level.
  *
  * One candidate's failure never aborts the batch — every candidate is
  * processed independently, and the summary reports counts rather than
@@ -183,6 +240,7 @@ export async function runAutomaticReminders(): Promise<RunAutomaticRemindersSumm
     candidateCount: 0,
     sentCount: 0,
     skippedNoMissingDocumentsCount: 0,
+    skippedAlreadyClaimedCount: 0,
     failedCount: 0,
   };
 
@@ -207,8 +265,19 @@ export async function runAutomaticReminders(): Promise<RunAutomaticRemindersSumm
       continue;
     }
 
+    const claim = await claimAutomaticReminder(
+      candidate.applicant_id,
+      candidate.email,
+      missing.map((document) => document.documentType),
+    );
+    if (!claim) {
+      summary.skippedAlreadyClaimedCount += 1;
+      continue;
+    }
+
     const resumeLink = await issueReminderResumeLink(candidate.applicant_id);
     if (!resumeLink) {
+      await finalizeAutomaticReminder(claim.reminderId, "failed", null);
       summary.failedCount += 1;
       continue;
     }
@@ -217,21 +286,22 @@ export async function runAutomaticReminders(): Promise<RunAutomaticRemindersSumm
       recipientEmail: candidate.email,
       resumeUrl: resumeLink.resumeUrl,
       missingDocumentLabels: missing.map((document) => document.label),
+      // Stable per-applicant (never per-attempt) — see this input
+      // type's own comment for why a per-attempt key would defeat the
+      // purpose. Applicant-scoped alone is sufficient: the database
+      // claim already guarantees at most one successful automatic send
+      // per applicant, ever, so this key is only ever reused across
+      // retries of that same single logical reminder.
+      idempotencyKey: `automatic-document-reminder:${candidate.applicant_id}`,
     });
 
     if (!sendResult.success) {
+      await finalizeAutomaticReminder(claim.reminderId, "failed", resumeLink.recoveryTokenId);
       summary.failedCount += 1;
       continue;
     }
 
-    await recordReminder({
-      applicantId: candidate.applicant_id,
-      sentBy: null,
-      reminderType: "automatic_reminder",
-      recipientEmail: candidate.email,
-      missingDocumentTypes: missing.map((document) => document.documentType),
-      recoveryTokenId: resumeLink.recoveryTokenId,
-    });
+    await finalizeAutomaticReminder(claim.reminderId, "sent", resumeLink.recoveryTokenId);
     summary.sentCount += 1;
   }
 
@@ -318,10 +388,9 @@ export async function sendOfficeMissingDocumentsRequest(
     return { success: false, error: sendResult.error };
   }
 
-  await recordReminder({
+  await recordManualReminder({
     applicantId,
     sentBy: officeUserId,
-    reminderType: "office_missing_documents_request",
     recipientEmail,
     missingDocumentTypes: missing.map((document) => document.documentType),
     recoveryTokenId: resumeLink.recoveryTokenId,

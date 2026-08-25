@@ -4,6 +4,10 @@ import type {
 } from "@/lib/office/applicants-list-service";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import type { OfficeAttentionReason } from "@/lib/office/dashboard-service";
+import type {
+  OfficeDocumentReminderStatus,
+  OfficeDocumentReminderType,
+} from "@/lib/office/document-reminder-service";
 
 // Central label maps — the only place a raw enum value from
 // office_list_applicants is translated into German display text. No
@@ -106,4 +110,43 @@ export function formatGermanDateTime(iso: string | null): string {
 export function formatGermanDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? "–" : GERMAN_DATE_FORMATTER.format(date);
+}
+
+// Reminder & Missing Documents Workflow: labels for the per-applicant
+// Kommunikationsverlauf dialog and its global, cross-applicant
+// counterpart (/office/communication-history) — both render the exact
+// same underlying entries, so both share these label functions rather
+// than each defining their own copy.
+
+export const DOCUMENT_REMINDER_TYPE_LABELS: Record<OfficeDocumentReminderType, string> = {
+  automatic_reminder: "Automatische Erinnerung",
+  office_missing_documents_request: "Nachreichung",
+};
+
+export const DOCUMENT_REMINDER_STATUS_LABELS: Record<OfficeDocumentReminderStatus, string> = {
+  claimed: "Wird gesendet…",
+  sent: "Gesendet",
+  failed: "Fehlgeschlagen",
+};
+
+/** office_get_applicant_document_reminders/office_list_document_reminder_history already resolve sent_by to a name server-side — this is only reached for a manual reminder whose office account no longer resolves to one (e.g. a deleted auth.users row), never a raw id to fall back to. */
+export const DOCUMENT_REMINDER_UNKNOWN_SENDER_LABEL = "Unbekannt";
+
+export function formatDocumentReminderTypeLabel(type: OfficeDocumentReminderType): string {
+  return DOCUMENT_REMINDER_TYPE_LABELS[type];
+}
+
+export function formatDocumentReminderStatusLabel(status: OfficeDocumentReminderStatus): string {
+  return DOCUMENT_REMINDER_STATUS_LABELS[status];
+}
+
+/** "Automatisch" for the scheduled 48h job, otherwise the office user's name (or the unknown-sender fallback) — the two literal values this ticket's own requirement asks the global view to distinguish. */
+export function formatDocumentReminderTriggeredBy(
+  reminderType: OfficeDocumentReminderType,
+  sentByName: string | null,
+): string {
+  if (reminderType === "automatic_reminder") {
+    return "Automatisch";
+  }
+  return sentByName ?? DOCUMENT_REMINDER_UNKNOWN_SENDER_LABEL;
 }
