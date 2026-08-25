@@ -285,6 +285,128 @@ describe("DocumentUploadRow — Jetzt/Später later-upload choice gate", () => {
   });
 });
 
+// Mannheim pilot ticket: Infektionsschutzbelehrung reuses the exact same
+// gate mechanism as the four non-required types above (see
+// showsSkipUploadChoice in document-requirements.ts), despite its own
+// is_required staying true — only the skip button's label ("Überspringen"
+// instead of "Später hochladen") differs for this one document type.
+describe("DocumentUploadRow — Infektionsschutzbelehrung skip and external link", () => {
+  function infectionRequirement(overrides: Partial<DocumentRequirementRecord> = {}) {
+    return requirement({
+      documentType: "infection_protection_instruction",
+      isRequired: true,
+      ...overrides,
+    });
+  }
+
+  test("shows the Überspringen choice gate even though isRequired is true", () => {
+    renderRow({ requirement: infectionRequirement() });
+
+    expect(screen.getByRole("button", { name: "Jetzt hochladen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Überspringen" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Später hochladen" })).not.toBeInTheDocument();
+  });
+
+  test("does not show the gate once a document already exists", () => {
+    renderRow({
+      requirement: infectionRequirement(),
+      activeDocuments: [activeDocument({ documentType: "infection_protection_instruction" })],
+    });
+
+    expect(screen.queryByRole("button", { name: "Jetzt hochladen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Überspringen" })).not.toBeInTheDocument();
+  });
+
+  test("does not show the gate when the row is read-only", () => {
+    renderRow({ requirement: infectionRequirement(), readOnly: true });
+
+    expect(screen.queryByRole("button", { name: "Überspringen" })).not.toBeInTheDocument();
+  });
+
+  test("clicking Überspringen does not mark the document as uploaded and leaves the upload control available", async () => {
+    const user = userEvent.setup();
+    renderRow({ requirement: infectionRequirement() });
+
+    await user.click(screen.getByRole("button", { name: "Überspringen" }));
+
+    expect(screen.queryByRole("button", { name: "Überspringen" })).not.toBeInTheDocument();
+    expect(screen.getByText("Sie können Infektionsschutzbelehrung jederzeit nachreichen.")).toBeInTheDocument();
+    expect(screen.queryByText("Hochgeladen")).not.toBeInTheDocument();
+    // The applicant can still change their mind and upload right away —
+    // skipping is an acknowledgement, not a lockout.
+    expect(screen.getByLabelText(/Infektionsschutzbelehrung auswählen/)).toBeInTheDocument();
+  });
+
+  test("the applicant can upload after skipping", async () => {
+    const user = userEvent.setup();
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "infection-doc-id",
+      path: "applicants/x/infection_protection_instruction/infection-doc-id.pdf",
+      token: "upload-token",
+    });
+    mockedConfirm.mockResolvedValue({ success: true });
+    const { onDocumentsChanged } = renderRow({ requirement: infectionRequirement() });
+
+    await user.click(screen.getByRole("button", { name: "Überspringen" }));
+    await user.upload(screen.getByLabelText(/Infektionsschutzbelehrung auswählen/), pdfFile());
+
+    await waitFor(() =>
+      expect(mockedPrepare).toHaveBeenCalledWith(
+        RESUME_TOKEN_ID,
+        expect.objectContaining({ requirementId: infectionRequirement().id }),
+      ),
+    );
+    await completeUploadSuccessfully();
+    await waitFor(() => expect(mockedConfirm).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "infection-doc-id" }));
+    await waitFor(() => expect(onDocumentsChanged).toHaveBeenCalledTimes(1));
+  });
+
+  test("choosing Jetzt hochladen reveals the upload control immediately", async () => {
+    const user = userEvent.setup();
+    renderRow({ requirement: infectionRequirement() });
+
+    await user.click(screen.getByRole("button", { name: "Jetzt hochladen" }));
+
+    expect(screen.queryByRole("button", { name: "Überspringen" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Infektionsschutzbelehrung auswählen/)).toBeInTheDocument();
+  });
+
+  test("renders the external Infektionsbelehrung link with the exact confirmed URL", () => {
+    renderRow({ requirement: infectionRequirement() });
+
+    const link = screen.getByRole("link", { name: "Noch keine Infektionsbelehrung? Online durchführen" });
+    expect(link).toHaveAttribute("href", "https://dadi.gotzg.de/");
+  });
+
+  test("the external link opens safely in a new tab", () => {
+    renderRow({ requirement: infectionRequirement() });
+
+    const link = screen.getByRole("link", { name: "Noch keine Infektionsbelehrung? Online durchführen" });
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toEqual(expect.stringContaining("noopener"));
+    expect(link.getAttribute("rel")).toEqual(expect.stringContaining("noreferrer"));
+  });
+
+  test("the external link renders regardless of the gate/skip state (never auto-navigates)", async () => {
+    const user = userEvent.setup();
+    renderRow({ requirement: infectionRequirement() });
+    await user.click(screen.getByRole("button", { name: "Überspringen" }));
+
+    expect(
+      screen.getByRole("link", { name: "Noch keine Infektionsbelehrung? Online durchführen" }),
+    ).toBeInTheDocument();
+  });
+
+  test("no other document type shows the external Infektionsbelehrung link", () => {
+    renderRow({ requirement: requirement({ documentType: "identity_document" }) });
+
+    expect(
+      screen.queryByRole("link", { name: "Noch keine Infektionsbelehrung? Online durchführen" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("DocumentUploadRow — upload sequence", () => {
   test("selecting a valid file runs prepare -> upload -> confirm, then refreshes state", async () => {
     const user = userEvent.setup();

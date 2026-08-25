@@ -78,11 +78,13 @@ export function isActiveDocumentType(documentType: string): boolean {
   return !OBSOLETE_DOCUMENT_TYPES.has(documentType);
 }
 
-// infection_protection_instruction's future UI must show a link beneath
-// this requirement where the applicant can complete the
-// Infektionsschutzbelehrung. The final external URL is not yet provided
-// by the product owner, so no URL is stored or hardcoded here — a future
-// ticket adds it once confirmed.
+// Mannheim pilot ticket: the external Infektionsschutzbelehrung provider
+// confirmed by the product owner — rendered as a link beneath the
+// infection_protection_instruction upload row (document-upload-row.tsx).
+// Not PowerPeople's own service; the UI must not imply otherwise (see
+// that component's rendering of this constant).
+export const INFECTION_PROTECTION_INSTRUCTION_URL = "https://dadi.gotzg.de/";
+
 export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] = [
   {
     documentType: DOCUMENT_TYPE.IDENTITY_DOCUMENT,
@@ -243,6 +245,25 @@ export function isVisuallyRequired(requirement: {
   isRequired: boolean;
 }): boolean {
   return requirement.isRequired || INLINE_MANAGED_DOCUMENT_TYPES.has(requirement.documentType);
+}
+
+// Mannheim pilot ticket: infection_protection_instruction gets the same
+// "Jetzt hochladen / Später hochladen" (here: "Überspringen") choice gate
+// as the four non-required types above, even though its own is_required
+// stays true — same reasoning as isVisuallyRequired's display-only
+// reclassification: this only widens *when the gate shows*, never
+// touches is_required/get_document_completion, so submission/completion
+// rules are unaffected. Every other required document type (e.g.
+// identity_document) keeps showing its upload control immediately, no
+// gate, exactly as before.
+export function showsSkipUploadChoice(requirement: {
+  documentType: string;
+  isRequired: boolean;
+}): boolean {
+  return (
+    !requirement.isRequired ||
+    requirement.documentType === DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION
+  );
 }
 
 // Maps an applicant's current_status to the one certificate document

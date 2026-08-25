@@ -5,7 +5,10 @@ import { clsx } from "clsx";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
+  DOCUMENT_TYPE,
+  INFECTION_PROTECTION_INSTRUCTION_URL,
   isVisuallyRequired,
+  showsSkipUploadChoice,
 } from "@/lib/onboarding/document-requirements";
 import {
   prepareDocumentUploadAction,
@@ -173,23 +176,32 @@ export function DocumentUploadRow({
   const [busyDocumentId, setBusyDocumentId] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string | null>>({});
 
-  // "Jetzt hochladen" / "Später hochladen" choice gate — one consistent
-  // pattern shared by every non-blocking, inline-managed document type
-  // (Schulbescheinigung, Immatrikulationsbescheinigung, Aufenthaltstitel,
-  // Arbeitserlaubnis; see isVisuallyRequired's own doc comment for why
-  // `!requirement.isRequired` alone correctly identifies exactly these
-  // four). Only shown before anything has been uploaded yet — once at
-  // least one active document exists (or the row is read-only, or the
-  // document is actually required), the plain upload control renders
-  // directly, same as before this gate existed. Making either choice
-  // just reveals the same upload control below; "später" additionally
-  // shows a small acknowledgement note. This is local, transient UI
-  // state only — choosing "später" persists nothing server-side (the
-  // requirement simply stays unfulfilled, exactly as if the applicant
-  // had never seen this row at all), matching the ticket's own "the
-  // applicant may continue" non-blocking requirement.
-  const showLaterUploadChoice = !requirement.isRequired && !readOnly && activeDocuments.length === 0;
+  // "Jetzt hochladen" / "Später hochladen" (or "Überspringen" — see
+  // skipChoiceLabel below) choice gate — one consistent pattern shared by
+  // every non-blocking, inline-managed document type (Schulbescheinigung,
+  // Immatrikulationsbescheinigung, Aufenthaltstitel, Arbeitserlaubnis) and
+  // — as of the Mannheim pilot ticket — Infektionsschutzbelehrung too, via
+  // showsSkipUploadChoice (see its own doc comment for why it's not just
+  // `!requirement.isRequired`). Only shown before anything has been
+  // uploaded yet — once at least one active document exists (or the row
+  // is read-only), the plain upload control renders directly, same as
+  // before this gate existed. Making either choice just reveals the same
+  // upload control below; the "skip" choice additionally shows a small
+  // acknowledgement note. This is local, transient UI state only —
+  // choosing to skip persists nothing server-side (the requirement simply
+  // stays unfulfilled, exactly as if the applicant had never seen this
+  // row at all), matching the ticket's own "the applicant may continue"
+  // non-blocking requirement.
+  const showLaterUploadChoice = showsSkipUploadChoice(requirement) && !readOnly && activeDocuments.length === 0;
   const [laterUploadChoice, setLaterUploadChoice] = useState<"now" | "later" | null>(null);
+
+  // Infektionsschutzbelehrung uses "Überspringen" per the ticket's exact
+  // wording — every other gated type keeps the existing "Später
+  // hochladen" label unchanged.
+  const skipChoiceLabel =
+    requirement.documentType === DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION
+      ? "Überspringen"
+      : "Später hochladen";
 
   const newFileInputId = useId();
   const replaceInputIdPrefix = useId();
@@ -359,9 +371,18 @@ export function DocumentUploadRow({
         </span>
       </div>
 
-      {requirement.documentType === "infection_protection_instruction" && (
-        <p className="text-sm italic text-brand-muted">
-          Der Link zur Durchführung der Infektionsschutzbelehrung wird noch ergänzt.
+      {requirement.documentType === DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION && (
+        <p className="text-sm text-brand-muted">
+          <a
+            href={INFECTION_PROTECTION_INSTRUCTION_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+          >
+            Noch keine Infektionsbelehrung? Online durchführen
+          </a>
+          {" "}
+          <span className="text-brand-muted">(externe Webseite, öffnet in neuem Tab)</span>
         </p>
       )}
 
@@ -390,7 +411,7 @@ export function DocumentUploadRow({
               className="px-3 py-1.5 text-xs"
               onClick={() => setLaterUploadChoice("later")}
             >
-              Später hochladen
+              {skipChoiceLabel}
             </Button>
           </div>
         </div>

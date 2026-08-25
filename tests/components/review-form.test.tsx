@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReviewForm, type ReviewFormDraft, type ReviewFormDocument } from "@/components/onboarding/review-form";
 import { submitReviewAction } from "@/app/onboarding/[resumeTokenId]/review/actions";
-import { createDocumentDownloadUrlAction } from "@/app/onboarding/[resumeTokenId]/documents/actions";
+import {
+  createDocumentDownloadUrlAction,
+  prepareDocumentUploadAction,
+  confirmDocumentUploadAction,
+} from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import { maskTrailing4 } from "@/lib/utils/masking";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
 
@@ -13,7 +17,41 @@ vi.mock("@/app/onboarding/[resumeTokenId]/review/actions", () => ({
 }));
 vi.mock("@/app/onboarding/[resumeTokenId]/documents/actions", () => ({
   createDocumentDownloadUrlAction: vi.fn(),
+  prepareDocumentUploadAction: vi.fn(),
+  confirmDocumentUploadAction: vi.fn(),
+  confirmDocumentReplacementAction: vi.fn(),
+  supersedeDocumentAction: vi.fn(),
 }));
+
+process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:54321";
+
+// The reused DocumentUploadRow uploads via a real XMLHttpRequest — same
+// fake as document-upload-row.test.tsx's own, driven manually per test.
+class FakeXMLHttpRequest {
+  static instances: FakeXMLHttpRequest[] = [];
+  status = 200;
+  upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = {
+    onprogress: null,
+  };
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  open() {
+    FakeXMLHttpRequest.instances.push(this);
+  }
+  setRequestHeader() {}
+  send() {}
+}
+
+async function latestXhr(): Promise<FakeXMLHttpRequest> {
+  await waitFor(() => expect(FakeXMLHttpRequest.instances.length).toBeGreaterThan(0));
+  return FakeXMLHttpRequest.instances[FakeXMLHttpRequest.instances.length - 1];
+}
+
+async function completeUploadSuccessfully() {
+  const xhr = await latestXhr();
+  xhr.status = 200;
+  xhr.onload?.();
+}
 
 const refreshMock = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -22,6 +60,13 @@ vi.mock("next/navigation", () => ({
 
 const mockedSubmitAction = vi.mocked(submitReviewAction);
 const mockedDownloadAction = vi.mocked(createDocumentDownloadUrlAction);
+const mockedPrepareAction = vi.mocked(prepareDocumentUploadAction);
+const mockedConfirmAction = vi.mocked(confirmDocumentUploadAction);
+
+beforeEach(() => {
+  FakeXMLHttpRequest.instances = [];
+  vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
+});
 
 const RESUME_TOKEN_ID = "88888888-8888-4888-8888-888888888888";
 
@@ -133,6 +178,10 @@ function buildDraft(overrides: Partial<ReviewFormDraft> = {}): ReviewFormDraft {
 
 function renderReview(draft: ReviewFormDraft = buildDraft()) {
   return render(<ReviewForm resumeTokenId={RESUME_TOKEN_ID} draft={draft} />);
+}
+
+function pdfFile(name = "nachweis.pdf") {
+  return new File(["%PDF-1.4 fake content"], name, { type: "application/pdf" });
 }
 
 describe("ReviewForm — section rendering", () => {
@@ -398,6 +447,201 @@ describe("ReviewForm — document summary", () => {
         "https://storage.example.invalid/signed/passport.pdf",
       ),
     );
+  });
+});
+
+// Mannheim pilot ticket: a second, in-place chance to upload a document
+// the applicant skipped earlier, reusing DocumentUploadRow (and its real
+// actions) directly rather than a separate upload backend. Purely
+// additive — "Bearbeiten" itself is untouched.
+describe("ReviewForm — Dokumente jetzt hochladen", () => {
+  function draftWithTwoRequirements(overrides: Partial<ReviewFormDraft["documents"]> = {}) {
+    return buildDraft({
+      documents: {
+        requirements: [
+          reviewRequirement({ id: "req-identity", documentType: "identity_document" }),
+          reviewRequirement({
+            id: "req-infection",
+            documentType: "infection_protection_instruction",
+            maxFiles: 1,
+          }),
+        ],
+        documents: [],
+        completion: { requiredCount: 2, completedRequiredCount: 0, isComplete: false },
+        ...overrides,
+      },
+    });
+  }
+
+  test("the action is visible for an in-progress applicant", () => {
+    renderReview(draftWithTwoRequirements());
+
+    expect(screen.getByRole("button", { name: "Dokumente jetzt hochladen" })).toBeInTheDocument();
+  });
+
+  test("the action is not shown once the applicant's status is read-only", () => {
+    renderReview(
+      buildDraft({
+        applicant: {
+          email: "applicant@example.invalid",
+          status: "submitted",
+          submittedAt: "2026-08-06T12:00:00.000Z",
+          completedAt: null,
+        },
+      }),
+    );
+
+    expect(screen.queryByRole("button", { name: "Dokumente jetzt hochladen" })).not.toBeInTheDocument();
+  });
+
+  test("existing Bearbeiten still navigates to the full Documents page, unchanged", () => {
+    renderReview(draftWithTwoRequirements());
+
+    const editLinks = screen.getAllByRole("link", { name: "Bearbeiten" });
+    const documentsEditLink = editLinks.find(
+      (link) => link.getAttribute("href") === `/onboarding/${RESUME_TOKEN_ID}/documents`,
+    );
+    expect(documentsEditLink).toBeDefined();
+  });
+
+  test("clicking it reveals upload controls only for missing requirements", async () => {
+    const user = userEvent.setup();
+    renderReview(
+      draftWithTwoRequirements({
+        documents: [
+          reviewDocument({
+            id: "doc-identity",
+            requirementId: "req-identity",
+            documentType: "identity_document",
+            status: "uploaded",
+          }),
+        ],
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Dokumente jetzt hochladen" }));
+
+    // identity_document already has an active document — no redundant
+    // upload control for it.
+    expect(screen.queryByLabelText(/Ausweisdokument auswählen/)).not.toBeInTheDocument();
+    // infection_protection_instruction has none yet — its (gated) upload
+    // opportunity appears.
+    expect(
+      screen.getByText("Möchten Sie Infektionsschutzbelehrung jetzt hochladen oder später nachreichen?"),
+    ).toBeInTheDocument();
+  });
+
+  test("already-uploaded documents never get a redundant upload control, even after revealing", async () => {
+    const user = userEvent.setup();
+    renderReview(
+      draftWithTwoRequirements({
+        documents: [
+          reviewDocument({
+            id: "doc-identity",
+            requirementId: "req-identity",
+            documentType: "identity_document",
+            status: "uploaded",
+          }),
+          reviewDocument({
+            id: "doc-infection",
+            requirementId: "req-infection",
+            documentType: "infection_protection_instruction",
+            status: "uploaded",
+            originalFilename: "beleg.pdf",
+          }),
+        ],
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Dokumente jetzt hochladen" }));
+
+    expect(
+      screen.getByText("Alle relevanten Dokumente wurden bereits hochgeladen."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/auswählen/)).not.toBeInTheDocument();
+  });
+
+  test("a successful upload from Review updates the read-only summary after refresh", async () => {
+    const user = userEvent.setup();
+    mockedPrepareAction.mockResolvedValue({
+      success: true,
+      documentId: "new-infection-doc",
+      path: "applicants/x/infection_protection_instruction/new-infection-doc.pdf",
+      token: "upload-token",
+    });
+    mockedConfirmAction.mockResolvedValue({ success: true });
+    renderReview(draftWithTwoRequirements());
+
+    await user.click(screen.getByRole("button", { name: "Dokumente jetzt hochladen" }));
+    await user.click(screen.getByRole("button", { name: "Jetzt hochladen" }));
+    await user.upload(screen.getByLabelText(/Infektionsschutzbelehrung auswählen/), pdfFile());
+
+    await waitFor(() =>
+      expect(mockedPrepareAction).toHaveBeenCalledWith(
+        RESUME_TOKEN_ID,
+        expect.objectContaining({ requirementId: "req-infection" }),
+      ),
+    );
+    await completeUploadSuccessfully();
+    await waitFor(() =>
+      expect(mockedConfirmAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "new-infection-doc" }),
+    );
+    // ReviewForm never optimistically mutates draft.documents itself —
+    // it relies on the parent Server Component re-fetching fresh props,
+    // exactly like the Documents page's own DocumentUploadRow usage.
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+  });
+
+  test("uploading zero documents from Review still allows continuing to submission", async () => {
+    const user = userEvent.setup();
+    mockedSubmitAction.mockResolvedValue({ success: true, status: "submitted", submittedAt: null });
+    renderReview(draftWithTwoRequirements());
+
+    await user.click(screen.getByRole("button", { name: "Dokumente jetzt hochladen" }));
+    // Deliberately upload nothing.
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Ich bestätige, dass meine Angaben vollständig und richtig sind.",
+      }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    await waitFor(() => expect(mockedSubmitAction).toHaveBeenCalledTimes(1));
+  });
+
+  test("the applicant can upload several documents from Review in one visit", async () => {
+    const user = userEvent.setup();
+    mockedPrepareAction
+      .mockResolvedValueOnce({
+        success: true,
+        documentId: "doc-a",
+        path: "applicants/x/identity_document/doc-a.pdf",
+        token: "token-a",
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        documentId: "doc-b",
+        path: "applicants/x/infection_protection_instruction/doc-b.pdf",
+        token: "token-b",
+      });
+    mockedConfirmAction.mockResolvedValue({ success: true });
+    renderReview(draftWithTwoRequirements());
+
+    await user.click(screen.getByRole("button", { name: "Dokumente jetzt hochladen" }));
+
+    await user.upload(screen.getByLabelText(/Ausweisdokument auswählen/), pdfFile("ausweis.pdf"));
+    await waitFor(() => expect(mockedPrepareAction).toHaveBeenCalledTimes(1));
+    await completeUploadSuccessfully();
+    await waitFor(() => expect(mockedConfirmAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "doc-a" }));
+
+    await user.click(screen.getByRole("button", { name: "Jetzt hochladen" }));
+    await user.upload(screen.getByLabelText(/Infektionsschutzbelehrung auswählen/), pdfFile("beleg.pdf"));
+    await waitFor(() => expect(mockedPrepareAction).toHaveBeenCalledTimes(2));
+    await completeUploadSuccessfully();
+    await waitFor(() => expect(mockedConfirmAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "doc-b" }));
+
+    expect(refreshMock).toHaveBeenCalled();
   });
 });
 

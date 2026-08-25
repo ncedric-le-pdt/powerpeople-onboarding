@@ -304,3 +304,157 @@ test.describe("Document upload lifecycle", () => {
     await expect(page.getByRole("heading", { name: "Schulbescheinigung" })).toHaveCount(0);
   });
 });
+
+// Mannheim pilot ticket: Infektionsschutzbelehrung gets the same
+// Jetzt/Später-style skip gate as school_certificate etc. ("Überspringen"
+// wording), plus an external link to complete it online.
+test.describe("Infektionsschutzbelehrung — skip and external link", () => {
+  test("Überspringen is visible, skipping does not mark the document uploaded, and upload remains available afterward", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToDocuments(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
+
+    const infectionHeading = page.getByRole("heading", { name: "Infektionsschutzbelehrung" });
+    const infectionRow = infectionHeading.locator("xpath=ancestor::div[contains(@class, 'rounded-xl')][1]");
+    await expect(infectionRow.getByRole("button", { name: "Überspringen" })).toBeVisible();
+
+    await infectionRow.getByRole("button", { name: "Überspringen" }).click();
+
+    await expect(infectionRow.getByText("Sie können Infektionsschutzbelehrung jederzeit nachreichen.")).toBeVisible();
+    await expect(infectionRow.getByText("Hochgeladen", { exact: true })).toHaveCount(0);
+
+    // Still able to upload right away after skipping.
+    await expect(uploadInputFor(page, "Infektionsschutzbelehrung")).toBeVisible();
+    await uploadInputFor(page, "Infektionsschutzbelehrung").setInputFiles(tinyPng("e2e-infection.png"));
+    await expect(page.getByText("e2e-infection.png")).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("the external link has the exact confirmed URL and opens safely in a new tab", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToDocuments(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
+
+    const link = page.getByRole("link", { name: "Noch keine Infektionsbelehrung? Online durchführen" });
+    await expect(link).toHaveAttribute("href", "https://dadi.gotzg.de/");
+    await expect(link).toHaveAttribute("target", "_blank");
+    const rel = await link.getAttribute("rel");
+    expect(rel).toContain("noopener");
+    expect(rel).toContain("noreferrer");
+
+    // Clicking it opens a new tab without navigating the onboarding page away.
+    const pageCountBefore = context.pages().length;
+    const mainUrlBefore = page.url();
+    await link.click();
+    await expect.poll(() => context.pages().length).toBe(pageCountBefore + 1);
+    expect(page.url()).toBe(mainUrlBefore);
+  });
+});
+
+// Mannheim pilot ticket: a second, in-place chance to upload a document
+// skipped earlier, directly on Review — reusing the exact same upload
+// component/actions as the Documents page (no separate backend).
+test.describe("Review — Dokumente jetzt hochladen", () => {
+  test("reveals upload controls only for missing documents, and existing Bearbeiten still navigates away", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToDocuments(serviceClient, applicant.applicantId);
+
+    // Identity document uploaded on the real Documents page first, so
+    // Review has one satisfied and one still-missing requirement.
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
+    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-review-identity.png"));
+    await expect(page.getByText("e2e-review-identity.png")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
+
+    const documentsSection = page.locator("section", { hasText: "Dokumente" }).first();
+    await expect(documentsSection.getByRole("link", { name: "Bearbeiten" })).toHaveAttribute(
+      "href",
+      `/onboarding/${applicant.resumeTokenId}/documents`,
+    );
+
+    await documentsSection.getByRole("button", { name: "Dokumente jetzt hochladen" }).click();
+
+    // identity_document already has an active document — no redundant
+    // upload control for it here.
+    await expect(uploadInputFor(page, "Ausweisdokument")).toHaveCount(0);
+    // infection_protection_instruction is still missing — its gated
+    // upload opportunity appears.
+    await expect(
+      page.getByText("Möchten Sie Infektionsschutzbelehrung jetzt hochladen oder später nachreichen?"),
+    ).toBeVisible();
+
+    // Existing Bearbeiten link is untouched — still navigates to the
+    // full Documents page.
+    await documentsSection.getByRole("link", { name: "Bearbeiten" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/documents$`));
+  });
+
+  test("a successful upload from Review updates the state, and the applicant can still submit without uploading anything new", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToDocuments(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
+
+    const documentsSection = page.locator("section", { hasText: "Dokumente" }).first();
+    await documentsSection.getByRole("button", { name: "Dokumente jetzt hochladen" }).click();
+
+    // Upload the identity document inline from Review.
+    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-review-inline.png"));
+    await expect(page.getByText("e2e-review-inline.png")).toBeVisible({ timeout: 15_000 });
+    // Once uploaded it no longer offers a redundant upload control.
+    await expect(uploadInputFor(page, "Ausweisdokument")).toHaveCount(0);
+
+    // Deliberately leave Infektionsschutzbelehrung unaddressed and
+    // submit anyway — the new Review upload opportunity must never
+    // newly block submission.
+    await page
+      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .check();
+    await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
+    await expect(
+      page.getByRole("checkbox", {
+        name: /Ich bestätige, dass die von mir hochgeladenen Dokumente vollständig und unverfälscht sind\./,
+      }),
+    ).toBeVisible();
+    await page
+      .getByRole("checkbox", {
+        name: /Ich bestätige, dass die von mir hochgeladenen Dokumente vollständig und unverfälscht sind\./,
+      })
+      .check();
+    await page.getByRole("button", { name: "Angaben verbindlich absenden" }).click();
+
+    await expect(
+      page.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt."),
+    ).toBeVisible({ timeout: 15_000 });
+  });
+});

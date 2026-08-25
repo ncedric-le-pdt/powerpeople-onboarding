@@ -2,11 +2,13 @@ import { describe, expect, test } from "vitest";
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
   DOCUMENT_TYPE,
+  INFECTION_PROTECTION_INSTRUCTION_URL,
   OBSOLETE_DOCUMENT_TYPE,
   OBSOLETE_DOCUMENT_TYPES,
   certificateDocumentTypeForStatus,
   deriveApplicableDocumentRequirements,
   isActiveDocumentType,
+  showsSkipUploadChoice,
   type DocumentRequirementProfile,
 } from "@/lib/onboarding/document-requirements";
 
@@ -235,6 +237,39 @@ describe("maxFiles values", () => {
   ])("%s has maxFiles=%i", (type, expected) => {
     const definition = DOCUMENT_REQUIREMENT_DEFINITIONS.find((d) => d.documentType === type);
     expect(definition?.maxFiles).toBe(expected);
+  });
+});
+
+// Mannheim pilot ticket: the confirmed external Infektionsschutzbelehrung
+// provider link, and the widened skip-choice-gate condition that now
+// also covers infection_protection_instruction despite its is_required
+// staying true.
+describe("INFECTION_PROTECTION_INSTRUCTION_URL", () => {
+  test("is the confirmed external provider URL", () => {
+    expect(INFECTION_PROTECTION_INSTRUCTION_URL).toBe("https://dadi.gotzg.de/");
+  });
+});
+
+describe("showsSkipUploadChoice", () => {
+  test("is true for infection_protection_instruction even though isRequired is true", () => {
+    expect(
+      showsSkipUploadChoice({
+        documentType: DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION,
+        isRequired: true,
+      }),
+    ).toBe(true);
+  });
+
+  test("is true for any isRequired=false document type (unchanged behavior)", () => {
+    expect(
+      showsSkipUploadChoice({ documentType: DOCUMENT_TYPE.SCHOOL_CERTIFICATE, isRequired: false }),
+    ).toBe(true);
+  });
+
+  test("is false for a required document type other than infection_protection_instruction", () => {
+    expect(
+      showsSkipUploadChoice({ documentType: DOCUMENT_TYPE.IDENTITY_DOCUMENT, isRequired: true }),
+    ).toBe(false);
   });
 });
 
