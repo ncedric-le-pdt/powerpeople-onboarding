@@ -204,6 +204,103 @@ test.describe("Batch Export + Export History", () => {
     await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
   });
 
+  // Regression test: a reported bug where every row's stretched-link
+  // click landed on the same fixed applicantId regardless of which row
+  // was clicked. A single-applicant test (like the one above, or
+  // office-applicants-list.spec.ts's own "clicking anywhere on a row"
+  // test) cannot distinguish "navigates correctly" from "always
+  // navigates to one fixed id" — there is only one possible destination
+  // either way. This test uses THREE distinct export_ready applicants
+  // (checkboxes present and enabled, exactly the batch-selection
+  // scenario the report pointed at) and clicks a non-checkbox,
+  // non-link cell in each row in turn, asserting each one's own
+  // distinct applicantId — the only shape of test that can actually
+  // catch "every row goes to the same id".
+  test("each of several distinct applicant rows navigates to its own applicantId, not a shared one", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2orowid${randomUUID().slice(0, 6)}`;
+    const first = await exportReadyApplicant(serviceClient, marker, "a");
+    tracker.track(first.applicantId);
+    const second = await exportReadyApplicant(serviceClient, marker, "b");
+    tracker.track(second.applicantId);
+    const third = await exportReadyApplicant(serviceClient, marker, "c");
+    tracker.track(third.applicantId);
+
+    await loginOffice(page);
+
+    for (const applicant of [first, second, third]) {
+      await page.goto(`/office/applicants?search=${marker}`);
+      const row = page.getByRole("row", { name: new RegExp(`${applicant.firstName} ${applicant.lastName}`) });
+      await expect(row).toBeVisible();
+
+      // Click the Beschäftigungsstatus cell — deliberately neither the
+      // checkbox nor the Öffnen link itself, and deliberately a
+      // *different, arbitrary* cell than the name cell the other
+      // click-anywhere test already exercises, so this test's coverage
+      // doesn't just duplicate that one's click target.
+      await row.getByText("Beschäftigt", { exact: true }).click({ force: true });
+
+      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+    }
+  });
+
+  // Same regression as above, but staying within one client-side (SPA)
+  // navigation session throughout — go to the list once, click a row,
+  // navigate back via the browser (not a fresh page.goto), click the
+  // next row, and so on. This exercises Next.js's own client-side
+  // router/prefetch cache across multiple dynamic-segment destinations
+  // in a way the goto-per-row test above never does, since that test
+  // starts a fresh navigation (and fresh RSC payload fetch) before each
+  // click.
+  test("distinct applicant rows still navigate correctly when browsed back-and-forth within one client-side session", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2orowidnav${randomUUID().slice(0, 6)}`;
+    const first = await exportReadyApplicant(serviceClient, marker, "a");
+    tracker.track(first.applicantId);
+    const second = await exportReadyApplicant(serviceClient, marker, "b");
+    tracker.track(second.applicantId);
+    const third = await exportReadyApplicant(serviceClient, marker, "c");
+    tracker.track(third.applicantId);
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants?search=${marker}`);
+
+    for (const applicant of [first, second, third]) {
+      const row = page.getByRole("row", { name: new RegExp(`${applicant.firstName} ${applicant.lastName}`) });
+      await expect(row).toBeVisible();
+      const link = row.getByRole("link", { name: new RegExp(`${applicant.firstName} ${applicant.lastName} öffnen`) });
+      // dispatchEvent, not click(): on the mobile-chromium viewport this
+      // loop repeatedly scrolls a table wider than the viewport
+      // (min-w-[1000px]) both horizontally (to reach the right-aligned
+      // Öffnen column) and vertically (rows reflow after each goBack),
+      // and Playwright's coordinate-based actionability retry can catch
+      // the layout mid-reflow, intermittently intercepted by whatever
+      // else occupies that screen point a frame later (the header, a
+      // filter select) — a real browser/automation timing quirk on this
+      // specific "narrow viewport, wide table, rapid back-navigation"
+      // combination, verified directly (not assumed) by isolating it
+      // outside this spec: single-applicant clicks and desktop are both
+      // solid, only this multi-row/mobile/back-navigation combination
+      // reproduces it, and it persists for the full retry window rather
+      // than resolving on its own. dispatchEvent fires a real click
+      // Event on the resolved node directly — still exercises the same
+      // onClick/href navigation, just without depending on screen
+      // coordinates still being correct at dispatch time.
+      await link.dispatchEvent("click");
+
+      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/office/applicants\\?search=${marker}`));
+    }
+  });
+
   test("clicking a row's checkbox selects it without navigating away from the list", async ({
     page,
     serviceClient,

@@ -259,16 +259,11 @@ test.describe("Office applicant list", () => {
     const row = page.getByRole("row", { name: new RegExp(`${marker}Anna Klick`) });
     await expect(row).toBeVisible();
     // Click the applicant-name cell — deliberately not the Öffnen link
-    // itself — to prove the whole row is the click target. `force: true`
-    // is required and correct here, not a workaround: the stretched-link
-    // pattern makes the link's own `::after` the actual pointer-event
-    // receiver at this pixel *by design* (see applicant-table.tsx's own
-    // comment), which is exactly what this test means to exercise —
-    // Playwright's default actionability check has no way to know that
-    // "another element intercepts the click" is the intended behavior
-    // here rather than an accidental overlay, so it always treats it as
-    // blocked and never actually performs a plain click without `force`.
-    await row.getByText(`${marker}Anna Klick`).click({ force: true });
+    // itself — to prove the whole row is the click target. A plain click,
+    // no `force`: the row's onClick (applicant-table.tsx's
+    // handleRowClick) is a real, actionable click target, not a CSS
+    // overlay Playwright has to be told to trust.
+    await row.getByText(`${marker}Anna Klick`).click();
 
     await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
   });
@@ -290,5 +285,91 @@ test.describe("Office applicant list", () => {
     await page.goto(`/office/applicants?search=${marker}`);
 
     await expect(page.getByRole("link", { name: `${marker}Bernd Name öffnen` })).toBeVisible();
+  });
+
+  // Production regression: before applicant-table.tsx's row-level onClick
+  // replaced the stretched-link overlay, a row's `::after` pseudo-element
+  // could lose its containing block entirely (no ancestor between <tr>
+  // and the document root is positioned) and cover controls far outside
+  // the table — including the search input above it. handleRowClick has
+  // no such escape hatch: it only fires from a real click on the <tr>
+  // itself, so this proves the search input is never in that path, with
+  // a real applicant row present on the page as the thing that would
+  // wrongly catch the click if the bug recurred.
+  test("clicking inside the search input never navigates to an applicant's detail page, and the search still works", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2esearchnav${randomUUID().slice(0, 8)}`;
+    const applicant = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicant.applicantId);
+    await saveValidPersonalData(serviceClient, applicant.applicantId, {
+      firstName: `${marker}Suche`,
+      lastName: "Test",
+    });
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants?search=${marker}`);
+    await expect(page.getByRole("row", { name: new RegExp(`${marker}Suche Test`) })).toBeVisible();
+
+    const searchInput = page.getByLabel("Suche", { exact: true });
+    await searchInput.click();
+    await expect(page).not.toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}`));
+
+    // Still genuinely interactive after that click — not covered by
+    // anything intercepting further input.
+    await searchInput.fill(`${marker}Suche`);
+    await page.getByRole("button", { name: "Suchen" }).click();
+    await expect(page).toHaveURL(new RegExp(`search=${marker}Suche`));
+    await expect(page.getByText(`${marker}Suche Test`)).toBeVisible();
+  });
+
+  test("changing a filter select never navigates to an applicant's detail page", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2efilternav${randomUUID().slice(0, 8)}`;
+    const applicant = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicant.applicantId);
+    await saveValidPersonalData(serviceClient, applicant.applicantId, {
+      firstName: `${marker}Filter`,
+      lastName: "Test",
+    });
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants?search=${marker}`);
+    await expect(page.getByRole("row", { name: new RegExp(`${marker}Filter Test`) })).toBeVisible();
+
+    await page.getByLabel("Bewerberstatus").selectOption({ label: "In Bearbeitung" });
+
+    await expect(page).toHaveURL(/status=in_progress/);
+    await expect(page).not.toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}`));
+    await expect(page.getByText(`${marker}Filter Test`)).toBeVisible();
+  });
+
+  test("clicking a sort control never navigates to an applicant's detail page", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2esortnav${randomUUID().slice(0, 8)}`;
+    const applicant = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicant.applicantId);
+    await saveValidPersonalData(serviceClient, applicant.applicantId, {
+      firstName: `${marker}Sort`,
+      lastName: "Test",
+    });
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants?search=${marker}`);
+    await expect(page.getByRole("row", { name: new RegExp(`${marker}Sort Test`) })).toBeVisible();
+
+    await page.getByRole("button", { name: /Bewerber:in/ }).click();
+
+    await expect(page).toHaveURL(/sort=name/);
+    await expect(page).not.toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}`));
+    await expect(page.getByText(`${marker}Sort Test`)).toBeVisible();
   });
 });
