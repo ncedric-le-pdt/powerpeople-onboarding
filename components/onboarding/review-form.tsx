@@ -28,6 +28,7 @@ import {
 } from "@/lib/onboarding/document-requirements";
 import { ReviewSection } from "@/components/onboarding/review-section";
 import { ReviewRow } from "@/components/onboarding/review-row";
+import { DocumentUploadRow } from "@/components/onboarding/document-upload-row";
 import { Button } from "@/components/ui/button";
 
 // storagePath embeds the applicant's raw UUID
@@ -233,6 +234,14 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string | null>>({});
 
+  // "Dokumente jetzt hochladen" (Mannheim pilot ticket): a one-way reveal
+  // for the applicant's second, in-place chance to upload a document they
+  // skipped earlier — reusing DocumentUploadRow (and its real actions)
+  // directly rather than a separate upload backend. Purely additive to
+  // the existing "Bearbeiten" link, which still navigates to the full
+  // Documents page unchanged.
+  const [showInlineUpload, setShowInlineUpload] = useState(false);
+
   const isSubmittedState = draft.applicant.status === "submitted";
   const isFinalState = draft.applicant.status === "completed" || draft.applicant.status === "archived";
   const isReadOnly = isSubmittedState || isFinalState;
@@ -311,6 +320,20 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
     return draft.documents.documents.filter(
       (document) => document.requirementId === requirementId && ACTIVE_STATUSES.has(document.status),
     );
+  }
+
+  // Exactly the requirements the new "Dokumente jetzt hochladen" panel
+  // has anything to offer for: currently-applicable (draft.documents.
+  // requirements is never filtered further — same set the read-only
+  // summary above already renders) and missing an active document. A
+  // requirement that already has one shows in the read-only summary
+  // instead — never a redundant upload control here.
+  const missingRequirements = draft.documents.requirements.filter(
+    (requirement) => activeDocumentsFor(requirement.id).length === 0,
+  );
+
+  function handleInlineDocumentsChanged() {
+    router.refresh();
   }
 
   // "Zusätzliche Dokumente" (Ticket 5.11.9A) only ever holds optional,
@@ -404,6 +427,41 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
                   downloadErrors={downloadErrors}
                 />
               ))}
+            </div>
+          )}
+
+          {!isReadOnly && !showInlineUpload && (
+            <div>
+              <Button
+                type="button"
+                variant="secondary"
+                className="px-3 py-1.5 text-xs"
+                onClick={() => setShowInlineUpload(true)}
+              >
+                Dokumente jetzt hochladen
+              </Button>
+            </div>
+          )}
+
+          {!isReadOnly && showInlineUpload && (
+            <div className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-brand-charcoal">Dokumente jetzt hochladen</h3>
+              {missingRequirements.length === 0 ? (
+                <p className="text-sm text-brand-muted">
+                  Alle relevanten Dokumente wurden bereits hochgeladen.
+                </p>
+              ) : (
+                missingRequirements.map((requirement) => (
+                  <DocumentUploadRow
+                    key={requirement.id}
+                    resumeTokenId={resumeTokenId}
+                    requirement={requirement}
+                    activeDocuments={activeDocumentsFor(requirement.id)}
+                    onDocumentsChanged={handleInlineDocumentsChanged}
+                    readOnly={false}
+                  />
+                ))
+              )}
             </div>
           )}
         </div>
