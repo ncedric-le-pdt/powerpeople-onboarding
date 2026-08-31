@@ -60,6 +60,17 @@ const REJECTED: OfficeApplicantDocumentItem = {
   rejectionReason: "Bild ist unleserlich",
 };
 
+const PENDING_UPLOAD: OfficeApplicantDocumentItem = {
+  requirementId: "11111111-1111-1111-1111-111111111111",
+  documentType: "work_permit",
+  isRequired: false,
+  documentId: "aaaaaaaa-1111-1111-1111-111111111111",
+  status: "pending_upload",
+  originalFilename: "arbeitserlaubnis.pdf",
+  uploadedAt: "2026-08-04T00:00:00Z",
+  rejectionReason: null,
+};
+
 const HISTORY_ENTRY: OfficeDocumentHistoryItem = {
   documentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
   requirementId: "55555555-5555-5555-5555-555555555555",
@@ -158,5 +169,59 @@ describe("ApplicantDocumentsSection", () => {
     const rows = screen.getAllByRole("row");
     expect(within(rows[1]).getByText("Ausweisdokument")).toBeInTheDocument();
     expect(within(rows[2]).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
+  });
+});
+
+// Ampel status icons: purely decorative (aria-hidden), placed beside
+// the existing status text (formatDocumentStatusLabel) — never a
+// replacement for it, and every document_status_enum value Office can
+// see (pending_upload/uploaded/verified/rejected, plus "no document at
+// all") stays spelled out in text regardless of the icon.
+describe("ApplicantDocumentsSection — Ampel status icons", () => {
+  function iconNextTo(text: string): SVGElement {
+    const textNode = screen.getByText(text);
+    const icon = textNode.parentElement?.querySelector("svg");
+    if (!icon) throw new Error(`No icon found next to text "${text}"`);
+    return icon;
+  }
+
+  test("a not-yet-uploaded document shows a red icon next to 'Nicht hochgeladen'", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[NOT_UPLOADED]} history={[]} />);
+
+    const icon = iconNextTo("Nicht hochgeladen");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass("text-red-600");
+  });
+
+  test("an uploaded document shows a green icon next to 'Hochgeladen' — successfully uploaded reads as done, regardless of Office review state", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[UPLOADED]} history={[]} />);
+
+    const icon = iconNextTo("Hochgeladen");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass("text-emerald-600");
+  });
+
+  test("a verified document shows a green icon next to 'Geprüft'", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[VERIFIED]} history={[]} />);
+
+    const icon = iconNextTo("Geprüft");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass("text-emerald-600");
+  });
+
+  test("a rejected document shows a red icon next to 'Abgelehnt'", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[REJECTED]} history={[]} />);
+
+    const icon = iconNextTo("Abgelehnt");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass("text-red-600");
+  });
+
+  test("a pending-upload document shows an amber icon next to its existing status text", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[PENDING_UPLOAD]} history={[]} />);
+
+    const icon = iconNextTo("Upload noch nicht bestätigt");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass("text-amber-600");
   });
 });

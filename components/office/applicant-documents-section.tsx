@@ -3,6 +3,7 @@ import { DetailSection } from "@/components/office/detail-section";
 import { DocumentActions } from "@/components/office/document-actions";
 import { MissingDocumentsRequestDialog } from "@/components/office/missing-documents-request-dialog";
 import { DocumentReminderHistoryDialog } from "@/components/office/document-reminder-history-dialog";
+import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
 import {
   displayValue,
   formatDocumentStatusLabel,
@@ -29,7 +30,9 @@ const TABLE_COLUMN_COUNT = 5;
  * requested through DocumentActions, never a stored/rendered link.
  *
  * Every document_status_enum value is spelled out as text
- * (formatDocumentStatusLabel), never communicated by badge color alone.
+ * (formatDocumentStatusLabel), never communicated by color/icon alone —
+ * DocumentStatusIcon is a purely decorative (aria-hidden) accent placed
+ * beside that same text, not a replacement for it.
  * Rejection reason renders directly beneath its own rejected document's
  * row. History (superseded versions) renders beneath the current row
  * for the same requirement, grouped by requirementId — read-only, no
@@ -89,7 +92,12 @@ export function ApplicantDocumentsSection({ applicantId, documents, history }: A
                         {formatDocumentTypeLabel(document.documentType)}
                       </td>
                       <td className="py-2 pr-4 text-brand-muted">{document.isRequired ? "Ja" : "Nein"}</td>
-                      <td className="py-2 pr-4 text-brand-muted">{formatDocumentStatusLabel(document.status)}</td>
+                      <td className="py-2 pr-4 text-brand-muted">
+                        <span className="flex items-center gap-1.5">
+                          <DocumentStatusIcon status={document.status} />
+                          {formatDocumentStatusLabel(document.status)}
+                        </span>
+                      </td>
                       <td className="py-2 pr-4 text-brand-muted">{formatGermanDateTime(document.uploadedAt)}</td>
                       <td className="py-2 pr-4">
                         <DocumentActions

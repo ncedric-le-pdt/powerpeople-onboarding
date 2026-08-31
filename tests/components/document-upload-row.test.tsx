@@ -657,6 +657,55 @@ describe("DocumentUploadRow — existing documents", () => {
   });
 });
 
+// Ampel status icons: a purely decorative (aria-hidden) accent placed
+// beside the existing status text — never a replacement for it. Every
+// assertion here checks both the icon's presence/color *and* that the
+// existing text is still there, since the ticket's own requirement is
+// "icon supports text, never replaces it".
+describe("DocumentUploadRow — Ampel status icons", () => {
+  function iconNextTo(text: string): SVGElement {
+    const textNode = screen.getByText(text);
+    const icon = textNode.parentElement?.querySelector("svg");
+    if (!icon) throw new Error(`No icon found next to text "${text}"`);
+    return icon;
+  }
+
+  test("a missing document (no active documents) shows a red icon alongside the existing text", () => {
+    renderRow({ requirement: requirement(), activeDocuments: [] });
+
+    const icon = iconNextTo("Noch nicht hochgeladen.");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass("text-red-600");
+  });
+
+  test.each([
+    ["uploaded", "Hochgeladen", "text-emerald-600"],
+    ["verified", "Geprüft", "text-emerald-600"],
+    ["rejected", "Abgelehnt", "text-red-600"],
+    ["pending_upload", "Upload noch nicht bestätigt", "text-amber-600"],
+  ])("status=%s shows an icon colored %s next to the existing text %s", (status, label, colorClass) => {
+    renderRow({
+      activeDocuments: [activeDocument({ status: status as ClientDocumentRecord["status"] })],
+    });
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+    const icon = iconNextTo(label);
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass(colorClass);
+  });
+
+  test("the icon is decorative — the status text remains the sole accessible label, never a redundant one", () => {
+    renderRow({ activeDocuments: [activeDocument({ status: "uploaded" })] });
+
+    // aria-hidden means the icon contributes nothing to the accessibility
+    // tree — screen.getByText already proves the text itself is a plain,
+    // unadorned accessible text node (not e.g. wrapped in its own
+    // conflicting aria-label).
+    const icon = iconNextTo("Hochgeladen");
+    expect(icon.closest("[aria-label]")).toBeNull();
+  });
+});
+
 describe("DocumentUploadRow — security and accessibility", () => {
   test("no storage path, applicant ID, or upload token ever appears in the DOM", async () => {
     const user = userEvent.setup();

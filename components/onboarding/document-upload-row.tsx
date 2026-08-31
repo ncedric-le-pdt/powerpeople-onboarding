@@ -19,6 +19,7 @@ import {
 } from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
 import { Button } from "@/components/ui/button";
+import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
 
 // Same generic wording used across every profile-service/document-service
 // caller — duplicated here (not imported) because this is a client
@@ -422,7 +423,8 @@ export function DocumentUploadRow({
       )}
 
       {!isAwaitingLaterUploadChoice && activeDocuments.length === 0 && (
-        <p className="text-sm text-brand-muted">
+        <p className="flex items-center gap-1.5 text-sm text-brand-muted">
+          <DocumentStatusIcon status={null} />
           {displayRequired ? "Noch nicht hochgeladen." : "Keine Datei hochgeladen."}
         </p>
       )}
@@ -440,7 +442,10 @@ export function DocumentUploadRow({
                   <p className="truncate text-sm font-medium text-brand-charcoal">
                     {document.originalFilename}
                   </p>
-                  <p className="text-xs text-brand-muted">{statusLabel(document.status)}</p>
+                  <p className="flex items-center gap-1.5 text-xs text-brand-muted">
+                    <DocumentStatusIcon status={document.status} />
+                    {statusLabel(document.status)}
+                  </p>
                   {document.status === "rejected" && document.rejectionReason && (
                     <p className="text-xs text-brand-muted">
                       Grund: {document.rejectionReason}

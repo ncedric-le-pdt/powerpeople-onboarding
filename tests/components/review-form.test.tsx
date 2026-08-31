@@ -455,6 +455,55 @@ describe("ReviewForm — document summary", () => {
 // the applicant skipped earlier, reusing DocumentUploadRow (and its real
 // actions) directly rather than a separate upload backend. Purely
 // additive — "Bearbeiten" itself is untouched.
+// Ampel status icons: purely decorative (aria-hidden), placed beside
+// the existing status text — never a replacement for it.
+describe("ReviewForm — Ampel status icons", () => {
+  function iconNextTo(text: string): SVGElement {
+    const textNode = screen.getByText(text);
+    const icon = textNode.parentElement?.querySelector("svg");
+    if (!icon) throw new Error(`No icon found next to text "${text}"`);
+    return icon;
+  }
+
+  test("no document uploaded shows a red icon next to the existing banner text", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [reviewRequirement()],
+          documents: [],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    const icon = iconNextTo("Kein Dokument hochgeladen.");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass("text-red-600");
+  });
+
+  test.each([
+    ["uploaded", "Hochgeladen", "text-emerald-600"],
+    ["verified", "Geprüft", "text-emerald-600"],
+    ["rejected", "Abgelehnt", "text-red-600"],
+    ["pending_upload", "Upload ausstehend", "text-amber-600"],
+  ])("status=%s shows an icon colored %s next to the existing label %s", (status, label, colorClass) => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [reviewRequirement()],
+          documents: [reviewDocument({ status: status as ReviewFormDocument["status"] })],
+          completion: { requiredCount: 1, completedRequiredCount: 1, isComplete: true },
+        },
+      }),
+    );
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+    const icon = iconNextTo(label);
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveClass(colorClass);
+  });
+});
+
 describe("ReviewForm — Dokumente jetzt hochladen", () => {
   function draftWithTwoRequirements(overrides: Partial<ReviewFormDraft["documents"]> = {}) {
     return buildDraft({
