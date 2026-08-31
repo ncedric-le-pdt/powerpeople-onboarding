@@ -33,15 +33,26 @@ describe("parseApplicantListParams", () => {
       search: "anna",
       status: "submitted",
       currentStatus: "apprentice",
-      workflowStatus: "missing_info_requested",
+      workflowStatus: ["missing_info_requested"],
       page: 3,
       sortBy: "name",
       sortDir: "asc",
     });
   });
 
+  test("a comma-separated workflowStatus parses into multiple values, deduped", () => {
+    expect(
+      parseApplicantListParams({ workflowStatus: "missing_info_requested,supplied,missing_info_requested" })
+        .workflowStatus,
+    ).toEqual(["missing_info_requested", "supplied"]);
+  });
+
   test("an unrecognized workflowStatus falls back to null", () => {
     expect(parseApplicantListParams({ workflowStatus: "not-a-status" }).workflowStatus).toBeNull();
+  });
+
+  test("a comma-separated workflowStatus with one unrecognized entry keeps only the valid ones", () => {
+    expect(parseApplicantListParams({ workflowStatus: "new,not-a-status" }).workflowStatus).toEqual(["new"]);
   });
 
   // UX refinement ticket, Change 5: in_review/clarification_required/
@@ -55,6 +66,10 @@ describe("parseApplicantListParams", () => {
       expect(parseApplicantListParams({ workflowStatus: removedStatus }).workflowStatus).toBeNull();
     },
   );
+
+  test("'exported' is a recognized workflow status", () => {
+    expect(parseApplicantListParams({ workflowStatus: "exported" }).workflowStatus).toEqual(["exported"]);
+  });
 
   test("whitespace-only search is treated as absent", () => {
     expect(parseApplicantListParams({ search: "   " }).search).toBeNull();
@@ -108,9 +123,15 @@ describe("buildApplicantListHref", () => {
     expect(buildApplicantListHref(defaults, { search: "anna" })).toBe("/office/applicants?search=anna");
   });
 
-  test("a workflowStatus override adds only the workflowStatus param", () => {
-    expect(buildApplicantListHref(defaults, { workflowStatus: "missing_info_requested" })).toBe(
+  test("a single-value workflowStatus override adds only the workflowStatus param", () => {
+    expect(buildApplicantListHref(defaults, { workflowStatus: ["missing_info_requested"] })).toBe(
       "/office/applicants?workflowStatus=missing_info_requested",
+    );
+  });
+
+  test("a multi-value workflowStatus override joins values with a comma (the In Nachreichung KPI card's own case)", () => {
+    expect(buildApplicantListHref(defaults, { workflowStatus: ["missing_info_requested", "supplied"] })).toBe(
+      "/office/applicants?workflowStatus=missing_info_requested%2Csupplied",
     );
   });
 

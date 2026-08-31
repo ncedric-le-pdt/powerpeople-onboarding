@@ -8,11 +8,18 @@ type DashboardRecentSubmittedSectionProps = {
   items: OfficeRecentlySubmittedItem[];
 };
 
-/** "Zuletzt eingereicht" (Ticket 5.13.5 §5) — top 10, most recent first (already ordered by the RPC). */
+/**
+ * "Neu eingereicht" — the dashboard's sole "recent activity" widget,
+ * replacing the former "Benötigt Aufmerksamkeit" + "Zuletzt eingereicht"
+ * pair. Same data/query as the old "Zuletzt eingereicht" section (top
+ * 10 most recently submitted applicants, already ordered by the RPC) —
+ * only the title and its role on the page changed, not the underlying
+ * query.
+ */
 export function DashboardRecentSubmittedSection({ items }: DashboardRecentSubmittedSectionProps) {
   return (
     <DashboardSection
-      title="Zuletzt eingereicht"
+      title="Neu eingereicht"
       emptyMessage="Keine neuen Einreichungen."
       isEmpty={items.length === 0}
     >

@@ -7,6 +7,7 @@ const WORKFLOW_STATUS_STYLES: Record<OfficeWorkflowStatus, string> = {
   missing_info_requested: "bg-orange-100 text-orange-800",
   supplied: "bg-purple-100 text-purple-800",
   export_ready: "bg-emerald-100 text-emerald-800",
+  exported: "bg-slate-200 text-slate-800",
 };
 
 const NOT_STARTED_STYLE = "bg-brand-bg-secondary text-brand-muted";

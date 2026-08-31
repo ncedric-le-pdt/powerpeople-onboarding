@@ -96,6 +96,80 @@ test.describe("Office applicant list", () => {
     await expect(page.getByText(`${byEmail.email}`)).toBeVisible();
   });
 
+  test("live search suggestions appear while typing, and clicking one opens that applicant's detail page directly", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2eauto${randomUUID().slice(0, 8)}`;
+    const applicant = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicant.applicantId);
+    await saveValidPersonalData(serviceClient, applicant.applicantId, {
+      firstName: `${marker}Suggest`,
+      lastName: "Person",
+    });
+
+    await loginOffice(page);
+    await page.goto("/office/applicants");
+
+    // Typing alone (no Enter, no Suchen click) must surface a suggestion —
+    // this is the live-autocomplete behavior, distinct from the normal
+    // commit-on-submit search already covered above.
+    await page.getByLabel("Suche", { exact: true }).fill(`${marker}Suggest`);
+    const option = page.getByRole("option", { name: new RegExp(`${marker}Suggest Person`) });
+    await expect(option).toBeVisible({ timeout: 5_000 });
+    await expect(option).toContainText(`${applicant.email}`);
+
+    // The list underneath hasn't navigated/reloaded yet — still on the
+    // bare list URL, proving suggestions never require a page round trip.
+    await expect(page).toHaveURL(/\/office\/applicants$/);
+
+    await option.click();
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+    await expect(page.getByRole("heading", { name: `${marker}Suggest Person` })).toBeVisible();
+  });
+
+  test("suggestions keyboard flow: ArrowDown highlights, Enter opens it; Escape closes without clearing the typed text", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2eautokb${randomUUID().slice(0, 8)}`;
+    const applicant = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
+    tracker.track(applicant.applicantId);
+    await saveValidPersonalData(serviceClient, applicant.applicantId, {
+      firstName: `${marker}Key`,
+      lastName: "Board",
+    });
+
+    await loginOffice(page);
+    await page.goto("/office/applicants");
+
+    const searchInput = page.getByLabel("Suche", { exact: true });
+    await searchInput.fill(`${marker}Key`);
+    await expect(page.getByRole("option", { name: new RegExp(`${marker}Key Board`) })).toBeVisible({
+      timeout: 5_000,
+    });
+
+    // Escape closes the dropdown but keeps the typed text.
+    await searchInput.press("Escape");
+    await expect(page.getByRole("option", { name: new RegExp(`${marker}Key Board`) })).toHaveCount(0);
+    await expect(searchInput).toHaveValue(`${marker}Key`);
+
+    // Re-open via blur/refocus (suggestions from the earlier fetch are
+    // still in state — focusing back in re-shows them without a new
+    // network round trip), then select via keyboard.
+    await page.getByRole("heading", { name: "Bewerber:innen" }).click();
+    await searchInput.click();
+    await expect(page.getByRole("option", { name: new RegExp(`${marker}Key Board`) })).toBeVisible({
+      timeout: 5_000,
+    });
+    await searchInput.press("ArrowDown");
+    await searchInput.press("Enter");
+
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+  });
+
   test("the applicant-status filter narrows the list to the selected status", async ({
     page,
     serviceClient,

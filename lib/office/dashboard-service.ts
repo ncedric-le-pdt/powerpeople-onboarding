@@ -4,24 +4,6 @@ import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-servi
 
 const GENERIC_ERROR_MESSAGE = "Failed to load office dashboard summary";
 
-export type OfficeAttentionReason =
-  | "document_rejected"
-  | "missing_info_requested"
-  | "supplied"
-  | "new";
-
-export type OfficeAttentionItem = {
-  applicantId: string;
-  firstName: string | null;
-  lastName: string | null;
-  reason: OfficeAttentionReason;
-  occurredAt: string;
-  /** Only populated for reason === "document_rejected". */
-  documentType: string | null;
-  /** Rejection reason for document_rejected, clarification reason for missing_info_requested, otherwise null. */
-  detail: string | null;
-};
-
 export type OfficeRecentlySubmittedItem = {
   applicantId: string;
   firstName: string | null;
@@ -37,6 +19,13 @@ export type OfficeExportReadyItem = {
   exportReadyAt: string;
 };
 
+export type OfficeExportedItem = {
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  exportedAt: string;
+};
+
 export type OfficeDashboardCounts = {
   new: number;
   missingInfoRequested: number;
@@ -46,9 +35,9 @@ export type OfficeDashboardCounts = {
 
 export type OfficeDashboardSummary = {
   counts: OfficeDashboardCounts;
-  attentionItems: OfficeAttentionItem[];
   recentlySubmitted: OfficeRecentlySubmittedItem[];
   exportReadyApplicants: OfficeExportReadyItem[];
+  exportedApplicants: OfficeExportedItem[];
 };
 
 type OfficeGetDashboardSummaryRpcRow = {
@@ -56,19 +45,9 @@ type OfficeGetDashboardSummaryRpcRow = {
   count_missing_info_requested: number | string;
   count_supplied: number | string;
   count_export_ready: number | string;
-  attention_items: unknown;
   recently_submitted: unknown;
   export_ready_applicants: unknown;
-};
-
-type AttentionItemRpcShape = {
-  applicant_id: string;
-  first_name: string | null;
-  last_name: string | null;
-  reason: OfficeAttentionReason;
-  occurred_at: string;
-  document_type: string | null;
-  detail: string | null;
+  exported_applicants: unknown;
 };
 
 type RecentlySubmittedRpcShape = {
@@ -86,18 +65,12 @@ type ExportReadyRpcShape = {
   export_ready_at: string;
 };
 
-function mapAttentionItems(value: unknown): OfficeAttentionItem[] {
-  const rows = (value ?? []) as AttentionItemRpcShape[];
-  return rows.map((row) => ({
-    applicantId: row.applicant_id,
-    firstName: row.first_name,
-    lastName: row.last_name,
-    reason: row.reason,
-    occurredAt: row.occurred_at,
-    documentType: row.document_type,
-    detail: row.detail,
-  }));
-}
+type ExportedRpcShape = {
+  applicant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  exported_at: string;
+};
 
 function mapRecentlySubmitted(value: unknown): OfficeRecentlySubmittedItem[] {
   const rows = (value ?? []) as RecentlySubmittedRpcShape[];
@@ -120,16 +93,30 @@ function mapExportReady(value: unknown): OfficeExportReadyItem[] {
   }));
 }
 
+function mapExported(value: unknown): OfficeExportedItem[] {
+  const rows = (value ?? []) as ExportedRpcShape[];
+  return rows.map((row) => ({
+    applicantId: row.applicant_id,
+    firstName: row.first_name,
+    lastName: row.last_name,
+    exportedAt: row.exported_at,
+  }));
+}
+
 /**
  * Loads the full Office dashboard overview via office_get_dashboard_summary
- * (SECURITY DEFINER, service_role-only, Ticket 5.13.5) — one round trip,
- * one function, no client-side aggregation anywhere. Throws a generic
- * Error on any RPC/infrastructure failure or a response that doesn't
- * match the RPC's guaranteed one-row shape — exactly like
- * listOfficeApplicants(), never silently returned as all-zero counts or
- * empty sections. A failed load must surface via the existing
- * app/office/error.tsx boundary, not render a dashboard that looks
- * quiet when it's actually broken.
+ * (SECURITY DEFINER, service_role-only) — one round trip, one function, no
+ * client-side aggregation anywhere. Throws a generic Error on any
+ * RPC/infrastructure failure or a response that doesn't match the RPC's
+ * guaranteed one-row shape — exactly like listOfficeApplicants(), never
+ * silently returned as all-zero counts or empty sections. A failed load
+ * must surface via the existing app/office/error.tsx boundary, not render
+ * a dashboard that looks quiet when it's actually broken.
+ *
+ * counts.missingInfoRequested and counts.supplied are returned separately
+ * — the "In Nachreichung" KPI card combines them for display only
+ * (components/office/dashboard-kpi-cards.tsx); the two underlying
+ * workflow statuses are never merged at the database level.
  */
 export async function getOfficeDashboardSummary(): Promise<OfficeDashboardSummary> {
   const supabase = createAdminClient();
@@ -154,8 +141,8 @@ export async function getOfficeDashboardSummary(): Promise<OfficeDashboardSummar
       supplied: Number(row.count_supplied),
       exportReady: Number(row.count_export_ready),
     },
-    attentionItems: mapAttentionItems(row.attention_items),
     recentlySubmitted: mapRecentlySubmitted(row.recently_submitted),
     exportReadyApplicants: mapExportReady(row.export_ready_applicants),
+    exportedApplicants: mapExported(row.exported_applicants),
   };
 }

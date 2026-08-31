@@ -151,14 +151,26 @@ test.describe("Office Export v1", () => {
     expect(historyRows![0].export_version).toBe(1);
     expect(historyRows![0].generated_filename).toBe(download.suggestedFilename());
 
-    // Re-exporting increments the version naturally — button stays
-    // available (export_ready is terminal, so it never disappears).
-    const [secondDownload] = await Promise.all([
-      page.waitForEvent("download"),
-      workflowCard.getByRole("button", { name: "Exportieren" }).click(),
-    ]);
-    expect(secondDownload.suggestedFilename()).toMatch(/_Export\.zip$/);
+    // The export moved the applicant to Exportiert — the flow is one-way
+    // in the UI: the Exportieren button is gone, and re-clicking it is
+    // no longer possible.
+    await page.reload();
+    await expect(workflowCard.getByText("Exportiert", { exact: true })).toBeVisible();
+    await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toHaveCount(0);
 
+    // The RPC-level re-export/versioning capability itself still exists
+    // (a deliberate escape hatch for a future manual re-generation need)
+    // — exercised directly here, not through any UI control, since no
+    // Office action in this ticket exposes it.
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_applicant_export", {
+        p_applicant_id: applicantId,
+        p_office_user_id: (await serviceClient.auth.admin.listUsers()).data.users.find(
+          (u) => u.email === OFFICE_EMAIL,
+        )!.id,
+        p_generated_filename: "manual-reexport.zip",
+      }),
+    );
     const { data: historyAfterSecond } = await serviceClient
       .from("applicant_export_history")
       .select("export_version")

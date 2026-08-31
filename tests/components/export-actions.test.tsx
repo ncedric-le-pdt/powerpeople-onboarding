@@ -50,6 +50,11 @@ describe("ExportActions", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  test("renders nothing once status is exported — the export flow is one-way in the UI", () => {
+    const { container } = render(<ExportActions applicantId={APPLICANT_ID} status="exported" />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
   test("export_ready renders exactly the Exportieren button", () => {
     render(<ExportActions applicantId={APPLICANT_ID} status="export_ready" />);
     expect(screen.getByRole("button", { name: "Exportieren" })).toBeInTheDocument();

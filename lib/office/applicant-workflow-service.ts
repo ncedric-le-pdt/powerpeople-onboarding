@@ -14,15 +14,16 @@ function isValidUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
 }
 
-/** The full state set, including 'new' — the only state never reachable as a client-requested transition target. */
+/** The full state set, including 'new' and 'exported' — neither is ever a client-requested transition target (submit_applicant_onboarding sets 'new'; office_record_applicant_export sets 'exported' automatically on a successful export). */
 export type OfficeWorkflowStatus =
   | "new"
   | "missing_info_requested"
   | "supplied"
-  | "export_ready";
+  | "export_ready"
+  | "exported";
 
-/** Every state a Server Action may ask office_transition_applicant_workflow to move *to* — never 'new', which only submit_applicant_onboarding itself ever sets. */
-export type OfficeWorkflowTargetStatus = Exclude<OfficeWorkflowStatus, "new">;
+/** Every state a Server Action may ask office_transition_applicant_workflow to move *to* — never 'new' (only submit_applicant_onboarding sets it) or 'exported' (only office_record_applicant_export sets it, automatically, on a successful export). */
+export type OfficeWorkflowTargetStatus = Exclude<OfficeWorkflowStatus, "new" | "exported">;
 
 export type OfficeApplicantWorkflow = {
   status: OfficeWorkflowStatus;

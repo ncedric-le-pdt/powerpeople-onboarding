@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
-import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
+import { createSyntheticApplicant, saveValidPersonalData, saveValidAddress } from "../../helpers/applicant-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
@@ -132,6 +132,74 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_applicants", () => {
     const ids = result.items.map((r) => r.applicant_id);
     expect(ids.sort()).toEqual([byFirstName, byLastName, byEmail].sort());
     expect(result.total_count).toBe(3);
+  });
+
+  test("search matches a concatenated 'first last' query even though neither column alone contains it", async () => {
+    const marker = `fl${randomUUID().slice(0, 8)}`;
+    const applicantId = await createApplicant(marker, { firstName: `${marker}Anna`, lastName: "Muster" });
+    await createApplicant(`ctrl${randomUUID().slice(0, 8)}`, { firstName: "Unrelated", lastName: "Person" });
+
+    const result = await listApplicants({ p_search: `${marker}Anna Muster`, p_page: 1, p_page_size: 10 });
+    expect(result.items.map((r) => r.applicant_id)).toEqual([applicantId]);
+  });
+
+  test("search matches a concatenated 'last first' query (reversed order)", async () => {
+    const marker = `lf${randomUUID().slice(0, 8)}`;
+    const applicantId = await createApplicant(marker, { firstName: `${marker}Anna`, lastName: "Muster" });
+
+    const result = await listApplicants({ p_search: `Muster ${marker}Anna`, p_page: 1, p_page_size: 10 });
+    expect(result.items.map((r) => r.applicant_id)).toEqual([applicantId]);
+  });
+
+  test("search matches an applicant-id substring", async () => {
+    const marker = `id${randomUUID().slice(0, 8)}`;
+    const applicantId = await createApplicant(marker);
+    await createApplicant(`ctrl${randomUUID().slice(0, 8)}`);
+
+    const result = await listApplicants({ p_search: applicantId, p_page: 1, p_page_size: 10 });
+    expect(result.items.map((r) => r.applicant_id)).toEqual([applicantId]);
+
+    // A substring of the id (not just the full id) also matches.
+    const partial = await listApplicants({ p_search: applicantId.slice(0, 12), p_page: 1, p_page_size: 50 });
+    expect(partial.items.map((r) => r.applicant_id)).toContain(applicantId);
+  });
+
+  describe("phone-number search", () => {
+    test("a national-format search matches an international-format stored number", async () => {
+      const marker = `ph${randomUUID().slice(0, 8)}`;
+      const applicantId = await createApplicant(marker);
+      expectRpcSuccess(await saveValidAddress(client, applicantId, { contactPhone: "+49 176 12345678" }));
+
+      const result = await listApplicants({ p_search: "0176 12345678", p_page: 1, p_page_size: 50 });
+      expect(result.items.map((r) => r.applicant_id)).toContain(applicantId);
+    });
+
+    test("an international-format search (00 prefix) matches a national-format stored number", async () => {
+      const marker = `ph${randomUUID().slice(0, 8)}`;
+      const applicantId = await createApplicant(marker);
+      expectRpcSuccess(await saveValidAddress(client, applicantId, { contactPhone: "0176 99887766" }));
+
+      const result = await listApplicants({ p_search: "0049 176 99887766", p_page: 1, p_page_size: 50 });
+      expect(result.items.map((r) => r.applicant_id)).toContain(applicantId);
+    });
+
+    test("spaces, dashes, and parentheses in the stored number are ignored", async () => {
+      const marker = `ph${randomUUID().slice(0, 8)}`;
+      const applicantId = await createApplicant(marker);
+      expectRpcSuccess(await saveValidAddress(client, applicantId, { contactPhone: "(0176) 555-4433" }));
+
+      const result = await listApplicants({ p_search: "017655544 33", p_page: 1, p_page_size: 50 });
+      expect(result.items.map((r) => r.applicant_id)).toContain(applicantId);
+    });
+
+    test("an unrelated phone number does not match", async () => {
+      const marker = `ph${randomUUID().slice(0, 8)}`;
+      const applicantId = await createApplicant(marker);
+      expectRpcSuccess(await saveValidAddress(client, applicantId, { contactPhone: "+49 176 00000001" }));
+
+      const result = await listApplicants({ p_search: "017699999999", p_page: 1, p_page_size: 50 });
+      expect(result.items.map((r) => r.applicant_id)).not.toContain(applicantId);
+    });
   });
 
   test("a search with no matches returns items: [] and total_count: 0", async () => {

@@ -2,16 +2,15 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
 import { createSyntheticApplicant, completeEuApplicantProfile } from "../helpers/applicant-fixtures";
-import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 
-// Ticket 5.13.5: the Office dashboard operational overview at /office.
+// The Office dashboard operational overview at /office.
 // office_get_dashboard_summary aggregates *globally* (no scoping
-// parameter, by design — see the migration's own header comment), so
-// unlike other Office E2E specs this file never asserts exact KPI
-// counts or exact section lengths — only that this test's own,
-// uniquely-named synthetic applicants appear in the correct section
-// with correct relative ordering, which is robust regardless of
-// whatever else is concurrently in the shared local database.
+// parameter, by design), so unlike other Office E2E specs this file
+// never asserts exact KPI counts or exact section lengths — only that
+// this test's own, uniquely-named synthetic applicants appear in the
+// correct section with correct relative ordering, which is robust
+// regardless of whatever else is concurrently in the shared local
+// database.
 
 const OFFICE_EMAIL = process.env.TEST_OFFICE_EMAIL!;
 const OFFICE_PASSWORD = process.env.TEST_OFFICE_PASSWORD!;
@@ -34,7 +33,7 @@ test.describe("Office dashboard overview", () => {
     await expect(page).toHaveURL(/\/office\/login$/);
   });
 
-  test("dashboard reflects seeded workflow states, attention rules, ordering, and export-ready display", async ({
+  test("dashboard shows exactly three KPI cards, groups In Nachreichung across two statuses, and reflects Neu eingereicht / Exportbereit / Exportiert", async ({
     page,
     serviceClient,
     tracker,
@@ -87,10 +86,17 @@ test.describe("Office dashboard overview", () => {
       expect(error).toBeNull();
     }
 
-    // Four distinct scenarios, created in a deliberate order so
-    // recently_submitted's ordering can be checked meaningfully.
-    await submittedApplicant("Submitted");
+    async function recordExport(applicantId: string, filename: string) {
+      const { error } = await serviceClient.rpc("office_record_applicant_export", {
+        p_applicant_id: applicantId,
+        p_office_user_id: officeUserId,
+        p_generated_filename: filename,
+      });
+      expect(error).toBeNull();
+    }
 
+    // Distinct scenarios, created in a deliberate order so
+    // recently_submitted's ordering can be checked meaningfully.
     const missingInfoId = await submittedApplicant("MissingInfo");
     await transition(missingInfoId, "missing_info_requested", "Bitte aktuellen Ausweis nachreichen");
 
@@ -101,165 +107,61 @@ test.describe("Office dashboard overview", () => {
     const exportReadyId = await submittedApplicant("ExportReady");
     await transition(exportReadyId, "export_ready");
 
-    // A still in_progress applicant with a rejected identity_document —
-    // document_rejected attention does not require 'submitted' (see the
-    // migration's own comment). Two separate applicants are needed here
-    // (not one applicant reused across both steps): rejecting and then
-    // immediately replacing the *same* document on one applicant would
-    // supersede it before the "still current" assertion ever runs.
-    async function applicantWithRejectedDocument(firstName: string): Promise<{ applicantId: string; documentId: string; requirementId: string }> {
-      const { applicantId } = await createSyntheticApplicant(serviceClient, {
-        email: `${marker}-${firstName.toLowerCase()}@example.invalid`,
-      });
-      tracker.track(applicantId);
-      await completeEuApplicantProfile(serviceClient, applicantId);
-      await serviceClient.rpc("update_personal_data", {
-        p_applicant_id: applicantId,
-        p_first_name: `${marker}${firstName}`,
-        p_last_name: "Test",
-        p_date_of_birth: "1990-05-15",
-        p_place_of_birth: "Berlin",
-        p_country_of_birth: "Deutschland",
-        p_nationality: "Deutschland",
-        p_gender: "Männlich",
-        p_marital_status: "Ledig",
-      });
-
-      const { data: reqs } = await serviceClient
-        .from("applicant_document_requirements")
-        .select("id")
-        .eq("applicant_id", applicantId)
-        .eq("document_type", "identity_document");
-      const requirementId = reqs![0].id as string;
-
-      const fixture = tinyPngFixture();
-      const { data: prepData, error: prepError } = await serviceClient.rpc("prepare_document_upload", {
-        p_applicant_id: applicantId,
-        p_requirement_id: requirementId,
-        p_original_filename: fixture.filename,
-        p_mime_type: fixture.mimeType,
-        p_file_size: fixture.fileSize,
-        p_replaced_document_id: null,
-      });
-      expect(prepError).toBeNull();
-      const prep = prepData![0] as { document_id: string; storage_path: string };
-      await uploadTinyFixture(serviceClient, prep.storage_path);
-      tracker.trackStoragePath(prep.storage_path);
-      const { error: confirmError } = await serviceClient.rpc("confirm_document_upload", {
-        p_applicant_id: applicantId,
-        p_document_id: prep.document_id,
-      });
-      expect(confirmError).toBeNull();
-
-      const { error: rejectError } = await serviceClient.rpc("office_reject_applicant_document", {
-        p_applicant_id: applicantId,
-        p_document_id: prep.document_id,
-        p_office_user_id: officeUserId,
-        p_rejection_reason: "Bild ist unscharf",
-      });
-      expect(rejectError).toBeNull();
-
-      return { applicantId, documentId: prep.document_id, requirementId };
-    }
-
-    // Stays rejected — must appear in attention_items.
-    await applicantWithRejectedDocument("RejectedDoc");
-
-    // Rejected, then replaced — the replacement supersedes it, so it
-    // must stop appearing in attention_items.
-    const {
-      applicantId: supersededDocApplicantId,
-      documentId: supersededDocumentId,
-      requirementId: supersededRequirementId,
-    } = await applicantWithRejectedDocument("SupersededDoc");
-    const replacementFixture = tinyPngFixture();
-    const { data: replacementPrepData, error: replacementPrepError } = await serviceClient.rpc(
-      "prepare_document_upload",
-      {
-        p_applicant_id: supersededDocApplicantId,
-        p_requirement_id: supersededRequirementId,
-        p_original_filename: replacementFixture.filename,
-        p_mime_type: replacementFixture.mimeType,
-        p_file_size: replacementFixture.fileSize,
-        p_replaced_document_id: supersededDocumentId,
-      },
-    );
-    expect(replacementPrepError).toBeNull();
-    const replacementPrep = replacementPrepData![0] as { document_id: string; storage_path: string };
-    await uploadTinyFixture(serviceClient, replacementPrep.storage_path);
-    tracker.trackStoragePath(replacementPrep.storage_path);
-    const { error: replaceError } = await serviceClient.rpc("confirm_document_replacement", {
-      p_applicant_id: supersededDocApplicantId,
-      p_new_document_id: replacementPrep.document_id,
-      p_replaced_document_id: supersededDocumentId,
-    });
-    expect(replaceError).toBeNull();
+    const exportedId = await submittedApplicant("Exported");
+    await transition(exportedId, "export_ready");
+    await recordExport(exportedId, `${marker}-export.zip`);
 
     await loginOffice(page);
     await page.goto("/office");
 
-    // 1-2. KPI cards render with their German labels (not asserting
-    // exact counts — see this file's own header comment). Scoped by
-    // href, not role name text: "Neu"/"In Nachreichung" etc. also
-    // appear as workflow-status badge text elsewhere on the page.
+    // Exactly three KPI cards: Neu, In Nachreichung, Exportbereit — the
+    // separate Nachgereicht card is gone. Scoped by href, not role name
+    // text: "In Nachreichung"/"Exportbereit" etc. also appear as
+    // workflow-status badge text on rows elsewhere on the page, so a
+    // role-name regex alone would match more than one link.
     await expect(page.locator('a[href="/office/applicants?workflowStatus=new"]')).toBeVisible();
-    await expect(page.locator('a[href="/office/applicants?workflowStatus=missing_info_requested"]')).toBeVisible();
+    await expect(
+      page.locator('a[href="/office/applicants?workflowStatus=missing_info_requested%2Csupplied"]'),
+    ).toBeVisible();
+    await expect(page.locator('a[href="/office/applicants?workflowStatus=export_ready"]')).toBeVisible();
+    // No standalone "Nachgereicht" KPI card exists (its count is folded
+    // into the In Nachreichung card above) — checked by asserting no
+    // *link* is labeled that, not by asserting the text never appears
+    // anywhere on the page: a supplied applicant's own status badge in
+    // Neu eingereicht legitimately still reads "Nachgereicht".
+    await expect(page.getByRole("link", { name: "Nachgereicht", exact: true })).toHaveCount(0);
 
-    // 3. missing_info_requested appears in Benötigt Aufmerksamkeit with
-    // its reason. Sections are scoped by their exact heading, not
-    // hasText substring matching — a section's hasText matches its
-    // *entire* rendered text, and "Exportbereit"/status-badge labels
-    // appearing inside another section's rows would otherwise make more
-    // than one section match the same substring filter.
     function sectionByHeading(heading: string) {
       return page.locator("section").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
     }
-    const attentionSection = sectionByHeading("Benötigt Aufmerksamkeit");
-    await expect(attentionSection.getByText(`${marker}MissingInfo Test`)).toBeVisible();
-    await expect(attentionSection.getByText("Bitte aktuellen Ausweis nachreichen")).toBeVisible();
 
-    // 4. supplied appears in attention.
-    await expect(attentionSection.getByText(`${marker}Supplied Test`)).toBeVisible();
-
-    // A freshly submitted (still 'new') applicant also needs attention.
-    await expect(attentionSection.getByText(`${marker}Submitted Test`)).toBeVisible();
-
-    // 5. The current rejected document appears in attention, with its reason.
-    await expect(attentionSection.getByText(`${marker}RejectedDoc Test`)).toBeVisible();
-    await expect(attentionSection.getByText("Bild ist unscharf")).toBeVisible();
-
-    // export_ready alone is not an attention reason.
-    await expect(attentionSection.getByText(`${marker}ExportReady Test`)).toHaveCount(0);
-
-    // 6. The superseded rejected document's applicant never appears
-    // anywhere on the dashboard (still in_progress — not submitted, so
-    // not in recently_submitted either; and excluded from attention
-    // once superseded).
-    await expect(page.getByText(`${marker}SupersededDoc Test`)).toHaveCount(0);
-
-    // 7. Zuletzt eingereicht: all five submitted applicants appear,
-    // most recently submitted first.
-    const recentSection = sectionByHeading("Zuletzt eingereicht");
+    // Neu eingereicht: both recently-submitted applicants appear, most
+    // recently submitted first.
+    const recentSection = sectionByHeading("Neu eingereicht");
     await expect(recentSection.getByText(`${marker}ExportReady Test`)).toBeVisible();
-    await expect(recentSection.getByText(`${marker}Submitted Test`)).toBeVisible();
+    await expect(recentSection.getByText(`${marker}MissingInfo Test`)).toBeVisible();
     const recentText = await recentSection.innerText();
-    // ExportReady was submitted last chronologically (created after
-    // Submitted) — its name must appear before Submitted's in the
-    // most-recent-first list.
-    expect(recentText.indexOf(`${marker}ExportReady`)).toBeLessThan(recentText.indexOf(`${marker}Submitted`));
+    expect(recentText.indexOf(`${marker}ExportReady`)).toBeLessThan(recentText.indexOf(`${marker}MissingInfo`));
 
-    // 8. Exportbereit shows the export_ready applicant.
+    // Exportbereit shows only the still-export_ready applicant — the
+    // already-exported one has moved on.
     const exportSection = sectionByHeading("Exportbereit");
     await expect(exportSection.getByText(`${marker}ExportReady Test`)).toBeVisible();
-    await expect(exportSection.getByText(`${marker}Submitted Test`)).toHaveCount(0);
+    await expect(exportSection.getByText(`${marker}Exported Test`)).toHaveCount(0);
 
-    // 9. Clicking an attention item opens the correct applicant detail page.
-    await attentionSection.getByText(`${marker}MissingInfo Test`).click();
+    // Exportiert shows the exported applicant, and only that one.
+    const exportedSection = sectionByHeading("Exportiert");
+    await expect(exportedSection.getByText(`${marker}Exported Test`)).toBeVisible();
+    await expect(exportedSection.getByText(`${marker}ExportReady Test`)).toHaveCount(0);
+
+    // Clicking an item in Neu eingereicht opens the correct applicant
+    // detail page.
+    await recentSection.getByText(`${marker}MissingInfo Test`).click();
     await expect(page).toHaveURL(new RegExp(`/office/applicants/${missingInfoId}$`));
     await expect(page.getByRole("heading", { name: `${marker}MissingInfo Test` })).toBeVisible();
   });
 
-  test("a KPI card link filters the applicant list to that exact workflow status", async ({
+  test("the In Nachreichung KPI card filters the applicant list to both missing_info_requested and supplied, distinguished by badge", async ({
     page,
     serviceClient,
     tracker,
@@ -269,42 +171,75 @@ test.describe("Office dashboard overview", () => {
       data: { users: officeUsers },
     } = await serviceClient.auth.admin.listUsers();
     const officeUserId = officeUsers.find((u) => u.email === OFFICE_EMAIL)!.id;
-    const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
-    tracker.track(applicantId);
-    await completeEuApplicantProfile(serviceClient, applicantId);
-    await serviceClient.rpc("update_personal_data", {
-      p_applicant_id: applicantId,
-      p_first_name: marker,
-      p_last_name: "KpiTest",
-      p_date_of_birth: "1990-05-15",
-      p_place_of_birth: "Berlin",
-      p_country_of_birth: "Deutschland",
-      p_nationality: "Deutschland",
-      p_gender: "Männlich",
-      p_marital_status: "Ledig",
-    });
-    const { error: submitError } = await serviceClient.rpc("submit_applicant_onboarding", {
-      p_applicant_id: applicantId,
-      p_information_correct: true,
-      p_privacy_notice_acknowledged: true,
-      p_document_authenticity_confirmed: false,
-      p_privacy_notice_version: "v1",
-    });
-    expect(submitError).toBeNull();
-    const { error: transitionError } = await serviceClient.rpc("office_transition_applicant_workflow", {
-      p_applicant_id: applicantId,
+
+    async function seed(firstName: string): Promise<string> {
+      const { applicantId } = await createSyntheticApplicant(serviceClient, {
+        email: `${marker}-${firstName.toLowerCase()}@example.invalid`,
+      });
+      tracker.track(applicantId);
+      await completeEuApplicantProfile(serviceClient, applicantId);
+      await serviceClient.rpc("update_personal_data", {
+        p_applicant_id: applicantId,
+        p_first_name: `${marker}${firstName}`,
+        p_last_name: "KpiTest",
+        p_date_of_birth: "1990-05-15",
+        p_place_of_birth: "Berlin",
+        p_country_of_birth: "Deutschland",
+        p_nationality: "Deutschland",
+        p_gender: "Männlich",
+        p_marital_status: "Ledig",
+      });
+      const { error: submitError } = await serviceClient.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        p_information_correct: true,
+        p_privacy_notice_acknowledged: true,
+        p_document_authenticity_confirmed: false,
+        p_privacy_notice_version: "v1",
+      });
+      expect(submitError).toBeNull();
+      return applicantId;
+    }
+
+    const missingInfoId = await seed("MissingInfo");
+    const { error: t1 } = await serviceClient.rpc("office_transition_applicant_workflow", {
+      p_applicant_id: missingInfoId,
       p_target_status: "missing_info_requested",
       p_office_user_id: officeUserId,
       p_clarification_reason: "x",
     });
-    expect(transitionError).toBeNull();
+    expect(t1).toBeNull();
+
+    const suppliedId = await seed("Supplied");
+    const { error: t2 } = await serviceClient.rpc("office_transition_applicant_workflow", {
+      p_applicant_id: suppliedId,
+      p_target_status: "missing_info_requested",
+      p_office_user_id: officeUserId,
+      p_clarification_reason: "x",
+    });
+    expect(t2).toBeNull();
+    const { error: t3 } = await serviceClient.rpc("office_transition_applicant_workflow", {
+      p_applicant_id: suppliedId,
+      p_target_status: "supplied",
+      p_office_user_id: officeUserId,
+    });
+    expect(t3).toBeNull();
 
     await loginOffice(page);
     await page.goto("/office");
 
-    await page.locator('a[href="/office/applicants?workflowStatus=missing_info_requested"]').click();
-    await expect(page).toHaveURL(/\/office\/applicants\?workflowStatus=missing_info_requested/);
-    await expect(page.getByText(`${marker} KpiTest`)).toBeVisible();
-    await expect(page.getByLabel("Prüfstatus")).toHaveValue("missing_info_requested");
+    // Scoped by href, not role name text: "In Nachreichung" also appears
+    // as a workflow-status badge on rows in the Neu eingereicht section.
+    await page.locator('a[href="/office/applicants?workflowStatus=missing_info_requested%2Csupplied"]').click();
+    await expect(page).toHaveURL(/\/office\/applicants\?workflowStatus=missing_info_requested%2Csupplied/);
+
+    await expect(page.getByText(`${marker}MissingInfo KpiTest`)).toBeVisible();
+    await expect(page.getByText(`${marker}Supplied KpiTest`)).toBeVisible();
+
+    // Both statuses land on the same combined view, but stay visually
+    // distinguishable — different label, different color badge.
+    const missingInfoRow = page.getByRole("row", { name: new RegExp(`${marker}MissingInfo KpiTest`) });
+    const suppliedRow = page.getByRole("row", { name: new RegExp(`${marker}Supplied KpiTest`) });
+    await expect(missingInfoRow.getByText("In Nachreichung", { exact: true })).toBeVisible();
+    await expect(suppliedRow.getByText("Nachgereicht", { exact: true })).toBeVisible();
   });
 });

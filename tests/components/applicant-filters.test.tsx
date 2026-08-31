@@ -9,6 +9,9 @@ const pushMock = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock }),
 }));
+vi.mock("@/app/office/(dashboard)/applicants/actions", () => ({
+  searchApplicantSuggestionsAction: vi.fn().mockResolvedValue({ success: true, items: [] }),
+}));
 
 const BASE_PARAMS: ApplicantListParams = {
   search: null,
@@ -89,7 +92,7 @@ describe("ApplicantFilters", () => {
 
   test("selecting 'Alle' on the workflow-status filter clears the workflowStatus param", async () => {
     const user = userEvent.setup();
-    render(<ApplicantFilters current={{ ...BASE_PARAMS, workflowStatus: "missing_info_requested" }} />);
+    render(<ApplicantFilters current={{ ...BASE_PARAMS, workflowStatus: ["missing_info_requested"] }} />);
 
     await user.selectOptions(screen.getByLabelText("Prüfstatus"), "Alle");
 

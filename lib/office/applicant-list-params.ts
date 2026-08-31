@@ -30,6 +30,7 @@ const VALID_WORKFLOW_STATUSES: readonly OfficeWorkflowStatus[] = [
   "missing_info_requested",
   "supplied",
   "export_ready",
+  "exported",
 ];
 
 export const DEFAULT_SORT_BY: OfficeApplicantSortBy = "last_activity";
@@ -39,7 +40,8 @@ export type ApplicantListParams = {
   search: string | null;
   status: OfficeApplicantStatus | null;
   currentStatus: OfficeApplicantCurrentStatus | null;
-  workflowStatus: OfficeWorkflowStatus | null;
+  /** null means "no workflow-status filter"; multiple values are OR'd together (e.g. the "In Nachreichung" KPI card links to both missing_info_requested and supplied at once). */
+  workflowStatus: OfficeWorkflowStatus[] | null;
   page: number;
   sortBy: OfficeApplicantSortBy;
   sortDir: OfficeApplicantSortDir;
@@ -53,6 +55,28 @@ function firstValue(value: string | string[] | undefined): string | undefined {
 
 function isOneOf<T extends string>(value: string | undefined, allowed: readonly T[]): value is T {
   return value !== undefined && (allowed as readonly string[]).includes(value);
+}
+
+/**
+ * Parses the comma-separated `?workflowStatus=` param into a deduped,
+ * validated array — an unknown/malformed entry drops just that entry
+ * rather than invalidating the whole filter (same "degrade gracefully"
+ * posture as every other field here); an empty result (nothing valid)
+ * is treated the same as "no filter", not an empty non-null array.
+ */
+function parseWorkflowStatuses(raw: string | string[] | undefined): OfficeWorkflowStatus[] | null {
+  const value = firstValue(raw);
+  if (value === undefined) return null;
+
+  const values = Array.from(
+    new Set(
+      value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry): entry is OfficeWorkflowStatus => isOneOf(entry, VALID_WORKFLOW_STATUSES)),
+    ),
+  );
+  return values.length > 0 ? values : null;
 }
 
 /**
@@ -74,8 +98,7 @@ export function parseApplicantListParams(raw: RawApplicantListSearchParams): App
   const rawCurrentStatus = firstValue(raw.currentStatus);
   const currentStatus = isOneOf(rawCurrentStatus, VALID_CURRENT_STATUSES) ? rawCurrentStatus : null;
 
-  const rawWorkflowStatus = firstValue(raw.workflowStatus);
-  const workflowStatus = isOneOf(rawWorkflowStatus, VALID_WORKFLOW_STATUSES) ? rawWorkflowStatus : null;
+  const workflowStatus = parseWorkflowStatuses(raw.workflowStatus);
 
   const rawPage = firstValue(raw.page);
   const parsedPage = rawPage !== undefined ? Number.parseInt(rawPage, 10) : NaN;
@@ -97,7 +120,8 @@ export function parseApplicantListParams(raw: RawApplicantListSearchParams): App
  * page, default sort" URL is always the bare `/office/applicants` — the
  * single source of truth every filter/sort/pagination control navigates
  * through, so the URL never drifts from what parseApplicantListParams
- * would derive from it.
+ * would derive from it. Multiple workflow statuses are joined with a
+ * comma (e.g. `?workflowStatus=missing_info_requested,supplied`).
  */
 export function buildApplicantListHref(
   current: ApplicantListParams,
@@ -109,7 +133,9 @@ export function buildApplicantListHref(
   if (next.search) params.set("search", next.search);
   if (next.status) params.set("status", next.status);
   if (next.currentStatus) params.set("currentStatus", next.currentStatus);
-  if (next.workflowStatus) params.set("workflowStatus", next.workflowStatus);
+  if (next.workflowStatus && next.workflowStatus.length > 0) {
+    params.set("workflowStatus", next.workflowStatus.join(","));
+  }
   if (next.page > 1) params.set("page", String(next.page));
   if (next.sortBy !== DEFAULT_SORT_BY) params.set("sort", next.sortBy);
   if (next.sortDir !== DEFAULT_SORT_DIR) params.set("dir", next.sortDir);

@@ -312,6 +312,13 @@ describe("ApplicantTable", () => {
       expect(checkbox).toBeDisabled();
     });
 
+    test("an already-exported applicant has a disabled checkbox — the export flow is one-way in the UI", () => {
+      renderTable({ items: [{ ...FULL_ITEM, status: "submitted", workflowStatus: "exported" }] });
+
+      const checkbox = screen.getByRole("checkbox", { name: /Anna Muster nicht auswählbar/ });
+      expect(checkbox).toBeDisabled();
+    });
+
     test('the "select all eligible" header checkbox is disabled when no item on the page is eligible', () => {
       renderTable({ items: [FULL_ITEM] });
 
