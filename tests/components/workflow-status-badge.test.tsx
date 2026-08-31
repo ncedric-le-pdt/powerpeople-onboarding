@@ -9,6 +9,7 @@ const LABELS: Record<OfficeWorkflowStatus, string> = {
   missing_info_requested: "In Nachreichung",
   supplied: "Nachgereicht",
   export_ready: "Exportbereit",
+  exported: "Exportiert",
 };
 
 describe("WorkflowStatusBadge", () => {

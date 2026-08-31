@@ -42,8 +42,8 @@ export function ApplicantWorkflowSection({ applicantId, workflow, history }: App
 
           <WorkflowActions applicantId={applicantId} status={workflow.status} />
           <ExportActions applicantId={applicantId} status={workflow.status} />
-          {/* export_ready is terminal (Ticket 5.13.4/5.13.6) — the same status ExportActions itself gates on, so this is only ever shown once an export has become possible for this applicant. */}
-          {workflow.status === "export_ready" && (
+          {/* Shown once an export has become possible (export_ready) and stays visible after the applicant is actually exported — the history itself doesn't disappear just because ExportActions' own button does. */}
+          {(workflow.status === "export_ready" || workflow.status === "exported") && (
             <div className="flex justify-start">
               <ExportHistoryDialog applicantId={applicantId} />
             </div>

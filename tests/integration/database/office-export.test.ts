@@ -160,7 +160,67 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
     });
   });
 
-  describe("version numbering — export_ready is terminal, so every export is a re-export", () => {
+  describe("workflow transition — export_ready -> exported", () => {
+    test("a successful export moves the workflow status from export_ready to exported", async () => {
+      const { applicantId } = await exportReadyApplicant();
+
+      expectRpcSuccess(await recordExport(applicantId, "Export.zip"));
+
+      const workflow = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId }),
+      ) as { status: string }[];
+      expect(workflow[0].status).toBe("exported");
+    });
+
+    test("the transition is logged as exactly one export_ready -> exported workflow event", async () => {
+      const { applicantId } = await exportReadyApplicant();
+
+      expectRpcSuccess(await recordExport(applicantId, "Export.zip"));
+
+      const history = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId }),
+      ) as { from_status: string | null; to_status: string }[];
+      const transitions = history.filter((e) => e.from_status === "export_ready" && e.to_status === "exported");
+      expect(transitions).toHaveLength(1);
+    });
+
+    test("re-exporting an already-exported applicant succeeds (RPC-level escape hatch), stays at status 'exported', and logs no additional transition event", async () => {
+      const { applicantId } = await exportReadyApplicant();
+      expectRpcSuccess(await recordExport(applicantId, "Export-v1.zip"));
+
+      const second = expectRpcSuccess(await recordExport(applicantId, "Export-v2.zip")) as {
+        export_version: number;
+      }[];
+      expect(second[0].export_version).toBe(2);
+
+      const workflow = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId }),
+      ) as { status: string }[];
+      expect(workflow[0].status).toBe("exported");
+
+      const history = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId }),
+      ) as { from_status: string | null; to_status: string }[];
+      const transitions = history.filter((e) => e.to_status === "exported");
+      expect(transitions).toHaveLength(1);
+    });
+
+    test("office_transition_applicant_workflow never allows a client-requested transition to 'exported'", async () => {
+      const { applicantId } = await exportReadyApplicant();
+
+      expectRpcError(
+        await client.rpc("office_transition_applicant_workflow", {
+          p_applicant_id: applicantId,
+          p_target_status: "exported",
+          p_office_user_id: officeUserId,
+          p_clarification_reason: null,
+        }),
+        "P0004",
+      );
+    });
+  });
+
+  describe("version numbering — export_ready/exported are both eligible, so every export (first or repeat) still increments", () => {
     test("repeated exports for the same applicant increment the version naturally: 1, 2, 3", async () => {
       const { applicantId } = await exportReadyApplicant();
 

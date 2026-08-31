@@ -17,17 +17,6 @@ const FULL_ROW = {
   count_missing_info_requested: 1,
   count_supplied: 0,
   count_export_ready: 4,
-  attention_items: [
-    {
-      applicant_id: APPLICANT_ID,
-      first_name: "Anna",
-      last_name: "Muster",
-      reason: "missing_info_requested",
-      occurred_at: "2026-08-01T10:00:00Z",
-      document_type: null,
-      detail: "Bitte Ausweis nachreichen",
-    },
-  ],
   recently_submitted: [
     {
       applicant_id: APPLICANT_ID,
@@ -43,6 +32,14 @@ const FULL_ROW = {
       first_name: "Bernd",
       last_name: "Zwei",
       export_ready_at: "2026-08-02T12:00:00Z",
+    },
+  ],
+  exported_applicants: [
+    {
+      applicant_id: APPLICANT_ID,
+      first_name: "Clara",
+      last_name: "Drei",
+      exported_at: "2026-08-03T12:00:00Z",
     },
   ],
 };
@@ -63,17 +60,6 @@ describe("getOfficeDashboardSummary", () => {
       supplied: 0,
       exportReady: 4,
     });
-    expect(result.attentionItems).toEqual([
-      {
-        applicantId: APPLICANT_ID,
-        firstName: "Anna",
-        lastName: "Muster",
-        reason: "missing_info_requested",
-        occurredAt: "2026-08-01T10:00:00Z",
-        documentType: null,
-        detail: "Bitte Ausweis nachreichen",
-      },
-    ]);
     expect(result.recentlySubmitted).toEqual([
       {
         applicantId: APPLICANT_ID,
@@ -91,6 +77,14 @@ describe("getOfficeDashboardSummary", () => {
         exportReadyAt: "2026-08-02T12:00:00Z",
       },
     ]);
+    expect(result.exportedApplicants).toEqual([
+      {
+        applicantId: APPLICANT_ID,
+        firstName: "Clara",
+        lastName: "Drei",
+        exportedAt: "2026-08-03T12:00:00Z",
+      },
+    ]);
     expect(rpcMock).toHaveBeenCalledWith("office_get_dashboard_summary");
   });
 
@@ -102,9 +96,9 @@ describe("getOfficeDashboardSummary", () => {
           count_missing_info_requested: 0,
           count_supplied: 0,
           count_export_ready: 0,
-          attention_items: [],
           recently_submitted: [],
           export_ready_applicants: [],
+          exported_applicants: [],
         },
       ],
       error: null,
@@ -118,9 +112,9 @@ describe("getOfficeDashboardSummary", () => {
       supplied: 0,
       exportReady: 0,
     });
-    expect(result.attentionItems).toEqual([]);
     expect(result.recentlySubmitted).toEqual([]);
     expect(result.exportReadyApplicants).toEqual([]);
+    expect(result.exportedApplicants).toEqual([]);
   });
 
   test("string-typed count values (Postgres bigint over the wire) are coerced to numbers", async () => {
@@ -138,15 +132,15 @@ describe("getOfficeDashboardSummary", () => {
 
   test("a null list field maps to an empty array, not null", async () => {
     rpcMock.mockResolvedValue({
-      data: [{ ...FULL_ROW, attention_items: null, recently_submitted: null, export_ready_applicants: null }],
+      data: [{ ...FULL_ROW, recently_submitted: null, export_ready_applicants: null, exported_applicants: null }],
       error: null,
     });
 
     const result = await getOfficeDashboardSummary();
 
-    expect(result.attentionItems).toEqual([]);
     expect(result.recentlySubmitted).toEqual([]);
     expect(result.exportReadyApplicants).toEqual([]);
+    expect(result.exportedApplicants).toEqual([]);
   });
 
   test("an RPC error throws a generic Error, never the raw message", async () => {

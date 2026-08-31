@@ -6,7 +6,6 @@ import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, completeEuApplicantProfile } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
-import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
@@ -15,15 +14,6 @@ type DashboardRow = {
   count_missing_info_requested: number;
   count_supplied: number;
   count_export_ready: number;
-  attention_items: {
-    applicant_id: string;
-    first_name: string | null;
-    last_name: string | null;
-    reason: string;
-    occurred_at: string;
-    document_type: string | null;
-    detail: string | null;
-  }[];
   recently_submitted: {
     applicant_id: string;
     first_name: string | null;
@@ -32,17 +22,18 @@ type DashboardRow = {
     workflow_status: string | null;
   }[];
   export_ready_applicants: { applicant_id: string; first_name: string | null; last_name: string | null; export_ready_at: string }[];
+  exported_applicants: { applicant_id: string; first_name: string | null; last_name: string | null; exported_at: string }[];
 };
 
 // office_get_dashboard_summary aggregates across *every* submitted
 // applicant globally — unlike office_list_applicants' own tests, there
 // is no p_search-style scoping parameter to isolate one test's synthetic
 // data from another concurrently-running test file's. Count assertions
-// below are therefore delta-based (before/after around exactly the rows
-// this test itself creates) rather than exact-absolute-value, and list
-// assertions check membership/field-correctness for this test's own
-// applicant_id rather than exact array equality — both are robust to
-// whatever else is concurrently alive in the shared local database.
+// below are therefore delta-based or snapshot-compared (see
+// snapshotCompare) rather than exact-absolute-value, and list assertions
+// check membership/field-correctness for this test's own applicant_id
+// rather than exact array equality — both are robust to whatever else is
+// concurrently alive in the shared local database.
 describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
   let client: SupabaseClient;
   let dbPool: Pool;
@@ -90,95 +81,40 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
     });
   }
 
+  /** Submits, marks export_ready, and records an export — leaving the applicant at workflow status 'exported'. */
+  async function exportedApplicant(): Promise<{ applicantId: string }> {
+    const { applicantId } = await submittedApplicant();
+    expectRpcSuccess(await transition(applicantId, "export_ready"));
+    expectRpcSuccess(
+      await client.rpc("office_record_applicant_export", {
+        p_applicant_id: applicantId,
+        p_office_user_id: officeUserId,
+        p_generated_filename: "x.zip",
+      }),
+    );
+    return { applicantId };
+  }
+
   async function dashboardSummary(): Promise<DashboardRow> {
     const rows = expectRpcSuccess(await client.rpc("office_get_dashboard_summary")) as DashboardRow[];
     expect(rows).toHaveLength(1);
     return rows[0];
   }
 
-  /**
-   * An in_progress applicant with one uploaded, reviewable
-   * identity_document — deliberately *not* submitted. The
-   * document_rejected attention rule includes in_progress applicants
-   * (Office's document-review RPCs never check applicant status, only
-   * document status — see the migration's own comment), and document
-   * upload/replace RPCs require status = 'in_progress' regardless, so
-   * this fixture never submits at all, matching
-   * office-document-review.test.ts's own equivalent helper.
-   */
-  async function applicantWithUploadedDocument(): Promise<{ applicantId: string; documentId: string; requirementId: string }> {
-    const { applicantId } = await createSyntheticApplicant(client);
-    tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
-
-    const { data: reqs } = await client
-      .from("applicant_document_requirements")
-      .select("id")
-      .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
-    const requirementId = reqs![0].id as string;
-
-    const fixture = tinyPngFixture();
-    const prep = expectRpcSuccess(
-      await client.rpc("prepare_document_upload", {
-        p_applicant_id: applicantId,
-        p_requirement_id: requirementId,
-        p_original_filename: fixture.filename,
-        p_mime_type: fixture.mimeType,
-        p_file_size: fixture.fileSize,
-        p_replaced_document_id: null,
-      }),
-    )[0] as { document_id: string; storage_path: string };
-    await uploadTinyFixture(client, prep.storage_path);
-    tracker.trackStoragePath(prep.storage_path);
-    expectRpcSuccess(
-      await client.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: prep.document_id }),
-    );
-
-    return { applicantId, documentId: prep.document_id, requirementId };
-  }
-
   describe("workflow-state counts", () => {
     // office_get_dashboard_summary deliberately has no scoping parameter
-    // (it's a fixed, global overview by design — see the migration's own
-    // header comment) — unlike office_list_applicants' own tests, which
-    // isolate themselves with a unique p_search marker, there is no way
-    // to isolate this test's own synthetic data from whatever else is
-    // concurrently alive in the shared local database while the full
-    // integration suite runs multiple files in parallel.
-    //
-    // A before/after temporal delta was tried here first and reliably
-    // flaked under a full concurrent `npm run test:integration` run —
-    // not from a timing coincidence, but because 'new' specifically is
-    // the single highest-churn bucket in this entire test suite (nearly
-    // every other integration file creates and then deletes a 'new'
-    // workflow row via submit_applicant_onboarding), so a
-    // concurrently-running file's own tracker cleanup can delete a 'new'
-    // row in the same instant this test adds one, netting to a delta of
-    // 0. No before/after comparison across two points in time can be
-    // made robust against that — only a single, atomic snapshot can.
+    // (it's a fixed, global overview by design) — unlike
+    // office_list_applicants' own tests, which isolate themselves with a
+    // unique p_search marker, there is no way to isolate this test's own
+    // synthetic data from whatever else is concurrently alive in the
+    // shared local database while the full integration suite runs
+    // multiple files in parallel.
     //
     // Comparing the RPC's counts against an independently-written SQL
     // aggregate over the *same* instant sidesteps the whole class of
     // problem: both queries run on the same connection inside one
     // REPEATABLE READ transaction, which gives them an identical
-    // database snapshot as of the transaction's start — Postgres MVCC
-    // guarantees no concurrently-committing transaction can be visible to
-    // one query and not the other, regardless of how much else is
-    // concurrently alive. This is what actually proves the counts CTE's
-    // logic is implemented correctly, including its archived/completed
-    // exclusion — a stronger, not weaker, guarantee than a flaky "at
-    // least N" delta would have given. Every attention_items/
-    // recently_submitted/export_ready_applicants test elsewhere in this
-    // file additionally asserts exact per-applicant membership, which has
-    // no concurrency exposure of its own (a known applicant_id is either
-    // present with the right fields or it isn't, regardless of anything
-    // else concurrently alive).
-    //
-    // Note: bigint columns come back from node-postgres as strings by
-    // default (to avoid precision loss for very large values) — each
-    // count is wrapped in Number() before comparison, matching
-    // dashboard-service.ts's own handling of the exact same RPC shape.
+    // database snapshot as of the transaction's start.
     async function snapshotCompare(): Promise<{
       rpc: Record<string, number>;
       reference: Record<string, number>;
@@ -243,190 +179,20 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       const { rpc, reference } = await snapshotCompare();
       expect(rpc).toEqual(reference);
     });
-  });
 
-  describe("Benötigt Aufmerksamkeit — attention_items", () => {
-    test("a freshly submitted applicant appears with reason 'new'", async () => {
-      const { applicantId } = await submittedApplicant();
+    test("an exported applicant is not counted in any of the four bucket counts", async () => {
+      const { applicantId } = await exportedApplicant();
 
+      const { rpc, reference } = await snapshotCompare();
+      expect(rpc).toEqual(reference);
+      // Sanity: the reference query itself has no 'exported' bucket, so
+      // this applicant must not have inflated export_ready either.
       const summary = await dashboardSummary();
-      const item = summary.attention_items.find((i) => i.applicant_id === applicantId);
-      expect(item).toBeDefined();
-      expect(item!.reason).toBe("new");
-      expect(item!.document_type).toBeNull();
-    });
-
-    test("export_ready is not an attention reason", async () => {
-      const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "export_ready"));
-
-      const summary = await dashboardSummary();
-      expect(summary.attention_items.some((i) => i.applicant_id === applicantId)).toBe(false);
-    });
-
-    test("missing_info_requested appears with the clarification reason as detail", async () => {
-      const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
-
-      const summary = await dashboardSummary();
-      const item = summary.attention_items.find((i) => i.applicant_id === applicantId);
-      expect(item).toBeDefined();
-      expect(item!.reason).toBe("missing_info_requested");
-      expect(item!.detail).toBe("Bitte Ausweis nachreichen");
-    });
-
-    test("supplied appears in attention_items", async () => {
-      const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
-      expectRpcSuccess(await transition(applicantId, "supplied"));
-
-      const summary = await dashboardSummary();
-      const item = summary.attention_items.find((i) => i.applicant_id === applicantId);
-      expect(item).toBeDefined();
-      expect(item!.reason).toBe("supplied");
-    });
-
-    test("a rejected current document appears with reason 'document_rejected', document_type, and the rejection reason as detail", async () => {
-      const { applicantId, documentId } = await applicantWithUploadedDocument();
-      expectRpcSuccess(
-        await client.rpc("office_reject_applicant_document", {
-          p_applicant_id: applicantId,
-          p_document_id: documentId,
-          p_office_user_id: officeUserId,
-          p_rejection_reason: "Bild ist unscharf",
-        }),
-      );
-
-      const summary = await dashboardSummary();
-      const item = summary.attention_items.find(
-        (i) => i.applicant_id === applicantId && i.reason === "document_rejected",
-      );
-      expect(item).toBeDefined();
-      expect(item!.document_type).toBe("identity_document");
-      expect(item!.detail).toBe("Bild ist unscharf");
-    });
-
-    test("a superseded (replaced) rejected document is excluded", async () => {
-      const { applicantId, documentId, requirementId } = await applicantWithUploadedDocument();
-      expectRpcSuccess(
-        await client.rpc("office_reject_applicant_document", {
-          p_applicant_id: applicantId,
-          p_document_id: documentId,
-          p_office_user_id: officeUserId,
-          p_rejection_reason: "Bild ist unscharf",
-        }),
-      );
-
-      const fixture = tinyPngFixture();
-      const prep = expectRpcSuccess(
-        await client.rpc("prepare_document_upload", {
-          p_applicant_id: applicantId,
-          p_requirement_id: requirementId,
-          p_original_filename: "replacement.png",
-          p_mime_type: fixture.mimeType,
-          p_file_size: fixture.fileSize,
-          p_replaced_document_id: documentId,
-        }),
-      )[0] as { document_id: string; storage_path: string };
-      await uploadTinyFixture(client, prep.storage_path);
-      tracker.trackStoragePath(prep.storage_path);
-      expectRpcSuccess(
-        await client.rpc("confirm_document_replacement", {
-          p_applicant_id: applicantId,
-          p_new_document_id: prep.document_id,
-          p_replaced_document_id: documentId,
-        }),
-      );
-
-      const summary = await dashboardSummary();
-      expect(
-        summary.attention_items.some((i) => i.applicant_id === applicantId && i.reason === "document_rejected"),
-      ).toBe(false);
-    });
-
-    test("an archived applicant's attention items are excluded", async () => {
-      const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
-
-      await dbPool.query("update public.applicants set status = 'archived' where id = $1", [applicantId]);
-
-      const summary = await dashboardSummary();
-      expect(summary.attention_items.some((i) => i.applicant_id === applicantId)).toBe(false);
-    });
-
-    test("a rejected document on a still in_progress applicant appears — document_rejected does not require 'submitted'", async () => {
-      const { applicantId, documentId } = await applicantWithUploadedDocument();
-      expectRpcSuccess(
-        await client.rpc("office_reject_applicant_document", {
-          p_applicant_id: applicantId,
-          p_document_id: documentId,
-          p_office_user_id: officeUserId,
-          p_rejection_reason: "x",
-        }),
-      );
-
-      const summary = await dashboardSummary();
-      expect(
-        summary.attention_items.some((i) => i.applicant_id === applicantId && i.reason === "document_rejected"),
-      ).toBe(true);
-    });
-
-    test("a rejected document on an archived applicant is excluded", async () => {
-      const { applicantId, documentId } = await applicantWithUploadedDocument();
-      expectRpcSuccess(
-        await client.rpc("office_reject_applicant_document", {
-          p_applicant_id: applicantId,
-          p_document_id: documentId,
-          p_office_user_id: officeUserId,
-          p_rejection_reason: "x",
-        }),
-      );
-      await dbPool.query("update public.applicants set status = 'archived' where id = $1", [applicantId]);
-
-      const summary = await dashboardSummary();
-      expect(
-        summary.attention_items.some((i) => i.applicant_id === applicantId && i.reason === "document_rejected"),
-      ).toBe(false);
-    });
-
-    test("attention items are prioritized: document_rejected before missing_info_requested before supplied before new", async () => {
-      const { applicantId: rejectedApplicant, documentId } = await applicantWithUploadedDocument();
-      expectRpcSuccess(
-        await client.rpc("office_reject_applicant_document", {
-          p_applicant_id: rejectedApplicant,
-          p_document_id: documentId,
-          p_office_user_id: officeUserId,
-          p_rejection_reason: "x",
-        }),
-      );
-
-      const { applicantId: missingInfoApplicant } = await submittedApplicant();
-      expectRpcSuccess(await transition(missingInfoApplicant, "missing_info_requested", "x"));
-
-      const { applicantId: suppliedApplicant } = await submittedApplicant();
-      expectRpcSuccess(await transition(suppliedApplicant, "missing_info_requested", "x"));
-      expectRpcSuccess(await transition(suppliedApplicant, "supplied"));
-
-      const { applicantId: newOnlyApplicant } = await submittedApplicant();
-
-      const summary = await dashboardSummary();
-      const indexOf = (id: string) => summary.attention_items.findIndex((i) => i.applicant_id === id);
-
-      const rejectedIndex = indexOf(rejectedApplicant);
-      const missingInfoIndex = indexOf(missingInfoApplicant);
-      const suppliedIndex = indexOf(suppliedApplicant);
-      const newIndex = indexOf(newOnlyApplicant);
-      expect(rejectedIndex).toBeGreaterThanOrEqual(0);
-      expect(missingInfoIndex).toBeGreaterThanOrEqual(0);
-      expect(suppliedIndex).toBeGreaterThanOrEqual(0);
-      expect(newIndex).toBeGreaterThanOrEqual(0);
-      expect(rejectedIndex).toBeLessThan(missingInfoIndex);
-      expect(missingInfoIndex).toBeLessThan(suppliedIndex);
-      expect(suppliedIndex).toBeLessThan(newIndex);
+      expect(summary.export_ready_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
     });
   });
 
-  describe("Zuletzt eingereicht — recently_submitted", () => {
+  describe("Neu eingereicht — recently_submitted", () => {
     test("a submitted applicant appears with the correct fields", async () => {
       const { applicantId } = await submittedApplicant();
 
@@ -480,6 +246,47 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       const summary = await dashboardSummary();
       expect(summary.export_ready_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
     });
+
+    test("an exported applicant no longer appears as export_ready", async () => {
+      const { applicantId } = await exportedApplicant();
+
+      const summary = await dashboardSummary();
+      expect(summary.export_ready_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
+    });
+  });
+
+  describe("Exportiert — exported_applicants", () => {
+    test("an exported applicant appears with the correct fields", async () => {
+      const { applicantId } = await exportedApplicant();
+
+      const summary = await dashboardSummary();
+      const item = summary.exported_applicants.find((i) => i.applicant_id === applicantId);
+      expect(item).toBeDefined();
+      expect(item!.exported_at).not.toBeNull();
+    });
+
+    test("an export_ready (not yet exported) applicant does not appear", async () => {
+      const { applicantId } = await submittedApplicant();
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
+
+      const summary = await dashboardSummary();
+      expect(summary.exported_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
+    });
+
+    test("re-exporting an already-exported applicant keeps it in exported_applicants exactly once", async () => {
+      const { applicantId } = await exportedApplicant();
+      expectRpcSuccess(
+        await client.rpc("office_record_applicant_export", {
+          p_applicant_id: applicantId,
+          p_office_user_id: officeUserId,
+          p_generated_filename: "x-2.zip",
+        }),
+      );
+
+      const summary = await dashboardSummary();
+      const matches = summary.exported_applicants.filter((i) => i.applicant_id === applicantId);
+      expect(matches).toHaveLength(1);
+    });
   });
 
   describe("response shape", () => {
@@ -491,23 +298,23 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
           "count_missing_info_requested",
           "count_supplied",
           "count_export_ready",
-          "attention_items",
           "recently_submitted",
           "export_ready_applicants",
+          "exported_applicants",
         ].sort(),
       );
     });
 
     test("the three list fields are always arrays, never null", async () => {
       const summary = await dashboardSummary();
-      expect(Array.isArray(summary.attention_items)).toBe(true);
       expect(Array.isArray(summary.recently_submitted)).toBe(true);
       expect(Array.isArray(summary.export_ready_applicants)).toBe(true);
+      expect(Array.isArray(summary.exported_applicants)).toBe(true);
     });
 
     test("no storage_path, iban, or tax_id anywhere in the response", async () => {
-      const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "export_ready"));
+      const { applicantId } = await exportedApplicant();
+      void applicantId;
 
       const summary = await dashboardSummary();
       const serialized = JSON.stringify(summary);
@@ -517,14 +324,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
     });
   });
 
-  describe("office_list_applicants — workflow_status filter", () => {
-    test("filtering by workflow_status returns only matching applicants", async () => {
+  describe("office_list_applicants — workflow_status filter (text[])", () => {
+    test("filtering by a single workflow_status returns only matching applicants", async () => {
       const { applicantId: matching } = await submittedApplicant();
       expectRpcSuccess(await transition(matching, "missing_info_requested", "x"));
       const { applicantId: nonMatching } = await submittedApplicant();
 
       const result = expectRpcSuccess(
-        await client.rpc("office_list_applicants", { p_workflow_status: "missing_info_requested", p_page_size: 100 }),
+        await client.rpc("office_list_applicants", {
+          p_workflow_status: ["missing_info_requested"],
+          p_page_size: 100,
+        }),
       ) as { items: { applicant_id: string; workflow_status: string | null }[] }[];
       const ids = result[0].items.map((i) => i.applicant_id);
       expect(ids).toContain(matching);
@@ -534,8 +344,28 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       }
     });
 
+    test("filtering by multiple workflow_status values ORs them together (the 'In Nachreichung' KPI card's own use case)", async () => {
+      const { applicantId: missingInfo } = await submittedApplicant();
+      expectRpcSuccess(await transition(missingInfo, "missing_info_requested", "x"));
+      const { applicantId: supplied } = await submittedApplicant();
+      expectRpcSuccess(await transition(supplied, "missing_info_requested", "x"));
+      expectRpcSuccess(await transition(supplied, "supplied"));
+      const { applicantId: notMatching } = await submittedApplicant();
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_list_applicants", {
+          p_workflow_status: ["missing_info_requested", "supplied"],
+          p_page_size: 100,
+        }),
+      ) as { items: { applicant_id: string; workflow_status: string | null }[] }[];
+      const ids = result[0].items.map((i) => i.applicant_id);
+      expect(ids).toContain(missingInfo);
+      expect(ids).toContain(supplied);
+      expect(ids).not.toContain(notMatching);
+    });
+
     test("an invalid workflow_status value is rejected with P0004", async () => {
-      const result = await client.rpc("office_list_applicants", { p_workflow_status: "not_a_real_status" });
+      const result = await client.rpc("office_list_applicants", { p_workflow_status: ["not_a_real_status"] });
       expectRpcError(result, "P0004");
     });
 
@@ -546,9 +376,18 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       const result = expectRpcSuccess(
         await client.rpc("office_list_applicants", {
           p_status: "submitted",
-          p_workflow_status: "missing_info_requested",
+          p_workflow_status: ["missing_info_requested"],
           p_page_size: 100,
         }),
+      ) as { items: { applicant_id: string }[] }[];
+      expect(result[0].items.some((i) => i.applicant_id === applicantId)).toBe(true);
+    });
+
+    test("'exported' is a valid filter value and matches an exported applicant", async () => {
+      const { applicantId } = await exportedApplicant();
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_list_applicants", { p_workflow_status: ["exported"], p_page_size: 100 }),
       ) as { items: { applicant_id: string }[] }[];
       expect(result[0].items.some((i) => i.applicant_id === applicantId)).toBe(true);
     });

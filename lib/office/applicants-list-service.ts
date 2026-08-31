@@ -33,7 +33,8 @@ export type OfficeApplicantListFilters = {
   search?: string | null;
   status?: OfficeApplicantStatus | null;
   currentStatus?: OfficeApplicantCurrentStatus | null;
-  workflowStatus?: OfficeWorkflowStatus | null;
+  /** Multiple values are OR'd together server-side (office_list_applicants' p_workflow_status is a text[]). */
+  workflowStatus?: OfficeWorkflowStatus[] | null;
   page?: number;
   pageSize?: number;
   sortBy?: OfficeApplicantSortBy;

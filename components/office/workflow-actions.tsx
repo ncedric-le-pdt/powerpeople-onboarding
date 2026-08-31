@@ -93,7 +93,7 @@ export function WorkflowActions({ applicantId, status }: WorkflowActionsProps) {
     router.refresh();
   }
 
-  if (status === null || status === "export_ready") {
+  if (status === null || status === "export_ready" || status === "exported") {
     return null;
   }
 

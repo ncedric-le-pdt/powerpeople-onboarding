@@ -33,6 +33,11 @@ describe("WorkflowActions", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  test("renders nothing for the terminal exported state", () => {
+    const { container } = render(<WorkflowActions applicantId={APPLICANT_ID} status="exported" />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
   test("new offers Informationen anfordern and Exportbereit markieren", () => {
     render(<WorkflowActions applicantId={APPLICANT_ID} status="new" />);
     expect(screen.getByRole("button", { name: "Informationen anfordern" })).toBeInTheDocument();
