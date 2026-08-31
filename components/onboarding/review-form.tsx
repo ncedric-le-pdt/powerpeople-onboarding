@@ -30,6 +30,7 @@ import { ReviewSection } from "@/components/onboarding/review-section";
 import { ReviewRow } from "@/components/onboarding/review-row";
 import { DocumentUploadRow } from "@/components/onboarding/document-upload-row";
 import { Button } from "@/components/ui/button";
+import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
 
 // storagePath embeds the applicant's raw UUID
 // ('applicants/' || applicant_id || ...', see the documents migrations)
@@ -183,7 +184,8 @@ function DocumentRequirementSummary({
     <div className="rounded-lg border border-brand-border p-3 sm:p-4">
       <p className="font-medium text-brand-charcoal">{documentTypeLabel(requirement.documentType)}</p>
       {documents.length === 0 ? (
-        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          <DocumentStatusIcon status={null} />
           Kein Dokument hochgeladen.
         </p>
       ) : (
@@ -194,7 +196,8 @@ function DocumentRequirementSummary({
                 <span className="min-w-0 break-words text-brand-charcoal">
                   {document.originalFilename}
                 </span>
-                <span className="shrink-0 text-brand-muted">
+                <span className="flex shrink-0 items-center gap-1.5 text-brand-muted">
+                  <DocumentStatusIcon status={document.status} />
                   {documentStatusLabel(document.status)}
                 </span>
               </div>
