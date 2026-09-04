@@ -102,6 +102,11 @@ describe("toSubmitReviewPayload", () => {
     expect(payload.privacyNoticeVersion).toBe(PRIVACY_NOTICE_VERSION);
   });
 
+  test("the active privacyNoticeVersion is the real supplied document's version, not the old draft placeholder", () => {
+    expect(PRIVACY_NOTICE_VERSION).toBe("2026-09-04-v1");
+    expect(PRIVACY_NOTICE_VERSION).not.toBe("draft-v1");
+  });
+
   test("passes the other two declarations through unchanged", () => {
     const payload = toSubmitReviewPayload(values, true);
     expect(payload.informationCorrect).toBe(true);

@@ -2,6 +2,7 @@
 import { describe, expect, test } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
+import { PRIVACY_NOTICE_VERSION } from "@/lib/config/onboarding-legal";
 import { buildOfficeApplicantDetail } from "../helpers/office-applicant-detail-fixture";
 
 describe("ApplicantSubmissionSection", () => {
@@ -60,5 +61,16 @@ describe("ApplicantSubmissionSection", () => {
     );
 
     expect(container.textContent).not.toContain("internal-dev-only-marker-v9");
+  });
+
+  test("the real active privacyNoticeVersion is likewise never rendered raw", () => {
+    const { container } = render(
+      <ApplicantSubmissionSection
+        detail={buildOfficeApplicantDetail({ privacyNoticeVersion: PRIVACY_NOTICE_VERSION })}
+      />,
+    );
+
+    expect(container.textContent).not.toContain(PRIVACY_NOTICE_VERSION);
+    expect(screen.getByText("Datenschutz")).toBeInTheDocument();
   });
 });

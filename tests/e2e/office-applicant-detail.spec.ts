@@ -111,12 +111,14 @@ test.describe("Office applicant detail", () => {
     expect(bodyText).not.toContain(prep.storage_path);
 
     // Mannheim pilot ticket: the Datenschutz label is shortened and never
-    // leaks the internal dev-placeholder version string, regardless of
-    // page state.
+    // leaks the raw internal version string, regardless of page state —
+    // neither the old dev placeholder nor the real active document
+    // version supplied by Power People.
     await expect(page.getByText("Datenschutz", { exact: true })).toBeVisible();
     await expect(page.getByText("Datenschutz-Version")).toHaveCount(0);
     expect(bodyText.toLowerCase()).not.toContain("draft-v1");
     expect(bodyText.toLowerCase()).not.toContain("draft v1");
+    expect(bodyText).not.toContain("2026-09");
   });
 
   // Mannheim pilot ticket: Office document visibility cleanup. A document

@@ -752,6 +752,25 @@ describe("ReviewForm — declarations", () => {
   });
 });
 
+describe("ReviewForm — Datenschutz document link", () => {
+  test("the Datenschutzerklärung link points at the real hosted document, opens in a new tab, and carries safe rel attributes", () => {
+    renderReview();
+
+    const link = screen.getByRole("link", { name: "Datenschutzerklärung" });
+    expect(link).toHaveAttribute("href", "/legal/datenschutz/2026-09-04-v1/Datenschutz.pdf");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.getAttribute("rel")).toContain("noreferrer");
+  });
+
+  test("no placeholder warning about the Datenschutz link remains", () => {
+    renderReview();
+
+    expect(screen.queryByText(/vorübergehender Platzhalter/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Platzhalter/)).not.toBeInTheDocument();
+  });
+});
+
 describe("ReviewForm — submission", () => {
   async function checkAllRequiredDeclarations(user: ReturnType<typeof userEvent.setup>) {
     await user.click(

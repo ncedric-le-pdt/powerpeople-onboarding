@@ -22,13 +22,13 @@ export function ApplicantSubmissionSection({ detail }: ApplicantSubmissionSectio
       />
       {/* Mannheim pilot ticket: label shortened from "Datenschutz-Version"
           to "Datenschutz", and the value no longer renders the raw
-          internal version string (PRIVACY_NOTICE_VERSION is a dev
-          placeholder — see lib/config/onboarding-legal.ts) since that's
-          development/versioning information, not something meant for
-          Office. detail.privacyNoticeVersion itself is untouched (still
-          on the DTO, still whatever the DB stores) — only its display
-          changed, to the same Ja/Nein presence convention already used
-          by every other row in this section. */}
+          internal version string (see PRIVACY_NOTICE_VERSION in
+          lib/config/onboarding-legal.ts) since that's versioning
+          information, not something meant for Office. detail.
+          privacyNoticeVersion itself is untouched (still on the DTO,
+          still whatever the DB stores) — only its display changed, to
+          the same Ja/Nein presence convention already used by every
+          other row in this section. */}
       <DetailRow label="Datenschutz" value={displayBoolean(detail.privacyNoticeVersion !== null)} />
       <DetailRow label="Bestätigt am" value={formatGermanDateTime(detail.declarationsConfirmedAt)} />
     </DetailSection>

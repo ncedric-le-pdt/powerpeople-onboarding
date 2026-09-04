@@ -135,6 +135,49 @@ test.describe("Review and submission", () => {
     ).toBeVisible({ timeout: 15_000 });
   });
 
+  test("the Datenschutzerklärung link opens the real document in a new tab, and the Review page/form data survives it", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedCompleteEuProfile(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
+    await page
+      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .check();
+
+    const link = page.getByRole("link", { name: "Datenschutzerklärung" });
+    await expect(link).toHaveAttribute("href", "/legal/datenschutz/2026-09-04-v1/Datenschutz.pdf");
+    await expect(link).toHaveAttribute("target", "_blank");
+
+    // Chromium's built-in PDF viewer renders in a way that never
+    // reliably reaches Playwright's "load"/navigation-settled state, so
+    // this only confirms the click actually opened a second tab (proving
+    // target="_blank" really takes effect) and separately verifies the
+    // linked resource itself — via a plain API request, independent of
+    // any browser-tab lifecycle — resolves to the real PDF.
+    const [documentTab] = await Promise.all([context.waitForEvent("page"), link.click()]);
+    expect(context.pages()).toHaveLength(2);
+    await documentTab.close();
+
+    const documentUrl = new URL((await link.getAttribute("href"))!, baseURL).toString();
+    const response = await page.request.get(documentUrl);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toContain("application/pdf");
+
+    // The original Review tab, and the applicant's already-entered
+    // declaration, must be untouched by opening the document elsewhere.
+    await expect(
+      page.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+    ).toBeChecked();
+    await expect(page.getByRole("heading", { name: "Prüfen und absenden" })).toBeVisible();
+  });
+
   test("submission is idempotent — submitting a second time changes nothing", async ({
     page,
     context,

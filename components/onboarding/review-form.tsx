@@ -9,10 +9,7 @@ import {
   createReviewSchema,
   type ReviewFormValues,
 } from "@/lib/onboarding/review-schema";
-import {
-  PRIVACY_NOTICE_URL,
-  LEGAL_PLACEHOLDERS_ACTIVE,
-} from "@/lib/config/onboarding-legal";
+import { PRIVACY_NOTICE_URL } from "@/lib/config/onboarding-legal";
 import { submitReviewAction } from "@/app/onboarding/[resumeTokenId]/review/actions";
 import { createDocumentDownloadUrlAction } from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import type { ReviewDraft } from "@/lib/applicants/review-service";
@@ -512,12 +509,6 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
                 Bitte lies und bestätige die folgende Erklärung.
               </p>
             </div>
-
-            {LEGAL_PLACEHOLDERS_ACTIVE && (
-              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                Der hinterlegte Datenschutz-Link ist ein vorübergehender Platzhalter.
-              </p>
-            )}
 
             <DeclarationField
               id="privacyNoticeAcknowledged"
