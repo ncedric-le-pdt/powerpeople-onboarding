@@ -7,7 +7,12 @@ import { describe, expect, test, vi } from "vitest";
 // project already does (see tests/unit/office/applicant-detail-service.test.ts).
 vi.mock("server-only", () => ({}));
 
-import { findBelehrungTemplate, resolveTemplateSourcePath } from "@/lib/belehrungen/templates";
+import {
+  findBelehrungTemplate,
+  resolveTemplateSourcePath,
+  getCurrentTemplateVersion,
+  CURRENT_TEMPLATE_VERSION_BY_TYPE,
+} from "@/lib/belehrungen/templates";
 
 function sha256Hex(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
@@ -63,5 +68,36 @@ describe("belehrungen template registry", () => {
         }
       }
     }
+  });
+
+  describe("getCurrentTemplateVersion — explicit, not derived by sorting", () => {
+    test("returns the current Sicherheitsbelehrung version", () => {
+      expect(getCurrentTemplateVersion("sicherheitsbelehrung")).toBe("2026-08-28-v1");
+    });
+
+    test("returns the current Folgebelehrung version", () => {
+      expect(getCurrentTemplateVersion("folgebelehrung")).toBe("2026-08-28-v1");
+    });
+
+    test("exactly one current version is declared per type — both known types present, no extras", () => {
+      expect(Object.keys(CURRENT_TEMPLATE_VERSION_BY_TYPE).sort()).toEqual(["folgebelehrung", "sicherheitsbelehrung"]);
+    });
+
+    test("registry consistency: every declared current version actually exists in the template registry", () => {
+      for (const type of Object.keys(CURRENT_TEMPLATE_VERSION_BY_TYPE) as Array<
+        keyof typeof CURRENT_TEMPLATE_VERSION_BY_TYPE
+      >) {
+        const version = CURRENT_TEMPLATE_VERSION_BY_TYPE[type];
+        expect(findBelehrungTemplate(type, version)).toBeDefined();
+      }
+    });
+
+    test("an unsupported type is a TypeScript-level error, not a runtime lookup miss", () => {
+      // CURRENT_TEMPLATE_VERSION_BY_TYPE is typed Record<BelehrungType, string> —
+      // there is no runtime branch to test for "unknown type" because the type
+      // system itself makes every valid BelehrungType present by construction.
+      // @ts-expect-error - "infektionsbelehrung" is not a BelehrungType
+      expect(CURRENT_TEMPLATE_VERSION_BY_TYPE["infektionsbelehrung"]).toBeUndefined();
+    });
   });
 });

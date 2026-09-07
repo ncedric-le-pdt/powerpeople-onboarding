@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import { getVerifiedApplicantSession } from "@/lib/applicants/session-verification";
 import { OnboardingShell } from "@/components/onboarding/onboarding-shell";
 import { ReviewForm, type ReviewFormDraft } from "@/components/onboarding/review-form";
+import { BelehrungSection } from "@/components/onboarding/belehrung-section";
 import { getStepById } from "@/lib/onboarding/steps";
 import { loadReviewDraft } from "@/lib/applicants/review-service";
+import { loadBelehrungStatus, type BelehrungDisplayState } from "@/lib/applicants/belehrung-service";
 
 export const metadata: Metadata = {
   title: "Prüfen und absenden | PowerPeople",
@@ -34,7 +36,11 @@ export default async function ReviewPage({
     throw new Error("Missing 'review' step configuration");
   }
 
-  const draft = await loadReviewDraft(result.applicantId, resumeTokenId);
+  const [draft, sicherheitsbelehrungResult, folgebelehrungResult] = await Promise.all([
+    loadReviewDraft(result.applicantId, resumeTokenId),
+    loadBelehrungStatus(result.applicantId, "sicherheitsbelehrung"),
+    loadBelehrungStatus(result.applicantId, "folgebelehrung"),
+  ]);
 
   if (!draft) {
     return (
@@ -74,9 +80,26 @@ export default async function ReviewPage({
     },
   };
 
+  // A failed initial status check degrades to "not generated" for
+  // display only — the applicant can still press "Erstellen", which
+  // surfaces a real error via generateOrGetBelehrungAction if something
+  // is genuinely broken. This section's own load failure must never
+  // block the rest of Review from rendering.
+  const initialBelehrungStates: BelehrungDisplayState[] = [
+    sicherheitsbelehrungResult.success
+      ? sicherheitsbelehrungResult.state
+      : { belehrungType: "sicherheitsbelehrung", status: "not_generated", generatedAt: null },
+    folgebelehrungResult.success
+      ? folgebelehrungResult.state
+      : { belehrungType: "folgebelehrung", status: "not_generated", generatedAt: null },
+  ];
+
   return (
     <OnboardingShell currentStep={activeStep} furthestReachedStepNumber={result.currentStep}>
-      <ReviewForm resumeTokenId={resumeTokenId} draft={clientDraft} />
+      <div className="flex flex-col gap-6">
+        <BelehrungSection resumeTokenId={resumeTokenId} initialStates={initialBelehrungStates} />
+        <ReviewForm resumeTokenId={resumeTokenId} draft={clientDraft} />
+      </div>
     </OnboardingShell>
   );
 }

@@ -151,6 +151,45 @@ export function findBelehrungTemplate(type: BelehrungType, templateVersion: stri
   return TEMPLATES.find((t) => t.type === type && t.templateVersion === templateVersion);
 }
 
+/**
+ * The version a fresh generation should request for `type` — an
+ * explicit fact, not a derived one. Deliberately NOT "the
+ * lexicographically greatest registered version": that approach was
+ * tried and rejected (see Ticket 3's own review) — it silently breaks
+ * once a version number reaches two digits ("...v10" sorts before
+ * "...v9" as a plain string), and "current" deserves to be a fact a
+ * reviewer can see at a glance, not one they have to derive by sorting
+ * every registered entry. References each template's own
+ * `templateVersion` field directly (never a second, separately-typed
+ * literal) so the two can never drift apart from each other.
+ *
+ * assertCurrentTemplateVersionsAreRegistered() below fails fast (at
+ * module load, not at first request) if this map is ever edited to
+ * point at a version that doesn't actually exist in TEMPLATES — e.g. a
+ * typo, or a "current" bump that forgot to also add the new template
+ * entry.
+ */
+export const CURRENT_TEMPLATE_VERSION_BY_TYPE: Record<BelehrungType, string> = {
+  sicherheitsbelehrung: SICHERHEITSBELEHRUNG_V1.templateVersion,
+  folgebelehrung: FOLGEBELEHRUNG_V1.templateVersion,
+};
+
+function assertCurrentTemplateVersionsAreRegistered(): void {
+  for (const type of Object.keys(CURRENT_TEMPLATE_VERSION_BY_TYPE) as BelehrungType[]) {
+    const version = CURRENT_TEMPLATE_VERSION_BY_TYPE[type];
+    if (!findBelehrungTemplate(type, version)) {
+      throw new Error(
+        `CURRENT_TEMPLATE_VERSION_BY_TYPE.${type} ("${version}") has no matching entry in TEMPLATES — registry authoring bug`,
+      );
+    }
+  }
+}
+assertCurrentTemplateVersionsAreRegistered();
+
+export function getCurrentTemplateVersion(type: BelehrungType): string {
+  return CURRENT_TEMPLATE_VERSION_BY_TYPE[type];
+}
+
 export function resolveTemplateSourcePath(template: BelehrungTemplate): string {
   return path.join(process.cwd(), template.sourcePath);
 }
