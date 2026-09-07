@@ -103,6 +103,102 @@ jobs:
       - name: Reset local database (apply all migrations)
         run: supabase db reset
 
+      # TEMPORARY DIAGNOSTIC — chore/ci-permissions-diagnostic only, not
+      # for merge. Investigates why permissions.test.ts/office-users.test.ts
+      # fail locally but pass in CI by printing the actual role/grant/RLS
+      # state of THIS SAME database instance, immediately before the test
+      # step below runs against it. Schema/security metadata only — no
+      # secrets, keys, tokens, or application rows are read or printed.
+      - name: "TEMPORARY DIAGNOSTIC: permissions/RLS state"
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | grep '^DB_URL=' | cut -d'=' -f2- | tr -d '"')"
+          tables="'applicants','applicant_profiles','applicant_document_requirements','applicant_documents','applicant_recovery_tokens','office_users'"
+
+          echo "::group::Role attributes"
+          psql "$db_url" -c "
+            select rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls
+            from pg_roles
+            where rolname in ('anon','authenticated','service_role','postgres','supabase_admin')
+            order by rolname;
+          "
+          echo "::endgroup::"
+
+          echo "::group::Effective table-level grants (SELECT/INSERT/UPDATE/DELETE only)"
+          psql "$db_url" -c "
+            select table_name, grantee, privilege_type
+            from information_schema.role_table_grants
+            where table_schema = 'public'
+              and table_name in ($tables)
+              and grantee in ('anon','authenticated','service_role')
+              and privilege_type in ('SELECT','INSERT','UPDATE','DELETE')
+            order by table_name, grantee, privilege_type;
+          "
+          echo "::endgroup::"
+
+          echo "::group::Effective column-level grants (SELECT/INSERT/UPDATE/DELETE only, counts)"
+          psql "$db_url" -c "
+            select table_name, grantee, privilege_type, count(*) as column_count
+            from information_schema.role_column_grants
+            where table_schema = 'public'
+              and table_name in ($tables)
+              and grantee in ('anon','authenticated','service_role')
+              and privilege_type in ('SELECT','INSERT','UPDATE','DELETE')
+            group by table_name, grantee, privilege_type
+            order by table_name, grantee, privilege_type;
+          "
+          echo "::endgroup::"
+
+          echo "::group::RLS enablement"
+          psql "$db_url" -c "
+            select relname, relrowsecurity, relforcerowsecurity
+            from pg_class
+            where relnamespace = 'public'::regnamespace
+              and relname in ($tables)
+            order by relname;
+          "
+          echo "::endgroup::"
+
+          echo "::group::RLS policies"
+          psql "$db_url" -c "
+            select schemaname, tablename, policyname, permissive, roles, cmd, qual, with_check
+            from pg_policies
+            where schemaname = 'public'
+              and tablename in ($tables)
+            order by tablename, policyname;
+          "
+          echo "::endgroup::"
+
+          echo "::group::Raw-SQL probe — anon role (rolled back, zero-row-matching filters only)"
+          psql "$db_url" -v ON_ERROR_STOP=0 <<'SQL'
+          begin;
+          set local role anon;
+          \echo 'anon SELECT applicants (count only, no rows printed)'
+          select count(*) from public.applicants where id = '00000000-0000-0000-0000-000000000000';
+          \echo 'anon UPDATE applicants (0 rows expected to match)'
+          update public.applicants set updated_at = now() where id = '00000000-0000-0000-0000-000000000000';
+          \echo 'anon DELETE applicants (0 rows expected to match)'
+          delete from public.applicants where id = '00000000-0000-0000-0000-000000000000';
+          \echo 'anon INSERT applicants (expected to raise an RLS error)'
+          insert into public.applicants default values;
+          rollback;
+          SQL
+          echo "::endgroup::"
+
+          echo "::group::Raw-SQL probe — authenticated role (rolled back, zero-row-matching filters only)"
+          psql "$db_url" -v ON_ERROR_STOP=0 <<'SQL'
+          begin;
+          set local role authenticated;
+          \echo 'authenticated SELECT applicants (count only, no rows printed)'
+          select count(*) from public.applicants where id = '00000000-0000-0000-0000-000000000000';
+          \echo 'authenticated UPDATE applicants (0 rows expected to match)'
+          update public.applicants set updated_at = now() where id = '00000000-0000-0000-0000-000000000000';
+          \echo 'authenticated DELETE applicants (0 rows expected to match)'
+          delete from public.applicants where id = '00000000-0000-0000-0000-000000000000';
+          rollback;
+          SQL
+          echo "::endgroup::"
+
       # tests/helpers/environment.ts's assertSafeTestEnvironment() is
       # the actual enforcement point — it unconditionally rejects any
       # TEST_SUPABASE_URL that isn't localhost/127.0.0.1 before any
