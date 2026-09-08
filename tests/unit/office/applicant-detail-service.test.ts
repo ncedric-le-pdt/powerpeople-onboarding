@@ -96,7 +96,7 @@ describe("getOfficeApplicantDetail", () => {
   test("a populated response maps every field to the camelCase DTO", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -114,7 +114,7 @@ describe("getOfficeApplicantDetail", () => {
     const row = { ...FULL_DETAIL_ROW, first_name: null, last_name: null, contact_phone: null, street: null };
     mockRpcResponses({ detail: { data: [row] }, documents: { data: [] } });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -127,7 +127,7 @@ describe("getOfficeApplicantDetail", () => {
   test("IBAN is masked — the raw value never appears on the DTO", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -139,7 +139,7 @@ describe("getOfficeApplicantDetail", () => {
   test("Steuer-ID is masked — the raw value never appears on the DTO", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -151,7 +151,7 @@ describe("getOfficeApplicantDetail", () => {
     const row = { ...FULL_DETAIL_ROW, iban: null, tax_id: null };
     mockRpcResponses({ detail: { data: [row] }, documents: { data: [] } });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -162,7 +162,7 @@ describe("getOfficeApplicantDetail", () => {
   test("the DTO never exposes raw iban/tax_id keys or any token/security field", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -178,7 +178,7 @@ describe("getOfficeApplicantDetail", () => {
   test("a P0002 (not found) error resolves to { status: 'not_found' } — it never throws", async () => {
     mockRpcResponses({ detail: { error: { code: "P0002", message: "applicant not found for ..." } } });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual({ status: "not_found" });
   });
@@ -190,7 +190,7 @@ describe("getOfficeApplicantDetail", () => {
 
     let thrown: unknown;
     try {
-      await getOfficeApplicantDetail(APPLICANT_ID);
+      await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
     } catch (err) {
       thrown = err;
     }
@@ -201,13 +201,13 @@ describe("getOfficeApplicantDetail", () => {
   test("a malformed detail response (zero rows) throws rather than becoming an empty result", async () => {
     mockRpcResponses({ detail: { data: [] }, documents: { data: [] } });
 
-    await expect(getOfficeApplicantDetail(APPLICANT_ID)).rejects.toThrow();
+    await expect(getOfficeApplicantDetail(APPLICANT_ID, "Mannheim")).rejects.toThrow();
   });
 
   test("a malformed detail response (more than one row) throws", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW, FULL_DETAIL_ROW] }, documents: { data: [] } });
 
-    await expect(getOfficeApplicantDetail(APPLICANT_ID)).rejects.toThrow();
+    await expect(getOfficeApplicantDetail(APPLICANT_ID, "Mannheim")).rejects.toThrow();
   });
 
   test("a documents RPC error (after a successful detail lookup) throws — never silently becomes an empty documents list", async () => {
@@ -216,7 +216,7 @@ describe("getOfficeApplicantDetail", () => {
       documents: { error: { code: "XXYYY", message: "boom" } },
     });
 
-    await expect(getOfficeApplicantDetail(APPLICANT_ID)).rejects.toThrow();
+    await expect(getOfficeApplicantDetail(APPLICANT_ID, "Mannheim")).rejects.toThrow();
   });
 
   test("documents are mapped to camelCase and sorted by the canonical document-type order", async () => {
@@ -248,7 +248,7 @@ describe("getOfficeApplicantDetail", () => {
       },
     });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -274,7 +274,7 @@ describe("getOfficeApplicantDetail", () => {
   test("an empty documents list maps to an empty array, not null/undefined", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -315,7 +315,7 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
       documents: { data: [documentRow({ document_type: "identity_document", is_required: true, document_id: null })] },
     });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -337,7 +337,7 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
       },
     });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -362,7 +362,7 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
       },
     });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -386,7 +386,7 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
       },
     });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -409,7 +409,7 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
       },
     });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -434,7 +434,7 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
       },
     });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
@@ -478,7 +478,7 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
       },
     });
 
-    const result = await getOfficeApplicantDetail(APPLICANT_ID);
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");

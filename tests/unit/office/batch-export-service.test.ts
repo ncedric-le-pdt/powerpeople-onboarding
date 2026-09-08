@@ -99,21 +99,21 @@ describe("generateBatchApplicantExport", () => {
   });
 
   test("rejects an invalid officeUserId without calling any dependency", async () => {
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1], INVALID_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1], INVALID_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantWorkflowMock).not.toHaveBeenCalled();
   });
 
   test("rejects an empty selection", async () => {
-    const result = await generateBatchApplicantExport([], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantWorkflowMock).not.toHaveBeenCalled();
   });
 
   test("rejects a selection containing a malformed id, without calling any dependency", async () => {
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1, INVALID_ID], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1, INVALID_ID], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantWorkflowMock).not.toHaveBeenCalled();
@@ -125,7 +125,7 @@ describe("generateBatchApplicantExport", () => {
       detail: buildOfficeApplicantDetail({ applicantId: APPLICANT_ID_1, documents: [] }),
     });
 
-    await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_1, APPLICANT_ID_1], OFFICE_USER_ID);
+    await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_1, APPLICANT_ID_1], OFFICE_USER_ID, "Mannheim");
 
     expect(getOfficeApplicantWorkflowMock).toHaveBeenCalledTimes(1);
     expect(getOfficeApplicantDetailMock).toHaveBeenCalledTimes(1);
@@ -143,7 +143,7 @@ describe("generateBatchApplicantExport", () => {
       id === APPLICANT_ID_2 ? { ...EXPORT_READY_WORKFLOW, status: "supplied" } : EXPORT_READY_WORKFLOW,
     );
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantDetailMock).not.toHaveBeenCalled();
@@ -155,7 +155,7 @@ describe("generateBatchApplicantExport", () => {
       id === APPLICANT_ID_2 ? null : EXPORT_READY_WORKFLOW,
     );
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantDetailMock).not.toHaveBeenCalled();
@@ -191,7 +191,7 @@ describe("generateBatchApplicantExport", () => {
     });
     downloadMock.mockResolvedValue({ data: fakeBlob("pdf-bytes"), error: null });
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -217,7 +217,7 @@ describe("generateBatchApplicantExport", () => {
       detail: buildOfficeApplicantDetail({ applicantId: id, firstName: "Anna", lastName: "Muster", documents: [] }),
     }));
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -237,7 +237,7 @@ describe("generateBatchApplicantExport", () => {
       detail: buildOfficeApplicantDetail({ applicantId: APPLICANT_ID_1, documents: [] }),
     });
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -245,6 +245,7 @@ describe("generateBatchApplicantExport", () => {
       p_applicant_ids: [APPLICANT_ID_1],
       p_office_user_id: OFFICE_USER_ID,
       p_generated_filename: result.filename,
+      p_office_branch: "Mannheim",
     });
   });
 
@@ -255,7 +256,7 @@ describe("generateBatchApplicantExport", () => {
         : { status: "found", detail: buildOfficeApplicantDetail({ applicantId: id, documents: [] }) },
     );
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1, APPLICANT_ID_2], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(rpcMock).not.toHaveBeenCalled();
@@ -268,7 +269,7 @@ describe("generateBatchApplicantExport", () => {
     });
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "applicant is not export-ready" } });
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1], OFFICE_USER_ID, "Mannheim");
 
     expect(result).toEqual({ success: false, error: expect.stringContaining("exportbereit") });
   });
@@ -280,7 +281,7 @@ describe("generateBatchApplicantExport", () => {
     });
     rpcMock.mockResolvedValue({ data: null, error: { code: "UNKNOWN", message: "internal detail, must never leak" } });
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     if (result.success) return;
@@ -312,7 +313,7 @@ describe("generateBatchApplicantExport", () => {
     });
     downloadMock.mockRejectedValueOnce(new Error("SECRET_INTERNAL_STORAGE_DETAIL_do_not_leak"));
 
-    const result = await generateBatchApplicantExport([APPLICANT_ID_1], OFFICE_USER_ID);
+    const result = await generateBatchApplicantExport([APPLICANT_ID_1], OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     if (result.success) return;

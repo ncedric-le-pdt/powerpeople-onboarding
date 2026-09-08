@@ -78,6 +78,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       p_target_status: targetStatus,
       p_office_user_id: officeUserId,
       p_clarification_reason: clarificationReason,
+      p_office_branch: "Mannheim",
     });
   }
 
@@ -90,13 +91,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
         p_applicant_id: applicantId,
         p_office_user_id: officeUserId,
         p_generated_filename: "x.zip",
+        p_office_branch: "Mannheim",
       }),
     );
     return { applicantId };
   }
 
   async function dashboardSummary(): Promise<DashboardRow> {
-    const rows = expectRpcSuccess(await client.rpc("office_get_dashboard_summary")) as DashboardRow[];
+    const rows = expectRpcSuccess(
+      await client.rpc("office_get_dashboard_summary", { p_office_branch: "Mannheim" }),
+    ) as DashboardRow[];
     expect(rows).toHaveLength(1);
     return rows[0];
   }
@@ -122,7 +126,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       const snapshotClient = await dbPool.connect();
       try {
         await snapshotClient.query("begin isolation level repeatable read");
-        const rpcResult = await snapshotClient.query("select * from public.office_get_dashboard_summary()");
+        const rpcResult = await snapshotClient.query(
+          "select * from public.office_get_dashboard_summary($1)",
+          ["Mannheim"],
+        );
         const reference = await snapshotClient.query(
           `select
              count(*) filter (where w.status = 'new') as c_new,
@@ -131,7 +138,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
              count(*) filter (where w.status = 'export_ready') as c_export_ready
            from public.applicant_office_workflow w
            join public.applicants a on a.id = w.applicant_id
-           where a.status = 'submitted'`,
+           join public.applicant_profiles p on p.applicant_id = a.id
+           where a.status = 'submitted'
+             and p.branch = 'Mannheim'`,
         );
         await snapshotClient.query("commit");
         const row = rpcResult.rows[0];
@@ -280,6 +289,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
           p_applicant_id: applicantId,
           p_office_user_id: officeUserId,
           p_generated_filename: "x-2.zip",
+          p_office_branch: "Mannheim",
         }),
       );
 
@@ -334,6 +344,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
         await client.rpc("office_list_applicants", {
           p_workflow_status: ["missing_info_requested"],
           p_page_size: 100,
+          p_office_branch: "Mannheim",
         }),
       ) as { items: { applicant_id: string; workflow_status: string | null }[] }[];
       const ids = result[0].items.map((i) => i.applicant_id);
@@ -356,6 +367,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
         await client.rpc("office_list_applicants", {
           p_workflow_status: ["missing_info_requested", "supplied"],
           p_page_size: 100,
+          p_office_branch: "Mannheim",
         }),
       ) as { items: { applicant_id: string; workflow_status: string | null }[] }[];
       const ids = result[0].items.map((i) => i.applicant_id);
@@ -365,7 +377,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
     });
 
     test("an invalid workflow_status value is rejected with P0004", async () => {
-      const result = await client.rpc("office_list_applicants", { p_workflow_status: ["not_a_real_status"] });
+      const result = await client.rpc("office_list_applicants", {
+        p_workflow_status: ["not_a_real_status"],
+        p_office_branch: "Mannheim",
+      });
       expectRpcError(result, "P0004");
     });
 
@@ -378,6 +393,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
           p_status: "submitted",
           p_workflow_status: ["missing_info_requested"],
           p_page_size: 100,
+          p_office_branch: "Mannheim",
         }),
       ) as { items: { applicant_id: string }[] }[];
       expect(result[0].items.some((i) => i.applicant_id === applicantId)).toBe(true);
@@ -387,7 +403,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       const { applicantId } = await exportedApplicant();
 
       const result = expectRpcSuccess(
-        await client.rpc("office_list_applicants", { p_workflow_status: ["exported"], p_page_size: 100 }),
+        await client.rpc("office_list_applicants", {
+          p_workflow_status: ["exported"],
+          p_page_size: 100,
+          p_office_branch: "Mannheim",
+        }),
       ) as { items: { applicant_id: string }[] }[];
       expect(result[0].items.some((i) => i.applicant_id === applicantId)).toBe(true);
     });

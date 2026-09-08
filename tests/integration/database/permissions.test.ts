@@ -8,7 +8,7 @@ import {
   createTestServiceRoleClient,
 } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
-import { createSyntheticApplicant } from "../../helpers/applicant-fixtures";
+import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
 import { expectPermissionDenied } from "../../helpers/rpc";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
@@ -30,6 +30,7 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     args: {
       p_applicant_id: ZERO_UUID, p_first_name: "x", p_last_name: "x", p_date_of_birth: "1990-01-01",
       p_place_of_birth: null, p_country_of_birth: null, p_nationality: "Deutschland", p_gender: null, p_marital_status: null,
+      p_branch: "Mannheim",
     },
   },
   {
@@ -254,27 +255,43 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
   });
 
   test("service_role can execute office_list_applicants (business-logic coverage lives in office-applicants.test.ts)", async () => {
-    const { error } = await client.rpc("office_list_applicants", { p_page: 1, p_page_size: 1 });
+    const { error } = await client.rpc("office_list_applicants", {
+      p_page: 1,
+      p_page_size: 1,
+      p_office_branch: "Mannheim",
+    });
     expect(error).toBeNull();
   });
 
   test("service_role can execute office_get_applicant_detail and office_get_applicant_documents (business-logic coverage lives in office-applicant-detail.test.ts)", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
+    // Both RPCs' existence check requires applicant_profiles.branch to
+    // match p_office_branch — a bare createSyntheticApplicant leaves it
+    // null, so it must be set first.
+    await saveValidPersonalData(client, applicantId);
 
-    const detailResult = await client.rpc("office_get_applicant_detail", { p_applicant_id: applicantId });
+    const detailResult = await client.rpc("office_get_applicant_detail", {
+      p_applicant_id: applicantId,
+      p_office_branch: "Mannheim",
+    });
     expect(detailResult.error).toBeNull();
 
-    const documentsResult = await client.rpc("office_get_applicant_documents", { p_applicant_id: applicantId });
+    const documentsResult = await client.rpc("office_get_applicant_documents", {
+      p_applicant_id: applicantId,
+      p_office_branch: "Mannheim",
+    });
     expect(documentsResult.error).toBeNull();
   });
 
   test("service_role can execute office_get_applicant_document_history (verify/reject business-logic coverage lives in office-document-review.test.ts)", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
+    await saveValidPersonalData(client, applicantId);
 
     const historyResult = await client.rpc("office_get_applicant_document_history", {
       p_applicant_id: applicantId,
+      p_office_branch: "Mannheim",
     });
     expect(historyResult.error).toBeNull();
   });
@@ -282,16 +299,23 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
   test("service_role can execute office_get_applicant_workflow and office_get_applicant_workflow_history (transition business-logic coverage lives in office-applicant-workflow.test.ts)", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
+    await saveValidPersonalData(client, applicantId);
 
-    const workflowResult = await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId });
+    const workflowResult = await client.rpc("office_get_applicant_workflow", {
+      p_applicant_id: applicantId,
+      p_office_branch: "Mannheim",
+    });
     expect(workflowResult.error).toBeNull();
 
-    const historyResult = await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId });
+    const historyResult = await client.rpc("office_get_applicant_workflow_history", {
+      p_applicant_id: applicantId,
+      p_office_branch: "Mannheim",
+    });
     expect(historyResult.error).toBeNull();
   });
 
   test("service_role can execute office_get_dashboard_summary (business-logic coverage lives in office-dashboard.test.ts)", async () => {
-    const { error } = await client.rpc("office_get_dashboard_summary");
+    const { error } = await client.rpc("office_get_dashboard_summary", { p_office_branch: "Mannheim" });
     expect(error).toBeNull();
   });
 

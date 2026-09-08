@@ -159,6 +159,7 @@ test.describe("Office document review", () => {
       p_applicant_id: otherApplicantId,
       p_document_id: identityDoc.document_id,
       p_office_user_id: "00000000-0000-0000-0000-000000000000",
+      p_office_branch: "Mannheim",
     });
     expect(crossResult.error?.code).toBe("P0002");
     const { data: unaffectedRow } = await serviceClient

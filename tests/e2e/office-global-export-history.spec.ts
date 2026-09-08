@@ -68,6 +68,7 @@ test.describe("Global Export History", () => {
         p_target_status: "export_ready",
         p_office_user_id: officeUsers.data!.id,
         p_clarification_reason: null,
+        p_office_branch: "Mannheim",
       }),
     );
 
@@ -118,6 +119,7 @@ test.describe("Global Export History", () => {
         p_applicant_id: first.applicantId,
         p_office_user_id: (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id,
         p_generated_filename: `${marker}-first.zip`,
+        p_office_branch: "Mannheim",
       }),
     );
     expectRpcSuccess(
@@ -125,6 +127,7 @@ test.describe("Global Export History", () => {
         p_applicant_id: second.applicantId,
         p_office_user_id: (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id,
         p_generated_filename: `${marker}-second.zip`,
+        p_office_branch: "Mannheim",
       }),
     );
 
@@ -166,6 +169,7 @@ test.describe("Global Export History", () => {
         p_applicant_id: applicant.applicantId,
         p_office_user_id: (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id,
         p_generated_filename: `${marker}.zip`,
+        p_office_branch: "Mannheim",
       }),
     );
 
@@ -194,6 +198,7 @@ test.describe("Global Export History", () => {
         p_applicant_ids: [first.applicantId, second.applicantId],
         p_office_user_id: officeUserId,
         p_generated_filename: batchFilename,
+        p_office_branch: "Mannheim",
       }),
     );
 
@@ -235,6 +240,7 @@ test.describe("Global Export History", () => {
         p_applicant_id: applicant.applicantId,
         p_office_user_id: (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id,
         p_generated_filename: `${marker}.zip`,
+        p_office_branch: "Mannheim",
       }),
     );
 

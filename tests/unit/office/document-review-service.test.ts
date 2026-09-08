@@ -46,20 +46,21 @@ describe("verifyOfficeDocument", () => {
   test("a successful RPC call returns success", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID);
+    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result).toEqual({ success: true });
     expect(rpcMock).toHaveBeenCalledWith("office_verify_applicant_document", {
       p_applicant_id: APPLICANT_ID,
       p_document_id: DOCUMENT_ID,
       p_office_user_id: OFFICE_USER_ID,
+      p_office_branch: "Mannheim",
     });
   });
 
   test("a P0003 (state conflict) error maps to the stale-state message", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "document is not in a reviewable state" } });
 
-    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID);
+    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -70,7 +71,7 @@ describe("verifyOfficeDocument", () => {
   test("a P0002 (not found) error maps to the generic message, not the raw detail", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0002", message: "document not found for internal-id-123" } });
 
-    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID);
+    const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -79,7 +80,7 @@ describe("verifyOfficeDocument", () => {
   });
 
   test("an invalid applicantId/documentId never reaches the RPC", async () => {
-    const result = await verifyOfficeDocument(INVALID_ID, DOCUMENT_ID, OFFICE_USER_ID);
+    const result = await verifyOfficeDocument(INVALID_ID, DOCUMENT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(rpcMock).not.toHaveBeenCalled();
@@ -94,7 +95,7 @@ describe("rejectOfficeDocument", () => {
   test("a successful call trims the reason before sending it", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "  Bild ist unscharf  ");
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "  Bild ist unscharf  ", "Mannheim");
 
     expect(result).toEqual({ success: true });
     expect(rpcMock).toHaveBeenCalledWith("office_reject_applicant_document", {
@@ -102,18 +103,19 @@ describe("rejectOfficeDocument", () => {
       p_document_id: DOCUMENT_ID,
       p_office_user_id: OFFICE_USER_ID,
       p_rejection_reason: "Bild ist unscharf",
+      p_office_branch: "Mannheim",
     });
   });
 
   test("an empty (or whitespace-only) reason is rejected before the RPC is ever called", async () => {
-    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "   ");
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "   ", "Mannheim");
 
     expect(result.success).toBe(false);
     expect(rpcMock).not.toHaveBeenCalled();
   });
 
   test("a reason over 1000 characters is rejected before the RPC is ever called", async () => {
-    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "x".repeat(1001));
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "x".repeat(1001), "Mannheim");
 
     expect(result.success).toBe(false);
     expect(rpcMock).not.toHaveBeenCalled();
@@ -122,7 +124,7 @@ describe("rejectOfficeDocument", () => {
   test("a reason at exactly 1000 characters is accepted", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "x".repeat(1000));
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "x".repeat(1000), "Mannheim");
 
     expect(result.success).toBe(true);
   });
@@ -130,7 +132,7 @@ describe("rejectOfficeDocument", () => {
   test("a P0004 (validation) error from the RPC maps to the invalid-reason message", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0004", message: "rejection reason is required" } });
 
-    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "valid reason");
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "valid reason", "Mannheim");
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -141,7 +143,7 @@ describe("rejectOfficeDocument", () => {
   test("a P0003 (state conflict) error maps to the stale-state message", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "document is not in a reviewable state" } });
 
-    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "valid reason");
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "valid reason", "Mannheim");
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -173,7 +175,7 @@ describe("getOfficeApplicantDocumentHistory", () => {
       error: null,
     });
 
-    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID);
+    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([
       {
@@ -193,7 +195,7 @@ describe("getOfficeApplicantDocumentHistory", () => {
   test("an empty result maps to an empty array", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID);
+    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([]);
   });
@@ -201,7 +203,7 @@ describe("getOfficeApplicantDocumentHistory", () => {
   test("a null data response maps to an empty array", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID);
+    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([]);
   });
@@ -209,7 +211,7 @@ describe("getOfficeApplicantDocumentHistory", () => {
   test("an RPC error throws rather than returning an empty history silently", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "XXYYY", message: "boom" } });
 
-    await expect(getOfficeApplicantDocumentHistory(APPLICANT_ID)).rejects.toThrow();
+    await expect(getOfficeApplicantDocumentHistory(APPLICANT_ID, "Mannheim")).rejects.toThrow();
   });
 });
 
@@ -239,77 +241,91 @@ describe("getOfficeDocumentDownloadUrl", () => {
     process.env = envSnapshot;
   });
 
+  // getOfficeDocumentDownloadUrl now checks the applicant's branch
+  // (a query against applicant_profiles) before it ever queries
+  // applicant_documents — both queries go through the same shared
+  // tableSelectChain.maybeSingle mock (the "@/lib/supabase/admin" mock's
+  // from() ignores the table name), so every test below queues the
+  // branch-check response first via mockResolvedValueOnce, then the
+  // applicant_documents row as the second queued response.
+
   test("a downloadable document returns a signed URL rewritten onto the public origin", async () => {
-    tableSelectChain.maybeSingle.mockResolvedValue({
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: { branch: "Mannheim" }, error: null });
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({
       data: { storage_path: "applicant-documents/some/path.png", status: "uploaded" },
       error: null,
     });
     createSignedUrlMock.mockResolvedValue({ data: { signedUrl: INTERNAL_SIGNED_URL }, error: null });
 
-    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
 
     expect(result).toEqual({ success: true, signedUrl: PUBLIC_SIGNED_URL });
   });
 
   test("never includes the storage path in the returned client-facing shape", async () => {
-    tableSelectChain.maybeSingle.mockResolvedValue({
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: { branch: "Mannheim" }, error: null });
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({
       data: { storage_path: "applicant-documents/some/path.png", status: "uploaded" },
       error: null,
     });
     createSignedUrlMock.mockResolvedValue({ data: { signedUrl: INTERNAL_SIGNED_URL }, error: null });
 
-    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
 
     expect(JSON.stringify(result)).not.toContain("storage_path");
   });
 
   test("a missing document (wrong applicant or unknown id) returns a generic failure", async () => {
-    tableSelectChain.maybeSingle.mockResolvedValue({ data: null, error: null });
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: { branch: "Mannheim" }, error: null });
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
 
-    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(createSignedUrlMock).not.toHaveBeenCalled();
   });
 
   test("a pending_upload document is not downloadable", async () => {
-    tableSelectChain.maybeSingle.mockResolvedValue({
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: { branch: "Mannheim" }, error: null });
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({
       data: { storage_path: "applicant-documents/some/path.png", status: "pending_upload" },
       error: null,
     });
 
-    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(createSignedUrlMock).not.toHaveBeenCalled();
   });
 
   test("a superseded (historical) document is still downloadable", async () => {
-    tableSelectChain.maybeSingle.mockResolvedValue({
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: { branch: "Mannheim" }, error: null });
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({
       data: { storage_path: "applicant-documents/some/path.png", status: "superseded" },
       error: null,
     });
     createSignedUrlMock.mockResolvedValue({ data: { signedUrl: INTERNAL_SIGNED_URL }, error: null });
 
-    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
 
     expect(result.success).toBe(true);
   });
 
   test("a Storage signing failure returns a generic error", async () => {
-    tableSelectChain.maybeSingle.mockResolvedValue({
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: { branch: "Mannheim" }, error: null });
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({
       data: { storage_path: "applicant-documents/some/path.png", status: "uploaded" },
       error: null,
     });
     createSignedUrlMock.mockResolvedValue({ data: null, error: { name: "StorageError" } });
 
-    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
 
     expect(result.success).toBe(false);
   });
 
   test("an invalid applicantId/documentId never reaches the database", async () => {
-    const result = await getOfficeDocumentDownloadUrl(INVALID_ID, DOCUMENT_ID);
+    const result = await getOfficeDocumentDownloadUrl(INVALID_ID, DOCUMENT_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(tableSelectChain.maybeSingle).not.toHaveBeenCalled();

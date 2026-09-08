@@ -97,6 +97,7 @@ test.describe("Batch Export + Export History", () => {
         p_target_status: "export_ready",
         p_office_user_id: officeUsers.data!.id,
         p_clarification_reason: null,
+        p_office_branch: "Mannheim",
       }),
     );
   }

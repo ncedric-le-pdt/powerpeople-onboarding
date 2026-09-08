@@ -37,7 +37,7 @@ describe("getOfficeApplicantWorkflow", () => {
       error: null,
     });
 
-    const result = await getOfficeApplicantWorkflow(APPLICANT_ID);
+    const result = await getOfficeApplicantWorkflow(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual({
       status: "missing_info_requested",
@@ -46,13 +46,16 @@ describe("getOfficeApplicantWorkflow", () => {
       createdAt: "2026-08-01T00:00:00Z",
       updatedAt: "2026-08-02T00:00:00Z",
     });
-    expect(rpcMock).toHaveBeenCalledWith("office_get_applicant_workflow", { p_applicant_id: APPLICANT_ID });
+    expect(rpcMock).toHaveBeenCalledWith("office_get_applicant_workflow", {
+      p_applicant_id: APPLICANT_ID,
+      p_office_branch: "Mannheim",
+    });
   });
 
   test("returns null when no workflow row exists (applicant still in_progress) — not an error", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    const result = await getOfficeApplicantWorkflow(APPLICANT_ID);
+    const result = await getOfficeApplicantWorkflow(APPLICANT_ID, "Mannheim");
 
     expect(result).toBeNull();
   });
@@ -60,7 +63,7 @@ describe("getOfficeApplicantWorkflow", () => {
   test("a null data response also returns null", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    const result = await getOfficeApplicantWorkflow(APPLICANT_ID);
+    const result = await getOfficeApplicantWorkflow(APPLICANT_ID, "Mannheim");
 
     expect(result).toBeNull();
   });
@@ -68,8 +71,8 @@ describe("getOfficeApplicantWorkflow", () => {
   test("an RPC error throws a generic Error, never the raw message", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0002", message: "applicant not found for internal-id" } });
 
-    await expect(getOfficeApplicantWorkflow(APPLICANT_ID)).rejects.toThrow();
-    await expect(getOfficeApplicantWorkflow(APPLICANT_ID)).rejects.not.toThrow(/internal-id/);
+    await expect(getOfficeApplicantWorkflow(APPLICANT_ID, "Mannheim")).rejects.toThrow();
+    await expect(getOfficeApplicantWorkflow(APPLICANT_ID, "Mannheim")).rejects.not.toThrow(/internal-id/);
   });
 });
 
@@ -101,7 +104,7 @@ describe("getOfficeApplicantWorkflowHistory", () => {
       error: null,
     });
 
-    const result = await getOfficeApplicantWorkflowHistory(APPLICANT_ID);
+    const result = await getOfficeApplicantWorkflowHistory(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([
       {
@@ -126,7 +129,7 @@ describe("getOfficeApplicantWorkflowHistory", () => {
   test("empty history returns an empty array, not an error", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    const result = await getOfficeApplicantWorkflowHistory(APPLICANT_ID);
+    const result = await getOfficeApplicantWorkflowHistory(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([]);
   });
@@ -134,7 +137,7 @@ describe("getOfficeApplicantWorkflowHistory", () => {
   test("an RPC error throws a generic Error", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "UNKNOWN", message: "boom" } });
 
-    await expect(getOfficeApplicantWorkflowHistory(APPLICANT_ID)).rejects.toThrow();
+    await expect(getOfficeApplicantWorkflowHistory(APPLICANT_ID, "Mannheim")).rejects.toThrow();
   });
 });
 
@@ -146,7 +149,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
   test("a successful simple transition sends a null clarification reason", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "supplied");
+    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "supplied", "Mannheim");
 
     expect(result).toEqual({ success: true });
     expect(rpcMock).toHaveBeenCalledWith("office_transition_applicant_workflow", {
@@ -154,6 +157,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
       p_target_status: "supplied",
       p_office_user_id: OFFICE_USER_ID,
       p_clarification_reason: null,
+      p_office_branch: "Mannheim",
     });
   });
 
@@ -164,6 +168,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
       APPLICANT_ID,
       OFFICE_USER_ID,
       "missing_info_requested",
+      "Mannheim",
       "  Bitte Ausweis nachreichen  ",
     );
 
@@ -173,11 +178,17 @@ describe("transitionOfficeApplicantWorkflow", () => {
       p_target_status: "missing_info_requested",
       p_office_user_id: OFFICE_USER_ID,
       p_clarification_reason: "Bitte Ausweis nachreichen",
+      p_office_branch: "Mannheim",
     });
   });
 
   test("a missing clarification reason never reaches the RPC", async () => {
-    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "missing_info_requested");
+    const result = await transitionOfficeApplicantWorkflow(
+      APPLICANT_ID,
+      OFFICE_USER_ID,
+      "missing_info_requested",
+      "Mannheim",
+    );
 
     expect(result.success).toBe(false);
     expect(rpcMock).not.toHaveBeenCalled();
@@ -188,6 +199,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
       APPLICANT_ID,
       OFFICE_USER_ID,
       "missing_info_requested",
+      "Mannheim",
       "   ",
     );
 
@@ -200,6 +212,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
       APPLICANT_ID,
       OFFICE_USER_ID,
       "missing_info_requested",
+      "Mannheim",
       "x".repeat(2001),
     );
 
@@ -210,7 +223,13 @@ describe("transitionOfficeApplicantWorkflow", () => {
   test("a clarification reason is ignored (not sent) for a non-clarification transition", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "export_ready", "this should be ignored");
+    await transitionOfficeApplicantWorkflow(
+      APPLICANT_ID,
+      OFFICE_USER_ID,
+      "export_ready",
+      "Mannheim",
+      "this should be ignored",
+    );
 
     expect(rpcMock).toHaveBeenCalledWith(
       "office_transition_applicant_workflow",
@@ -224,7 +243,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
       error: { code: "P0003", message: "transition from new to supplied is not allowed" },
     });
 
-    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "export_ready");
+    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "export_ready", "Mannheim");
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -235,7 +254,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
   test("a P0002 (not found) error maps to the generic message, not the raw detail", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0002", message: "workflow not found for internal-id-123" } });
 
-    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "supplied");
+    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "supplied", "Mannheim");
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -244,7 +263,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
   });
 
   test("an invalid applicantId/officeUserId never reaches the RPC", async () => {
-    const result = await transitionOfficeApplicantWorkflow(INVALID_ID, OFFICE_USER_ID, "supplied");
+    const result = await transitionOfficeApplicantWorkflow(INVALID_ID, OFFICE_USER_ID, "supplied", "Mannheim");
 
     expect(result.success).toBe(false);
     expect(rpcMock).not.toHaveBeenCalled();

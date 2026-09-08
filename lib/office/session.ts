@@ -3,9 +3,10 @@ import { cache } from "react";
 import { isAuthSessionMissingError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { checkOfficeAuthorization } from "@/lib/office/authorization";
+import type { Branch } from "@/lib/data/branches";
 
 export type VerifyOfficeSessionResult =
-  | { valid: true; userId: string; email: string; fullName: string }
+  | { valid: true; userId: string; email: string; fullName: string; branch: Branch }
   | { valid: false };
 
 /**
@@ -69,5 +70,73 @@ export const verifyOfficeSession = cache(async (): Promise<VerifyOfficeSessionRe
     userId: user.id,
     email: user.email,
     fullName: authz.fullName,
+    branch: authz.branch,
   };
+});
+
+export type ResolveOfficeBranchResult = { valid: true; branch: Branch } | { valid: false };
+
+/**
+ * Lightweight branch resolution for pages that need only `branch` to
+ * scope their own reads — never the sole authorization gate. The
+ * protected (dashboard) layout's own verifyOfficeSession() call is what
+ * actually decides whether a request reaches any page under /office at
+ * all; this function exists only so a page can additionally learn the
+ * already-authorized user's branch without repeating that same
+ * decision.
+ *
+ * Deliberately uses getSession() (local JWT verification only), never
+ * getUser() (which round-trips to the Auth server and, via @supabase/ssr's
+ * cookie-sync handler, can attempt to rewrite the session cookie as part
+ * of that round trip). A Server Component is not a Server Action or
+ * Route Handler and per Next.js's own rules cannot set cookies during
+ * render — calling getUser() a second time here (once already made by
+ * the layout for the very same request) reproduced a reliably
+ * reproducible bug: a client-triggered router.refresh() targeting only
+ * this page's segment (a "refetch" action, confirmed via the
+ * next-router-state-tree header) still receives the correct, fully
+ * updated RSC payload from the server (verified directly: the response
+ * body contains the freshly mutated data), but the browser never
+ * applies it to the visible DOM — a production-build-only failure,
+ * reproduced identically with both the Turbopack and the webpack
+ * production builds, never in `next dev`, and never when this
+ * second-getUser()-call is removed. getSession() has no such side
+ * effect and eliminates it.
+ *
+ * This is not a weaker authorization check for the property this
+ * function exists to serve: `branch` itself is never taken from the
+ * JWT (Supabase Auth's session tokens don't carry it) — it is always a
+ * fresh, authoritative read of `office_users.branch` via
+ * checkOfficeAuthorization()'s own database query, identical to what
+ * verifyOfficeSession() does. getSession() vs getUser() only changes
+ * whether *server-side session revocation since the last full
+ * navigation* is caught immediately — a narrow window already bounded
+ * by the layout's own getUser() check on every full page load, and
+ * unrelated to the branch-scoping property every office_* RPC
+ * independently re-enforces at the database level regardless of what
+ * this function returns.
+ */
+export const resolveOfficeBranch = cache(async (): Promise<ResolveOfficeBranchResult> => {
+  const supabase = await createClient();
+
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession();
+
+  if (error) {
+    console.error("Supabase auth.getSession() failed, code:", error.code);
+    throw new Error("Office branch resolution failed");
+  }
+
+  if (!session) {
+    return { valid: false };
+  }
+
+  const authz = await checkOfficeAuthorization(supabase, session.user.id);
+  if (authz.status === "unauthorized") {
+    return { valid: false };
+  }
+
+  return { valid: true, branch: authz.branch };
 });

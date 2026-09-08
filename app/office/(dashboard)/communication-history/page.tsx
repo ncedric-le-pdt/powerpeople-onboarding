@@ -3,6 +3,7 @@ import { Card } from "@/components/ui/card";
 import { DocumentReminderHistoryTable } from "@/components/office/document-reminder-history-table";
 import { DocumentReminderHistoryPagination } from "@/components/office/document-reminder-history-pagination";
 import { listOfficeDocumentReminderHistory, parseDocumentReminderHistoryPage } from "@/lib/office/document-reminder-service";
+import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
   title: "Kommunikationsverlauf | PowerPeople Office",
@@ -26,10 +27,19 @@ type OfficeCommunicationHistoryPageProps = {
  * boundary.
  */
 export default async function OfficeCommunicationHistoryPage({ searchParams }: OfficeCommunicationHistoryPageProps) {
+  // layout.tsx is the single place that decides access (its own
+  // verifyOfficeSession() call). This resolves only the authorized
+  // user's branch — see resolveOfficeBranch()'s own comment for why a
+  // page must not call verifyOfficeSession() a second time.
+  const session = await resolveOfficeBranch();
+  if (!session.valid) {
+    return null;
+  }
+
   const { page: rawPage } = await searchParams;
   const page = parseDocumentReminderHistoryPage(rawPage);
 
-  const result = await listOfficeDocumentReminderHistory(page);
+  const result = await listOfficeDocumentReminderHistory(session.branch, page);
 
   return (
     <div className="flex flex-col gap-6">

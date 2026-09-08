@@ -4,6 +4,7 @@ import { DashboardRecentSubmittedSection } from "@/components/office/dashboard-r
 import { DashboardExportReadySection } from "@/components/office/dashboard-export-ready-section";
 import { DashboardExportedSection } from "@/components/office/dashboard-exported-section";
 import { getOfficeDashboardSummary } from "@/lib/office/dashboard-service";
+import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
   title: "Office Dashboard | PowerPeople",
@@ -24,7 +25,16 @@ export const metadata: Metadata = {
 // column stacking the dashboard already used, kept unchanged rather
 // than introducing a new grid for this ticket.
 export default async function OfficeDashboardPage() {
-  const summary = await getOfficeDashboardSummary();
+  // layout.tsx is the single place that decides access (its own
+  // verifyOfficeSession() call). This resolves only the authorized
+  // user's branch — see resolveOfficeBranch()'s own comment for why a
+  // page must not call verifyOfficeSession() a second time.
+  const session = await resolveOfficeBranch();
+  if (!session.valid) {
+    return null;
+  }
+
+  const summary = await getOfficeDashboardSummary(session.branch);
 
   return (
     <div className="flex flex-col gap-6">

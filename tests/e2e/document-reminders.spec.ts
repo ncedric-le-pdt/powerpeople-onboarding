@@ -174,6 +174,7 @@ test.describe("Restricted post-submission re-upload", () => {
         p_document_id: identityDocId,
         p_office_user_id: officeUser.userId,
         p_rejection_reason: "Bild ist unscharf, bitte erneut hochladen.",
+        p_office_branch: officeUser.branch,
       }),
     );
     expectRpcSuccess(
@@ -184,6 +185,7 @@ test.describe("Restricted post-submission re-upload", () => {
         p_recipient_email: applicant.email,
         p_missing_document_types: ["identity_document"],
         p_recovery_token_id: null,
+        p_office_branch: officeUser.branch,
       }),
     );
 
@@ -341,6 +343,7 @@ test.describe("Office Nachreichung anfordern", () => {
         p_recipient_email: applicant.email,
         p_missing_document_types: ["identity_document", "infection_protection_instruction"],
         p_recovery_token_id: null,
+        p_office_branch: officeUser.branch,
       }),
     );
 
@@ -433,6 +436,7 @@ test.describe("Global Kommunikationsverlauf", () => {
         p_recipient_email: manualApplicant.email,
         p_missing_document_types: ["identity_document", "infection_protection_instruction"],
         p_recovery_token_id: null,
+        p_office_branch: officeUser.branch,
       }),
     );
 
@@ -496,6 +500,7 @@ test.describe("Global Kommunikationsverlauf", () => {
         p_recipient_email: applicant.email,
         p_missing_document_types: ["identity_document"],
         p_recovery_token_id: null,
+        p_office_branch: officeUser.branch,
       }),
     );
 

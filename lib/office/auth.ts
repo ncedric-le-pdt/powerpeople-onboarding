@@ -4,9 +4,10 @@ import {
   checkOfficeAuthorization,
   type OfficeAuthorizationResult,
 } from "@/lib/office/authorization";
+import type { Branch } from "@/lib/data/branches";
 
 export type SignInOfficeUserResult =
-  | { status: "success"; userId: string; fullName: string }
+  | { status: "success"; userId: string; fullName: string; branch: Branch }
   | { status: "invalid_credentials" }
   | { status: "unauthorized" } // authenticated, not an office user, sign-out confirmed
   | { status: "error" }; // infra failure — also covers "couldn't confirm the session was closed"
@@ -75,7 +76,7 @@ export async function signInOfficeUser(
     return { status: "unauthorized" };
   }
 
-  return { status: "success", userId: authz.userId, fullName: authz.fullName };
+  return { status: "success", userId: authz.userId, fullName: authz.fullName, branch: authz.branch };
 }
 
 export type SignOutOfficeUserResult = { status: "success" } | { status: "error" };

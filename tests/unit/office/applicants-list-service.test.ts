@@ -34,7 +34,7 @@ describe("listOfficeApplicants", () => {
       error: null,
     });
 
-    const result = await listOfficeApplicants({ search: "nothing-matches" });
+    const result = await listOfficeApplicants("Mannheim", { search: "nothing-matches" });
 
     expect(result).toEqual({ items: [], totalCount: 0, page: 1, pageSize: 25 });
   });
@@ -62,7 +62,7 @@ describe("listOfficeApplicants", () => {
       error: null,
     });
 
-    const result = await listOfficeApplicants({ page: 2, pageSize: 10 });
+    const result = await listOfficeApplicants("Mannheim", { page: 2, pageSize: 10 });
 
     expect(result).toEqual({
       items: [
@@ -90,7 +90,7 @@ describe("listOfficeApplicants", () => {
       error: null,
     });
 
-    const result = await listOfficeApplicants({});
+    const result = await listOfficeApplicants("Mannheim", {});
 
     expect(result.totalCount).toBe(42);
     expect(typeof result.totalCount).toBe("number");
@@ -102,11 +102,11 @@ describe("listOfficeApplicants", () => {
       error: { code: "P0004", message: "page_size must be between 1 and 100 — internal detail" },
     });
 
-    await expect(listOfficeApplicants({ pageSize: 0 })).rejects.toThrow();
+    await expect(listOfficeApplicants("Mannheim", { pageSize: 0 })).rejects.toThrow();
 
     let thrown: unknown;
     try {
-      await listOfficeApplicants({ pageSize: 0 });
+      await listOfficeApplicants("Mannheim", { pageSize: 0 });
     } catch (err) {
       thrown = err;
     }
@@ -118,12 +118,12 @@ describe("listOfficeApplicants", () => {
   test("a malformed response (missing the guaranteed single row) also throws, never silently becomes an empty result", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    await expect(listOfficeApplicants({})).rejects.toThrow();
+    await expect(listOfficeApplicants("Mannheim", {})).rejects.toThrow();
   });
 
   test("a response row missing items/total_count also throws", async () => {
     rpcMock.mockResolvedValue({ data: [{ items: [] }], error: null });
 
-    await expect(listOfficeApplicants({})).rejects.toThrow();
+    await expect(listOfficeApplicants("Mannheim", {})).rejects.toThrow();
   });
 });

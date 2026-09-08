@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Branch } from "@/lib/data/branches";
 
 // example.invalid is IANA-reserved (RFC 2606) — guaranteed to never
 // route real mail, same convention as tests/helpers/test-data.ts's
@@ -15,6 +16,7 @@ export type TestOfficeUser = {
   email: string;
   password: string;
   fullName: string;
+  branch: Branch;
 };
 
 async function findAuthUserByEmail(client: SupabaseClient, email: string) {
@@ -40,9 +42,10 @@ async function findAuthUserByEmail(client: SupabaseClient, email: string) {
  */
 export async function ensureTestOfficeUser(
   client: SupabaseClient, // service-role, from createTestServiceRoleClient()
-  options: { email: string; password: string; fullName?: string },
+  options: { email: string; password: string; fullName?: string; branch?: Branch },
 ): Promise<TestOfficeUser> {
   const fullName = options.fullName ?? "Test Office User";
+  const branch = options.branch ?? "Mannheim";
   const existing = await findAuthUserByEmail(client, options.email);
 
   let userId: string;
@@ -68,12 +71,12 @@ export async function ensureTestOfficeUser(
 
   const { error: upsertError } = await client
     .from("office_users")
-    .upsert({ id: userId, full_name: fullName });
+    .upsert({ id: userId, full_name: fullName, branch });
   if (upsertError) {
     throw new Error(`Failed to upsert test office_users row: ${upsertError.message}`);
   }
 
-  return { userId, email: options.email, password: options.password, fullName };
+  return { userId, email: options.email, password: options.password, fullName, branch };
 }
 
 /**

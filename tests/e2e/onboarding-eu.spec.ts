@@ -47,6 +47,7 @@ test.describe("EU applicant journey (Deutschland)", () => {
       nationality: "Deutschland",
       gender: "Männlich",
       maritalStatus: "Ledig",
+      branch: "Mannheim",
     });
     await clickSaveAndContinue(page);
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/address$`));

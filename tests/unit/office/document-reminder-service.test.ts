@@ -38,7 +38,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
       error: null,
     });
 
-    const result = await getOfficeApplicantDocumentReminders(APPLICANT_ID);
+    const result = await getOfficeApplicantDocumentReminders(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([
       {
@@ -54,6 +54,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
     ]);
     expect(rpcMock).toHaveBeenCalledWith("office_get_applicant_document_reminders", {
       p_applicant_id: APPLICANT_ID,
+      p_office_branch: "Mannheim",
     });
   });
 
@@ -74,7 +75,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
       error: null,
     });
 
-    const result = await getOfficeApplicantDocumentReminders(APPLICANT_ID);
+    const result = await getOfficeApplicantDocumentReminders(APPLICANT_ID, "Mannheim");
 
     expect(result[0].status).toBe("claimed");
     expect(result[0].sentAt).toBeNull();
@@ -83,7 +84,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
   test("returns an empty array for an applicant with no reminders yet — not an error", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    const result = await getOfficeApplicantDocumentReminders(APPLICANT_ID);
+    const result = await getOfficeApplicantDocumentReminders(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([]);
   });
@@ -94,7 +95,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
       error: { code: "UNKNOWN", message: "internal detail, must never leak" },
     });
 
-    await expect(getOfficeApplicantDocumentReminders(APPLICANT_ID)).rejects.toThrow(
+    await expect(getOfficeApplicantDocumentReminders(APPLICANT_ID, "Mannheim")).rejects.toThrow(
       "Failed to load office applicant document reminders",
     );
   });
@@ -130,7 +131,7 @@ describe("listOfficeDocumentReminderHistory", () => {
       error: null,
     });
 
-    const result = await listOfficeDocumentReminderHistory(1, 25);
+    const result = await listOfficeDocumentReminderHistory("Mannheim", 1, 25);
 
     expect(result).toEqual({
       items: [
@@ -152,21 +153,29 @@ describe("listOfficeDocumentReminderHistory", () => {
       page: 1,
       pageSize: 25,
     });
-    expect(rpcMock).toHaveBeenCalledWith("office_list_document_reminder_history", { p_page: 1, p_page_size: 25 });
+    expect(rpcMock).toHaveBeenCalledWith("office_list_document_reminder_history", {
+      p_page: 1,
+      p_page_size: 25,
+      p_office_branch: "Mannheim",
+    });
   });
 
   test("defaults to page 1 / page size 25 when called with no arguments", async () => {
     rpcMock.mockResolvedValue({ data: [{ items: [], total_count: 0 }], error: null });
 
-    await listOfficeDocumentReminderHistory();
+    await listOfficeDocumentReminderHistory("Mannheim");
 
-    expect(rpcMock).toHaveBeenCalledWith("office_list_document_reminder_history", { p_page: 1, p_page_size: 25 });
+    expect(rpcMock).toHaveBeenCalledWith("office_list_document_reminder_history", {
+      p_page: 1,
+      p_page_size: 25,
+      p_office_branch: "Mannheim",
+    });
   });
 
   test("an empty page (e.g. no reminders sent anywhere yet) is a normal result, not an error", async () => {
     rpcMock.mockResolvedValue({ data: [{ items: [], total_count: 0 }], error: null });
 
-    const result = await listOfficeDocumentReminderHistory(1, 25);
+    const result = await listOfficeDocumentReminderHistory("Mannheim", 1, 25);
 
     expect(result.items).toEqual([]);
     expect(result.totalCount).toBe(0);
@@ -178,7 +187,7 @@ describe("listOfficeDocumentReminderHistory", () => {
       error: { code: "UNKNOWN", message: "internal detail, must never leak" },
     });
 
-    await expect(listOfficeDocumentReminderHistory(1, 25)).rejects.toThrow(
+    await expect(listOfficeDocumentReminderHistory("Mannheim", 1, 25)).rejects.toThrow(
       "Failed to list office document reminder history",
     );
   });
@@ -186,7 +195,7 @@ describe("listOfficeDocumentReminderHistory", () => {
   test("a response missing the guaranteed one-row shape throws, rather than silently returning empty", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    await expect(listOfficeDocumentReminderHistory(1, 25)).rejects.toThrow(
+    await expect(listOfficeDocumentReminderHistory("Mannheim", 1, 25)).rejects.toThrow(
       "Failed to list office document reminder history",
     );
   });
@@ -194,7 +203,7 @@ describe("listOfficeDocumentReminderHistory", () => {
   test("total_count arriving as a string (Postgres bigint) is coerced to a number", async () => {
     rpcMock.mockResolvedValue({ data: [{ items: [], total_count: "42" }], error: null });
 
-    const result = await listOfficeDocumentReminderHistory(1, 25);
+    const result = await listOfficeDocumentReminderHistory("Mannheim", 1, 25);
 
     expect(result.totalCount).toBe(42);
   });

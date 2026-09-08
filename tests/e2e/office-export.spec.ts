@@ -169,6 +169,7 @@ test.describe("Office Export v1", () => {
           (u) => u.email === OFFICE_EMAIL,
         )!.id,
         p_generated_filename: "manual-reexport.zip",
+        p_office_branch: "Mannheim",
       }),
     );
     const { data: historyAfterSecond } = await serviceClient

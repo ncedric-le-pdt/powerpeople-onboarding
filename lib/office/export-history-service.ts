@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { Branch } from "@/lib/data/branches";
 
 export type OfficeExportHistoryEntry = {
   exportId: string;
@@ -30,10 +31,14 @@ const GENERIC_ERROR_MESSAGE = "Failed to load office applicant export history";
  * error throws a generic Error for the existing app/office/error.tsx
  * boundary, never a silently empty array.
  */
-export async function getOfficeApplicantExportHistory(applicantId: string): Promise<OfficeExportHistoryEntry[]> {
+export async function getOfficeApplicantExportHistory(
+  applicantId: string,
+  officeBranch: Branch,
+): Promise<OfficeExportHistoryEntry[]> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("office_get_applicant_export_history", {
     p_applicant_id: applicantId,
+    p_office_branch: officeBranch,
   });
 
   if (error) {
@@ -100,6 +105,7 @@ const LIST_GENERIC_ERROR_MESSAGE = "Failed to list office export history";
  * establishes.
  */
 export async function listOfficeExportHistory(
+  officeBranch: Branch,
   page: number = DEFAULT_PAGE,
   pageSize: number = DEFAULT_PAGE_SIZE,
 ): Promise<OfficeExportHistoryListResult> {
@@ -107,6 +113,7 @@ export async function listOfficeExportHistory(
   const { data, error } = await supabase.rpc("office_list_export_history", {
     p_page: page,
     p_page_size: pageSize,
+    p_office_branch: officeBranch,
   });
 
   if (error) {

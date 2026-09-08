@@ -99,21 +99,21 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_users — RLS and grants", 
     }
   });
 
-  test("an office user can read their own row", async () => {
+  test("an office user can read their own row, including their authoritative branch", async () => {
     const { data, error } = await authedAsOfficeUser
       .from("office_users")
-      .select("id, full_name")
+      .select("id, full_name, branch")
       .eq("id", authorizedUserId)
       .maybeSingle();
 
     expect(error).toBeNull();
-    expect(data).toEqual({ id: authorizedUserId, full_name: "RLS Test Office User" });
+    expect(data).toEqual({ id: authorizedUserId, full_name: "RLS Test Office User", branch: "Mannheim" });
   });
 
   test("an office user cannot read someone else's row (filtered by RLS, not an error)", async () => {
     const { data, error } = await authedAsUnauthorizedUser
       .from("office_users")
-      .select("id, full_name")
+      .select("id, full_name, branch")
       .eq("id", authorizedUserId)
       .maybeSingle();
 
@@ -125,7 +125,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_users — RLS and grants", 
     const anon = createTestAnonClient();
     const { error } = await anon
       .from("office_users")
-      .select("id, full_name")
+      .select("id, full_name, branch")
       .eq("id", authorizedUserId)
       .maybeSingle();
 
@@ -145,13 +145,53 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_users — RLS and grants", 
   });
 
   describe("checkOfficeAuthorization()", () => {
-    test("returns authorized for a real office user", async () => {
+    test("returns authorized for a real office user, including their authoritative branch", async () => {
       const result = await checkOfficeAuthorization(authedAsOfficeUser, authorizedUserId);
       expect(result).toEqual({
         status: "authorized",
         userId: authorizedUserId,
         fullName: "RLS Test Office User",
+        branch: "Mannheim",
       });
+    });
+
+    test("resolves a non-Mannheim office user's own assigned branch, not a default", async () => {
+      const hannoverEmail = generateSyntheticOfficeEmail();
+      const hannoverPassword = `Test-${Date.now()}-!Cc3`;
+      const hannoverOffice = await ensureTestOfficeUser(serviceRoleClient, {
+        email: hannoverEmail,
+        password: hannoverPassword,
+        fullName: "Hannover Test Office User",
+        branch: "Hannover",
+      });
+
+      const anonForHannoverSignIn = createTestAnonClient();
+      const { data: hannoverSession, error: hannoverSignInError } =
+        await anonForHannoverSignIn.auth.signInWithPassword({
+          email: hannoverEmail,
+          password: hannoverPassword,
+        });
+      if (hannoverSignInError || !hannoverSession.session) {
+        throw new Error(`Failed to sign in Hannover test office user: ${hannoverSignInError?.message}`);
+      }
+      const authedAsHannoverUser = createTestAnonClient();
+      await authedAsHannoverUser.auth.setSession({
+        access_token: hannoverSession.session.access_token,
+        refresh_token: hannoverSession.session.refresh_token,
+      });
+
+      try {
+        const result = await checkOfficeAuthorization(authedAsHannoverUser, hannoverOffice.userId);
+        expect(result).toEqual({
+          status: "authorized",
+          userId: hannoverOffice.userId,
+          fullName: "Hannover Test Office User",
+          branch: "Hannover",
+        });
+      } finally {
+        await authedAsHannoverUser.auth.signOut();
+        await deleteTestOfficeUser(serviceRoleClient, hannoverEmail);
+      }
     });
 
     test("returns unauthorized for an authenticated user with no office_users row", async () => {

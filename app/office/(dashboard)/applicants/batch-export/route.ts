@@ -72,7 +72,7 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError(INVALID_REQUEST_MESSAGE, 400);
   }
 
-  const result = await generateBatchApplicantExport(applicantIds, session.userId);
+  const result = await generateBatchApplicantExport(applicantIds, session.userId, session.branch);
   if (!result.success) {
     return jsonError(result.error, 422);
   }

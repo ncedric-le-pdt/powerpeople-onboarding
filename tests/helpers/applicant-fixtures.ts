@@ -4,6 +4,7 @@ import {
   generateResumeTokenId,
   hashResumeToken,
 } from "@/lib/applicants/tokens";
+import type { Branch } from "@/lib/data/branches";
 import { generateSyntheticApplicantEmail } from "./test-data";
 import { expectRpcSuccess } from "./rpc";
 
@@ -51,6 +52,7 @@ export type PersonalDataOverrides = Partial<{
   nationality: string;
   gender: string | null;
   maritalStatus: string | null;
+  branch: Branch;
 }>;
 
 const DEFAULT_EU_PERSONAL_DATA: Required<PersonalDataOverrides> = {
@@ -62,6 +64,7 @@ const DEFAULT_EU_PERSONAL_DATA: Required<PersonalDataOverrides> = {
   nationality: "Deutschland",
   gender: "Männlich",
   maritalStatus: "Ledig",
+  branch: "Mannheim",
 };
 
 export async function saveValidPersonalData(
@@ -80,6 +83,7 @@ export async function saveValidPersonalData(
     p_nationality: values.nationality,
     p_gender: values.gender,
     p_marital_status: values.maritalStatus,
+    p_branch: values.branch,
   });
 }
 

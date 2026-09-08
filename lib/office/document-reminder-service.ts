@@ -6,6 +6,7 @@ import {
   sendOfficeMissingDocumentsRequest,
   type MissingDocument,
 } from "@/lib/applicants/reminder-service";
+import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Failed to load office applicant document reminders";
 
@@ -54,10 +55,12 @@ type OfficeGetApplicantDocumentRemindersRpcRow = {
  */
 export async function getOfficeApplicantDocumentReminders(
   applicantId: string,
+  officeBranch: Branch,
 ): Promise<OfficeDocumentReminderEntry[]> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("office_get_applicant_document_reminders", {
     p_applicant_id: applicantId,
+    p_office_branch: officeBranch,
   });
 
   if (error) {
@@ -85,8 +88,9 @@ export type OfficePreviewMissingDocumentsResult =
 /** Thin re-export boundary — lib/applicants/reminder-service.ts already does the real work; this file exists so every Office-facing read/write goes through lib/office/*, matching this codebase's own module-boundary convention. */
 export async function previewOfficeMissingDocumentsRequest(
   applicantId: string,
+  officeBranch: Branch,
 ): Promise<OfficePreviewMissingDocumentsResult> {
-  return previewMissingDocumentsForRequest(applicantId);
+  return previewMissingDocumentsForRequest(applicantId, officeBranch);
 }
 
 export type OfficeSendMissingDocumentsRequestResult =
@@ -97,8 +101,9 @@ export async function sendOfficeDocumentReminderRequest(
   applicantId: string,
   officeUserId: string,
   recipientEmail: string,
+  officeBranch: Branch,
 ): Promise<OfficeSendMissingDocumentsRequestResult> {
-  return sendOfficeMissingDocumentsRequest(applicantId, officeUserId, recipientEmail);
+  return sendOfficeMissingDocumentsRequest(applicantId, officeUserId, recipientEmail, officeBranch);
 }
 
 // ---------------------------------------------------------------------
@@ -161,6 +166,7 @@ const LIST_GENERIC_ERROR_MESSAGE = "Failed to list office document reminder hist
  * listOfficeExportHistory() itself establishes.
  */
 export async function listOfficeDocumentReminderHistory(
+  officeBranch: Branch,
   page: number = DEFAULT_PAGE,
   pageSize: number = DEFAULT_PAGE_SIZE,
 ): Promise<OfficeDocumentReminderHistoryListResult> {
@@ -168,6 +174,7 @@ export async function listOfficeDocumentReminderHistory(
   const { data, error } = await supabase.rpc("office_list_document_reminder_history", {
     p_page: page,
     p_page_size: pageSize,
+    p_office_branch: officeBranch,
   });
 
   if (error) {

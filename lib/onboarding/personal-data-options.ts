@@ -2,6 +2,12 @@
 // Imported by both the Zod schema (validation) and the form component
 // (rendering), so there's exactly one place that defines what's allowed.
 //
+// branch/Standort (urgent access-control ticket): value === label,
+// exactly like gender/marital status below — the 5 branch names are
+// already the display text. BRANCH_VALUES itself lives in
+// lib/data/branches.ts (the single canonical source, also imported by
+// the Office authorization layer), not duplicated here.
+//
 // Value encoding: German canonical text (value === label, e.g.
 // { value: "Männlich", label: "Männlich" }), matching what a handful of
 // early Ticket 5.2 test saves already wrote to the database before this
@@ -11,10 +17,19 @@
 // "single", etc.). See the legacy-compatibility section below for how
 // those are handled without ever silently discarding them.
 
+import { BRANCH_VALUES } from "@/lib/data/branches";
+
 export type PersonalDataOption = {
   value: string;
   label: string;
 };
+
+export const BRANCH_OPTIONS: PersonalDataOption[] = BRANCH_VALUES.map((value) => ({
+  value,
+  label: value,
+}));
+
+export const BRANCH_VALUES_SET = new Set<string>(BRANCH_VALUES);
 
 export const GENDER_OPTIONS: PersonalDataOption[] = [
   { value: "Männlich", label: "Männlich" },

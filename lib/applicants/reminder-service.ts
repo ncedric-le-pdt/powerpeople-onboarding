@@ -11,6 +11,7 @@ import {
   sendDocumentReminderEmail,
   sendOfficeMissingDocumentsRequestEmail,
 } from "@/lib/email/send-document-reminder-emails";
+import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -36,6 +37,40 @@ export type MissingDocument = {
   documentType: string;
   label: string;
 };
+
+/**
+ * Branch-ownership check for the manual "Nachreichung anfordern" flow
+ * below — the one Office mutation in this codebase that does real,
+ * user-visible work (sends an email, mints a recovery token) *before*
+ * its own recording RPC (office_record_document_reminder) ever runs,
+ * and that RPC's own errors are logged-and-swallowed on the manual path
+ * (see recordManualReminder's own comment), not surfaced to the caller.
+ * Relying on that RPC's branch check alone would let a cross-branch
+ * request still send a real email and issue a real, usable recovery
+ * token before silently failing to record itself — so this must be
+ * checked here, first, before any side effect. Fails closed (false) on
+ * both "no such applicant" and a genuine query error — never throws, so
+ * callers can treat "not in this branch" and "doesn't exist" as the
+ * same generic outcome, same ownership-oracle avoidance as every other
+ * branch check in this ticket.
+ */
+async function isApplicantInOfficeBranch(applicantId: string, officeBranch: Branch): Promise<boolean> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("applicant_profiles")
+    .select("branch")
+    .eq("applicant_id", applicantId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Failed to load applicant branch for reminder access check", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return false;
+  }
+
+  return data?.branch === officeBranch;
+}
 
 /**
  * A requirement "needs attention" exactly when it is not satisfied by
@@ -126,6 +161,7 @@ async function recordManualReminder(input: {
   recipientEmail: string;
   missingDocumentTypes: string[];
   recoveryTokenId: string | null;
+  officeBranch: Branch;
 }): Promise<void> {
   const supabase = createAdminClient();
   const { error } = await supabase.rpc("office_record_document_reminder", {
@@ -135,6 +171,7 @@ async function recordManualReminder(input: {
     p_recipient_email: input.recipientEmail,
     p_missing_document_types: input.missingDocumentTypes,
     p_recovery_token_id: input.recoveryTokenId,
+    p_office_branch: input.officeBranch,
   });
 
   if (error) {
@@ -326,7 +363,12 @@ export type PreviewMissingDocumentsResult =
  */
 export async function previewMissingDocumentsForRequest(
   applicantId: string,
+  officeBranch: Branch,
 ): Promise<PreviewMissingDocumentsResult> {
+  if (!(await isApplicantInOfficeBranch(applicantId, officeBranch))) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
   const missing = await computeMissingOrRejectedDocuments(applicantId);
   if (missing === null) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
@@ -364,7 +406,12 @@ export async function sendOfficeMissingDocumentsRequest(
   applicantId: string,
   officeUserId: string,
   recipientEmail: string,
+  officeBranch: Branch,
 ): Promise<SendOfficeMissingDocumentsRequestResult> {
+  if (!(await isApplicantInOfficeBranch(applicantId, officeBranch))) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
   const missing = await computeMissingOrRejectedDocuments(applicantId);
   if (missing === null) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
@@ -394,6 +441,7 @@ export async function sendOfficeMissingDocumentsRequest(
     recipientEmail,
     missingDocumentTypes: missing.map((document) => document.documentType),
     recoveryTokenId: resumeLink.recoveryTokenId,
+    officeBranch,
   });
 
   return { success: true, missingDocuments: missing };

@@ -28,6 +28,7 @@ const EMPTY_INITIAL_VALUES: PersonalDataFormValues = {
   nationality: "",
   gender: "",
   maritalStatus: "",
+  branch: "Mannheim",
 };
 
 function renderForm(initialValues: PersonalDataFormValues = EMPTY_INITIAL_VALUES) {
@@ -239,6 +240,7 @@ describe("PersonalDataForm", () => {
       nationality: "Deutschland",
       gender: "Männlich",
       maritalStatus: "Verwitwet",
+      branch: "Mannheim",
     });
 
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
@@ -282,6 +284,7 @@ describe("PersonalDataForm", () => {
       nationality: "Atlantis",
       gender: "Männlich",
       maritalStatus: "Ledig",
+      branch: "Mannheim",
     });
 
     // The combobox's closed display renders the fallback label as the
@@ -384,6 +387,7 @@ describe("PersonalDataForm", () => {
       nationality: "Deutschland",
       gender: "Männlich",
       maritalStatus: "Ledig",
+      branch: "Mannheim",
     });
   });
 
@@ -427,6 +431,7 @@ describe("PersonalDataForm", () => {
       nationality: "Deutschland",
       gender: "Weiblich",
       maritalStatus: "Verheiratet",
+      branch: "Mannheim",
     });
 
     expect(screen.getByLabelText("Vorname", { exact: false })).toHaveValue("Erika");

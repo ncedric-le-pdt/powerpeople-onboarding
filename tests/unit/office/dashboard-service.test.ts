@@ -52,7 +52,7 @@ describe("getOfficeDashboardSummary", () => {
   test("maps a full row to the camelCase DTO", async () => {
     rpcMock.mockResolvedValue({ data: [FULL_ROW], error: null });
 
-    const result = await getOfficeDashboardSummary();
+    const result = await getOfficeDashboardSummary("Mannheim");
 
     expect(result.counts).toEqual({
       new: 3,
@@ -85,7 +85,7 @@ describe("getOfficeDashboardSummary", () => {
         exportedAt: "2026-08-03T12:00:00Z",
       },
     ]);
-    expect(rpcMock).toHaveBeenCalledWith("office_get_dashboard_summary");
+    expect(rpcMock).toHaveBeenCalledWith("office_get_dashboard_summary", { p_office_branch: "Mannheim" });
   });
 
   test("all-zero counts and empty lists map correctly — zero is valid data, not an error", async () => {
@@ -104,7 +104,7 @@ describe("getOfficeDashboardSummary", () => {
       error: null,
     });
 
-    const result = await getOfficeDashboardSummary();
+    const result = await getOfficeDashboardSummary("Mannheim");
 
     expect(result.counts).toEqual({
       new: 0,
@@ -123,7 +123,7 @@ describe("getOfficeDashboardSummary", () => {
       error: null,
     });
 
-    const result = await getOfficeDashboardSummary();
+    const result = await getOfficeDashboardSummary("Mannheim");
 
     expect(result.counts.new).toBe(3);
     expect(result.counts.exportReady).toBe(4);
@@ -136,7 +136,7 @@ describe("getOfficeDashboardSummary", () => {
       error: null,
     });
 
-    const result = await getOfficeDashboardSummary();
+    const result = await getOfficeDashboardSummary("Mannheim");
 
     expect(result.recentlySubmitted).toEqual([]);
     expect(result.exportReadyApplicants).toEqual([]);
@@ -146,25 +146,25 @@ describe("getOfficeDashboardSummary", () => {
   test("an RPC error throws a generic Error, never the raw message", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "UNKNOWN", message: "boom, internal detail" } });
 
-    await expect(getOfficeDashboardSummary()).rejects.toThrow();
-    await expect(getOfficeDashboardSummary()).rejects.not.toThrow(/internal detail/);
+    await expect(getOfficeDashboardSummary("Mannheim")).rejects.toThrow();
+    await expect(getOfficeDashboardSummary("Mannheim")).rejects.not.toThrow(/internal detail/);
   });
 
   test("a null data response throws, never silently returns zero counts", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    await expect(getOfficeDashboardSummary()).rejects.toThrow();
+    await expect(getOfficeDashboardSummary("Mannheim")).rejects.toThrow();
   });
 
   test("an empty array response (zero rows) throws — the RPC always returns exactly one row", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    await expect(getOfficeDashboardSummary()).rejects.toThrow();
+    await expect(getOfficeDashboardSummary("Mannheim")).rejects.toThrow();
   });
 
   test("more than one row throws — a contract violation, not valid data", async () => {
     rpcMock.mockResolvedValue({ data: [FULL_ROW, FULL_ROW], error: null });
 
-    await expect(getOfficeDashboardSummary()).rejects.toThrow();
+    await expect(getOfficeDashboardSummary("Mannheim")).rejects.toThrow();
   });
 });

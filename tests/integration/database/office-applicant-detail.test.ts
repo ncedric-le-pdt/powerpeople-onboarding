@@ -55,7 +55,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_detail", () =
   });
 
   async function getDetail(applicantId: string): Promise<OfficeApplicantDetailRow> {
-    const result = await client.rpc("office_get_applicant_detail", { p_applicant_id: applicantId });
+    const result = await client.rpc("office_get_applicant_detail", {
+      p_applicant_id: applicantId,
+      p_office_branch: "Mannheim",
+    });
     const rows = expectRpcSuccess(result) as OfficeApplicantDetailRow[];
     expect(rows).toHaveLength(1);
     return rows[0];
@@ -110,13 +113,20 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_detail", () =
   });
 
   test("an unknown applicant id is rejected with P0002", async () => {
-    const result = await client.rpc("office_get_applicant_detail", { p_applicant_id: ZERO_UUID });
+    const result = await client.rpc("office_get_applicant_detail", {
+      p_applicant_id: ZERO_UUID,
+      p_office_branch: "Mannheim",
+    });
     expectRpcError(result, "P0002");
   });
 
   test("never returns resume_token_hash, resume_token_id, or any other security/token column", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
+    // getDetail's p_office_branch ("Mannheim") only matches applicants whose
+    // applicant_profiles.branch is set — a bare createSyntheticApplicant
+    // leaves it null, so this must save personal data first.
+    await saveValidPersonalData(client, applicantId);
 
     const row = await getDetail(applicantId);
     const keys = Object.keys(row);
@@ -156,7 +166,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_documents", (
   });
 
   async function getDocuments(applicantId: string): Promise<OfficeApplicantDocumentRow[]> {
-    const result = await client.rpc("office_get_applicant_documents", { p_applicant_id: applicantId });
+    const result = await client.rpc("office_get_applicant_documents", {
+      p_applicant_id: applicantId,
+      p_office_branch: "Mannheim",
+    });
     return expectRpcSuccess(result) as OfficeApplicantDocumentRow[];
   }
 
@@ -296,7 +309,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_documents", (
   });
 
   test("an unknown applicant id is rejected with P0002", async () => {
-    const result = await client.rpc("office_get_applicant_documents", { p_applicant_id: ZERO_UUID });
+    const result = await client.rpc("office_get_applicant_documents", {
+      p_applicant_id: ZERO_UUID,
+      p_office_branch: "Mannheim",
+    });
     expectRpcError(result, "P0002");
   });
 

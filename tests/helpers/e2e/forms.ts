@@ -44,6 +44,8 @@ export async function fillDateOfBirth(page: Page, isoDate: string): Promise<void
 // Mannheim pilot ticket: every field on this step is now mandatory —
 // placeOfBirth/countryOfBirth/gender/maritalStatus are no longer
 // optional here either, matching lib/onboarding/personal-data-schema.ts.
+// branch/Standort (branch-access-control ticket) is required the same
+// way, using the same native-select pattern as gender/maritalStatus.
 export type PersonalDataInput = {
   firstName: string;
   lastName: string;
@@ -53,6 +55,7 @@ export type PersonalDataInput = {
   nationality: string;
   gender: string;
   maritalStatus: string;
+  branch: string;
 };
 
 export async function fillPersonalDataStep(page: Page, input: PersonalDataInput): Promise<void> {
@@ -64,6 +67,7 @@ export async function fillPersonalDataStep(page: Page, input: PersonalDataInput)
   await selectFromCombobox(page, "Staatsangehörigkeit", input.nationality);
   await page.getByLabel("Geschlecht", { exact: false }).selectOption({ label: input.gender });
   await page.getByLabel("Familienstand", { exact: false }).selectOption({ label: input.maritalStatus });
+  await page.getByLabel("Standort", { exact: false }).selectOption({ label: input.branch });
 }
 
 export type AddressInput = {
