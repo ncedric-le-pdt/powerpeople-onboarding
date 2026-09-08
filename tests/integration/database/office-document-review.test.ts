@@ -105,6 +105,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
 
       expectRpcSuccess(
         await client.rpc("office_verify_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -127,6 +128,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       tracker.track(otherApplicantId);
 
       const result = await client.rpc("office_verify_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: otherApplicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -141,6 +143,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId } = await applicantWithUploadedDocument();
 
       const result = await client.rpc("office_verify_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: ZERO_UUID,
         p_office_user_id: officeUserId,
@@ -153,6 +156,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       await uploadReplacement(applicantId, requirementId, documentId);
 
       const result = await client.rpc("office_verify_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -164,6 +168,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId, documentId } = await applicantWithUploadedDocument();
       expectRpcSuccess(
         await client.rpc("office_verify_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -171,6 +176,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       );
 
       const result = await client.rpc("office_verify_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -182,6 +188,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId, documentId } = await applicantWithUploadedDocument();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -190,6 +197,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       );
 
       const result = await client.rpc("office_verify_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -204,6 +212,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
 
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -226,6 +235,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId, documentId } = await applicantWithUploadedDocument();
 
       const result = await client.rpc("office_reject_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -238,6 +248,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId, documentId } = await applicantWithUploadedDocument();
 
       const result = await client.rpc("office_reject_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -251,6 +262,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
 
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -265,6 +277,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       tracker.track(otherApplicantId);
 
       const result = await client.rpc("office_reject_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: otherApplicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -277,6 +290,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId } = await applicantWithUploadedDocument();
 
       const result = await client.rpc("office_reject_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: ZERO_UUID,
         p_office_user_id: officeUserId,
@@ -290,6 +304,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       await uploadReplacement(applicantId, requirementId, documentId);
 
       const result = await client.rpc("office_reject_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -302,6 +317,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId, documentId } = await applicantWithUploadedDocument();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -310,6 +326,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       );
 
       const result = await client.rpc("office_reject_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -322,6 +339,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId, documentId } = await applicantWithUploadedDocument();
       expectRpcSuccess(
         await client.rpc("office_verify_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -329,6 +347,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       );
 
       const result = await client.rpc("office_reject_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -343,6 +362,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId, documentId, requirementId } = await applicantWithUploadedDocument();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -363,7 +383,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
 
       // The current-state RPC (Ticket 5.13.2C, unchanged) shows only the replacement.
       const current = expectRpcSuccess(
-        await client.rpc("office_get_applicant_documents", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_documents", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { requirement_id: string; document_id: string | null; status: string | null }[];
       const currentIdentity = current.find((row) => row.requirement_id === requirementId);
       expect(currentIdentity!.document_id).toBe(replacement.documentId);
@@ -371,7 +391,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
 
       // History shows exactly the superseded original, with its reason preserved.
       const history = expectRpcSuccess(
-        await client.rpc("office_get_applicant_document_history", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_document_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { document_id: string; status: string; rejection_reason: string | null }[];
       expect(history).toHaveLength(1);
       expect(history[0].document_id).toBe(documentId);
@@ -381,6 +401,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       // Office can now review the replacement.
       expectRpcSuccess(
         await client.rpc("office_verify_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: replacement.documentId,
           p_office_user_id: officeUserId,
@@ -392,7 +413,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId } = await applicantWithUploadedDocument();
 
       const history = expectRpcSuccess(
-        await client.rpc("office_get_applicant_document_history", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_document_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       );
       expect(history).toEqual([]);
     });
@@ -401,6 +422,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       const { applicantId, documentId } = await applicantWithUploadedDocument();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
@@ -409,7 +431,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       );
 
       const history = expectRpcSuccess(
-        await client.rpc("office_get_applicant_document_history", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_document_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       );
       expect(history).toEqual([]);
     });
@@ -419,7 +441,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       await uploadReplacement(applicantId, requirementId, documentId);
 
       const history = expectRpcSuccess(
-        await client.rpc("office_get_applicant_document_history", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_document_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as Record<string, unknown>[];
       expect(history.length).toBeGreaterThan(0);
       for (const row of history) {
@@ -428,7 +450,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
     });
 
     test("an unknown applicant id is rejected with P0002", async () => {
-      const result = await client.rpc("office_get_applicant_document_history", { p_applicant_id: ZERO_UUID });
+      const result = await client.rpc("office_get_applicant_document_history", { p_office_branch: "Mannheim", p_applicant_id: ZERO_UUID });
       expectRpcError(result, "P0002");
     });
   });

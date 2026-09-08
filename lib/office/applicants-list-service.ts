@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
+import type { Branch } from "@/lib/data/branches";
 
 export type OfficeApplicantStatus = "in_progress" | "submitted" | "completed" | "archived";
 
@@ -99,6 +100,7 @@ const GENERIC_ERROR_MESSAGE = "Failed to list office applicants";
  * to the thrown Error, so no backend detail can reach the browser.
  */
 export async function listOfficeApplicants(
+  officeBranch: Branch,
   filters: OfficeApplicantListFilters = {},
 ): Promise<OfficeApplicantListResult> {
   const supabase = createAdminClient();
@@ -115,6 +117,7 @@ export async function listOfficeApplicants(
     p_sort_by: filters.sortBy ?? DEFAULT_SORT_BY,
     p_sort_dir: filters.sortDir ?? DEFAULT_SORT_DIR,
     p_workflow_status: filters.workflowStatus ?? null,
+    p_office_branch: officeBranch,
   });
 
   if (error) {

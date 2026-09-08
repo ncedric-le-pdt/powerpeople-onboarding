@@ -40,6 +40,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
         p_target_status: targetStatus,
         p_office_user_id: officeUserId,
         p_clarification_reason: clarificationReason,
+        p_office_branch: "Mannheim",
       }),
     );
   }
@@ -49,6 +50,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
       p_applicant_id: applicantId,
       p_office_user_id: officeUserId,
       p_generated_filename: filename,
+      p_office_branch: "Mannheim",
     });
   }
 
@@ -167,7 +169,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
       expectRpcSuccess(await recordExport(applicantId, "Export.zip"));
 
       const workflow = expectRpcSuccess(
-        await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_workflow", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { status: string }[];
       expect(workflow[0].status).toBe("exported");
     });
@@ -178,7 +180,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
       expectRpcSuccess(await recordExport(applicantId, "Export.zip"));
 
       const history = expectRpcSuccess(
-        await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_workflow_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { from_status: string | null; to_status: string }[];
       const transitions = history.filter((e) => e.from_status === "export_ready" && e.to_status === "exported");
       expect(transitions).toHaveLength(1);
@@ -194,12 +196,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
       expect(second[0].export_version).toBe(2);
 
       const workflow = expectRpcSuccess(
-        await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_workflow", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { status: string }[];
       expect(workflow[0].status).toBe("exported");
 
       const history = expectRpcSuccess(
-        await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_workflow_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { from_status: string | null; to_status: string }[];
       const transitions = history.filter((e) => e.to_status === "exported");
       expect(transitions).toHaveLength(1);
@@ -210,6 +212,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
 
       expectRpcError(
         await client.rpc("office_transition_applicant_workflow", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_target_status: "exported",
           p_office_user_id: officeUserId,
@@ -284,7 +287,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
     test("no public/anon/authenticated execution — service_role only", async () => {
       for (const role of ["public", "anon", "authenticated"] as const) {
         const { rows } = await dbPool.query(
-          `select has_function_privilege('${role}', 'office_record_applicant_export(uuid, uuid, text)', 'EXECUTE') as has_execute`,
+          `select has_function_privilege('${role}', 'office_record_applicant_export(uuid, uuid, text, public.branch_enum)', 'EXECUTE') as has_execute`,
         );
         expect(rows[0].has_execute).toBe(false);
       }

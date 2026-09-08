@@ -10,6 +10,7 @@ import {
   type PersonalDataFormValues,
 } from "@/lib/onboarding/personal-data-schema";
 import {
+  BRANCH_OPTIONS,
   GENDER_OPTIONS,
   MARITAL_STATUS_OPTIONS,
 } from "@/lib/onboarding/personal-data-options";
@@ -72,6 +73,10 @@ export function PersonalDataForm({
         fallbackSelectOption,
       ),
     [initialValues.maritalStatus],
+  );
+  const branchOptions = useMemo(
+    () => withUnknownValueFallback(BRANCH_OPTIONS, initialValues.branch, fallbackSelectOption),
+    [initialValues.branch],
   );
   const countryOptions = useMemo(
     () =>
@@ -224,6 +229,22 @@ export function PersonalDataForm({
             required
             placeholder="Bitte wählen"
             options={maritalStatusOptions}
+            error={fieldState.error?.message}
+            disabled={isSubmitting}
+            {...field}
+          />
+        )}
+      />
+
+      <Controller
+        control={control}
+        name="branch"
+        render={({ field, fieldState }) => (
+          <Select
+            label="Standort"
+            required
+            placeholder="Bitte wählen"
+            options={branchOptions}
             error={fieldState.error?.message}
             disabled={isSubmitting}
             {...field}

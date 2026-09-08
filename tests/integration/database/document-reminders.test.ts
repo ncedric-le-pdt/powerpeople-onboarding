@@ -204,6 +204,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
 
       const result = expectRpcSuccess(
         await client.rpc("office_record_document_reminder", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_sent_by: officeUserId,
           p_reminder_type: "office_missing_documents_request",
@@ -228,6 +229,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       for (let i = 0; i < 3; i += 1) {
         expectRpcSuccess(
           await client.rpc("office_record_document_reminder", {
+            p_office_branch: "Mannheim",
             p_applicant_id: applicantId,
             p_sent_by: officeUserId,
             p_reminder_type: "office_missing_documents_request",
@@ -248,6 +250,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
     test("'automatic_reminder' is rejected (P0004) — that path only goes through claim_automatic_document_reminder now", async () => {
       const { applicantId, email } = await freshEuApplicant();
       const result = await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: null,
         p_reminder_type: "automatic_reminder",
@@ -261,6 +264,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
     test("an invalid reminder_type is rejected (P0004)", async () => {
       const { applicantId, email } = await freshEuApplicant();
       const result = await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "not_a_real_type",
@@ -274,6 +278,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
     test("an empty missing_document_types array is rejected (P0004)", async () => {
       const { applicantId, email } = await freshEuApplicant();
       const result = await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -542,6 +547,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       });
       await new Promise((resolve) => setTimeout(resolve, 10));
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -551,7 +557,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       });
 
       const result = expectRpcSuccess(
-        await client.rpc("office_get_applicant_document_reminders", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_document_reminders", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as {
         reminder_type: string;
         status: string;
@@ -581,7 +587,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       });
 
       const result = expectRpcSuccess(
-        await client.rpc("office_get_applicant_document_reminders", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_document_reminders", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { status: string; sent_at: string | null }[];
 
       expect(result).toHaveLength(1);
@@ -592,13 +598,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
     test("an applicant with no reminders returns an empty array, not an error", async () => {
       const { applicantId } = await freshEuApplicant();
       const result = expectRpcSuccess(
-        await client.rpc("office_get_applicant_document_reminders", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_document_reminders", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       );
       expect(result).toEqual([]);
     });
 
     test("an unknown applicant is rejected (P0002)", async () => {
       const result = await client.rpc("office_get_applicant_document_reminders", {
+        p_office_branch: "Mannheim",
         p_applicant_id: "00000000-0000-0000-0000-000000000000",
       });
       expectRpcError(result, "P0002");
@@ -621,6 +628,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       const second = await freshEuApplicant();
 
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: first.applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -630,6 +638,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       });
       await new Promise((resolve) => setTimeout(resolve, 10));
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: second.applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -639,7 +648,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       });
 
       const result = expectRpcSuccess(
-        await client.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 25 }),
+        await client.rpc("office_list_document_reminder_history", { p_office_branch: "Mannheim", p_page: 1, p_page_size: 25 }),
       ) as { items: { applicant_id: string; sent_by_name: string | null; status: string }[]; total_count: number }[];
 
       const { items, total_count } = result[0];
@@ -668,7 +677,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       });
 
       const result = expectRpcSuccess(
-        await client.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 25 }),
+        await client.rpc("office_list_document_reminder_history", { p_office_branch: "Mannheim", p_page: 1, p_page_size: 25 }),
       ) as { items: { applicant_id: string; reminder_type: string; sent_by_name: string | null }[] }[];
 
       const entry = result[0].items.find((item) => item.applicant_id === applicantId);
@@ -681,6 +690,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       const applicants = await Promise.all([freshEuApplicant(), freshEuApplicant(), freshEuApplicant()]);
       for (const applicant of applicants) {
         await client.rpc("office_record_document_reminder", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicant.applicantId,
           p_sent_by: officeUserId,
           p_reminder_type: "office_missing_documents_request",
@@ -691,7 +701,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       }
 
       const result = expectRpcSuccess(
-        await client.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 2 }),
+        await client.rpc("office_list_document_reminder_history", { p_office_branch: "Mannheim", p_page: 1, p_page_size: 2 }),
       ) as { items: unknown[]; total_count: number }[];
 
       expect(result[0].items).toHaveLength(2);
@@ -700,18 +710,18 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
 
     test("an out-of-range page returns an empty items array, not an error", async () => {
       const result = expectRpcSuccess(
-        await client.rpc("office_list_document_reminder_history", { p_page: 999999, p_page_size: 25 }),
+        await client.rpc("office_list_document_reminder_history", { p_office_branch: "Mannheim", p_page: 999999, p_page_size: 25 }),
       ) as { items: unknown[] }[];
       expect(result[0].items).toEqual([]);
     });
 
     test("page < 1 is rejected (P0004)", async () => {
-      const result = await client.rpc("office_list_document_reminder_history", { p_page: 0, p_page_size: 25 });
+      const result = await client.rpc("office_list_document_reminder_history", { p_office_branch: "Mannheim", p_page: 0, p_page_size: 25 });
       expectRpcError(result, "P0004");
     });
 
     test("page_size out of the 1-100 range is rejected (P0004)", async () => {
-      const result = await client.rpc("office_list_document_reminder_history", { p_page: 1, p_page_size: 101 });
+      const result = await client.rpc("office_list_document_reminder_history", { p_office_branch: "Mannheim", p_page: 1, p_page_size: 101 });
       expectRpcError(result, "P0004");
     });
 
@@ -746,6 +756,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       const requirementId = await requirementIdFor(applicantId, "identity_document");
 
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -764,6 +775,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
 
       const documentId = await uploadAndConfirm(applicantId, requirementId);
       await client.rpc("office_verify_applicant_document", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_document_id: documentId,
         p_office_user_id: officeUserId,
@@ -784,6 +796,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       const infectionRequirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
 
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -815,6 +828,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         .single();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: existingDoc!.id,
           p_office_user_id: officeUserId,
@@ -823,6 +837,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       );
 
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -865,6 +880,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       const { applicantId, email } = await freshEuApplicant();
       await submitApplicant(applicantId);
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -914,6 +930,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         .single();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
           p_applicant_id: applicantId,
           p_document_id: existingDoc!.id,
           p_office_user_id: officeUserId,
@@ -921,6 +938,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         }),
       );
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
@@ -1116,6 +1134,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       const { applicantId, email } = await freshEuApplicant();
       await backdateFirstActivity(applicantId, 49);
       await client.rpc("office_record_document_reminder", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",

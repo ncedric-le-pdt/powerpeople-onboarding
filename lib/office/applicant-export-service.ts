@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getOfficeApplicantDetail, type OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
 import { getOfficeApplicantWorkflow } from "@/lib/office/applicant-workflow-service";
 import { buildExportZipFilename } from "@/lib/office/export-filename";
+import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.";
 const NOT_EXPORT_READY_ERROR_MESSAGE =
@@ -186,6 +187,7 @@ export async function collectApplicantDocuments(
 export async function generateApplicantExport(
   applicantId: string,
   officeUserId: string,
+  officeBranch: Branch,
 ): Promise<GenerateApplicantExportResult> {
   if (!isValidUuid(applicantId) || !isValidUuid(officeUserId)) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
@@ -197,13 +199,17 @@ export async function generateApplicantExport(
   // at the very end (see this function's own closing comment), just an
   // optimization for the common case (workflow state changed since the
   // page loaded) so that case doesn't pay for a full detail load and
-  // PDF/ZIP build it's only going to throw away.
-  const workflow = await getOfficeApplicantWorkflow(applicantId);
+  // PDF/ZIP build it's only going to throw away. Also the first branch
+  // check on this path: getOfficeApplicantWorkflow now raises/treats a
+  // wrong-branch applicantId identically to a nonexistent one, so a
+  // cross-branch export request is rejected here, before any Storage
+  // read or ZIP assembly ever happens.
+  const workflow = await getOfficeApplicantWorkflow(applicantId, officeBranch);
   if (workflow === null || workflow.status !== "export_ready") {
     return { success: false, error: NOT_EXPORT_READY_ERROR_MESSAGE };
   }
 
-  const detailResult = await getOfficeApplicantDetail(applicantId);
+  const detailResult = await getOfficeApplicantDetail(applicantId, officeBranch);
   if (detailResult.status === "not_found") {
     // A browser-supplied applicantId should never legitimately reach
     // this state (the page itself already 404s first) — collapsed to
@@ -267,6 +273,7 @@ export async function generateApplicantExport(
     p_applicant_id: applicantId,
     p_office_user_id: officeUserId,
     p_generated_filename: zipFilename,
+    p_office_branch: officeBranch,
   });
 
   if (rpcError) {

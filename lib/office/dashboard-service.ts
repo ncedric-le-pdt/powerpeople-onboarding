@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
+import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Failed to load office dashboard summary";
 
@@ -118,9 +119,11 @@ function mapExported(value: unknown): OfficeExportedItem[] {
  * (components/office/dashboard-kpi-cards.tsx); the two underlying
  * workflow statuses are never merged at the database level.
  */
-export async function getOfficeDashboardSummary(): Promise<OfficeDashboardSummary> {
+export async function getOfficeDashboardSummary(officeBranch: Branch): Promise<OfficeDashboardSummary> {
   const supabase = createAdminClient();
-  const { data, error } = await supabase.rpc("office_get_dashboard_summary");
+  const { data, error } = await supabase.rpc("office_get_dashboard_summary", {
+    p_office_branch: officeBranch,
+  });
 
   if (error) {
     console.error("Failed to load office dashboard summary", { code: error.code ?? "UNKNOWN" });

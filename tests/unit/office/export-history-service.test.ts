@@ -42,7 +42,7 @@ describe("getOfficeApplicantExportHistory", () => {
       error: null,
     });
 
-    const result = await getOfficeApplicantExportHistory(APPLICANT_ID);
+    const result = await getOfficeApplicantExportHistory(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([
       {
@@ -60,13 +60,16 @@ describe("getOfficeApplicantExportHistory", () => {
         generatedByName: null,
       },
     ]);
-    expect(rpcMock).toHaveBeenCalledWith("office_get_applicant_export_history", { p_applicant_id: APPLICANT_ID });
+    expect(rpcMock).toHaveBeenCalledWith("office_get_applicant_export_history", {
+      p_applicant_id: APPLICANT_ID,
+      p_office_branch: "Mannheim",
+    });
   });
 
   test("returns an empty array for an applicant with no export history yet — not an error", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    const result = await getOfficeApplicantExportHistory(APPLICANT_ID);
+    const result = await getOfficeApplicantExportHistory(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([]);
   });
@@ -74,7 +77,7 @@ describe("getOfficeApplicantExportHistory", () => {
   test("a null data response also returns an empty array", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
 
-    const result = await getOfficeApplicantExportHistory(APPLICANT_ID);
+    const result = await getOfficeApplicantExportHistory(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual([]);
   });
@@ -85,7 +88,7 @@ describe("getOfficeApplicantExportHistory", () => {
       error: { code: "UNKNOWN", message: "internal detail, must never leak" },
     });
 
-    await expect(getOfficeApplicantExportHistory(APPLICANT_ID)).rejects.toThrow(
+    await expect(getOfficeApplicantExportHistory(APPLICANT_ID, "Mannheim")).rejects.toThrow(
       "Failed to load office applicant export history",
     );
   });
@@ -118,7 +121,7 @@ describe("listOfficeExportHistory", () => {
       error: null,
     });
 
-    const result = await listOfficeExportHistory(1, 25);
+    const result = await listOfficeExportHistory("Mannheim", 1, 25);
 
     expect(result).toEqual({
       items: [
@@ -137,21 +140,29 @@ describe("listOfficeExportHistory", () => {
       page: 1,
       pageSize: 25,
     });
-    expect(rpcMock).toHaveBeenCalledWith("office_list_export_history", { p_page: 1, p_page_size: 25 });
+    expect(rpcMock).toHaveBeenCalledWith("office_list_export_history", {
+      p_page: 1,
+      p_page_size: 25,
+      p_office_branch: "Mannheim",
+    });
   });
 
   test("defaults to page 1 / page size 25 when called with no arguments", async () => {
     rpcMock.mockResolvedValue({ data: [{ items: [], total_count: 0 }], error: null });
 
-    await listOfficeExportHistory();
+    await listOfficeExportHistory("Mannheim");
 
-    expect(rpcMock).toHaveBeenCalledWith("office_list_export_history", { p_page: 1, p_page_size: 25 });
+    expect(rpcMock).toHaveBeenCalledWith("office_list_export_history", {
+      p_page: 1,
+      p_page_size: 25,
+      p_office_branch: "Mannheim",
+    });
   });
 
   test("an empty page (e.g. no exports anywhere yet) is a normal result, not an error", async () => {
     rpcMock.mockResolvedValue({ data: [{ items: [], total_count: 0 }], error: null });
 
-    const result = await listOfficeExportHistory(1, 25);
+    const result = await listOfficeExportHistory("Mannheim", 1, 25);
 
     expect(result.items).toEqual([]);
     expect(result.totalCount).toBe(0);
@@ -163,19 +174,19 @@ describe("listOfficeExportHistory", () => {
       error: { code: "UNKNOWN", message: "internal detail, must never leak" },
     });
 
-    await expect(listOfficeExportHistory(1, 25)).rejects.toThrow("Failed to list office export history");
+    await expect(listOfficeExportHistory("Mannheim", 1, 25)).rejects.toThrow("Failed to list office export history");
   });
 
   test("a response missing the guaranteed one-row shape throws, rather than silently returning empty", async () => {
     rpcMock.mockResolvedValue({ data: [], error: null });
 
-    await expect(listOfficeExportHistory(1, 25)).rejects.toThrow("Failed to list office export history");
+    await expect(listOfficeExportHistory("Mannheim", 1, 25)).rejects.toThrow("Failed to list office export history");
   });
 
   test("total_count arriving as a string (Postgres bigint) is coerced to a number", async () => {
     rpcMock.mockResolvedValue({ data: [{ items: [], total_count: "42" }], error: null });
 
-    const result = await listOfficeExportHistory(1, 25);
+    const result = await listOfficeExportHistory("Mannheim", 1, 25);
 
     expect(result.totalCount).toBe(42);
   });

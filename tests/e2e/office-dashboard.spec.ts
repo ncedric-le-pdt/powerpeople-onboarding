@@ -4,13 +4,14 @@ import { test, expect } from "../helpers/e2e/fixtures";
 import { createSyntheticApplicant, completeEuApplicantProfile } from "../helpers/applicant-fixtures";
 
 // The Office dashboard operational overview at /office.
-// office_get_dashboard_summary aggregates *globally* (no scoping
-// parameter, by design), so unlike other Office E2E specs this file
-// never asserts exact KPI counts or exact section lengths — only that
-// this test's own, uniquely-named synthetic applicants appear in the
-// correct section with correct relative ordering, which is robust
-// regardless of whatever else is concurrently in the shared local
-// database.
+// office_get_dashboard_summary now requires p_office_branch (branch/
+// Standort access-control ticket) — every applicant this file creates
+// is Mannheim, matching the shared test Office account's own branch.
+// Aside from that scoping, this file still never asserts exact KPI
+// counts or exact section lengths — only that this test's own,
+// uniquely-named synthetic applicants appear in the correct section
+// with correct relative ordering, which is robust regardless of
+// whatever else is concurrently in the shared local database.
 
 const OFFICE_EMAIL = process.env.TEST_OFFICE_EMAIL!;
 const OFFICE_PASSWORD = process.env.TEST_OFFICE_PASSWORD!;
@@ -64,6 +65,7 @@ test.describe("Office dashboard overview", () => {
         p_nationality: "Deutschland",
         p_gender: "Männlich",
         p_marital_status: "Ledig",
+        p_branch: "Mannheim",
       });
       const { error } = await serviceClient.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
@@ -82,6 +84,7 @@ test.describe("Office dashboard overview", () => {
         p_target_status: targetStatus,
         p_office_user_id: officeUserId,
         p_clarification_reason: clarificationReason,
+        p_office_branch: "Mannheim",
       });
       expect(error).toBeNull();
     }
@@ -91,6 +94,7 @@ test.describe("Office dashboard overview", () => {
         p_applicant_id: applicantId,
         p_office_user_id: officeUserId,
         p_generated_filename: filename,
+        p_office_branch: "Mannheim",
       });
       expect(error).toBeNull();
     }
@@ -188,6 +192,7 @@ test.describe("Office dashboard overview", () => {
         p_nationality: "Deutschland",
         p_gender: "Männlich",
         p_marital_status: "Ledig",
+        p_branch: "Mannheim",
       });
       const { error: submitError } = await serviceClient.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
@@ -206,6 +211,7 @@ test.describe("Office dashboard overview", () => {
       p_target_status: "missing_info_requested",
       p_office_user_id: officeUserId,
       p_clarification_reason: "x",
+      p_office_branch: "Mannheim",
     });
     expect(t1).toBeNull();
 
@@ -215,12 +221,14 @@ test.describe("Office dashboard overview", () => {
       p_target_status: "missing_info_requested",
       p_office_user_id: officeUserId,
       p_clarification_reason: "x",
+      p_office_branch: "Mannheim",
     });
     expect(t2).toBeNull();
     const { error: t3 } = await serviceClient.rpc("office_transition_applicant_workflow", {
       p_applicant_id: suppliedId,
       p_target_status: "supplied",
       p_office_user_id: officeUserId,
+      p_office_branch: "Mannheim",
     });
     expect(t3).toBeNull();
 

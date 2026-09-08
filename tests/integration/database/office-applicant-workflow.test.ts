@@ -3,7 +3,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
-import { createSyntheticApplicant, completeEuApplicantProfile } from "../../helpers/applicant-fixtures";
+import {
+  createSyntheticApplicant,
+  completeEuApplicantProfile,
+  saveValidPersonalData,
+} from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 
@@ -69,6 +73,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       p_target_status: targetStatus,
       p_office_user_id: officeUserId,
       p_clarification_reason: clarificationReason,
+      p_office_branch: "Mannheim",
     });
   }
 
@@ -360,7 +365,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     test("returns the current workflow state for a submitted applicant", async () => {
       const { applicantId } = await submittedApplicant();
 
-      const rows = expectRpcSuccess(await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId }));
+      const rows = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId, p_office_branch: "Mannheim" }),
+      );
       expect(rows).toHaveLength(1);
       expect(rows[0].status).toBe("new");
     });
@@ -368,13 +375,23 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     test("returns no rows for an applicant still in_progress", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
+      // office_get_applicant_workflow's existence check requires
+      // applicant_profiles.branch to match p_office_branch — a bare
+      // createSyntheticApplicant leaves branch null, so it must be set
+      // first for this applicant to be found at all (with zero workflow rows).
+      await saveValidPersonalData(client, applicantId);
 
-      const rows = expectRpcSuccess(await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId }));
+      const rows = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow", { p_applicant_id: applicantId, p_office_branch: "Mannheim" }),
+      );
       expect(rows).toEqual([]);
     });
 
     test("an unknown applicant id is rejected with P0002", async () => {
-      expectRpcError(await client.rpc("office_get_applicant_workflow", { p_applicant_id: ZERO_UUID }), "P0002");
+      expectRpcError(
+        await client.rpc("office_get_applicant_workflow", { p_applicant_id: ZERO_UUID, p_office_branch: "Mannheim" }),
+        "P0002",
+      );
     });
   });
 
@@ -386,7 +403,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const history = expectRpcSuccess(
-        await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: applicantId }),
+        await client.rpc("office_get_applicant_workflow_history", {
+          p_applicant_id: applicantId,
+          p_office_branch: "Mannheim",
+        }),
       ) as { from_status: string | null; to_status: string; reason: string | null }[];
 
       expect(history).toHaveLength(4);
@@ -402,7 +422,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
 
     test("an unknown applicant id is rejected with P0002", async () => {
       expectRpcError(
-        await client.rpc("office_get_applicant_workflow_history", { p_applicant_id: ZERO_UUID }),
+        await client.rpc("office_get_applicant_workflow_history", {
+          p_applicant_id: ZERO_UUID,
+          p_office_branch: "Mannheim",
+        }),
         "P0002",
       );
     });
@@ -414,7 +437,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
 
       const rows = expectRpcSuccess(
-        await client.rpc("office_list_applicants", { p_search: null, p_status: "submitted" }),
+        await client.rpc("office_list_applicants", {
+          p_search: null,
+          p_status: "submitted",
+          p_office_branch: "Mannheim",
+        }),
       ) as { items: { applicant_id: string; workflow_status: string | null }[] }[];
       const item = rows[0].items.find((i) => i.applicant_id === applicantId);
       expect(item!.workflow_status).toBe("missing_info_requested");
@@ -423,9 +450,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     test("an in_progress applicant's workflow_status is null", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
+      // office_list_applicants filters by applicant_profiles.branch —
+      // a bare createSyntheticApplicant leaves it null, which would never
+      // match p_office_branch: "Mannheim" below.
+      await saveValidPersonalData(client, applicantId);
 
       const rows = expectRpcSuccess(
-        await client.rpc("office_list_applicants", { p_search: null, p_status: "in_progress" }),
+        await client.rpc("office_list_applicants", {
+          p_search: null,
+          p_status: "in_progress",
+          p_office_branch: "Mannheim",
+        }),
       ) as { items: { applicant_id: string; workflow_status: string | null }[] }[];
       const item = rows[0].items.find((i) => i.applicant_id === applicantId);
       expect(item!.workflow_status).toBeNull();

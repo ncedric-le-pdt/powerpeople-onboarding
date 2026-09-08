@@ -88,14 +88,14 @@ describe("generateApplicantExport", () => {
   });
 
   test("rejects an invalid applicantId without calling any dependency", async () => {
-    const result = await generateApplicantExport(INVALID_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(INVALID_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantDetailMock).not.toHaveBeenCalled();
   });
 
   test("rejects an invalid officeUserId without calling any dependency", async () => {
-    const result = await generateApplicantExport(APPLICANT_ID, INVALID_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, INVALID_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantDetailMock).not.toHaveBeenCalled();
@@ -104,7 +104,7 @@ describe("generateApplicantExport", () => {
   test("not export_ready is a fast-fail: rejected before any detail/ZIP work happens", async () => {
     getOfficeApplicantWorkflowMock.mockResolvedValue({ ...EXPORT_READY_WORKFLOW, status: "supplied" });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantDetailMock).not.toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe("generateApplicantExport", () => {
   test("no workflow row at all is treated the same as not export_ready", async () => {
     getOfficeApplicantWorkflowMock.mockResolvedValue(null);
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(getOfficeApplicantDetailMock).not.toHaveBeenCalled();
@@ -122,7 +122,7 @@ describe("generateApplicantExport", () => {
   test("applicant not found returns a generic error", async () => {
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "not_found" });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
   });
@@ -138,7 +138,7 @@ describe("generateApplicantExport", () => {
     });
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -175,7 +175,7 @@ describe("generateApplicantExport", () => {
     });
     downloadMock.mockResolvedValue({ data: fakeBlob("pdf-bytes"), error: null });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -203,7 +203,7 @@ describe("generateApplicantExport", () => {
     });
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     expect(inMock).not.toHaveBeenCalled();
@@ -228,7 +228,7 @@ describe("generateApplicantExport", () => {
     });
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     expect(inMock).not.toHaveBeenCalled();
@@ -270,7 +270,7 @@ describe("generateApplicantExport", () => {
     });
     downloadMock.mockResolvedValue({ data: fakeBlob("bytes"), error: null });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -303,7 +303,7 @@ describe("generateApplicantExport", () => {
     });
     downloadMock.mockResolvedValue({ data: null, error: { name: "StorageError" } });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -320,12 +320,13 @@ describe("generateApplicantExport", () => {
     });
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
 
-    await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(rpcMock).toHaveBeenCalledWith("office_record_applicant_export", {
       p_applicant_id: APPLICANT_ID,
       p_office_user_id: OFFICE_USER_ID,
       p_generated_filename: expect.stringMatching(/^Anna_Muster_\d{4}-\d{2}-\d{2}_Export\.zip$/),
+      p_office_branch: "Mannheim",
     });
   });
 
@@ -334,7 +335,7 @@ describe("generateApplicantExport", () => {
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "applicant is not export-ready" } });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result).toEqual({ success: false, error: expect.stringContaining("exportbereit") });
   });
@@ -344,7 +345,7 @@ describe("generateApplicantExport", () => {
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
     rpcMock.mockResolvedValue({ data: null, error: { code: "UNKNOWN", message: "internal detail, must never leak" } });
 
-    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
     expect(result.success).toBe(false);
     if (result.success) return;
@@ -387,7 +388,7 @@ describe("generateApplicantExport", () => {
       });
       downloadMock.mockRejectedValueOnce(new Error("SECRET_INTERNAL_STORAGE_DETAIL_do_not_leak"));
 
-      const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+      const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
       expect(result).toEqual({ success: false, error: GENERIC_ERROR_MESSAGE });
       expect(rpcMock).not.toHaveBeenCalled();
@@ -403,7 +404,7 @@ describe("generateApplicantExport", () => {
         .mockRejectedValueOnce(new Error("SECRET_INTERNAL_JSZIP_DETAIL_do_not_leak"));
 
       try {
-        const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+        const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
         expect(result).toEqual({ success: false, error: GENERIC_ERROR_MESSAGE });
         expect(rpcMock).not.toHaveBeenCalled();
@@ -424,7 +425,7 @@ describe("generateApplicantExport", () => {
         );
 
       try {
-        const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID);
+        const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
 
         expect(result.success).toBe(false);
         if (result.success) return;

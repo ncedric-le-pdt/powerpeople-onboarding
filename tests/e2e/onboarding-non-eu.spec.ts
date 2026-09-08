@@ -44,6 +44,7 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
       nationality: "Kamerun",
       gender: "Männlich",
       maritalStatus: "Ledig",
+      branch: "Mannheim",
     });
     await clickSaveAndContinue(page);
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/address$`));

@@ -42,7 +42,11 @@ export async function searchApplicantSuggestionsAction(
   }
 
   try {
-    const result = await listOfficeApplicants({ search: trimmed, page: 1, pageSize: SUGGESTIONS_PAGE_SIZE });
+    const result = await listOfficeApplicants(session.branch, {
+      search: trimmed,
+      page: 1,
+      pageSize: SUGGESTIONS_PAGE_SIZE,
+    });
     return { success: true, items: result.items };
   } catch {
     return { success: false, error: GENERIC_ERROR_MESSAGE };

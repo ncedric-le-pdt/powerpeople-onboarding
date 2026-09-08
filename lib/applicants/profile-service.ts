@@ -18,6 +18,7 @@ export type PersonalDataDraft = {
   nationality: string | null;
   gender: string | null;
   maritalStatus: string | null;
+  branch: string | null;
 };
 
 /**
@@ -34,7 +35,7 @@ export async function loadPersonalDataDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "first_name, last_name, date_of_birth, place_of_birth, country_of_birth, nationality, gender, marital_status",
+      "first_name, last_name, date_of_birth, place_of_birth, country_of_birth, nationality, gender, marital_status, branch",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -59,6 +60,7 @@ export async function loadPersonalDataDraft(
     nationality: data.nationality,
     gender: data.gender,
     maritalStatus: data.marital_status,
+    branch: data.branch,
   };
 }
 
@@ -89,6 +91,7 @@ export async function savePersonalData(
     p_nationality: payload.nationality,
     p_gender: payload.gender,
     p_marital_status: payload.maritalStatus,
+    p_branch: payload.branch,
   });
 
   if (error) {

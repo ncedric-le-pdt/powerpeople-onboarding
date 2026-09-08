@@ -42,7 +42,7 @@ export async function verifyDocumentAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  return verifyOfficeDocument(applicantId, documentId, session.userId);
+  return verifyOfficeDocument(applicantId, documentId, session.userId, session.branch);
 }
 
 export async function rejectDocumentAction(
@@ -55,7 +55,7 @@ export async function rejectDocumentAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  return rejectOfficeDocument(applicantId, documentId, session.userId, rejectionReason);
+  return rejectOfficeDocument(applicantId, documentId, session.userId, rejectionReason, session.branch);
 }
 
 export async function requestDocumentDownloadAction(
@@ -67,7 +67,7 @@ export async function requestDocumentDownloadAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  return getOfficeDocumentDownloadUrl(applicantId, documentId);
+  return getOfficeDocumentDownloadUrl(applicantId, documentId, session.branch);
 }
 
 export async function transitionWorkflowAction(
@@ -80,7 +80,7 @@ export async function transitionWorkflowAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  return transitionOfficeApplicantWorkflow(applicantId, session.userId, targetStatus, clarificationReason);
+  return transitionOfficeApplicantWorkflow(applicantId, session.userId, targetStatus, session.branch, clarificationReason);
 }
 
 export type OfficeExportHistoryActionResult =
@@ -105,7 +105,7 @@ export async function getExportHistoryAction(applicantId: string): Promise<Offic
   }
 
   try {
-    const entries = await getOfficeApplicantExportHistory(applicantId);
+    const entries = await getOfficeApplicantExportHistory(applicantId, session.branch);
     return { success: true, entries };
   } catch {
     return { success: false, error: EXPORT_HISTORY_ERROR_MESSAGE };
@@ -131,7 +131,7 @@ export async function getDocumentReminderHistoryAction(
   }
 
   try {
-    const entries = await getOfficeApplicantDocumentReminders(applicantId);
+    const entries = await getOfficeApplicantDocumentReminders(applicantId, session.branch);
     return { success: true, entries };
   } catch {
     return { success: false, error: REMINDER_HISTORY_ERROR_MESSAGE };
@@ -157,7 +157,7 @@ export async function previewMissingDocumentsRequestAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  return previewOfficeMissingDocumentsRequest(applicantId);
+  return previewOfficeMissingDocumentsRequest(applicantId, session.branch);
 }
 
 export type SendMissingDocumentsRequestActionResult =
@@ -180,10 +180,15 @@ export async function sendMissingDocumentsRequestAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  const detailResult = await getOfficeApplicantDetail(applicantId);
+  const detailResult = await getOfficeApplicantDetail(applicantId, session.branch);
   if (detailResult.status !== "found") {
     return { success: false, error: APPLICANT_NOT_FOUND_ERROR_MESSAGE };
   }
 
-  return sendOfficeDocumentReminderRequest(applicantId, session.userId, detailResult.detail.email);
+  return sendOfficeDocumentReminderRequest(
+    applicantId,
+    session.userId,
+    detailResult.detail.email,
+    session.branch,
+  );
 }

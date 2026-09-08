@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
 const STALE_STATE_ERROR_MESSAGE =
@@ -90,10 +91,14 @@ function mapMutationError(code: string | undefined): string {
  * has already ruled out by the time this is called) throws a generic
  * Error, matching getOfficeApplicantDocumentHistory's own posture.
  */
-export async function getOfficeApplicantWorkflow(applicantId: string): Promise<OfficeApplicantWorkflow | null> {
+export async function getOfficeApplicantWorkflow(
+  applicantId: string,
+  officeBranch: Branch,
+): Promise<OfficeApplicantWorkflow | null> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("office_get_applicant_workflow", {
     p_applicant_id: applicantId,
+    p_office_branch: officeBranch,
   });
 
   if (error) {
@@ -122,10 +127,14 @@ export async function getOfficeApplicantWorkflow(applicantId: string): Promise<O
  * an applicant with no workflow yet — not an error, same posture as
  * getOfficeApplicantWorkflow above.
  */
-export async function getOfficeApplicantWorkflowHistory(applicantId: string): Promise<OfficeWorkflowEvent[]> {
+export async function getOfficeApplicantWorkflowHistory(
+  applicantId: string,
+  officeBranch: Branch,
+): Promise<OfficeWorkflowEvent[]> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("office_get_applicant_workflow_history", {
     p_applicant_id: applicantId,
+    p_office_branch: officeBranch,
   });
 
   if (error) {
@@ -166,6 +175,7 @@ export async function transitionOfficeApplicantWorkflow(
   applicantId: string,
   officeUserId: string,
   targetStatus: OfficeWorkflowTargetStatus,
+  officeBranch: Branch,
   clarificationReason?: string,
 ): Promise<OfficeWorkflowMutationResult> {
   if (!isValidUuid(applicantId) || !isValidUuid(officeUserId)) {
@@ -186,6 +196,7 @@ export async function transitionOfficeApplicantWorkflow(
     p_target_status: targetStatus,
     p_office_user_id: officeUserId,
     p_clarification_reason: trimmedReason,
+    p_office_branch: officeBranch,
   });
 
   if (error) {

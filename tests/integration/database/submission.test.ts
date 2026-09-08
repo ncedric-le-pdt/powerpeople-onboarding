@@ -204,6 +204,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
       ["country_of_birth"],
       ["gender"],
       ["marital_status"],
+      ["branch"],
     ])("missing personal data field %s rejects with P0004", async (column) => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);

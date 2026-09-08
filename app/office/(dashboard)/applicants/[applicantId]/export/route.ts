@@ -51,7 +51,7 @@ export async function POST(
     return jsonError(INVALID_APPLICANT_MESSAGE, 404);
   }
 
-  const result = await generateApplicantExport(applicantId, session.userId);
+  const result = await generateApplicantExport(applicantId, session.userId, session.branch);
   if (!result.success) {
     return jsonError(result.error, 422);
   }

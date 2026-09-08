@@ -3,6 +3,7 @@ import { Card } from "@/components/ui/card";
 import { ExportHistoryTable } from "@/components/office/export-history-table";
 import { ExportHistoryPagination } from "@/components/office/export-history-pagination";
 import { listOfficeExportHistory, parseExportHistoryPage } from "@/lib/office/export-history-service";
+import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
   title: "Exportverlauf | PowerPeople Office",
@@ -24,10 +25,19 @@ type OfficeExportHistoryPageProps = {
  * propagates to the existing app/office/error.tsx boundary.
  */
 export default async function OfficeExportHistoryPage({ searchParams }: OfficeExportHistoryPageProps) {
+  // layout.tsx is the single place that decides access (its own
+  // verifyOfficeSession() call). This resolves only the authorized
+  // user's branch — see resolveOfficeBranch()'s own comment for why a
+  // page must not call verifyOfficeSession() a second time.
+  const session = await resolveOfficeBranch();
+  if (!session.valid) {
+    return null;
+  }
+
   const { page: rawPage } = await searchParams;
   const page = parseExportHistoryPage(rawPage);
 
-  const result = await listOfficeExportHistory(page);
+  const result = await listOfficeExportHistory(session.branch, page);
 
   return (
     <div className="flex flex-col gap-6">

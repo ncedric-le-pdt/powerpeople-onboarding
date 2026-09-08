@@ -9,6 +9,7 @@ import {
   type RawApplicantListSearchParams,
 } from "@/lib/office/applicant-list-params";
 import { listOfficeApplicants } from "@/lib/office/applicants-list-service";
+import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
   title: "Bewerber:innen | PowerPeople Office",
@@ -29,9 +30,21 @@ type OfficeApplicantsPageProps = {
 // boundary, exactly like verifyOfficeSession()'s own thrown errors do;
 // this route never converts a failure into an empty-looking result.
 export default async function OfficeApplicantsPage({ searchParams }: OfficeApplicantsPageProps) {
+  // layout.tsx is the single place that decides access (its own
+  // verifyOfficeSession() call). This resolves only the authorized
+  // user's branch, never a client-supplied one — see
+  // resolveOfficeBranch()'s own comment for why a page must not call
+  // verifyOfficeSession() a second time. If verification fails,
+  // layout.tsx has already redirected instead of rendering this page,
+  // so this branch is unreachable in practice.
+  const session = await resolveOfficeBranch();
+  if (!session.valid) {
+    return null;
+  }
+
   const params = parseApplicantListParams(await searchParams);
 
-  const result = await listOfficeApplicants({
+  const result = await listOfficeApplicants(session.branch, {
     search: params.search,
     status: params.status,
     currentStatus: params.currentStatus,

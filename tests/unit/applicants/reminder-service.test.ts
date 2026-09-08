@@ -13,9 +13,30 @@ import {
 // Vitest's own transform, regardless of textual order.
 vi.mock("server-only", () => ({}));
 
-const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
+// isApplicantInOfficeBranch() (the new branch-ownership check ahead of
+// previewMissingDocumentsForRequest/sendOfficeMissingDocumentsRequest)
+// queries applicant_profiles.branch via supabase.from(...).select(...)
+// .eq(...).maybeSingle() before either function does anything else — so
+// createAdminClient's mock needs a `from` chain too, not just `rpc`.
+// branchCheckMaybeSingleMock defaults (see beforeEach below) to a row
+// whose branch matches "Mannheim", the officeBranch every call in this
+// file passes, so that check passes through to the actual logic under
+// test exactly as it did before this branch check existed.
+const { rpcMock, branchCheckMaybeSingleMock } = vi.hoisted(() => ({
+  rpcMock: vi.fn(),
+  branchCheckMaybeSingleMock: vi.fn(),
+}));
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ rpc: rpcMock }),
+  createAdminClient: () => ({
+    rpc: rpcMock,
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: branchCheckMaybeSingleMock,
+        }),
+      }),
+    }),
+  }),
 }));
 
 const loadApplicantDocumentsDraftMock = vi.hoisted(() => vi.fn());
@@ -82,6 +103,8 @@ beforeEach(() => {
   createReminderRecoveryTokenMock.mockReset();
   sendDocumentReminderEmailMock.mockReset();
   sendOfficeMissingDocumentsRequestEmailMock.mockReset();
+  branchCheckMaybeSingleMock.mockReset();
+  branchCheckMaybeSingleMock.mockResolvedValue({ data: { branch: "Mannheim" }, error: null });
 });
 
 describe("computeMissingOrRejectedDocuments", () => {
@@ -378,6 +401,15 @@ describe("runAutomaticReminders", () => {
 });
 
 describe("previewMissingDocumentsForRequest", () => {
+  test("a branch mismatch is rejected before the missing-document computation ever runs", async () => {
+    branchCheckMaybeSingleMock.mockResolvedValue({ data: { branch: "Hannover" }, error: null });
+
+    const result = await previewMissingDocumentsForRequest(APPLICANT_ID, "Mannheim");
+
+    expect(result.success).toBe(false);
+    expect(loadApplicantDocumentsDraftMock).not.toHaveBeenCalled();
+  });
+
   test("returns the missing documents when there are any", async () => {
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
@@ -385,7 +417,7 @@ describe("previewMissingDocumentsForRequest", () => {
       completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
     });
 
-    const result = await previewMissingDocumentsForRequest(APPLICANT_ID);
+    const result = await previewMissingDocumentsForRequest(APPLICANT_ID, "Mannheim");
 
     expect(result).toEqual({
       success: true,
@@ -400,7 +432,7 @@ describe("previewMissingDocumentsForRequest", () => {
       completion: { requiredCount: 1, completedRequiredCount: 1, isComplete: true },
     });
 
-    const result = await previewMissingDocumentsForRequest(APPLICANT_ID);
+    const result = await previewMissingDocumentsForRequest(APPLICANT_ID, "Mannheim");
 
     expect(result.success).toBe(false);
   });
@@ -409,6 +441,38 @@ describe("previewMissingDocumentsForRequest", () => {
 describe("sendOfficeMissingDocumentsRequest", () => {
   const OFFICE_USER_ID = "22222222-2222-2222-2222-222222222222";
   const RECIPIENT = "applicant@example.invalid";
+
+  // The most important property this branch check adds: a cross-branch
+  // request must be rejected *before* any side effect — the email send,
+  // the recovery-token mint, and the missing-document computation are
+  // all real work that must never happen for another branch's
+  // applicant, even though office_record_document_reminder's own RPC-
+  // level branch check (tested separately, at the integration level)
+  // would eventually reject it too — that RPC call happens last, and
+  // its error is logged-and-swallowed on this path (see
+  // recordManualReminder's own comment), so relying on it alone would
+  // let this function report success after already emailing a
+  // cross-branch applicant.
+  test("a branch mismatch is rejected before any side effect — no document lookup, no recovery token, no email", async () => {
+    branchCheckMaybeSingleMock.mockResolvedValue({ data: { branch: "Hannover" }, error: null });
+
+    const result = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT, "Mannheim");
+
+    expect(result.success).toBe(false);
+    expect(loadApplicantDocumentsDraftMock).not.toHaveBeenCalled();
+    expect(createReminderRecoveryTokenMock).not.toHaveBeenCalled();
+    expect(sendOfficeMissingDocumentsRequestEmailMock).not.toHaveBeenCalled();
+    expect(rpcMock).not.toHaveBeenCalledWith("office_record_document_reminder", expect.anything());
+  });
+
+  test("no stored applicant_profiles row (branch query returns null) is also rejected before any side effect", async () => {
+    branchCheckMaybeSingleMock.mockResolvedValue({ data: null, error: null });
+
+    const result = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT, "Mannheim");
+
+    expect(result.success).toBe(false);
+    expect(sendOfficeMissingDocumentsRequestEmailMock).not.toHaveBeenCalled();
+  });
 
   test("recomputes the missing-document list fresh at send time rather than trusting a stale preview", async () => {
     loadApplicantDocumentsDraftMock.mockResolvedValue({
@@ -424,7 +488,7 @@ describe("sendOfficeMissingDocumentsRequest", () => {
     sendOfficeMissingDocumentsRequestEmailMock.mockResolvedValue({ success: true, messageId: "msg-1" });
     rpcMock.mockResolvedValue({ data: [{ reminder_id: "r1", sent_at: "2026-08-01T00:00:00Z" }], error: null });
 
-    const result = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT);
+    const result = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT, "Mannheim");
 
     expect(result.success).toBe(true);
     // loadApplicantDocumentsDraft is called once for this single-applicant
@@ -450,7 +514,7 @@ describe("sendOfficeMissingDocumentsRequest", () => {
       completion: { requiredCount: 1, completedRequiredCount: 1, isComplete: true },
     });
 
-    const result = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT);
+    const result = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT, "Mannheim");
 
     expect(result.success).toBe(false);
     expect(sendOfficeMissingDocumentsRequestEmailMock).not.toHaveBeenCalled();
@@ -469,7 +533,7 @@ describe("sendOfficeMissingDocumentsRequest", () => {
     });
     sendOfficeMissingDocumentsRequestEmailMock.mockResolvedValue({ success: false, error: "Sendefehler" });
 
-    const result = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT);
+    const result = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT, "Mannheim");
 
     expect(result).toEqual({ success: false, error: "Sendefehler" });
     expect(rpcMock).not.toHaveBeenCalledWith("office_record_document_reminder", expect.anything());
@@ -489,8 +553,8 @@ describe("sendOfficeMissingDocumentsRequest", () => {
     sendOfficeMissingDocumentsRequestEmailMock.mockResolvedValue({ success: true, messageId: "msg-1" });
     rpcMock.mockResolvedValue({ data: [{ reminder_id: "r1", sent_at: "2026-08-01T00:00:00Z" }], error: null });
 
-    const first = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT);
-    const second = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT);
+    const first = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT, "Mannheim");
+    const second = await sendOfficeMissingDocumentsRequest(APPLICANT_ID, OFFICE_USER_ID, RECIPIENT, "Mannheim");
 
     expect(first.success).toBe(true);
     expect(second.success).toBe(true);

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { COUNTRY_NAMES } from "@/lib/data/country-utils";
-import { GENDER_VALUES, MARITAL_STATUS_VALUES } from "@/lib/onboarding/personal-data-options";
+import {
+  BRANCH_VALUES_SET,
+  GENDER_VALUES,
+  MARITAL_STATUS_VALUES,
+} from "@/lib/onboarding/personal-data-options";
 import { optionalFromSet, requiredText } from "@/lib/onboarding/form-validators";
 import { calculateAge } from "@/lib/utils/age";
 
@@ -106,6 +110,17 @@ export const personalDataSchema = z.object({
     MARITAL_STATUS_VALUES,
     "Bitte wählen Sie eine gültige Option aus.",
   ).refine((value) => value !== "", "Bitte wählen Sie eine gültige Option aus."),
+  // Required (branch/Standort ticket): arbitrary strings are rejected —
+  // only the 5 canonical branch names (BRANCH_VALUES_SET) are ever
+  // accepted, same optionalFromSet + refine-non-empty composition as
+  // every other controlled-choice field on this step. This is
+  // client-side validation only; update_personal_data's own
+  // public.branch_enum parameter is the server-side enforcement that
+  // actually matters (see that migration).
+  branch: optionalFromSet(
+    BRANCH_VALUES_SET,
+    "Bitte wählen Sie einen Standort aus der Liste aus.",
+  ).refine((value) => value !== "", "Bitte wählen Sie einen Standort aus der Liste aus."),
 });
 
 // Deliberately a flat all-string type — matches what the HTML form
@@ -128,6 +143,7 @@ export type PersonalDataPayload = {
   nationality: string;
   gender: string;
   maritalStatus: string;
+  branch: string;
 };
 
 export function toPersonalDataPayload(
@@ -142,5 +158,6 @@ export function toPersonalDataPayload(
     nationality: values.nationality,
     gender: values.gender,
     maritalStatus: values.maritalStatus,
+    branch: values.branch,
   };
 }

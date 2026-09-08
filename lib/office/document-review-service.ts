@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { toPublicStorageUrl } from "@/lib/supabase/urls";
+import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
 const STALE_STATE_ERROR_MESSAGE =
@@ -46,6 +47,7 @@ export async function verifyOfficeDocument(
   applicantId: string,
   documentId: string,
   officeUserId: string,
+  officeBranch: Branch,
 ): Promise<OfficeDocumentMutationResult> {
   if (!isValidUuid(applicantId) || !isValidUuid(documentId)) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
@@ -56,6 +58,7 @@ export async function verifyOfficeDocument(
     p_applicant_id: applicantId,
     p_document_id: documentId,
     p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
   });
 
   if (error) {
@@ -79,6 +82,7 @@ export async function rejectOfficeDocument(
   documentId: string,
   officeUserId: string,
   rejectionReason: string,
+  officeBranch: Branch,
 ): Promise<OfficeDocumentMutationResult> {
   if (!isValidUuid(applicantId) || !isValidUuid(documentId)) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
@@ -95,6 +99,7 @@ export async function rejectOfficeDocument(
     p_document_id: documentId,
     p_office_user_id: officeUserId,
     p_rejection_reason: trimmedReason,
+    p_office_branch: officeBranch,
   });
 
   if (error) {
@@ -146,10 +151,12 @@ type OfficeGetApplicantDocumentHistoryRpcRow = {
  */
 export async function getOfficeApplicantDocumentHistory(
   applicantId: string,
+  officeBranch: Branch,
 ): Promise<OfficeDocumentHistoryItem[]> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("office_get_applicant_document_history", {
     p_applicant_id: applicantId,
+    p_office_branch: officeBranch,
   });
 
   if (error) {
@@ -190,12 +197,40 @@ const DOWNLOADABLE_STATUSES = new Set(["uploaded", "verified", "rejected", "supe
  * also open a 'superseded' (historical) document for review context —
  * only 'pending_upload' (never confirmed, Storage object not
  * guaranteed to exist/match) is excluded.
+ *
+ * Unlike every other Office applicant-scoped read/write, this path
+ * never goes through an office_* RPC (it reads applicant_documents
+ * directly via the granted service_role columns) — so the branch check
+ * has to happen here in application code rather than inside a
+ * SECURITY DEFINER function. A branch mismatch is folded into the same
+ * null result as "document not found" below, for the same
+ * ownership-oracle reason: an Office user probing another branch's
+ * document id must see an outcome indistinguishable from a made-up id.
  */
 async function loadOwnedOfficeDocumentRow(
   applicantId: string,
   documentId: string,
+  officeBranch: Branch,
 ): Promise<OwnedOfficeDocumentRow | null> {
   const supabase = createAdminClient();
+
+  const { data: profile, error: profileError } = await supabase
+    .from("applicant_profiles")
+    .select("branch")
+    .eq("applicant_id", applicantId)
+    .maybeSingle();
+
+  if (profileError) {
+    console.error("Failed to load applicant branch for document access check", {
+      code: profileError.code ?? "UNKNOWN",
+    });
+    return null;
+  }
+
+  if (!profile || profile.branch !== officeBranch) {
+    return null;
+  }
+
   const { data, error } = await supabase
     .from("applicant_documents")
     .select("storage_path, status")
@@ -238,12 +273,13 @@ export type OfficeDocumentDownloadResult =
 export async function getOfficeDocumentDownloadUrl(
   applicantId: string,
   documentId: string,
+  officeBranch: Branch,
 ): Promise<OfficeDocumentDownloadResult> {
   if (!isValidUuid(applicantId) || !isValidUuid(documentId)) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
-  const row = await loadOwnedOfficeDocumentRow(applicantId, documentId);
+  const row = await loadOwnedOfficeDocumentRow(applicantId, documentId, officeBranch);
   if (!row || !DOWNLOADABLE_STATUSES.has(row.status)) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }

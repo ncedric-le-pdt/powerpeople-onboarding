@@ -51,7 +51,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_applicants", () => {
    * with `.items`/`.total_count` directly.
    */
   async function listApplicants(args: Record<string, unknown> = {}): Promise<OfficeListApplicantsResult> {
-    const result = await client.rpc("office_list_applicants", args);
+    const result = await client.rpc("office_list_applicants", { p_office_branch: "Mannheim", ...args });
     const rows = expectRpcSuccess(result) as OfficeListApplicantsResult[];
     expect(rows).toHaveLength(1);
     return rows[0];
@@ -381,22 +381,34 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_applicants", () => {
   });
 
   test("p_page < 1 is rejected", async () => {
-    const result = await client.rpc("office_list_applicants", { p_page: 0 });
+    const result = await client.rpc("office_list_applicants", { p_office_branch: "Mannheim", p_page: 0 });
     expectRpcError(result, "P0004");
   });
 
   test("p_page_size out of [1, 100] is rejected", async () => {
-    expectRpcError(await client.rpc("office_list_applicants", { p_page_size: 0 }), "P0004");
-    expectRpcError(await client.rpc("office_list_applicants", { p_page_size: 101 }), "P0004");
+    expectRpcError(
+      await client.rpc("office_list_applicants", { p_office_branch: "Mannheim", p_page_size: 0 }),
+      "P0004",
+    );
+    expectRpcError(
+      await client.rpc("office_list_applicants", { p_office_branch: "Mannheim", p_page_size: 101 }),
+      "P0004",
+    );
   });
 
   test("an unsupported p_sort_by is rejected", async () => {
-    const result = await client.rpc("office_list_applicants", { p_sort_by: "not-a-column" });
+    const result = await client.rpc("office_list_applicants", {
+      p_office_branch: "Mannheim",
+      p_sort_by: "not-a-column",
+    });
     expectRpcError(result, "P0004");
   });
 
   test("an unsupported p_sort_dir is rejected", async () => {
-    const result = await client.rpc("office_list_applicants", { p_sort_dir: "sideways" });
+    const result = await client.rpc("office_list_applicants", {
+      p_office_branch: "Mannheim",
+      p_sort_dir: "sideways",
+    });
     expectRpcError(result, "P0004");
   });
 });

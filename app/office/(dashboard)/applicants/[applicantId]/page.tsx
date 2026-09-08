@@ -13,6 +13,7 @@ import { ApplicantSubmissionSection } from "@/components/office/applicant-submis
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import { getOfficeApplicantDocumentHistory } from "@/lib/office/document-review-service";
 import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
+import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
   title: "Bewerber:in | PowerPeople Office",
@@ -41,17 +42,30 @@ export default async function OfficeApplicantDetailPage({ params }: OfficeApplic
     notFound();
   }
 
-  const result = await getOfficeApplicantDetail(applicantId);
+  // layout.tsx is the single place that decides whether this request may
+  // reach this page at all (its own verifyOfficeSession() call, which
+  // uses the stronger getUser() check). This call resolves only the
+  // authorized user's branch — see resolveOfficeBranch()'s own comment
+  // for why it deliberately uses getSession() rather than calling
+  // verifyOfficeSession() a second time here. If verification fails,
+  // layout.tsx has already redirected instead of rendering this page,
+  // so this branch is unreachable in practice.
+  const session = await resolveOfficeBranch();
+  if (!session.valid) {
+    return null;
+  }
+
+  const result = await getOfficeApplicantDetail(applicantId, session.branch);
 
   if (result.status === "not_found") {
     notFound();
   }
 
   const { detail } = result;
-  const history = await getOfficeApplicantDocumentHistory(applicantId);
+  const history = await getOfficeApplicantDocumentHistory(applicantId, session.branch);
   const [workflow, workflowHistory] = await Promise.all([
-    getOfficeApplicantWorkflow(applicantId),
-    getOfficeApplicantWorkflowHistory(applicantId),
+    getOfficeApplicantWorkflow(applicantId, session.branch),
+    getOfficeApplicantWorkflowHistory(applicantId, session.branch),
   ]);
 
   return (

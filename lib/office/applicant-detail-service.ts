@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { maskTrailing4 } from "@/lib/utils/masking";
+import type { Branch } from "@/lib/data/branches";
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
   deriveApplicableDocumentRequirements,
@@ -270,12 +271,21 @@ function mapDocumentRow(row: OfficeGetApplicantDocumentsRpcRow): OfficeApplicant
  *    and lib/office/session.ts's verifyOfficeSession() already
  *    establish elsewhere in the Office area.
  */
-export async function getOfficeApplicantDetail(applicantId: string): Promise<OfficeApplicantDetailResult> {
+export async function getOfficeApplicantDetail(
+  applicantId: string,
+  officeBranch: Branch,
+): Promise<OfficeApplicantDetailResult> {
   const supabase = createAdminClient();
 
   const [detailResult, documentsResult] = await Promise.all([
-    supabase.rpc("office_get_applicant_detail", { p_applicant_id: applicantId }),
-    supabase.rpc("office_get_applicant_documents", { p_applicant_id: applicantId }),
+    supabase.rpc("office_get_applicant_detail", {
+      p_applicant_id: applicantId,
+      p_office_branch: officeBranch,
+    }),
+    supabase.rpc("office_get_applicant_documents", {
+      p_applicant_id: applicantId,
+      p_office_branch: officeBranch,
+    }),
   ]);
 
   if (detailResult.error) {

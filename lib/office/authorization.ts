@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Branch } from "@/lib/data/branches";
 
 export type OfficeAuthorizationResult =
-  | { status: "authorized"; userId: string; fullName: string }
+  | { status: "authorized"; userId: string; fullName: string; branch: Branch }
   | { status: "unauthorized" };
 
 /**
@@ -31,7 +32,7 @@ export async function checkOfficeAuthorization(
 ): Promise<OfficeAuthorizationResult> {
   const { data, error } = await supabase
     .from("office_users")
-    .select("id, full_name")
+    .select("id, full_name, branch")
     .eq("id", userId)
     .maybeSingle();
 
@@ -44,5 +45,14 @@ export async function checkOfficeAuthorization(
     return { status: "unauthorized" };
   }
 
-  return { status: "authorized", userId: data.id, fullName: data.full_name };
+  return {
+    status: "authorized",
+    userId: data.id,
+    fullName: data.full_name,
+    // office_users.branch is NOT NULL (public.branch_enum) — a trusted
+    // database value, not browser input, so no runtime validation
+    // beyond the type assertion, matching this function's existing
+    // trust posture for full_name.
+    branch: data.branch as Branch,
+  };
 }

@@ -14,6 +14,7 @@ import {
   MITARBEITERDATEN_XLSX_FILENAME,
   type MitarbeiterdatenRow,
 } from "@/lib/office/xlsx-export-builder";
+import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.";
 const EMPTY_SELECTION_ERROR_MESSAGE = "Es wurde kein Bewerber ausgewählt.";
@@ -63,6 +64,7 @@ class StaleSelectionError extends Error {}
 export async function generateBatchApplicantExport(
   requestedApplicantIds: string[],
   officeUserId: string,
+  officeBranch: Branch,
 ): Promise<GenerateBatchApplicantExportResult> {
   if (!isValidUuid(officeUserId)) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
@@ -81,8 +83,12 @@ export async function generateBatchApplicantExport(
   // started review, or the id doesn't correspond to a real applicant at
   // all) and a workflow whose status isn't 'export_ready' are both
   // treated as the same "not eligible" outcome, exactly like the
-  // single-export path already does.
-  const workflows = await Promise.all(uniqueApplicantIds.map((id) => getOfficeApplicantWorkflow(id)));
+  // single-export path already does. A wrong-branch applicant id is
+  // also indistinguishable from those — getOfficeApplicantWorkflow
+  // raises the same "not found" outcome for it, which propagates and
+  // aborts this whole batch before any Storage/ZIP work, exactly like
+  // one bogus id in the selection already does today.
+  const workflows = await Promise.all(uniqueApplicantIds.map((id) => getOfficeApplicantWorkflow(id, officeBranch)));
   const everyApplicantEligible = workflows.every((workflow) => workflow !== null && workflow.status === "export_ready");
   if (!everyApplicantEligible) {
     return { success: false, error: STALE_SELECTION_ERROR_MESSAGE };
@@ -102,7 +108,9 @@ export async function generateBatchApplicantExport(
   // nor Storage .download() are trusted not to throw, and no technical
   // detail from any of them may ever reach the browser-facing result.
   try {
-    const detailResults = await Promise.all(uniqueApplicantIds.map((id) => getOfficeApplicantDetail(id)));
+    const detailResults = await Promise.all(
+      uniqueApplicantIds.map((id) => getOfficeApplicantDetail(id, officeBranch)),
+    );
 
     const zip = new JSZip();
     const usedFolderNames = new Set<string>();
@@ -180,6 +188,7 @@ export async function generateBatchApplicantExport(
     p_applicant_ids: uniqueApplicantIds,
     p_office_user_id: officeUserId,
     p_generated_filename: outerZipFilename,
+    p_office_branch: officeBranch,
   });
 
   if (rpcError) {

@@ -40,6 +40,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
         p_target_status: targetStatus,
         p_office_user_id: officeUserId,
         p_clarification_reason: clarificationReason,
+        p_office_branch: "Mannheim",
       }),
     );
   }
@@ -49,6 +50,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
       p_applicant_ids: applicantIds,
       p_office_user_id: officeUserId,
       p_generated_filename: filename,
+      p_office_branch: "Mannheim",
     });
   }
 
@@ -118,6 +120,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
           p_applicant_id: a,
           p_office_user_id: officeUserId,
           p_generated_filename: "solo.zip",
+          p_office_branch: "Mannheim",
         }),
       );
       await recordBatchExport([a, b], "batch-2.zip");
@@ -200,6 +203,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
         p_applicant_ids: [applicantId, null],
         p_office_user_id: officeUserId,
         p_generated_filename: "batch.zip",
+        p_office_branch: "Mannheim",
       });
       expect(error?.code).toBe("P0004");
     });
@@ -235,7 +239,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
     test("no public/anon/authenticated execution — service_role only", async () => {
       for (const role of ["public", "anon", "authenticated"] as const) {
         const { rows } = await dbPool.query(
-          `select has_function_privilege('${role}', 'office_record_batch_applicant_export(uuid[], uuid, text)', 'EXECUTE') as has_execute`,
+          `select has_function_privilege('${role}', 'office_record_batch_applicant_export(uuid[], uuid, text, public.branch_enum)', 'EXECUTE') as has_execute`,
         );
         expect(rows[0].has_execute).toBe(false);
       }
@@ -290,13 +294,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
         p_target_status: "export_ready",
         p_office_user_id: officeUserId,
         p_clarification_reason: null,
+        p_office_branch: "Mannheim",
       }),
     );
     return { applicantId };
   }
 
   function getHistory(applicantId: string) {
-    return client.rpc("office_get_applicant_export_history", { p_applicant_id: applicantId });
+    return client.rpc("office_get_applicant_export_history", {
+      p_applicant_id: applicantId,
+      p_office_branch: "Mannheim",
+    });
   }
 
   test("returns an empty array for an export_ready applicant with no export yet — not an error", async () => {
@@ -309,6 +317,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
     const { applicantId } = await exportReadyApplicant();
     expectRpcSuccess(
       await client.rpc("office_record_applicant_export", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_office_user_id: officeUserId,
         p_generated_filename: "Export.zip",
@@ -333,6 +342,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
     const { applicantId } = await exportReadyApplicant();
     expectRpcSuccess(
       await client.rpc("office_record_applicant_export", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_office_user_id: officeUserId,
         p_generated_filename: "v1.zip",
@@ -340,6 +350,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
     );
     expectRpcSuccess(
       await client.rpc("office_record_applicant_export", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_office_user_id: officeUserId,
         p_generated_filename: "v2.zip",
@@ -347,6 +358,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
     );
     expectRpcSuccess(
       await client.rpc("office_record_applicant_export", {
+        p_office_branch: "Mannheim",
         p_applicant_id: applicantId,
         p_office_user_id: officeUserId,
         p_generated_filename: "v3.zip",
@@ -363,6 +375,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
 
     expectRpcSuccess(
       await client.rpc("office_record_batch_applicant_export", {
+        p_office_branch: "Mannheim",
         p_applicant_ids: [a, b],
         p_office_user_id: officeUserId,
         p_generated_filename: "PowerPeople_Export_2026-08-16_1430.zip",
@@ -383,7 +396,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
     test("no public/anon/authenticated execution — service_role only", async () => {
       for (const role of ["public", "anon", "authenticated"] as const) {
         const { rows } = await dbPool.query(
-          `select has_function_privilege('${role}', 'office_get_applicant_export_history(uuid)', 'EXECUTE') as has_execute`,
+          `select has_function_privilege('${role}', 'office_get_applicant_export_history(uuid, public.branch_enum)', 'EXECUTE') as has_execute`,
         );
         expect(rows[0].has_execute).toBe(false);
       }

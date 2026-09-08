@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
-import { createSyntheticApplicant, completeEuApplicantProfile } from "../helpers/applicant-fixtures";
+import { createSyntheticApplicant, completeEuApplicantProfile, saveValidPersonalData } from "../helpers/applicant-fixtures";
 
 // Ticket 5.13.4: the Office HR-review workflow on the applicant detail
 // page. Getting the applicant to 'submitted' (profile completion +
@@ -151,11 +151,18 @@ test.describe("Office applicant review workflow", () => {
       email: `${marker}-other@example.invalid`,
     });
     tracker.track(otherApplicantId);
+    // Same branch as the office user below (Mannheim) — this test is
+    // specifically about the "unrelated applicant, still in_progress"
+    // rejection (P0003), not about cross-branch denial (its own,
+    // separately-covered P0002 case), so the branch check itself must
+    // pass here in order to reach that P0003 path.
+    await saveValidPersonalData(serviceClient, otherApplicantId, { nationality: "Deutschland" });
     const crossResult = await serviceClient.rpc("office_transition_applicant_workflow", {
       p_applicant_id: otherApplicantId,
       p_target_status: "missing_info_requested",
       p_office_user_id: "00000000-0000-0000-0000-000000000000",
       p_clarification_reason: "x",
+      p_office_branch: "Mannheim",
     });
     expect(crossResult.error?.code).toBe("P0003");
 
@@ -171,6 +178,11 @@ test.describe("Office applicant review workflow", () => {
     const marker = `e2ewfip${randomUUID().slice(0, 8)}`;
     const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
     tracker.track(applicantId);
+    // Personal Data only (branch included) — still in_progress, no
+    // submission, no workflow row. A branch is required for this
+    // applicant to be visible to the Mannheim office view at all, same
+    // as every other applicant in this file.
+    await saveValidPersonalData(serviceClient, applicantId, { nationality: "Deutschland" });
 
     await loginOffice(page);
     await page.goto(`/office/applicants/${applicantId}`);

@@ -18,6 +18,7 @@ const validPayload = {
   nationality: "Deutschland",
   gender: "Männlich",
   maritalStatus: "Ledig",
+  branch: "Mannheim",
 };
 
 describe("personalDataSchema — valid payload", () => {
@@ -44,6 +45,7 @@ describe("personalDataSchema — required fields", () => {
     "nationality",
     "gender",
     "maritalStatus",
+    "branch",
   ])("rejects when %s is empty", (field) => {
     const result = personalDataSchema.safeParse({ ...validPayload, [field]: "" });
     expect(result.success).toBe(false);
@@ -51,6 +53,23 @@ describe("personalDataSchema — required fields", () => {
 
   test("accepts the full payload when every field is filled", () => {
     expect(personalDataSchema.safeParse(validPayload).success).toBe(true);
+  });
+});
+
+describe("personalDataSchema — branch", () => {
+  test.each(["Mannheim", "Hannover", "Stuttgart", "Frankfurt", "Bremen"])(
+    "accepts the canonical branch %s",
+    (branch) => {
+      expect(personalDataSchema.safeParse({ ...validPayload, branch }).success).toBe(true);
+    },
+  );
+
+  test("rejects an arbitrary branch string", () => {
+    expect(personalDataSchema.safeParse({ ...validPayload, branch: "Berlin" }).success).toBe(false);
+  });
+
+  test("rejects an empty branch", () => {
+    expect(personalDataSchema.safeParse({ ...validPayload, branch: "" }).success).toBe(false);
   });
 });
 
@@ -260,6 +279,7 @@ describe("toPersonalDataPayload", () => {
     nationality: "Deutschland",
     gender: "Männlich",
     maritalStatus: "Ledig",
+    branch: "Mannheim",
   };
 
   test("passes every field through unchanged — no field is optional anymore", () => {
@@ -272,6 +292,7 @@ describe("toPersonalDataPayload", () => {
       nationality: "Deutschland",
       gender: "Männlich",
       maritalStatus: "Ledig",
+      branch: "Mannheim",
     });
   });
 });
