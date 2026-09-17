@@ -130,6 +130,23 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     name: "office_record_applicant_export",
     args: { p_applicant_id: ZERO_UUID, p_office_user_id: ZERO_UUID, p_generated_filename: "x.zip" },
   },
+  // zvoove_* linkage RPCs (Ticket T1) — service-role-only infrastructure,
+  // never reachable from a browser/applicant/office session. Same
+  // deliberately-invalid-argument convention as every other entry here;
+  // business-logic coverage lives in zvoove-links.test.ts.
+  {
+    name: "zvoove_create_link",
+    args: {
+      p_applicant_id: ZERO_UUID, p_personalnummer: "x", p_resource_type: "candidate",
+      p_zvoove_resource_id: null, p_zvoove_office_id: 100,
+    },
+  },
+  { name: "zvoove_get_link_by_personalnummer", args: { p_personalnummer: "x" } },
+  { name: "zvoove_get_link_by_applicant", args: { p_applicant_id: ZERO_UUID } },
+  {
+    name: "zvoove_update_link_resource",
+    args: { p_applicant_id: ZERO_UUID, p_resource_type: "candidate", p_zvoove_resource_id: null },
+  },
 ];
 
 const BUSINESS_TABLES = [
@@ -138,6 +155,7 @@ const BUSINESS_TABLES = [
   "applicant_document_requirements",
   "applicant_documents",
   "applicant_recovery_tokens",
+  "zvoove_links",
 ];
 
 describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — anon", () => {
