@@ -147,6 +147,30 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     name: "zvoove_update_link_resource",
     args: { p_applicant_id: ZERO_UUID, p_resource_type: "candidate", p_zvoove_resource_id: null },
   },
+  // zvoove_inbound_* checkpoint/candidate RPCs (Ticket T4) — service-
+  // role-only infrastructure, never reachable from a browser/applicant/
+  // office session. Same deliberately-invalid-argument convention as
+  // every other entry here; business-logic coverage lives in
+  // zvoove-inbound.test.ts.
+  { name: "zvoove_inbound_activate_polling", args: { p_activated_at: "2026-01-01T00:00:00.000Z" } },
+  { name: "zvoove_inbound_acquire_ingestion_lease", args: {} },
+  { name: "zvoove_inbound_release_ingestion_lease", args: { p_token: ZERO_UUID } },
+  {
+    name: "zvoove_inbound_advance_checkpoint",
+    args: { p_token: ZERO_UUID, p_new_to: "2026-01-01T00:00:00.000Z" },
+  },
+  {
+    name: "zvoove_inbound_discover_candidate",
+    args: { p_ingestion_claim_token: ZERO_UUID, p_zvoove_resource_id: "x" },
+  },
+  { name: "zvoove_inbound_claim_candidate", args: { p_id: ZERO_UUID } },
+  {
+    name: "zvoove_inbound_finalize_candidate",
+    args: { p_id: ZERO_UUID, p_claim_token: ZERO_UUID, p_status: "processing_failed", p_zvoove_office_id: null, p_error_code: null },
+  },
+  { name: "zvoove_inbound_requeue_blocked", args: { p_from_status: "office_unmapped" } },
+  { name: "zvoove_inbound_ingestion_lease_staleness_threshold", args: {} },
+  { name: "zvoove_inbound_candidate_claim_staleness_threshold", args: {} },
 ];
 
 const BUSINESS_TABLES = [
@@ -156,6 +180,8 @@ const BUSINESS_TABLES = [
   "applicant_documents",
   "applicant_recovery_tokens",
   "zvoove_links",
+  "zvoove_inbound_checkpoint",
+  "zvoove_inbound_candidates",
 ];
 
 describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — anon", () => {
