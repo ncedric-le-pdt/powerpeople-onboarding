@@ -66,7 +66,15 @@ describe("zvooveCandidateSchema", () => {
 
   test("extracts exactly the declared fields — no other property leaks through", () => {
     const result = zvooveCandidateSchema.parse(FULL_CANDIDATE_RESPONSE);
-    expect(Object.keys(result).sort()).toEqual(["address", "email", "firstName", "id", "lastName", "officeId"]);
+    expect(Object.keys(result).sort()).toEqual([
+      "address",
+      "email",
+      "externalPayrollEmployeeNumber",
+      "firstName",
+      "id",
+      "lastName",
+      "officeId",
+    ]);
   });
 
   test("unknown/extra fields present on a real response never cause the parsed value to be mistaken for a full/PUT-safe record", () => {
@@ -108,6 +116,63 @@ describe("zvooveCandidateSchema", () => {
     expect(zvooveCandidateSchema.safeParse(withoutEmail).success).toBe(true);
     expect(zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, email: null }).success).toBe(true);
     expect(zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, email: "a@b.invalid" }).success).toBe(true);
+  });
+
+  describe("externalPayrollEmployeeNumber (type [\"integer\",\"null\"], format int32, not required — per CandidateDetailsV3Response)", () => {
+    test("accepts a valid integer, parsed as a number (not coerced to string at this boundary)", () => {
+      const result = zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, externalPayrollEmployeeNumber: 100007136 });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.externalPayrollEmployeeNumber).toBe(100007136);
+        expect(typeof result.data.externalPayrollEmployeeNumber).toBe("number");
+      }
+    });
+
+    test("accepts a value that differs from candidate.id — the two are never compared or coupled by this schema", () => {
+      const result = zvooveCandidateSchema.safeParse({
+        ...FULL_CANDIDATE_RESPONSE,
+        id: 55555,
+        externalPayrollEmployeeNumber: 999999,
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.id).toBe(55555);
+        expect(result.data.externalPayrollEmployeeNumber).toBe(999999);
+      }
+    });
+
+    test("accepts the key absent entirely — not in the spec's `required` list", () => {
+      const withoutField: Record<string, unknown> = { ...FULL_CANDIDATE_RESPONSE };
+      delete withoutField.externalPayrollEmployeeNumber;
+      const result = zvooveCandidateSchema.safeParse(withoutField);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.externalPayrollEmployeeNumber).toBeUndefined();
+      }
+    });
+
+    test("accepts null — an explicitly documented member of the type union", () => {
+      const result = zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, externalPayrollEmployeeNumber: null });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.externalPayrollEmployeeNumber).toBeNull();
+      }
+    });
+
+    test("rejects a string wire value — the spec declares this field as integer/null, never string, even though it looks numeric", () => {
+      const result = zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, externalPayrollEmployeeNumber: "100007136" });
+      expect(result.success).toBe(false);
+    });
+
+    test("rejects a non-integer number (format int32 is a whole number)", () => {
+      const result = zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, externalPayrollEmployeeNumber: 100007136.5 });
+      expect(result.success).toBe(false);
+    });
+
+    test("rejects a boolean or object wire value", () => {
+      expect(zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, externalPayrollEmployeeNumber: true }).success).toBe(false);
+      expect(zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, externalPayrollEmployeeNumber: {} }).success).toBe(false);
+    });
   });
 
   test("accepts address absent entirely — it is not a required key", () => {

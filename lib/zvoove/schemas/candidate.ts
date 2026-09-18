@@ -19,14 +19,29 @@ import { z } from "zod";
 // Field-by-field grounding against CandidateDetailsV3Response:
 //   id        — integer, required, non-nullable (the API's own resource
 //               identifier — NOT necessarily the same concept as
-//               Personalnummer; the spec defines no separate
-//               Personalnummer field at all, see the T2 implementation
-//               report).
+//               Personalnummer; the spec defines no separate top-level
+//               "Personalnummer" property at all — see
+//               externalPayrollEmployeeNumber below, which T7 confirmed
+//               against the actual OpenAPI spec — "Temp staffing
+//               germany.json", CandidateDetailsV3Response — is the
+//               correct source instead).
 //   officeId  — integer, required, non-nullable.
 //   firstName — string, required, non-nullable, minLength 1.
 //   lastName  — string, required, non-nullable, minLength 1.
 //   email     — ["string","null"], NOT in `required` (key may be
 //               absent, or present as null or a string).
+//   externalPayrollEmployeeNumber — type ["integer","null"], format
+//               int32, NOT in `required` (key may be absent, or
+//               present as null or an integer) — confirmed directly
+//               against the spec, not inferred from TypeScript or from
+//               live response shape alone. Live read-only evidence
+//               (four candidates, offices 100/200/300) showed this as
+//               an unquoted JSON number, consistent with the spec.
+//               This is the resolved Personalnummer source (see
+//               lib/zvoove/inbound/personalnummer-resolver.ts) —
+//               deliberately never compared against or defaulted from
+//               `id`; the two remain independent integers that may
+//               coincide or differ.
 //   address   — $ref CandidateAddressV3Response, NOT in `required`
 //               (key may be absent; if present, must be a non-null
 //               object).
@@ -42,6 +57,7 @@ export const zvooveCandidateSchema = z.object({
   firstName: z.string().min(1),
   lastName: z.string().min(1),
   email: z.string().nullable().optional(),
+  externalPayrollEmployeeNumber: z.number().int().nullable().optional(),
   address: zvooveCandidateAddressSchema.optional(),
 });
 
