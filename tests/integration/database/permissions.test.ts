@@ -184,6 +184,32 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
       p_email: "x@example.invalid", p_phone: "+49", p_resume_token_hash: "x",
     },
   },
+  // applicant_invitations/applicant_invitation_attempts RPCs (Ticket T6)
+  // — service-role-only infrastructure, never reachable from a browser/
+  // applicant/office session. Same deliberately-invalid-argument
+  // convention as every other entry here; business-logic coverage lives
+  // in zvoove-invitations.test.ts.
+  { name: "zvoove_invitation_reconcile", args: {} },
+  { name: "claim_zvoove_invitation", args: { p_id: ZERO_UUID } },
+  { name: "zvoove_invitation_recipient", args: { p_invitation_id: ZERO_UUID, p_claim_token: ZERO_UUID } },
+  {
+    name: "create_zvoove_invitation_attempt",
+    args: { p_invitation_id: ZERO_UUID, p_claim_token: ZERO_UUID, p_token_hash: "x", p_expires_at: new Date(Date.now() + 60000).toISOString() },
+  },
+  {
+    name: "verify_zvoove_invitation_attempt_ownership",
+    args: { p_invitation_id: ZERO_UUID, p_claim_token: ZERO_UUID, p_attempt_id: ZERO_UUID },
+  },
+  {
+    name: "finalize_zvoove_invitation_attempt",
+    args: { p_attempt_id: ZERO_UUID, p_claim_token: ZERO_UUID, p_status: "failed", p_error_code: null },
+  },
+  {
+    name: "finalize_zvoove_invitation_blocked",
+    args: { p_invitation_id: ZERO_UUID, p_claim_token: ZERO_UUID, p_error_code: "x" },
+  },
+  { name: "requeue_blocked_zvoove_invitation", args: { p_invitation_id: ZERO_UUID } },
+  { name: "zvoove_invitation_claim_staleness_threshold", args: {} },
 ];
 
 const BUSINESS_TABLES = [
@@ -195,6 +221,8 @@ const BUSINESS_TABLES = [
   "zvoove_links",
   "zvoove_inbound_checkpoint",
   "zvoove_inbound_candidates",
+  "applicant_invitations",
+  "applicant_invitation_attempts",
 ];
 
 describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — anon", () => {

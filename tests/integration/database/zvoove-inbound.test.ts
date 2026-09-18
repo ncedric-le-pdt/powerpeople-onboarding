@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
@@ -56,9 +56,28 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
   const trackedCandidateIds: string[] = [];
   const trackedApplicantIds: string[] = [];
 
-  beforeEach(async () => {
+  // One shared client/pool for the whole file (beforeAll/afterAll), not a
+  // fresh pg.Pool per test (the original beforeEach here) — this file
+  // grew to 75+ tests once Ticket T6's own describe blocks (below) were
+  // added, and a fresh, never-explicitly-closed pg.Pool per test (relying
+  // solely on pg's default ~10s idle-timeout to release connections)
+  // stopped reliably staying under the local stack's 100-connection
+  // ceiling once this file's tests ran alongside the rest of the ~28-file
+  // integration suite — observed as "remaining connection slots are
+  // reserved for roles with the SUPERUSER attribute" on the local stack,
+  // not a logic bug in any RPC. One pool for the file's whole lifetime,
+  // explicitly ended in afterAll, uses at most a handful of connections
+  // regardless of test count.
+  beforeAll(() => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
+  });
+
+  afterAll(async () => {
+    await dbPool.end();
+  });
+
+  beforeEach(async () => {
     await dbPool.query("delete from public.zvoove_inbound_checkpoint");
   });
 
@@ -1058,6 +1077,719 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
       );
       const reclaim = expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })) as unknown[];
       expect(reclaim).toHaveLength(1);
+    });
+  });
+
+  function threeDaysFromNow(): string {
+    return new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+  }
+
+  type InvitationRow = {
+    id: string;
+    zvoove_inbound_candidate_id: string;
+    applicant_id: string;
+    status: string;
+    claim_token: string | null;
+    claimed_at: string | null;
+    attempt_count: number;
+    last_attempted_at: string | null;
+    last_error_code: string | null;
+    sent_at: string | null;
+  };
+
+  /** Full T5 import via this file's own existing helpers, yielding a genuinely 'imported' inbound row + a real applicant — the exact T6 precondition. */
+  async function importAndGetApplicant(): Promise<{ inboundId: string; applicantId: string }> {
+    await activate(new Date().toISOString());
+    const { inboundId, resourceId: resId, claimToken } = await discoverAndClaim();
+
+    const rows = expectRpcSuccess(
+      await client.rpc(
+        "zvoove_inbound_import_candidate",
+        importArgs({
+          p_inbound_candidate_id: inboundId,
+          p_claim_token: claimToken,
+          p_personalnummer: resId,
+          p_zvoove_resource_id: resId,
+          p_email: email(),
+        }),
+      ),
+    ) as { applicant_id: string }[];
+
+    const applicantId = rows[0].applicant_id;
+    trackedApplicantIds.push(applicantId);
+    return { inboundId, applicantId };
+  }
+
+  async function reconcileAndGetInvitation(inboundId: string): Promise<InvitationRow> {
+    expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile"));
+    const { data } = await client
+      .from("applicant_invitations")
+      .select("id, zvoove_inbound_candidate_id, applicant_id, status, claim_token, claimed_at, attempt_count, last_attempted_at, last_error_code, sent_at")
+      .eq("zvoove_inbound_candidate_id", inboundId)
+      .single();
+    return data as InvitationRow;
+  }
+
+  async function claimInvitation(invitationId: string) {
+    return client.rpc("claim_zvoove_invitation", { p_id: invitationId });
+  }
+
+  async function ageInvitationClaim(invitationId: string) {
+    await dbPool.query("update public.applicant_invitations set claimed_at = now() - interval '1 hour' where id = $1", [invitationId]);
+  }
+
+  // This suite's own home for the T6 invitation-workflow foundation.
+  // Deliberately appended into this same file (not a new one), same
+  // reasoning as T5's own tests living here rather than in a separate
+  // file: every test below shares the T4 checkpoint/ingestion-lease
+  // singleton via importAndGetApplicant() -> discoverAndClaim(), and
+  // Vitest runs separate test *files* in parallel worker processes by
+  // default — two files both claiming/releasing that one shared
+  // singleton row concurrently produces exactly the kind of spurious
+  // "ingestion lease is no longer valid" / "polling has not been
+  // activated" failures a from-scratch separate file hit in practice.
+  // Tests within one file run sequentially, which is what actually
+  // keeps this safe.
+  describe("zvoove invitation workflow (T6)", () => {
+    describe("reconciliation", () => {
+      test("a successfully imported candidate gets exactly one pending invitation row", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+
+        const invitation = await reconcileAndGetInvitation(inboundId);
+
+        expect(invitation).toMatchObject({
+          zvoove_inbound_candidate_id: inboundId,
+          applicant_id: applicantId,
+          status: "pending",
+          claim_token: null,
+          attempt_count: 0,
+        });
+      });
+
+      test("a non-imported candidate (still claimed, never imported) gets no invitation row", async () => {
+        await activate(new Date().toISOString());
+        const { inboundId } = await discoverAndClaim();
+
+        expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile"));
+
+        const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
+        expect(data).toEqual([]);
+      });
+
+      test("repeated reconciliation is idempotent — no duplicate row, second call creates nothing new for the same candidate", async () => {
+        const { inboundId } = await importAndGetApplicant();
+
+        const first = expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile")) as { id: string }[];
+        const second = expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile")) as { id: string }[];
+
+        expect(first.length).toBeGreaterThan(0); // this candidate's row was created on the first call
+        expect(second.find((r) => r.id === first[0]?.id)).toBeUndefined();
+
+        const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
+        expect(data).toHaveLength(1);
+      });
+    });
+
+    describe("claim / fencing", () => {
+      test("claims from pending, moves to 'claimed', and returns a fencing token", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+
+        const rows = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        expect(rows[0].status).toBe("claimed");
+        expect(rows[0].claim_token).toBeTruthy();
+      });
+
+      test("a fresh (non-stale) claimed row cannot be claimed again", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        await claimInvitation(invitation.id);
+
+        const secondAttempt = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        expect(secondAttempt).toEqual([]);
+      });
+
+      test("a stale claimed row can be reclaimed with a new, different fencing token", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const first = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        await ageInvitationClaim(invitation.id);
+
+        const second = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        expect(second[0].status).toBe("claimed");
+        expect(second[0].claim_token).not.toBe(first[0].claim_token);
+      });
+
+      test("Worker A cannot create an attempt after Worker B reclaims a stale invitation", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const a = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        await ageInvitationClaim(invitation.id);
+        await claimInvitation(invitation.id); // Worker B reclaims
+
+        const result = await client.rpc("create_zvoove_invitation_attempt", {
+          p_invitation_id: invitation.id,
+          p_claim_token: a[0].claim_token,
+          p_token_hash: placeholderHash(),
+          p_expires_at: threeDaysFromNow(),
+        });
+
+        expectRpcError(result, "P0002");
+      });
+
+      test("Worker A cannot finalize an attempt after Worker B reclaims", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const a = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attemptA = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: a[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string }[];
+
+        await ageInvitationClaim(invitation.id);
+        await claimInvitation(invitation.id); // Worker B reclaims
+
+        const result = await client.rpc("finalize_zvoove_invitation_attempt", {
+          p_attempt_id: attemptA[0].attempt_id,
+          p_claim_token: a[0].claim_token,
+          p_status: "sent",
+          p_error_code: null,
+        });
+
+        expectRpcError(result, "P0002");
+      });
+
+      test("Worker A cannot mark the invitation blocked after Worker B reclaims", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const a = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        await ageInvitationClaim(invitation.id);
+        await claimInvitation(invitation.id); // Worker B reclaims
+
+        const result = await client.rpc("finalize_zvoove_invitation_blocked", {
+          p_invitation_id: invitation.id,
+          p_claim_token: a[0].claim_token,
+          p_error_code: "invalid_applicant_email",
+        });
+
+        expectRpcError(result, "P0002");
+      });
+
+      test("blocked_data is not claimable until explicitly requeued", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const a = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expectRpcSuccess(
+          await client.rpc("finalize_zvoove_invitation_blocked", {
+            p_invitation_id: invitation.id,
+            p_claim_token: a[0].claim_token,
+            p_error_code: "invalid_applicant_email",
+          }),
+        );
+
+        const blockedClaimAttempt = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expect(blockedClaimAttempt).toEqual([]);
+
+        const requeued = expectRpcSuccess(
+          await client.rpc("requeue_blocked_zvoove_invitation", { p_invitation_id: invitation.id }),
+        ) as { id: string }[];
+        expect(requeued[0].id).toBe(invitation.id);
+
+        const nowClaimable = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expect(nowClaimable[0].status).toBe("claimed");
+      });
+
+      test("requeue_blocked_zvoove_invitation targets exactly one invitation — another blocked invitation is left untouched", async () => {
+        const first = await importAndGetApplicant();
+        const second = await importAndGetApplicant();
+        const invitationOne = await reconcileAndGetInvitation(first.inboundId);
+        const invitationTwo = await reconcileAndGetInvitation(second.inboundId);
+
+        const claimOne = expectRpcSuccess(await claimInvitation(invitationOne.id)) as InvitationRow[];
+        expectRpcSuccess(
+          await client.rpc("finalize_zvoove_invitation_blocked", {
+            p_invitation_id: invitationOne.id,
+            p_claim_token: claimOne[0].claim_token,
+            p_error_code: "invalid_applicant_email",
+          }),
+        );
+        const claimTwo = expectRpcSuccess(await claimInvitation(invitationTwo.id)) as InvitationRow[];
+        expectRpcSuccess(
+          await client.rpc("finalize_zvoove_invitation_blocked", {
+            p_invitation_id: invitationTwo.id,
+            p_claim_token: claimTwo[0].claim_token,
+            p_error_code: "invalid_applicant_email",
+          }),
+        );
+
+        expectRpcSuccess(await client.rpc("requeue_blocked_zvoove_invitation", { p_invitation_id: invitationOne.id }));
+
+        const { data: oneAfter } = await client.from("applicant_invitations").select("status").eq("id", invitationOne.id).single();
+        expect(oneAfter!.status).toBe("pending");
+
+        const { data: twoAfter } = await client.from("applicant_invitations").select("status").eq("id", invitationTwo.id).single();
+        expect(twoAfter!.status).toBe("blocked_data");
+      });
+
+      test("requeue_blocked_zvoove_invitation fails closed for a non-blocked invitation", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        // Still 'pending' — never claimed, never blocked.
+
+        const result = await client.rpc("requeue_blocked_zvoove_invitation", { p_invitation_id: invitation.id });
+
+        expectRpcError(result, "P0002");
+
+        const { data } = await client.from("applicant_invitations").select("status").eq("id", invitation.id).single();
+        expect(data!.status).toBe("pending");
+      });
+
+      test("requeue_blocked_zvoove_invitation fails closed for a nonexistent invitation id", async () => {
+        const result = await client.rpc("requeue_blocked_zvoove_invitation", { p_invitation_id: randomUUID() });
+        expectRpcError(result, "P0002");
+      });
+    });
+
+    describe("pre-send ownership check", () => {
+      test("reports owned=true for the current legitimate claim", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attempt = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string }[];
+
+        const owned = expectRpcSuccess(
+          await client.rpc("verify_zvoove_invitation_attempt_ownership", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_attempt_id: attempt[0].attempt_id,
+          }),
+        ) as { owned: boolean }[];
+
+        expect(owned[0].owned).toBe(true);
+      });
+
+      test("reports owned=false once another worker has reclaimed the invitation", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const a = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attemptA = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: a[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string }[];
+
+        await ageInvitationClaim(invitation.id);
+        await claimInvitation(invitation.id); // Worker B reclaims
+
+        const owned = expectRpcSuccess(
+          await client.rpc("verify_zvoove_invitation_attempt_ownership", {
+            p_invitation_id: invitation.id,
+            p_claim_token: a[0].claim_token,
+            p_attempt_id: attemptA[0].attempt_id,
+          }),
+        ) as { owned: boolean }[];
+
+        expect(owned[0].owned).toBe(false);
+      });
+
+      test("reports owned=false for a mismatched attempt id under a valid claim", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        const owned = expectRpcSuccess(
+          await client.rpc("verify_zvoove_invitation_attempt_ownership", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_attempt_id: randomUUID(),
+          }),
+        ) as { owned: boolean }[];
+
+        expect(owned[0].owned).toBe(false);
+      });
+    });
+
+    describe("attempt + token creation", () => {
+      test("creates one attempt row and one recovery token row, linked together, with ~3-day expiry", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        const before = Date.now();
+        const attempt = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string; recovery_token_id: string }[];
+        const after = Date.now();
+
+        const { data: attemptRow } = await client
+          .from("applicant_invitation_attempts")
+          .select("id, invitation_id, recovery_token_id, status")
+          .eq("id", attempt[0].attempt_id)
+          .single();
+        expect(attemptRow).toMatchObject({
+          invitation_id: invitation.id,
+          recovery_token_id: attempt[0].recovery_token_id,
+          status: "pending",
+        });
+
+        const { data: tokenRow } = await client
+          .from("applicant_recovery_tokens")
+          .select("id, applicant_id, expires_at, consumed_at")
+          .eq("id", attempt[0].recovery_token_id)
+          .single();
+        expect(tokenRow!.applicant_id).toBe(invitation.applicant_id);
+        expect(tokenRow!.consumed_at).toBeNull();
+        const expiresAtMs = new Date(tokenRow!.expires_at).getTime();
+        const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+        expect(expiresAtMs).toBeGreaterThanOrEqual(before + threeDaysMs - 5000);
+        expect(expiresAtMs).toBeLessThanOrEqual(after + threeDaysMs + 5000);
+      });
+
+      test("a stale pending attempt is reaped to 'abandoned' (never 'failed') — its token is left fully intact and consumable, and exactly one pending attempt exists afterward", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const a = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const hashA = placeholderHash();
+        const attemptA = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: a[0].claim_token,
+            p_token_hash: hashA,
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string; recovery_token_id: string }[];
+
+        // Simulate: A's process stalled/crashed before finalizing — its
+        // true send outcome (did Resend actually deliver email A?) is
+        // never confirmed one way or the other. The invitation claim
+        // goes stale, B reclaims, and — since A's own attempt/token
+        // creation already fully committed — B's own
+        // create_zvoove_invitation_attempt call reaps A's now-stale
+        // 'pending' attempt (see that RPC's own reap step) and mints its
+        // own independent token.
+        await ageInvitationClaim(invitation.id);
+        await dbPool.query(
+          "update public.applicant_invitation_attempts set created_at = now() - interval '1 hour' where id = $1",
+          [attemptA[0].attempt_id],
+        );
+        const b = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attemptB = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: b[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string; recovery_token_id: string }[];
+
+        // Attempt A: reaped to 'abandoned', explicitly never 'failed' —
+        // 'failed' would claim a confirmed negative outcome this reap
+        // never actually has.
+        const { data: attemptARow } = await client
+          .from("applicant_invitation_attempts")
+          .select("status, error_code, recovery_token_id")
+          .eq("id", attemptA[0].attempt_id)
+          .single();
+        expect(attemptARow!.status).toBe("abandoned");
+        expect(attemptARow!.status).not.toBe("failed");
+        expect(attemptARow!.error_code).toBe("stale_attempt_abandoned");
+        // recovery_token_id itself is completely unchanged.
+        expect(attemptARow!.recovery_token_id).toBe(attemptA[0].recovery_token_id);
+
+        expect(attemptB[0].recovery_token_id).not.toBe(attemptA[0].recovery_token_id);
+
+        // A's own token row is untouched — still unconsumed, still there.
+        const { data: tokenA } = await client
+          .from("applicant_recovery_tokens")
+          .select("consumed_at")
+          .eq("id", attemptA[0].recovery_token_id)
+          .single();
+        expect(tokenA!.consumed_at).toBeNull();
+
+        // Exactly one 'pending' attempt exists for this invitation now — B's.
+        const { data: pendingAttempts } = await client
+          .from("applicant_invitation_attempts")
+          .select("id")
+          .eq("invitation_id", invitation.id)
+          .eq("status", "pending");
+        expect(pendingAttempts).toEqual([{ id: attemptB[0].attempt_id }]);
+
+        // A's token remains fully, genuinely consumable through the
+        // existing, unmodified recovery mechanism — proving "abandoned"
+        // never touched the token's own usability.
+        const consumeA = expectRpcSuccess(
+          await client.rpc("consume_applicant_recovery_token", {
+            p_token_hash: hashA,
+            p_new_resume_token_id: randomUUID(),
+            p_new_resume_token_hash: placeholderHash(),
+          }),
+        ) as { resume_token_id: string }[];
+        expect(consumeA[0].resume_token_id).toBeTruthy();
+      });
+    });
+
+    describe("finalization", () => {
+      test("success finalize: attempt -> sent, invitation -> sent (terminal), sent_at set, claim released", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attempt = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string }[];
+
+        expectRpcSuccess(
+          await client.rpc("finalize_zvoove_invitation_attempt", {
+            p_attempt_id: attempt[0].attempt_id,
+            p_claim_token: claimed[0].claim_token,
+            p_status: "sent",
+            p_error_code: null,
+          }),
+        );
+
+        const { data: invitationAfter } = await client
+          .from("applicant_invitations")
+          .select("status, claim_token, claimed_at, sent_at, attempt_count")
+          .eq("id", invitation.id)
+          .single();
+        expect(invitationAfter).toMatchObject({ status: "sent", claim_token: null, claimed_at: null, attempt_count: 1 });
+        expect(invitationAfter!.sent_at).toBeTruthy();
+
+        const { data: attemptAfter } = await client
+          .from("applicant_invitation_attempts")
+          .select("status, resolved_at")
+          .eq("id", attempt[0].attempt_id)
+          .single();
+        expect(attemptAfter!.status).toBe("sent");
+        expect(attemptAfter!.resolved_at).toBeTruthy();
+
+        // Terminal: 'sent' is never claimable again, even if somehow aged.
+        await ageInvitationClaim(invitation.id);
+        const reclaimAttempt = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expect(reclaimAttempt).toEqual([]);
+      });
+
+      test("failure finalize: attempt -> failed, invitation -> failed, claim released, retryable", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attempt = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string }[];
+
+        expectRpcSuccess(
+          await client.rpc("finalize_zvoove_invitation_attempt", {
+            p_attempt_id: attempt[0].attempt_id,
+            p_claim_token: claimed[0].claim_token,
+            p_status: "failed",
+            p_error_code: "MISSING_SENDER_CONFIG",
+          }),
+        );
+
+        const { data: invitationAfter } = await client
+          .from("applicant_invitations")
+          .select("status, claim_token, last_error_code")
+          .eq("id", invitation.id)
+          .single();
+        expect(invitationAfter).toMatchObject({ status: "failed", claim_token: null, last_error_code: "MISSING_SENDER_CONFIG" });
+
+        // Retryable: a fresh claim succeeds.
+        const retryClaim = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expect(retryClaim[0].status).toBe("claimed");
+      });
+
+      test("finalize rejects an invalid status value", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attempt = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string }[];
+
+        const result = await client.rpc("finalize_zvoove_invitation_attempt", {
+          p_attempt_id: attempt[0].attempt_id,
+          p_claim_token: claimed[0].claim_token,
+          p_status: "imported",
+          p_error_code: null,
+        });
+
+        expectRpcError(result, "P0004");
+      });
+    });
+
+    describe("zvoove_invitation_recipient", () => {
+      test("the current claim owner obtains the applicant's email and first name", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        const rows = expectRpcSuccess(
+          await client.rpc("zvoove_invitation_recipient", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+          }),
+        ) as { email: string; first_name: string }[];
+
+        expect(rows[0].first_name).toBe("Jasin");
+        expect(rows[0].email).toMatch(/@example\.invalid$/);
+      });
+
+      test("no applicant_id parameter exists to query — an arbitrary/non-Zvoove applicant cannot be resolved through this RPC at all", async () => {
+        // Structural, not just behavioral: the RPC only accepts
+        // (invitation_id, claim_token) — there is no argument through
+        // which any applicant_id, Zvoove-linked or not, could ever be
+        // supplied directly. A nonexistent invitation id (standing in
+        // for "no such invitation, hence no such derivable applicant")
+        // fails exactly like every other not-found case in this file.
+        const result = await client.rpc("zvoove_invitation_recipient", {
+          p_invitation_id: randomUUID(),
+          p_claim_token: randomUUID(),
+        });
+        expectRpcError(result, "P0002");
+      });
+
+      test("a wrong claim token for a genuinely claimed invitation is rejected", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        await claimInvitation(invitation.id);
+
+        const result = await client.rpc("zvoove_invitation_recipient", {
+          p_invitation_id: invitation.id,
+          p_claim_token: randomUUID(),
+        });
+
+        expectRpcError(result, "P0002");
+      });
+
+      test("a stale Worker A cannot obtain recipient data after Worker B reclaims", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const a = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        await ageInvitationClaim(invitation.id);
+        await claimInvitation(invitation.id); // Worker B reclaims
+
+        const result = await client.rpc("zvoove_invitation_recipient", {
+          p_invitation_id: invitation.id,
+          p_claim_token: a[0].claim_token,
+        });
+
+        expectRpcError(result, "P0002");
+      });
+
+      test("an unclaimed (pending) invitation cannot be used to read recipient data", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        // Never claimed — claim_token is null.
+
+        const result = await client.rpc("zvoove_invitation_recipient", {
+          p_invitation_id: invitation.id,
+          p_claim_token: null,
+        });
+
+        expectRpcError(result, "P0002");
+      });
+    });
+
+    describe("recovery integration — an invitation token is a genuinely usable recovery token", () => {
+      test("consume_applicant_recovery_token accepts a T6-issued token and rotates the applicant off the T5 placeholder", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        // This suite calls the RPC layer directly with a synthetic hash
+        // (never a real raw token — see placeholderHash()'s own
+        // comment), so it consumes by that same synthetic hash rather
+        // than exercising lib/applicants/tokens.ts's real hashing, which
+        // is unit-tested separately (token-service.test.ts).
+        const hash = placeholderHash();
+        await client.rpc("create_zvoove_invitation_attempt", {
+          p_invitation_id: invitation.id,
+          p_claim_token: claimed[0].claim_token,
+          p_token_hash: hash,
+          p_expires_at: threeDaysFromNow(),
+        });
+
+        const { data: before } = await client.from("applicants").select("resume_token_id").eq("id", applicantId).single();
+        expect(before!.resume_token_id).toBeNull();
+
+        const newResumeTokenId = randomUUID();
+        const consumeResult = expectRpcSuccess(
+          await client.rpc("consume_applicant_recovery_token", {
+            p_token_hash: hash,
+            p_new_resume_token_id: newResumeTokenId,
+            p_new_resume_token_hash: placeholderHash(),
+          }),
+        ) as { resume_token_id: string; redirect_target: string | null }[];
+
+        expect(consumeResult[0].resume_token_id).toBe(newResumeTokenId);
+        // null, not 'documents': an invitation must send a first-time
+        // applicant through the normal onboarding flow, never straight
+        // to Documents.
+        expect(consumeResult[0].redirect_target).toBeNull();
+
+        const { data: after } = await client.from("applicants").select("resume_token_id").eq("id", applicantId).single();
+        expect(after!.resume_token_id).toBe(newResumeTokenId);
+
+        // Single-use: consuming it again fails.
+        const secondConsume = await client.rpc("consume_applicant_recovery_token", {
+          p_token_hash: hash,
+          p_new_resume_token_id: randomUUID(),
+          p_new_resume_token_hash: placeholderHash(),
+        });
+        expectRpcError(secondConsume, "P0002");
+      });
+    });
+
+    test("grants: anon cannot execute any T6 RPC or read the new tables", async () => {
+      const anon = createTestAnonClient();
+      const zeroUuid = "00000000-0000-0000-0000-000000000000";
+
+      const rpcResult = await anon.rpc("claim_zvoove_invitation", { p_id: zeroUuid });
+      expect(rpcResult.error?.code).toBe("42501");
+
+      const selectResult = await anon.from("applicant_invitations").select("*").limit(1);
+      expect(selectResult.error).not.toBeNull();
+
+      const attemptsSelectResult = await anon.from("applicant_invitation_attempts").select("*").limit(1);
+      expect(attemptsSelectResult.error).not.toBeNull();
     });
   });
 });
