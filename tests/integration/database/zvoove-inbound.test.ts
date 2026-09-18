@@ -7,6 +7,7 @@ import { assertSafeTestEnvironment } from "../../helpers/environment";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { ZvooveFetchStub } from "../e2e/helpers/zvoove-fetch-stub";
 import { runZvooveOnboardingCycle } from "@/lib/zvoove/onboarding-cycle";
+import { runZvooveInboundIngestion } from "@/lib/zvoove/inbound/ingestion-service";
 import { consumeApplicantRecovery } from "@/lib/applicants/recovery-service";
 import { POST as postZvooveOnboardingRun } from "@/app/api/internal/zvoove-onboarding/run/route";
 
@@ -206,6 +207,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
       const { data } = await client.from("zvoove_inbound_checkpoint").select("id");
       expect(data).toEqual([]);
     });
+
+    // T8B Part 2 — the durable, explicit first-window marker. Deliberately
+    // NOT inferred from last_confirmed_to === activated_at anywhere in
+    // this codebase (see the 20260922090000 migration's own header
+    // comment for why that equality is not a sound invariant).
+    test("activating leaves initial_window_completed_at NULL until the first successful checkpoint advancement", async () => {
+      const t0 = new Date("2026-01-02T00:00:00.000Z").toISOString();
+      await activate(t0);
+
+      const { data } = await client
+        .from("zvoove_inbound_checkpoint")
+        .select("initial_window_completed_at")
+        .eq("id", 1)
+        .single();
+      expect(data!.initial_window_completed_at).toBeNull();
+    });
   });
 
   describe("ingestion lease acquisition", () => {
@@ -221,6 +238,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
       expect(rows).toHaveLength(1);
       expect(rows[0].ingestion_claim_token).toBeTruthy();
       expect(sameInstant(rows[0].last_confirmed_to as string, t0)).toBe(true);
+    });
+
+    // T8B Part 2 — the caller needs this alongside last_confirmed_to to
+    // decide its window without a second round trip (see
+    // ingestion-service.ts's own windowFrom computation).
+    test("acquiring after activation also returns initial_window_completed_at, null before any success", async () => {
+      await activate(new Date().toISOString());
+      const rows = expectRpcSuccess(await acquireLease()) as Array<{ initial_window_completed_at: string | null }>;
+      expect(rows[0].initial_window_completed_at).toBeNull();
     });
 
     test("a second acquisition while a lease is live returns an empty result (no-op, not an error)", async () => {
@@ -342,6 +368,54 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
 
       const { data } = await client.from("zvoove_inbound_checkpoint").select("ingestion_claim_token").eq("id", 1).single();
       expect(data!.ingestion_claim_token).toBeNull();
+    });
+
+    // T8B Part 2 — the atomic COALESCE that establishes the durable
+    // first-window marker, using the SAME p_new_to that
+    // last_confirmed_to itself receives (never a separately computed
+    // now()), so the two columns can never disagree about when the
+    // first success happened.
+    test("the first successful advancement sets initial_window_completed_at to exactly p_new_to", async () => {
+      const t0 = new Date("2026-03-06T00:00:00.000Z").toISOString();
+      await activate(t0);
+      const lease = expectRpcSuccess(await acquireLease()) as Array<{ ingestion_claim_token: string }>;
+      const newTo = new Date("2026-03-06T00:05:00.000Z").toISOString();
+
+      expectRpcSuccess(
+        await client.rpc("zvoove_inbound_advance_checkpoint", { p_token: lease[0].ingestion_claim_token, p_new_to: newTo }),
+      );
+
+      const { data } = await client
+        .from("zvoove_inbound_checkpoint")
+        .select("last_confirmed_to, initial_window_completed_at")
+        .eq("id", 1)
+        .single();
+      expect(sameInstant(data!.last_confirmed_to, newTo)).toBe(true);
+      expect(sameInstant(data!.initial_window_completed_at, newTo)).toBe(true);
+    });
+
+    test("a later successful advancement never overwrites an already-set initial_window_completed_at", async () => {
+      const t0 = new Date("2026-03-07T00:00:00.000Z").toISOString();
+      await activate(t0);
+      const lease1 = expectRpcSuccess(await acquireLease()) as Array<{ ingestion_claim_token: string }>;
+      const firstTo = new Date("2026-03-07T00:05:00.000Z").toISOString();
+      expectRpcSuccess(
+        await client.rpc("zvoove_inbound_advance_checkpoint", { p_token: lease1[0].ingestion_claim_token, p_new_to: firstTo }),
+      );
+
+      const lease2 = expectRpcSuccess(await acquireLease()) as Array<{ ingestion_claim_token: string }>;
+      const secondTo = new Date("2026-03-07T00:10:00.000Z").toISOString();
+      expectRpcSuccess(
+        await client.rpc("zvoove_inbound_advance_checkpoint", { p_token: lease2[0].ingestion_claim_token, p_new_to: secondTo }),
+      );
+
+      const { data } = await client
+        .from("zvoove_inbound_checkpoint")
+        .select("last_confirmed_to, initial_window_completed_at")
+        .eq("id", 1)
+        .single();
+      expect(sameInstant(data!.last_confirmed_to, secondTo)).toBe(true);
+      expect(sameInstant(data!.initial_window_completed_at, firstTo)).toBe(true); // unchanged by the second advance
     });
 
     test("equal-boundary advancement (new_to == last_confirmed_to) is deliberately allowed", async () => {
@@ -2924,6 +2998,187 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
           .eq("id", 1)
           .single();
         expect(checkpointRow!.ingestion_claim_token).toBeNull();
+      });
+    });
+
+    // ---------------------------------------------------------------------
+    // T0 boundary — initial window (T8B Part 2, minimal design)
+    //
+    // Exercises the real runZvooveInboundIngestion() directly (rather than
+    // the full runZvooveOnboardingCycle()) — the T0 boundary is purely a
+    // T4/ingestion concern, and testing it directly here keeps these tests
+    // fast and keeps them from needing to reason about T5/T6 at all.
+    //
+    // Primary invariant throughout: the exact `From` query parameter this
+    // suite's own ZvooveFetchStub actually received — read back via
+    // fetchStub.calls, which records the full path+query string of every
+    // real (stubbed) request. Nothing here builds correctness around
+    // interpreting lastEditDate — the production code never reads it for
+    // this purpose either.
+    // ---------------------------------------------------------------------
+    describe("T0 boundary — initial window (T8B Part 2)", () => {
+      function lastRequestedFrom(): number {
+        const lastCall = fetchStub.calls[fetchStub.calls.length - 1];
+        const url = new URL(`https://api.zvoove.cloud${lastCall.path}`);
+        const from = url.searchParams.get("From");
+        if (!from) throw new Error("[T0 boundary test] no From parameter on the last recorded request");
+        return new Date(from).getTime();
+      }
+
+      test("the first ingestion request after activation starts exactly at T0, and a candidate discovered under it is processed normally", async () => {
+        const t0 = new Date().toISOString();
+        expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: t0 }));
+
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
+
+        const outcome = await runZvooveInboundIngestion();
+        expect(outcome.outcome).toBe("completed");
+        expect(lastRequestedFrom()).toBe(new Date(t0).getTime());
+
+        // Exact-T0 / post-T0 distinction collapses to the same case here
+        // by design: nothing in the production code branches on the
+        // fixture's own lastEditDate value, only on the query's own From
+        // boundary (asserted above) and the entry's status. This single
+        // test therefore also covers "a post-T0 fixture remains
+        // processable" and "an exact-T0 fixture remains processable" —
+        // there is no separate code path between them to exercise.
+        const inbound = await getInboundByResourceId(resourceId);
+        expect(inbound.status).toBe("discovered");
+      });
+
+      test("a failed first attempt does not advance the checkpoint or set initial_window_completed_at — the retry starts at the same T0", async () => {
+        const t0 = new Date().toISOString();
+        expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: t0 }));
+
+        fetchStub.setChangelogPageStatus(1, 500);
+        const firstAttempt = await runZvooveInboundIngestion();
+        expect(firstAttempt.outcome).toBe("failed");
+
+        const { data: afterFirst } = await client
+          .from("zvoove_inbound_checkpoint")
+          .select("last_confirmed_to, initial_window_completed_at")
+          .eq("id", 1)
+          .single();
+        expect(sameInstant(afterFirst!.last_confirmed_to, t0)).toBe(true);
+        expect(afterFirst!.initial_window_completed_at).toBeNull();
+
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        const secondAttempt = await runZvooveInboundIngestion();
+        expect(secondAttempt.outcome).toBe("completed");
+        expect(lastRequestedFrom()).toBe(new Date(t0).getTime());
+      });
+
+      test("restart-equivalent: repeated failed attempts before any success still leave the checkpoint at T0, and the eventual success still starts exactly at T0", async () => {
+        const t0 = new Date().toISOString();
+        expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: t0 }));
+
+        // Nothing in runZvooveInboundIngestion() relies on any in-process
+        // state carried between calls (a fresh createAdminClient() is
+        // constructed every call) — repeated calls here are exactly
+        // equivalent to a scheduler retrying across process restarts.
+        for (let i = 0; i < 3; i++) {
+          fetchStub.setChangelogPageStatus(1, 500);
+          const attempt = await runZvooveInboundIngestion();
+          expect(attempt.outcome).toBe("failed");
+        }
+
+        const { data: stillAtT0 } = await client
+          .from("zvoove_inbound_checkpoint")
+          .select("last_confirmed_to, initial_window_completed_at")
+          .eq("id", 1)
+          .single();
+        expect(sameInstant(stillAtT0!.last_confirmed_to, t0)).toBe(true);
+        expect(stillAtT0!.initial_window_completed_at).toBeNull();
+
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        const success = await runZvooveInboundIngestion();
+        expect(success.outcome).toBe("completed");
+        expect(lastRequestedFrom()).toBe(new Date(t0).getTime());
+      });
+
+      test("after the first successful advancement, the next ingestion run (equally valid as a same-process tick or a restarted process) uses the normal 5-minute overlap", async () => {
+        const t0 = new Date().toISOString();
+        expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: t0 }));
+
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        const first = await runZvooveInboundIngestion();
+        expect(first.outcome).toBe("completed");
+        if (first.outcome !== "completed") throw new Error("unreachable — asserted above");
+        const advancedTo = first.advancedTo;
+
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        const second = await runZvooveInboundIngestion();
+        expect(second.outcome).toBe("completed");
+
+        const expectedFrom = new Date(advancedTo).getTime() - 5 * 60 * 1000;
+        expect(lastRequestedFrom()).toBe(expectedFrom);
+      });
+
+      test("concurrent first-ever ingestion cycles: existing lease fencing still applies, and initial_window_completed_at is established exactly once — no assertion on which call wins", async () => {
+        const t0 = new Date().toISOString();
+        expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: t0 }));
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+
+        const [a, b] = await Promise.all([runZvooveInboundIngestion(), runZvooveInboundIngestion()]);
+
+        // Contractual invariant only, exactly matching this file's own
+        // Scenario J reasoning — never which specific call wins.
+        for (const outcome of [a, b]) {
+          expect(["completed", "lease_busy"]).toContain(outcome.outcome);
+        }
+        expect([a.outcome, b.outcome].filter((o) => o === "completed").length).toBeGreaterThanOrEqual(1);
+
+        const { data } = await client
+          .from("zvoove_inbound_checkpoint")
+          .select("initial_window_completed_at, ingestion_claim_token")
+          .eq("id", 1)
+          .single();
+        expect(data!.initial_window_completed_at).toBeTruthy();
+        expect(data!.ingestion_claim_token).toBeNull();
+      });
+
+      test("duplicate overlap after the first success still yields no duplicate candidate row, applicant, or invitation", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
+        pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-t0-dup" }, error: null });
+
+        await runZvooveOnboardingCycle();
+        const afterFirst = await getInboundByResourceId(resourceId);
+        expect(afterFirst.status).toBe("imported");
+        const applicantId = afterFirst.applicant_id!;
+        trackedApplicantIds.push(applicantId);
+
+        // A later, normal-overlap tick that re-observes the same
+        // candidate (the real steady-state overlap window, now that
+        // initial_window_completed_at is set) must remain fully
+        // idempotent — this is the pre-existing T4/T5/T6 guarantee,
+        // re-verified specifically under the new two-phase windowing.
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        await runZvooveOnboardingCycle();
+
+        const { data: inboundRows } = await client
+          .from("zvoove_inbound_candidates")
+          .select("id")
+          .eq("zvoove_resource_id", resourceId);
+        expect(inboundRows).toHaveLength(1);
+
+        const { data: applicantRows } = await client.from("applicants").select("id").eq("id", applicantId);
+        expect(applicantRows).toHaveLength(1);
+
+        const { data: invitationRows } = await client
+          .from("applicant_invitations")
+          .select("id, status")
+          .eq("applicant_id", applicantId);
+        expect(invitationRows).toHaveLength(1);
+        expect(invitationRows![0].status).toBe("sent");
+        expect(pipelineResendSendMock).toHaveBeenCalledTimes(1);
       });
     });
 

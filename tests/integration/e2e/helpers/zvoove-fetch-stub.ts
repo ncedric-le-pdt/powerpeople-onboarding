@@ -30,6 +30,7 @@ export type ZvooveCandidateFixture = {
 export class ZvooveFetchStub {
   private readonly originalFetch: typeof fetch;
   private readonly changelogPages = new Map<number, unknown>();
+  private readonly changelogStatuses = new Map<number, number>();
   private readonly candidates = new Map<string, ZvooveCandidateFixture>();
   readonly calls: { path: string }[] = [];
 
@@ -37,8 +38,28 @@ export class ZvooveFetchStub {
     this.originalFetch = globalThis.fetch;
   }
 
+  /**
+   * Configures a successful (200) response for one changelog page.
+   * Mutually exclusive with setChangelogPageStatus() for the same page
+   * number — whichever was called most recently wins, matching a
+   * test's natural "reconfigure this page" intent across successive
+   * attempts (e.g. fail, then retry with success).
+   */
   setChangelogPage(pageNumber: number, body: unknown): void {
+    this.changelogStatuses.delete(pageNumber);
     this.changelogPages.set(pageNumber, body);
+  }
+
+  /**
+   * Simulates a Zvoove-side failure (e.g. a transient 5xx) for one
+   * changelog page. Never a real network failure; a deliberately-
+   * configured non-200 status, exactly like setCandidate()'s own
+   * status/body shape. Mutually exclusive with setChangelogPage() for
+   * the same page number — see its own comment.
+   */
+  setChangelogPageStatus(pageNumber: number, status: number): void {
+    this.changelogPages.delete(pageNumber);
+    this.changelogStatuses.set(pageNumber, status);
   }
 
   setCandidate(resourceId: string, fixture: ZvooveCandidateFixture): void {
@@ -57,6 +78,7 @@ export class ZvooveFetchStub {
   restore(): void {
     vi.stubGlobal("fetch", this.originalFetch);
     this.changelogPages.clear();
+    this.changelogStatuses.clear();
     this.candidates.clear();
     this.calls.length = 0;
   }
@@ -73,6 +95,10 @@ export class ZvooveFetchStub {
 
     if (url.pathname === CHANGELOG_PATH) {
       const pageNumber = Number(url.searchParams.get("PageNumber") ?? "1");
+      const failureStatus = this.changelogStatuses.get(pageNumber);
+      if (failureStatus !== undefined) {
+        return jsonResponse(failureStatus, {});
+      }
       const body = this.changelogPages.get(pageNumber);
       if (body === undefined) {
         throw new Error(

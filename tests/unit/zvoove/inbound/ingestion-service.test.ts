@@ -35,6 +35,15 @@ function page(overrides: {
 describe("runZvooveInboundIngestion", () => {
   const FIXED_NOW = new Date("2026-06-11T10:00:00.000Z");
 
+  // Every steady-state test below models a checkpoint whose first
+  // window already completed at some point before the events under
+  // test — a fixed, arbitrary, clearly-non-null value, distinct from
+  // any last_confirmed_to used in these tests so it can never be
+  // mistaken for one. Explicit on every mock: see the T8B Part 2
+  // fail-open investigation for why this must never be left to
+  // accidentally-`undefined` defaults.
+  const STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT = "2026-06-01T00:00:00.000Z";
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(FIXED_NOW);
@@ -67,7 +76,16 @@ describe("runZvooveInboundIngestion", () => {
   test("computes the window as last_confirmed_to minus the overlap, to now()", async () => {
     const lastConfirmedTo = "2026-06-11T09:00:00.000Z";
     rpcMock
-      .mockResolvedValueOnce({ data: [{ ingestion_claim_token: "token-a", last_confirmed_to: lastConfirmedTo }], error: null })
+      .mockResolvedValueOnce({
+        data: [
+          {
+            ingestion_claim_token: "token-a",
+            last_confirmed_to: lastConfirmedTo,
+            initial_window_completed_at: STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT,
+          },
+        ],
+        error: null,
+      })
       .mockResolvedValueOnce({ data: [{ last_confirmed_to: FIXED_NOW.toISOString() }], error: null });
     getPageMock.mockResolvedValueOnce(page({ entries: [] }));
 
@@ -79,9 +97,74 @@ describe("runZvooveInboundIngestion", () => {
     expect(params.pageNumber).toBe(1);
   });
 
+  test("initial_window_completed_at NULL: the window starts exactly at last_confirmed_to, with no overlap subtracted", async () => {
+    const lastConfirmedTo = "2026-06-11T09:00:00.000Z";
+    rpcMock
+      .mockResolvedValueOnce({
+        data: [{ ingestion_claim_token: "token-a", last_confirmed_to: lastConfirmedTo, initial_window_completed_at: null }],
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: [{ last_confirmed_to: FIXED_NOW.toISOString() }], error: null });
+    getPageMock.mockResolvedValueOnce(page({ entries: [] }));
+
+    await runZvooveInboundIngestion();
+
+    const [params] = getPageMock.mock.calls[0] as [{ from: string; to: string }];
+    expect(params.from).toBe(lastConfirmedTo); // no overlap — see T8B Part 2
+  });
+
+  // T8B Part 2 fail-open investigation: initial_window_completed_at is
+  // safety-critical (NULL vs. a valid timestamp decides whether the
+  // overlap-subtraction branch runs), so an unexpected shape — the
+  // property missing/undefined, or present but not null/a valid
+  // date-parseable string — must fail closed, never silently fall
+  // through to either phase. In particular, a bare `undefined` (e.g.
+  // from a stale PostgREST schema cache still serving the pre-migration
+  // three-column shape) must NOT be treated as "steady-state, overlap
+  // is safe".
+  test("initial_window_completed_at missing from the response (undefined): fails closed, no changelog request, lease released", async () => {
+    rpcMock
+      .mockResolvedValueOnce({
+        data: [{ ingestion_claim_token: "token-a", last_confirmed_to: "2026-06-11T09:00:00.000Z" }], // no initial_window_completed_at key at all
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: true, error: null }); // release
+
+    const result = await runZvooveInboundIngestion();
+
+    expect(result).toEqual({ outcome: "failed", reason: "invalid_lease_shape", pagesRead: 0 });
+    expect(getPageMock).not.toHaveBeenCalled();
+    const releaseCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_release_ingestion_lease");
+    expect(releaseCall?.[1]).toEqual({ p_token: "token-a" });
+  });
+
+  test("initial_window_completed_at malformed (not null, not a valid timestamp): fails closed, no changelog request", async () => {
+    rpcMock
+      .mockResolvedValueOnce({
+        data: [
+          {
+            ingestion_claim_token: "token-a",
+            last_confirmed_to: "2026-06-11T09:00:00.000Z",
+            initial_window_completed_at: "not-a-real-timestamp",
+          },
+        ],
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: true, error: null }); // release
+
+    const result = await runZvooveInboundIngestion();
+
+    expect(result).toEqual({ outcome: "failed", reason: "invalid_lease_shape", pagesRead: 0 });
+    expect(getPageMock).not.toHaveBeenCalled();
+  });
+
   test("only 'Inserted' entries are discovered — Updated/Deleted/etc. are filtered out", async () => {
     rpcMock
-      .mockResolvedValueOnce({ data: [{ ingestion_claim_token: "token-a", last_confirmed_to: "2026-06-11T09:00:00.000Z" }], error: null })
+      .mockResolvedValueOnce({ data: [{
+        ingestion_claim_token: "token-a",
+        last_confirmed_to: "2026-06-11T09:00:00.000Z",
+        initial_window_completed_at: STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT,
+      }], error: null })
       .mockResolvedValueOnce({ data: null, error: null }) // discover call 1
       .mockResolvedValueOnce({ data: [{ last_confirmed_to: FIXED_NOW.toISOString() }], error: null }); // advance
     getPageMock.mockResolvedValueOnce(
@@ -108,7 +191,11 @@ describe("runZvooveInboundIngestion", () => {
     // would have collapsed this down to only the "Updated" entry,
     // silently hiding the "Inserted" event entirely.
     rpcMock
-      .mockResolvedValueOnce({ data: [{ ingestion_claim_token: "token-a", last_confirmed_to: "2026-06-11T09:00:00.000Z" }], error: null })
+      .mockResolvedValueOnce({ data: [{
+        ingestion_claim_token: "token-a",
+        last_confirmed_to: "2026-06-11T09:00:00.000Z",
+        initial_window_completed_at: STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT,
+      }], error: null })
       .mockResolvedValueOnce({ data: null, error: null }) // discover call for candidate 1's Inserted entry
       .mockResolvedValueOnce({ data: [{ last_confirmed_to: FIXED_NOW.toISOString() }], error: null }); // advance
     getPageMock.mockResolvedValueOnce(
@@ -130,7 +217,11 @@ describe("runZvooveInboundIngestion", () => {
 
   test("pages through every page before advancing the checkpoint", async () => {
     rpcMock
-      .mockResolvedValueOnce({ data: [{ ingestion_claim_token: "token-a", last_confirmed_to: "2026-06-11T09:00:00.000Z" }], error: null })
+      .mockResolvedValueOnce({ data: [{
+        ingestion_claim_token: "token-a",
+        last_confirmed_to: "2026-06-11T09:00:00.000Z",
+        initial_window_completed_at: STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT,
+      }], error: null })
       .mockResolvedValueOnce({ data: null, error: null }) // discover, page 1
       .mockResolvedValueOnce({ data: null, error: null }) // discover, page 2
       .mockResolvedValueOnce({ data: [{ last_confirmed_to: FIXED_NOW.toISOString() }], error: null }); // advance
@@ -148,7 +239,11 @@ describe("runZvooveInboundIngestion", () => {
 
   test("a page fetch failure aborts without advancing the checkpoint, and releases the lease", async () => {
     rpcMock
-      .mockResolvedValueOnce({ data: [{ ingestion_claim_token: "token-a", last_confirmed_to: "2026-06-11T09:00:00.000Z" }], error: null })
+      .mockResolvedValueOnce({ data: [{
+        ingestion_claim_token: "token-a",
+        last_confirmed_to: "2026-06-11T09:00:00.000Z",
+        initial_window_completed_at: STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT,
+      }], error: null })
       .mockResolvedValueOnce({ data: true, error: null }); // release
     getPageMock.mockResolvedValueOnce({ success: false, error: { code: "server_error", status: 500 } });
 
@@ -163,7 +258,11 @@ describe("runZvooveInboundIngestion", () => {
 
   test("a discover error (e.g. superseded lease) aborts without advancing the checkpoint", async () => {
     rpcMock
-      .mockResolvedValueOnce({ data: [{ ingestion_claim_token: "token-a", last_confirmed_to: "2026-06-11T09:00:00.000Z" }], error: null })
+      .mockResolvedValueOnce({ data: [{
+        ingestion_claim_token: "token-a",
+        last_confirmed_to: "2026-06-11T09:00:00.000Z",
+        initial_window_completed_at: STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT,
+      }], error: null })
       .mockResolvedValueOnce({ data: null, error: { code: "P0003", message: "lease no longer valid" } }) // discover fails
       .mockResolvedValueOnce({ data: true, error: null }); // release
     getPageMock.mockResolvedValueOnce(page({ entries: [{ candidateId: 1, status: "Inserted" }] }));
@@ -177,7 +276,11 @@ describe("runZvooveInboundIngestion", () => {
 
   test("a superseded lease at advance time (empty result, no error) is reported as failed, not thrown", async () => {
     rpcMock
-      .mockResolvedValueOnce({ data: [{ ingestion_claim_token: "token-a", last_confirmed_to: "2026-06-11T09:00:00.000Z" }], error: null })
+      .mockResolvedValueOnce({ data: [{
+        ingestion_claim_token: "token-a",
+        last_confirmed_to: "2026-06-11T09:00:00.000Z",
+        initial_window_completed_at: STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT,
+      }], error: null })
       .mockResolvedValueOnce({ data: [], error: null }); // advance returns empty
     getPageMock.mockResolvedValueOnce(page({ entries: [] }));
 
@@ -188,7 +291,11 @@ describe("runZvooveInboundIngestion", () => {
 
   test("no call ever sends LastId (correctness never depends on it)", async () => {
     rpcMock
-      .mockResolvedValueOnce({ data: [{ ingestion_claim_token: "token-a", last_confirmed_to: "2026-06-11T09:00:00.000Z" }], error: null })
+      .mockResolvedValueOnce({ data: [{
+        ingestion_claim_token: "token-a",
+        last_confirmed_to: "2026-06-11T09:00:00.000Z",
+        initial_window_completed_at: STEADY_STATE_INITIAL_WINDOW_COMPLETED_AT,
+      }], error: null })
       .mockResolvedValueOnce({ data: [{ last_confirmed_to: FIXED_NOW.toISOString() }], error: null });
     getPageMock.mockResolvedValueOnce(page({ entries: [] }));
 
