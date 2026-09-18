@@ -1,0 +1,53 @@
+# Triggers the Zvoove onboarding cycle (Ticket T8A) by calling the app's
+# own internal Route Handler (app/api/internal/zvoove-onboarding/run/route.ts)
+# over the loopback interface. Intended to be reached only via 127.0.0.1,
+# by this timer, on this VM — see that route's own comment for why network
+# placement alone is NOT relied on as protection here: only a Storage-proxy
+# nginx snippet is committed in this repository
+# (deploy/nginx/supabase-storage-proxy.conf), and its own comment describes
+# the real, uncommitted production server block as proxying via a generic
+# `location /` to this Next.js app with no documented exclusion for
+# internal-only paths. The bearer-secret check inside the route is
+# therefore the primary, mandatory safeguard, not merely defense-in-depth.
+#
+# DO NOT INSTALL/ENABLE/START THIS UNIT YET — see
+# deploy/systemd/README-zvoove-onboarding.md for the required
+# prerequisites (T8B, the T0 activation-boundary mechanism, an explicit
+# T0 choice, and a controlled manual first run) that must all be
+# satisfied first.
+#
+# Type=oneshot: this unit runs to completion and exits — it is not a
+# long-lived daemon. Triggered on a schedule by the companion
+# powerpeople-zvoove-onboarding.timer (see that file), never enabled to
+# start on its own.
+#
+# --fail makes curl exit non-zero on an HTTP error status (401/500/503),
+# so a bad response — including a genuine missing-configuration
+# condition the route itself detects and reports as 503 — shows up as a
+# failed systemd unit (visible via `systemctl status`/`journalctl`)
+# instead of silently succeeding.
+#
+# --max-time bounds only how long THIS curl client process waits — it
+# does not, and cannot, stop the Next.js server's own handler from
+# continuing to execute after curl gives up (Node.js does not abort a
+# request handler merely because the client disconnected, and this
+# route does not check for that). 240 seconds here is an operational/
+# observability value only, not a correctness boundary: overlap safety
+# comes entirely from the existing Zvoove ingestion lease and
+# per-candidate/per-invitation claim fencing already built into T4/T5/T6
+# (proven safe under genuine concurrent execution by their own existing
+# tests), never from this timeout or from this timer's own scheduling
+# arithmetic. See deploy/systemd/README-zvoove-onboarding.md and the T8
+# architecture report for the full reasoning.
+[Unit]
+Description=PowerPeople Zvoove onboarding cycle trigger
+After=powerpeople-onboarding.service
+Requires=powerpeople-onboarding.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/home/cedric/powerpeople-onboarding/.env.local
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 240 \
+  --request POST \
+  --header "Authorization: Bearer ${ZVOOVE_ONBOARDING_CRON_SECRET}" \
+  http://127.0.0.1:3000/api/internal/zvoove-onboarding/run

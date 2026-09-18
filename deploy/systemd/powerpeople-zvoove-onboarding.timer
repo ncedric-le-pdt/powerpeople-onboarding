@@ -1,0 +1,45 @@
+# Schedules powerpeople-zvoove-onboarding.service (see that file).
+#
+# DO NOT INSTALL/ENABLE/START THIS UNIT YET — see
+# deploy/systemd/README-zvoove-onboarding.md.
+#
+# OnUnitActiveSec=5min schedules the NEXT activation attempt 5 minutes
+# after the service unit was last ACTIVATED (started) — not 5 minutes
+# after it last completed (systemd.timer(5): "defines a timer relative
+# to when the unit the timer is activating was last activated"). For a
+# cycle that completes quickly this distinction is invisible; it stops
+# being invisible if a cycle's own duration approaches or exceeds 5
+# minutes, in which case the next scheduled activation can occur while
+# the previous one is still running.
+#
+# That overlap is handled at two independent layers, deliberately, not
+# by this timer's own arithmetic:
+#   - systemd itself does not run two concurrent ExecStart processes
+#     under the same (non-templated) unit name — a start request
+#     arriving while the unit is still "activating" is coalesced
+#     against the already-in-flight activation, not duplicated.
+#   - Even if two invocations of the route's own runZvooveOnboardingCycle()
+#     genuinely overlap SERVER-SIDE (e.g. curl gave up on --max-time
+#     while the Next.js handler kept executing, and a later timer tick's
+#     fresh curl then reaches the server concurrently — curl's own
+#     timeout does not, and cannot, stop the server-side handler), the
+#     actual safety comes from the Zvoove ingestion lease and the
+#     per-candidate/per-invitation claim fencing already built into
+#     T4/T5/T6, proven safe under genuine concurrent execution by their
+#     own existing tests. No additional lock is introduced at this
+#     orchestration layer — see the T8 architecture report for why one
+#     is not needed.
+#
+# Persistent=true: if the VM was down/rebooting when a run would have
+# fired, one run happens shortly after the timer unit is next started,
+# rather than silently skipping straight to the next scheduled interval.
+[Unit]
+Description=Run the PowerPeople Zvoove onboarding cycle every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
