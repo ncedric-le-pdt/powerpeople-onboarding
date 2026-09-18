@@ -14,7 +14,11 @@ export type GetZvooveCandidateChangelogPageParams = {
   pageSize?: number;
 };
 
-const DEFAULT_PAGE_SIZE = 20; // documented max for this endpoint
+// Documented max for this endpoint. Exported so callers (specifically
+// ingestion-service.ts's own pagination-safety checks) can validate the
+// response's echoed pageSize against the exact value actually
+// requested, without redeclaring/duplicating this constant.
+export const DEFAULT_PAGE_SIZE = 20;
 
 /**
  * Fetches one page of GET /temp-staffing-de/v3/candidates/changelog

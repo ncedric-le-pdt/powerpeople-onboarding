@@ -2440,7 +2440,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
 
     function changelogPage(entries: { candidateId: number; status?: string }[]) {
       return {
-        metadata: { pageNumber: 1, pageSize: 20, totalPages: 1, totalRecords: entries.length },
+        // pageNumber: 0 — the server paginates 0-based (confirmed live,
+        // Ticket T8C); every fixture in this file models a single-page
+        // result, i.e. the one and only page, which is always page 0.
+        metadata: { pageNumber: 0, pageSize: 20, totalPages: 1, totalRecords: entries.length },
         data: entries.map((e) => ({
           candidateId: e.candidateId,
           status: e.status ?? "Inserted",
@@ -2521,7 +2524,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateEmail = pipelineEmail();
         const externalPayrollEmployeeNumber = nextSyntheticId();
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, {
           status: 200,
           body: pipelineCandidate({ id: candidateId, email: candidateEmail, externalPayrollEmployeeNumber }),
@@ -2613,7 +2616,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const resourceId = trackCandidateId(candidateId);
 
         fetchStub.setChangelogPage(
-          1,
+          0,
           changelogPage([
             { candidateId },
             { candidateId },
@@ -2647,7 +2650,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
         pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-b-1" }, error: null });
 
@@ -2662,7 +2665,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         // processing_failed/import_failed, but the fixture is left
         // configured so a wrongful re-fetch would still return 200
         // rather than crashing the stub and masking the real assertion).
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         await runZvooveOnboardingCycle();
 
         const { data: applicantRows } = await client.from("applicants").select("id").eq("id", applicantId);
@@ -2683,7 +2686,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, {
           status: 200,
           body: pipelineCandidate({ id: candidateId, externalPayrollEmployeeNumber: null }),
@@ -2705,7 +2708,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId, email: null }) });
 
         await runZvooveOnboardingCycle();
@@ -2721,7 +2724,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
         pipelineResendSendMock.mockResolvedValueOnce({ data: null, error: { name: "pipeline_e2e_provider_failure" } });
 
@@ -2747,7 +2750,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const failedAttempt = attemptsAfterFailure![0];
         expect(failedAttempt.status).toBe("failed");
 
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-e-retry" }, error: null });
         await runZvooveOnboardingCycle();
 
@@ -2790,7 +2793,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 404 });
 
         await runZvooveOnboardingCycle();
@@ -2799,7 +2802,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         expect(inbound.consecutive_not_found_count).toBe(1);
         expect(inbound.first_not_found_at).toBeTruthy();
 
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         await runZvooveOnboardingCycle();
         inbound = await getInboundByResourceId(resourceId);
         expect(inbound.status).toBe("processing_failed");
@@ -2811,7 +2814,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 404 });
 
         // Observation 1 (real service) — establishes first_not_found_at.
@@ -2829,7 +2832,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
 
         // Observations 2-6 (real service each time).
         for (let i = 0; i < 5; i++) {
-          fetchStub.setChangelogPage(1, emptyChangelogPage());
+          fetchStub.setChangelogPage(0, emptyChangelogPage());
           await runZvooveOnboardingCycle();
         }
 
@@ -2844,7 +2847,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         // configuring a fixture for it here and asserting the row is
         // unchanged proves it was never re-claimed).
         fetchStub.clearCandidate(resourceId);
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         await runZvooveOnboardingCycle();
 
         const inboundAfter = await getInboundByResourceId(resourceId);
@@ -2857,7 +2860,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 404 });
         await runZvooveOnboardingCycle();
         await dbPool.query(
@@ -2865,7 +2868,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
           [resourceId],
         );
         for (let i = 0; i < 5; i++) {
-          fetchStub.setChangelogPage(1, emptyChangelogPage());
+          fetchStub.setChangelogPage(0, emptyChangelogPage());
           await runZvooveOnboardingCycle();
         }
         const blocked = await getInboundByResourceId(resourceId);
@@ -2876,7 +2879,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         );
 
         fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-h" }, error: null });
         await runZvooveOnboardingCycle();
 
@@ -2896,13 +2899,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 404 });
         await runZvooveOnboardingCycle();
         const afterFirst404 = await getInboundByResourceId(resourceId);
         expect(afterFirst404.consecutive_not_found_count).toBe(1);
 
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         fetchStub.setCandidate(resourceId, { status: 500 });
         await runZvooveOnboardingCycle();
 
@@ -2917,7 +2920,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
         pipelineResendSendMock.mockResolvedValue({ data: { id: "msg-j" }, error: null });
 
@@ -3031,7 +3034,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
 
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
 
         const outcome = await runZvooveInboundIngestion();
@@ -3053,7 +3056,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const t0 = new Date().toISOString();
         expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: t0 }));
 
-        fetchStub.setChangelogPageStatus(1, 500);
+        fetchStub.setChangelogPageStatus(0, 500);
         const firstAttempt = await runZvooveInboundIngestion();
         expect(firstAttempt.outcome).toBe("failed");
 
@@ -3065,7 +3068,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         expect(sameInstant(afterFirst!.last_confirmed_to, t0)).toBe(true);
         expect(afterFirst!.initial_window_completed_at).toBeNull();
 
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         const secondAttempt = await runZvooveInboundIngestion();
         expect(secondAttempt.outcome).toBe("completed");
         expect(lastRequestedFrom()).toBe(new Date(t0).getTime());
@@ -3080,7 +3083,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         // constructed every call) — repeated calls here are exactly
         // equivalent to a scheduler retrying across process restarts.
         for (let i = 0; i < 3; i++) {
-          fetchStub.setChangelogPageStatus(1, 500);
+          fetchStub.setChangelogPageStatus(0, 500);
           const attempt = await runZvooveInboundIngestion();
           expect(attempt.outcome).toBe("failed");
         }
@@ -3093,7 +3096,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         expect(sameInstant(stillAtT0!.last_confirmed_to, t0)).toBe(true);
         expect(stillAtT0!.initial_window_completed_at).toBeNull();
 
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         const success = await runZvooveInboundIngestion();
         expect(success.outcome).toBe("completed");
         expect(lastRequestedFrom()).toBe(new Date(t0).getTime());
@@ -3103,13 +3106,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const t0 = new Date().toISOString();
         expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: t0 }));
 
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         const first = await runZvooveInboundIngestion();
         expect(first.outcome).toBe("completed");
         if (first.outcome !== "completed") throw new Error("unreachable — asserted above");
         const advancedTo = first.advancedTo;
 
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
         const second = await runZvooveInboundIngestion();
         expect(second.outcome).toBe("completed");
 
@@ -3120,7 +3123,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
       test("concurrent first-ever ingestion cycles: existing lease fencing still applies, and initial_window_completed_at is established exactly once — no assertion on which call wins", async () => {
         const t0 = new Date().toISOString();
         expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: t0 }));
-        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setChangelogPage(0, emptyChangelogPage());
 
         const [a, b] = await Promise.all([runZvooveInboundIngestion(), runZvooveInboundIngestion()]);
 
@@ -3145,7 +3148,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
         pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-t0-dup" }, error: null });
 
@@ -3160,7 +3163,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         // initial_window_completed_at is set) must remain fully
         // idempotent — this is the pre-existing T4/T5/T6 guarantee,
         // re-verified specifically under the new two-phase windowing.
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         await runZvooveOnboardingCycle();
 
         const { data: inboundRows } = await client
@@ -3194,7 +3197,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
 
-        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setChangelogPage(0, changelogPage([{ candidateId }]));
         fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
         pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-route" }, error: null });
 

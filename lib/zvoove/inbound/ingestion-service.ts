@@ -1,8 +1,39 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getZvooveCandidateChangelogPage } from "./changelog-service";
+import { getZvooveCandidateChangelogPage, DEFAULT_PAGE_SIZE } from "./changelog-service";
 
 const OVERLAP_MS = 5 * 60 * 1000; // 5 minutes — absorbs undocumented From/To boundary and timezone ambiguity
+
+// Independent safety bound on the pagination loop (Ticket T8C) — never
+// trust metadata.totalPages alone to decide how many requests are safe
+// to make. Chosen to stay well inside the surrounding scheduled-
+// execution envelope, not just under the ingestion lease's own
+// staleness threshold:
+//   - each page fetch times out at 10s (REQUEST_TIMEOUT_MS in
+//     http-client.ts), so a worst-case run where every page fetch takes
+//     the full timeout spends 15 * 10s = 150s on fetches alone.
+//   - the systemd service's own curl --max-time is 240s — the one real
+//     ceiling this bound must stay meaningfully under, not just survive
+//     via fencing. 150s of worst-case fetch time leaves 90s of headroom
+//     inside that 240s envelope for everything pagination itself
+//     doesn't account for: up to 15 * 20 = 300 candidate-discovery RPC
+//     calls in the (extreme, all-Inserted) worst case, the final
+//     checkpoint-advancement call, and ordinary response-handling/
+//     orchestration overhead — comfortable margin even if those RPCs
+//     ran unusually slowly, not a razor's-edge fit.
+//   - 150s worst case is also comfortably under the 30-minute ingestion-
+//     lease staleness threshold, so a legitimately slow-but-succeeding
+//     run still can't have its own lease stolen out from under it.
+//   - in realistic conditions (real page-fetch latency far below the
+//     10s ceiling), 15 pages completes in well under 15s.
+//   - 15 pages at the 20-record PageSize this client always requests is
+//     300 records per run — comfortably enough for real 5-10 minute
+//     steady-state polling, deliberately not sized to silently absorb
+//     an enormous catch-up backlog: a legitimate backlog beyond this
+//     must fail closed (see below) and wait for an operator, not run an
+//     ever-longer cycle that fights the scheduler's own 5-minute
+//     cadence and the caller's 240s execution envelope.
+const MAX_CHANGELOG_PAGES = 15;
 
 export type IngestionRunOutcome =
   | { outcome: "not_activated" }
@@ -80,16 +111,57 @@ export async function runZvooveInboundIngestion(): Promise<IngestionRunOutcome> 
 
   let pagesRead = 0;
   let discovered = 0;
-  let pageNumber = 1;
+  // 0-based — confirmed by live investigation (Ticket T8C): the server
+  // paginates candidates 0..totalPages-1, never starting at 1. Sending
+  // PageNumber=1 first (the pre-T8C behavior) always skipped the true
+  // first page's records.
+  let pageNumber = 0;
 
   while (true) {
-    const pageResult = await getZvooveCandidateChangelogPage({ from: windowFrom, to: windowTo, pageNumber });
+    if (pagesRead >= MAX_CHANGELOG_PAGES) {
+      console.error("zvoove_inbound_ingestion_max_pages_exceeded", {});
+      await releaseLeaseBestEffort(supabase, token);
+      return { outcome: "failed", reason: "max_pages_exceeded", pagesRead };
+    }
+
+    const pageResult = await getZvooveCandidateChangelogPage({
+      from: windowFrom,
+      to: windowTo,
+      pageNumber,
+      pageSize: DEFAULT_PAGE_SIZE,
+    });
 
     if (!pageResult.success) {
       await releaseLeaseBestEffort(supabase, token);
       return { outcome: "failed", reason: pageResult.error.code, pagesRead };
     }
     pagesRead += 1;
+
+    const { metadata } = pageResult.page;
+
+    // Fail closed if the server didn't answer the exact question this
+    // request asked (Ticket T8C) — checked per page, not just on the
+    // first one. Confirmed live to be currently echoed faithfully; a
+    // mismatch here is a stronger, more direct signal of a genuine
+    // problem than continuing to trust unvalidated metadata would be.
+    if (metadata.pageNumber !== pageNumber || metadata.pageSize !== DEFAULT_PAGE_SIZE) {
+      console.error("zvoove_inbound_page_metadata_mismatch", {});
+      await releaseLeaseBestEffort(supabase, token);
+      return { outcome: "failed", reason: "page_metadata_mismatch", pagesRead };
+    }
+
+    // zvooveCandidateChangelogPageSchema already guarantees totalPages
+    // is an integer (z.number().int()) — it does not, and cannot via a
+    // bare type check, guarantee it is non-negative. A negative value
+    // is nonsensical and must never be trusted to drive pagination
+    // (see the corrected termination condition below, which would
+    // otherwise silently treat it as "no more pages" with no signal
+    // that the metadata itself was invalid).
+    if (metadata.totalPages < 0) {
+      console.error("zvoove_inbound_invalid_total_pages", {});
+      await releaseLeaseBestEffort(supabase, token);
+      return { outcome: "failed", reason: "invalid_total_pages", pagesRead };
+    }
 
     const insertedResourceIds = (pageResult.page.data ?? [])
       .filter((entry) => entry.status === "Inserted")
@@ -109,7 +181,17 @@ export async function runZvooveInboundIngestion(): Promise<IngestionRunOutcome> 
       discovered += 1;
     }
 
-    if (pageNumber >= pageResult.page.metadata.totalPages) {
+    // Corrected 0-based termination (Ticket T8C): totalPages is a page
+    // COUNT (valid indices 0..totalPages-1), so the last valid index is
+    // totalPages-1, not totalPages itself. Deliberately reads THIS
+    // page's own totalPages on every iteration — never frozen from
+    // page 0 — since the OpenAPI contract does not document snapshot
+    // pagination or a stable totalPages across separate requests, and a
+    // live-changing changelog is not currently proven to be an error.
+    // The independent MAX_CHANGELOG_PAGES bound above is what protects
+    // against a moving or malformed target, not an assumption that
+    // totalPages must stay constant.
+    if (pageNumber + 1 >= metadata.totalPages) {
       break;
     }
     pageNumber += 1;
