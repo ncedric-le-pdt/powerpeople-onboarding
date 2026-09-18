@@ -1,0 +1,108 @@
+import { vi } from "vitest";
+
+// The OpenAPI spec's only documented server (see lib/zvoove/config.ts's
+// ZVOOVE_BASE_URL) — fixed, not env-configurable, so matching by
+// hostname here can never accidentally diverge from what the real
+// client actually calls.
+const ZVOOVE_HOST = "api.zvoove.cloud";
+
+const CHANGELOG_PATH = "/temp-staffing-de/v3/candidates/changelog";
+const CANDIDATE_PATH_PATTERN = /^\/temp-staffing-de\/v3\/candidates\/([^/]+)$/;
+
+export type ZvooveCandidateFixture = {
+  status: number;
+  body?: unknown;
+};
+
+/**
+ * A selective global-fetch stub for the real pipeline integration
+ * suite: intercepts ONLY requests to api.zvoove.cloud and delegates
+ * every other request (including every real call the local Supabase
+ * client makes to PostgREST) to the original, un-stubbed fetch.
+ *
+ * Never makes a real network request to Zvoove itself — every
+ * intercepted request is answered from an in-memory fixture, and an
+ * unconfigured Zvoove endpoint/fixture throws loudly rather than
+ * silently passing through or returning an empty success, so a test
+ * can never accidentally pass by talking to the real API or by
+ * papering over a request it didn't expect.
+ */
+export class ZvooveFetchStub {
+  private readonly originalFetch: typeof fetch;
+  private readonly changelogPages = new Map<number, unknown>();
+  private readonly candidates = new Map<string, ZvooveCandidateFixture>();
+  readonly calls: { path: string }[] = [];
+
+  constructor() {
+    this.originalFetch = globalThis.fetch;
+  }
+
+  setChangelogPage(pageNumber: number, body: unknown): void {
+    this.changelogPages.set(pageNumber, body);
+  }
+
+  setCandidate(resourceId: string, fixture: ZvooveCandidateFixture): void {
+    this.candidates.set(resourceId, fixture);
+  }
+
+  clearCandidate(resourceId: string): void {
+    this.candidates.delete(resourceId);
+  }
+
+  install(): void {
+    vi.stubGlobal("fetch", this.handleFetch);
+  }
+
+  /** Restores the real global fetch. Call in afterEach — never skip. */
+  restore(): void {
+    vi.stubGlobal("fetch", this.originalFetch);
+    this.changelogPages.clear();
+    this.candidates.clear();
+    this.calls.length = 0;
+  }
+
+  private handleFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(rawUrl);
+
+    if (url.hostname !== ZVOOVE_HOST) {
+      return this.originalFetch(input, init);
+    }
+
+    this.calls.push({ path: url.pathname + url.search });
+
+    if (url.pathname === CHANGELOG_PATH) {
+      const pageNumber = Number(url.searchParams.get("PageNumber") ?? "1");
+      const body = this.changelogPages.get(pageNumber);
+      if (body === undefined) {
+        throw new Error(
+          `[ZvooveFetchStub] unexpected changelog page requested (PageNumber=${pageNumber}) — ` +
+            "no fixture configured via setChangelogPage(). Real Zvoove was NOT called.",
+        );
+      }
+      return jsonResponse(200, body);
+    }
+
+    const match = url.pathname.match(CANDIDATE_PATH_PATTERN);
+    if (match) {
+      const resourceId = decodeURIComponent(match[1]);
+      const fixture = this.candidates.get(resourceId);
+      if (!fixture) {
+        throw new Error(
+          `[ZvooveFetchStub] unexpected candidate-detail request for resource id "${resourceId}" — ` +
+            "no fixture configured via setCandidate(). Real Zvoove was NOT called.",
+        );
+      }
+      return jsonResponse(fixture.status, fixture.body ?? {});
+    }
+
+    throw new Error(`[ZvooveFetchStub] unexpected Zvoove endpoint requested: ${url.pathname}. Real Zvoove was NOT called.`);
+  };
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}

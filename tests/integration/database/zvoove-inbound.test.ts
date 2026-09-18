@@ -1,11 +1,47 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import { assertSafeTestEnvironment } from "../../helpers/environment";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
+import { ZvooveFetchStub } from "../e2e/helpers/zvoove-fetch-stub";
+import { runZvooveOnboardingCycle } from "@/lib/zvoove/onboarding-cycle";
+import { consumeApplicantRecovery } from "@/lib/applicants/recovery-service";
+import { POST as postZvooveOnboardingRun } from "@/app/api/internal/zvoove-onboarding/run/route";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
+
+// Mocked once, at module scope, for the "Pipeline E2E" describe block
+// far below (real T4/T5/T6/T8A services against local Postgres). Every
+// other describe block in this file never imports any server-only
+// application code (they call the RPC layer directly through plain
+// Supabase clients), so this has zero effect on them.
+//
+// "server-only" is a no-op outside a bundler that aliases it for the
+// browser (see its own package.json "browser" field) — Vitest's plain
+// Node resolution never triggers that, so this mock is not strictly
+// required the way it was for a unit test that also re-imports the
+// mocked module's own actual implementation (see
+// tests/unit/zvoove/onboarding-run-route.test.ts's own comment on this
+// exact point) — kept anyway, for the same defensive reason that test
+// keeps it, since the real cost of a wrong assumption here (a
+// server-only guard unexpectedly firing partway through this file's
+// 250+ tests) is far higher than the cost of one inert mock.
+vi.mock("server-only", () => ({}));
+
+// A plain class, not an arrow-function vi.fn() implementation (which
+// cannot be invoked with `new`) — see
+// tests/unit/email/send-zvoove-invitation-email.test.ts's identical
+// convention. Only the "resend" package itself is mocked; the real
+// sendZvooveInvitationEmail() (env checks, template rendering, error
+// mapping) always executes for real.
+const pipelineResendSendMock = vi.fn();
+vi.mock("resend", () => ({
+  Resend: class {
+    emails = { send: pipelineResendSendMock };
+  },
+}));
 
 function resourceId(): string {
   return `zvoove-inbound-test-${Date.now()}-${randomUUID()}`;
@@ -2156,6 +2192,743 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     });
   });
 });
+
+// =========================================================================
+// Full pipeline E2E — real T4/T5/T6/T8A TypeScript services against local
+// Postgres (Pipeline E2E ticket).
+//
+// Deliberately appended into this same file, not a new one — same reason
+// as every other describe block above: runZvooveOnboardingCycle() calls
+// the real runZvooveInboundIngestion(), which claims the SAME
+// zvoove_inbound_checkpoint singleton row every describe block above
+// already shares. A separate file managing that singleton independently
+// races this one whenever Vitest runs both files concurrently (see this
+// file's own "zvoove invitation workflow (T6)" describe block comment for
+// the exact failure mode this already caused once). Tests *within* one
+// file run sequentially, which is what keeps this safe — this block is a
+// sibling top-level describe, not nested inside the RPC-level block
+// above, because it needs its own env-var/fetch-stub/Resend-mock
+// lifecycle that block has no use for.
+//
+// Unlike every describe block above (which calls the RPC layer directly
+// through a plain Supabase client), every test in this block calls the
+// real exported TypeScript functions — runZvooveOnboardingCycle,
+// consumeApplicantRecovery, and the T8A route's own POST — so this is the
+// first place in the suite that proves the actual application code (not
+// just the database it sits on) works end to end. Only two true external
+// boundaries are ever mocked: the Zvoove HTTP API (via ZvooveFetchStub,
+// which delegates every non-Zvoove request — including this file's own
+// Supabase/PostgREST traffic — to the real global fetch) and the "resend"
+// package (see the module-level vi.mock above). Nothing else — not
+// resolvePersonalnummer, not any RPC, not the database client — is ever
+// mocked.
+// =========================================================================
+describe.skipIf(!hasIsolatedTestEnvironment)(
+  "zvoove full pipeline — real T4/T5/T6/T8A services against local Postgres (Pipeline E2E)",
+  () => {
+    let client: SupabaseClient;
+    let dbPool: Pool;
+    let fetchStub: ZvooveFetchStub;
+    // Initialized eagerly (not left undefined until beforeAll runs) so
+    // afterAll's restore loop is a safe no-op — never a masking crash —
+    // if beforeAll throws before reaching the env-capture step below
+    // (e.g. assertSafeTestEnvironment() itself rejects a misconfigured
+    // TEST_SUPABASE_URL). Nothing is ever mutated before that capture
+    // step runs, so "nothing captured" and "nothing to restore" are
+    // always consistent together.
+    let originalEnv: Record<string, string | undefined> = {};
+    const trackedApplicantIds: string[] = [];
+    const trackedResourceIds: string[] = [];
+
+    // Clearly synthetic, never real-looking, values — see this ticket's
+    // own requirement. Distinct from every other describe block's own
+    // env handling in this file, since this is the only block that ever
+    // touches the app-namespace vars at all.
+    const SYNTHETIC_APP_ENV: Record<string, string> = {
+      NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000",
+      ZVOOVE_API_KEY: "test-only-zvoove-api-key-pipeline-e2e",
+      RECOVERY_EMAIL_FROM: "PowerPeople Pipeline Test <onboarding@example.invalid>",
+      RESEND_API_KEY: "test-only-resend-api-key-pipeline-e2e",
+      ZVOOVE_ONBOARDING_CRON_SECRET: "test-only-onboarding-cron-secret-pipeline-e2e",
+    };
+    const ENV_KEYS_TO_RESTORE = [
+      "NEXT_PUBLIC_SUPABASE_URL",
+      "SUPABASE_INTERNAL_URL",
+      "SUPABASE_SECRET_KEY",
+      ...Object.keys(SYNTHETIC_APP_ENV),
+    ];
+
+    beforeAll(() => {
+      // Validated FIRST, before any app-namespace var is touched — the
+      // approved safety pattern. Client/pool are also constructed here,
+      // before the app-namespace mutation below: createTestServiceRoleClient
+      // and createTestDatabasePool each call assertSafeTestEnvironment()
+      // internally too, and that guard rejects TEST_SUPABASE_URL being
+      // same-origin as NEXT_PUBLIC_SUPABASE_URL — which would become true
+      // the instant this block copies the validated local URL into the
+      // app namespace. Building them first, while the app namespace is
+      // still whatever it was before this file ran, sidesteps that
+      // entirely; nothing later in this block calls either factory again.
+      const testConfig = assertSafeTestEnvironment();
+      client = createTestServiceRoleClient();
+      dbPool = createTestDatabasePool();
+
+      originalEnv = {};
+      for (const key of ENV_KEYS_TO_RESTORE) {
+        originalEnv[key] = process.env[key];
+      }
+
+      // The approved env-copy pattern: only already-validated localhost
+      // values are ever assigned, and SUPABASE_INTERNAL_URL is cleared so
+      // it can never win over NEXT_PUBLIC_SUPABASE_URL (see
+      // lib/supabase/urls.ts's own fallback order). Never loads
+      // .env.local, never prints a secret.
+      process.env.NEXT_PUBLIC_SUPABASE_URL = testConfig.supabaseUrl;
+      process.env.SUPABASE_SECRET_KEY = testConfig.serviceRoleKey;
+      delete process.env.SUPABASE_INTERNAL_URL;
+
+      for (const [key, value] of Object.entries(SYNTHETIC_APP_ENV)) {
+        process.env[key] = value;
+      }
+    });
+
+    afterAll(async () => {
+      // Restore semantics are unchanged from the approved pattern when
+      // setup succeeded: originalEnv holds every captured key, so this
+      // loop restores exactly what beforeAll mutated. When beforeAll
+      // failed before capturing anything, originalEnv is still the
+      // empty object from its declaration above, so this loop is a
+      // correct no-op rather than a crash that would mask the real
+      // setup error.
+      for (const key of ENV_KEYS_TO_RESTORE) {
+        const value = originalEnv[key];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      // dbPool may never have been constructed if beforeAll failed
+      // before reaching createTestDatabasePool() (it is only ever
+      // assigned there) — guarded so that failure surfaces as the
+      // original setup error, not a secondary "Cannot read properties
+      // of undefined" from cleanup.
+      if (dbPool) {
+        await dbPool.end();
+      }
+    });
+
+    beforeEach(async () => {
+      await dbPool.query("delete from public.zvoove_inbound_checkpoint");
+      fetchStub = new ZvooveFetchStub();
+      fetchStub.install();
+    });
+
+    afterEach(async () => {
+      fetchStub.restore();
+      // Inbound rows first — they reference applicants via applicant_id
+      // (a plain FK, ON DELETE NO ACTION), so they must go before the
+      // applicants themselves. Same ordering as every block above.
+      if (trackedResourceIds.length > 0) {
+        await dbPool.query("delete from public.zvoove_inbound_candidates where zvoove_resource_id = any($1::text[])", [
+          trackedResourceIds,
+        ]);
+        trackedResourceIds.length = 0;
+      }
+      if (trackedApplicantIds.length > 0) {
+        // Cascades to applicant_profiles and zvoove_links (both ON
+        // DELETE CASCADE).
+        await dbPool.query("delete from public.applicants where id = any($1::uuid[])", [trackedApplicantIds]);
+        trackedApplicantIds.length = 0;
+      }
+    });
+
+    let syntheticIdCounter = 0;
+    function nextSyntheticId(): number {
+      syntheticIdCounter += 1;
+      // Date.now() (~1.7e12) * 1000 + counter stays well under
+      // Number.MAX_SAFE_INTEGER (~9e15) and is unique per call within
+      // this file's whole run, including across the sequential tests in
+      // this block.
+      return Date.now() * 1000 + syntheticIdCounter;
+    }
+
+    function pipelineEmail(): string {
+      return `pipeline-e2e-${Date.now()}-${randomUUID()}@example.invalid`;
+    }
+
+    function trackCandidateId(id: number): string {
+      const resId = String(id);
+      trackedResourceIds.push(resId);
+      return resId;
+    }
+
+    async function activatePipelinePolling(): Promise<void> {
+      expectRpcSuccess(await client.rpc("zvoove_inbound_activate_polling", { p_activated_at: new Date().toISOString() }));
+    }
+
+    function changelogPage(entries: { candidateId: number; status?: string }[]) {
+      return {
+        metadata: { pageNumber: 1, pageSize: 20, totalPages: 1, totalRecords: entries.length },
+        data: entries.map((e) => ({
+          candidateId: e.candidateId,
+          status: e.status ?? "Inserted",
+          lastEditDate: new Date().toISOString(),
+        })),
+      };
+    }
+
+    function emptyChangelogPage() {
+      return changelogPage([]);
+    }
+
+    type CandidateOverrides = {
+      id?: number;
+      officeId?: number;
+      firstName?: string;
+      lastName?: string;
+      email?: string | null;
+      externalPayrollEmployeeNumber?: number | null;
+      phone1?: string | null;
+    };
+
+    function pipelineCandidate(overrides: CandidateOverrides = {}) {
+      return {
+        id: overrides.id ?? nextSyntheticId(),
+        officeId: overrides.officeId ?? 100, // seeded office->Mannheim mapping, see 20260917090000
+        firstName: overrides.firstName ?? "Pipeline",
+        lastName: overrides.lastName ?? "Testcandidate",
+        email: overrides.email === undefined ? pipelineEmail() : overrides.email,
+        externalPayrollEmployeeNumber:
+          overrides.externalPayrollEmployeeNumber === undefined ? nextSyntheticId() : overrides.externalPayrollEmployeeNumber,
+        address: { phone1: overrides.phone1 === undefined ? "0151-0000000" : overrides.phone1 },
+      };
+    }
+
+    /**
+     * Extracts the raw recovery token from the rendered invitation
+     * email's HTML body — the only place the real invitation URL is
+     * ever observable in this test (sendZvooveInvitationEmail
+     * deliberately never logs it). In-memory only, never logged.
+     */
+    function extractRecoveryToken(html: string): string {
+      const match = html.match(/\/onboarding\/recover\/([^"'&<\s]+)/);
+      if (!match) {
+        throw new Error("[pipeline e2e] invitation email HTML did not contain a recovery URL");
+      }
+      return decodeURIComponent(match[1]);
+    }
+
+    type InboundRow = {
+      id: string;
+      zvoove_resource_id: string;
+      status: string;
+      applicant_id: string | null;
+      claim_token: string | null;
+      claimed_at: string | null;
+      consecutive_not_found_count: number;
+      first_not_found_at: string | null;
+    };
+
+    async function getInboundByResourceId(resourceId: string): Promise<InboundRow> {
+      const { data } = await client
+        .from("zvoove_inbound_candidates")
+        .select(
+          "id, zvoove_resource_id, status, applicant_id, claim_token, claimed_at, consecutive_not_found_count, first_not_found_at",
+        )
+        .eq("zvoove_resource_id", resourceId)
+        .single();
+      return data as InboundRow;
+    }
+
+    describe("happy path", () => {
+      test("real runZvooveOnboardingCycle() imports a synthetic candidate, sends an invitation by real sendZvooveInvitationEmail(), and the generated token is genuinely consumable exactly once by real consumeApplicantRecovery()", async () => {
+        await activatePipelinePolling();
+
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+        const candidateEmail = pipelineEmail();
+        const externalPayrollEmployeeNumber = nextSyntheticId();
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, {
+          status: 200,
+          body: pipelineCandidate({ id: candidateId, email: candidateEmail, externalPayrollEmployeeNumber }),
+        });
+        pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-happy-path" }, error: null });
+
+        const summary = await runZvooveOnboardingCycle();
+        expect(summary.ingestion.status).toBe("completed");
+        expect(summary.processing.status).toBe("completed");
+        expect(summary.invitations.status).toBe("completed");
+
+        const inbound = await getInboundByResourceId(resourceId);
+        expect(inbound).toMatchObject({
+          status: "imported",
+          claim_token: null,
+          claimed_at: null,
+          consecutive_not_found_count: 0,
+          first_not_found_at: null,
+        });
+        const applicantId = inbound.applicant_id!;
+        trackedApplicantIds.push(applicantId);
+
+        const { data: link } = await client
+          .from("zvoove_links")
+          .select("resource_type, personalnummer, zvoove_resource_id, applicant_id, branch")
+          .eq("applicant_id", applicantId)
+          .single();
+        expect(link).toMatchObject({
+          resource_type: "candidate",
+          personalnummer: String(externalPayrollEmployeeNumber),
+          zvoove_resource_id: resourceId,
+          applicant_id: applicantId,
+          branch: "Mannheim",
+        });
+
+        const { data: applicantRows } = await client.from("applicants").select("id").eq("id", applicantId);
+        expect(applicantRows).toHaveLength(1);
+
+        const { data: profile } = await client
+          .from("applicant_profiles")
+          .select("first_name, last_name, branch")
+          .eq("applicant_id", applicantId)
+          .single();
+        expect(profile).toEqual({ first_name: "Pipeline", last_name: "Testcandidate", branch: "Mannheim" });
+
+        const { data: invitation } = await client
+          .from("applicant_invitations")
+          .select("id, applicant_id, status, sent_at, claim_token")
+          .eq("applicant_id", applicantId)
+          .single();
+        expect(invitation).toMatchObject({ applicant_id: applicantId, status: "sent", claim_token: null });
+        expect(invitation!.sent_at).toBeTruthy();
+
+        const { data: attempts } = await client
+          .from("applicant_invitation_attempts")
+          .select("id, status, resolved_at, recovery_token_id")
+          .eq("invitation_id", invitation!.id);
+        expect(attempts).toHaveLength(1);
+        expect(attempts![0].status).toBe("sent");
+        expect(attempts![0].resolved_at).toBeTruthy();
+
+        expect(pipelineResendSendMock).toHaveBeenCalledTimes(1);
+        const [payload] = pipelineResendSendMock.mock.calls[0];
+        expect(payload.to).toBe(candidateEmail.toLowerCase());
+
+        const rawToken = extractRecoveryToken(payload.html);
+
+        const firstConsume = await consumeApplicantRecovery(rawToken);
+        expect(firstConsume.success).toBe(true);
+        if (!firstConsume.success) throw new Error("unreachable");
+        expect(firstConsume.redirectTarget).toBeNull();
+
+        const { data: applicantAfter } = await client
+          .from("applicants")
+          .select("resume_token_id")
+          .eq("id", applicantId)
+          .single();
+        expect(applicantAfter!.resume_token_id).toBe(firstConsume.resumeTokenId);
+
+        const secondConsume = await consumeApplicantRecovery(rawToken);
+        expect(secondConsume.success).toBe(false);
+      });
+    });
+
+    describe("failure / idempotency scenarios", () => {
+      test("A. duplicate changelog event: the same candidate appearing twice in one page creates no duplicate inbound row, applicant, or invitation", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(
+          1,
+          changelogPage([
+            { candidateId },
+            { candidateId },
+          ]),
+        );
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
+        pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-a" }, error: null });
+
+        await runZvooveOnboardingCycle();
+
+        const { data: inboundRows } = await client
+          .from("zvoove_inbound_candidates")
+          .select("id, applicant_id")
+          .eq("zvoove_resource_id", resourceId);
+        expect(inboundRows).toHaveLength(1);
+        const applicantId = inboundRows![0].applicant_id!;
+        trackedApplicantIds.push(applicantId);
+
+        const { data: applicantRows } = await client.from("applicants").select("id").eq("id", applicantId);
+        expect(applicantRows).toHaveLength(1);
+
+        const { data: invitationRows } = await client
+          .from("applicant_invitations")
+          .select("id")
+          .eq("applicant_id", applicantId);
+        expect(invitationRows).toHaveLength(1);
+      });
+
+      test("B. repeated cycle after successful import/send: no duplicate applicant, already-sent invitation is not re-sent, Resend call count stays at one", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
+        pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-b-1" }, error: null });
+
+        await runZvooveOnboardingCycle();
+        const inboundAfterFirst = await getInboundByResourceId(resourceId);
+        const applicantId = inboundAfterFirst.applicant_id!;
+        trackedApplicantIds.push(applicantId);
+
+        // Second tick: steady state — nothing new in the changelog, and
+        // the candidate would still resolve successfully if re-fetched
+        // (it never should be, since it's no longer discovered/
+        // processing_failed/import_failed, but the fixture is left
+        // configured so a wrongful re-fetch would still return 200
+        // rather than crashing the stub and masking the real assertion).
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        await runZvooveOnboardingCycle();
+
+        const { data: applicantRows } = await client.from("applicants").select("id").eq("id", applicantId);
+        expect(applicantRows).toHaveLength(1);
+
+        const { data: invitation } = await client
+          .from("applicant_invitations")
+          .select("status")
+          .eq("applicant_id", applicantId)
+          .single();
+        expect(invitation!.status).toBe("sent");
+
+        expect(pipelineResendSendMock).toHaveBeenCalledTimes(1);
+      });
+
+      test("C. missing externalPayrollEmployeeNumber: status becomes personalnummer_unresolved, no applicant/invitation/email", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, {
+          status: 200,
+          body: pipelineCandidate({ id: candidateId, externalPayrollEmployeeNumber: null }),
+        });
+
+        await runZvooveOnboardingCycle();
+
+        const inbound = await getInboundByResourceId(resourceId);
+        expect(inbound.status).toBe("personalnummer_unresolved");
+        expect(inbound.applicant_id).toBeNull();
+
+        const { data: links } = await client.from("zvoove_links").select("id").eq("zvoove_resource_id", resourceId);
+        expect(links).toHaveLength(0);
+        expect(pipelineResendSendMock).not.toHaveBeenCalled();
+      });
+
+      test("D. missing/invalid email: status becomes candidate_data_incomplete, no applicant/invitation/email", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId, email: null }) });
+
+        await runZvooveOnboardingCycle();
+
+        const inbound = await getInboundByResourceId(resourceId);
+        expect(inbound.status).toBe("candidate_data_incomplete");
+        expect(inbound.applicant_id).toBeNull();
+        expect(pipelineResendSendMock).not.toHaveBeenCalled();
+      });
+
+      test("E. email provider failure then retry: first attempt recorded failed and retryable, a later pass mints a NEW attempt/token that succeeds, exactly one applicant throughout", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
+        pipelineResendSendMock.mockResolvedValueOnce({ data: null, error: { name: "pipeline_e2e_provider_failure" } });
+
+        await runZvooveOnboardingCycle();
+
+        const inbound = await getInboundByResourceId(resourceId);
+        const applicantId = inbound.applicant_id!;
+        trackedApplicantIds.push(applicantId);
+
+        const { data: invitationAfterFailure } = await client
+          .from("applicant_invitations")
+          .select("id, status, claim_token")
+          .eq("applicant_id", applicantId)
+          .single();
+        expect(invitationAfterFailure!.status).toBe("failed");
+        expect(invitationAfterFailure!.claim_token).toBeNull();
+
+        const { data: attemptsAfterFailure } = await client
+          .from("applicant_invitation_attempts")
+          .select("id, status, recovery_token_id")
+          .eq("invitation_id", invitationAfterFailure!.id);
+        expect(attemptsAfterFailure).toHaveLength(1);
+        const failedAttempt = attemptsAfterFailure![0];
+        expect(failedAttempt.status).toBe("failed");
+
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-e-retry" }, error: null });
+        await runZvooveOnboardingCycle();
+
+        const { data: invitationAfterRetry } = await client
+          .from("applicant_invitations")
+          .select("status")
+          .eq("id", invitationAfterFailure!.id)
+          .single();
+        expect(invitationAfterRetry!.status).toBe("sent");
+
+        const { data: attemptsAfterRetry } = await client
+          .from("applicant_invitation_attempts")
+          .select("id, status, recovery_token_id")
+          .eq("invitation_id", invitationAfterFailure!.id);
+        expect(attemptsAfterRetry).toHaveLength(2);
+
+        // The original failed attempt remains, as history, untouched.
+        const stillPresentFailedAttempt = attemptsAfterRetry!.find((a) => a.id === failedAttempt.id);
+        expect(stillPresentFailedAttempt?.status).toBe("failed");
+
+        // Exactly one OTHER attempt exists — a genuinely new attempt,
+        // never a resend of the same one — and it's the one that
+        // succeeded.
+        const newAttempts = attemptsAfterRetry!.filter((a) => a.id !== failedAttempt.id);
+        expect(newAttempts).toHaveLength(1);
+        expect(newAttempts[0].status).toBe("sent");
+
+        // Genuinely a new attempt/token, proven by comparing the
+        // recovery_token_id row reference (never the raw token itself,
+        // which this suite never logs or exposes).
+        expect(newAttempts[0].recovery_token_id).not.toBe(failedAttempt.recovery_token_id);
+
+        const { data: applicantRows } = await client.from("applicants").select("id").eq("id", applicantId);
+        expect(applicantRows).toHaveLength(1);
+        expect(pipelineResendSendMock).toHaveBeenCalledTimes(2);
+      });
+
+      test("F. candidate 404 below threshold: streak increments without prematurely reaching candidate_not_found", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 404 });
+
+        await runZvooveOnboardingCycle();
+        let inbound = await getInboundByResourceId(resourceId);
+        expect(inbound.status).toBe("processing_failed");
+        expect(inbound.consecutive_not_found_count).toBe(1);
+        expect(inbound.first_not_found_at).toBeTruthy();
+
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        await runZvooveOnboardingCycle();
+        inbound = await getInboundByResourceId(resourceId);
+        expect(inbound.status).toBe("processing_failed");
+        expect(inbound.consecutive_not_found_count).toBe(2);
+      });
+
+      test("G. candidate 404 threshold: >=6 confirmed 404s AND >=30 minutes elapsed (driven through the real service, backdated without a real wait) reaches candidate_not_found and the row is no longer normally claimable", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 404 });
+
+        // Observation 1 (real service) — establishes first_not_found_at.
+        await runZvooveOnboardingCycle();
+
+        // Test-only privileged backdate of first_not_found_at so the
+        // >=30-minute leg of the threshold is already satisfied — never
+        // a real 30-minute wait. Every subsequent 404 OBSERVATION is
+        // still driven through the real processing service; only the
+        // elapsed-time clock is pre-set.
+        await dbPool.query(
+          "update public.zvoove_inbound_candidates set first_not_found_at = now() - interval '40 minutes' where zvoove_resource_id = $1",
+          [resourceId],
+        );
+
+        // Observations 2-6 (real service each time).
+        for (let i = 0; i < 5; i++) {
+          fetchStub.setChangelogPage(1, emptyChangelogPage());
+          await runZvooveOnboardingCycle();
+        }
+
+        const inbound = await getInboundByResourceId(resourceId);
+        expect(inbound.status).toBe("candidate_not_found");
+        expect(inbound.consecutive_not_found_count).toBeGreaterThanOrEqual(6);
+        expect(inbound.claim_token).toBeNull();
+
+        // No longer normally claimable: a further cycle must not even
+        // ask Zvoove about this candidate again (fetchStub throws
+        // loudly on any unconfigured candidate request, so simply not
+        // configuring a fixture for it here and asserting the row is
+        // unchanged proves it was never re-claimed).
+        fetchStub.clearCandidate(resourceId);
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        await runZvooveOnboardingCycle();
+
+        const inboundAfter = await getInboundByResourceId(resourceId);
+        expect(inboundAfter.status).toBe("candidate_not_found");
+        expect(inboundAfter.consecutive_not_found_count).toBe(inbound.consecutive_not_found_count);
+      });
+
+      test("H. candidate_not_found requeue/recovery via the targeted service-role RPC: candidate GET then succeeds, the real pipeline imports normally, streak fields reset, no duplicate applicant", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 404 });
+        await runZvooveOnboardingCycle();
+        await dbPool.query(
+          "update public.zvoove_inbound_candidates set first_not_found_at = now() - interval '40 minutes' where zvoove_resource_id = $1",
+          [resourceId],
+        );
+        for (let i = 0; i < 5; i++) {
+          fetchStub.setChangelogPage(1, emptyChangelogPage());
+          await runZvooveOnboardingCycle();
+        }
+        const blocked = await getInboundByResourceId(resourceId);
+        expect(blocked.status).toBe("candidate_not_found");
+
+        expectRpcSuccess(
+          await client.rpc("zvoove_inbound_requeue_candidate_not_found", { p_id: blocked.id }),
+        );
+
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-h" }, error: null });
+        await runZvooveOnboardingCycle();
+
+        const recovered = await getInboundByResourceId(resourceId);
+        expect(recovered.status).toBe("imported");
+        expect(recovered.consecutive_not_found_count).toBe(0);
+        expect(recovered.first_not_found_at).toBeNull();
+        const applicantId = recovered.applicant_id!;
+        trackedApplicantIds.push(applicantId);
+
+        const { data: applicantRows } = await client.from("applicants").select("id").eq("id", applicantId);
+        expect(applicantRows).toHaveLength(1);
+      });
+
+      test("I. transient non-404 Zvoove failure preserves the existing not-found streak untouched — never increments, never resets", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 404 });
+        await runZvooveOnboardingCycle();
+        const afterFirst404 = await getInboundByResourceId(resourceId);
+        expect(afterFirst404.consecutive_not_found_count).toBe(1);
+
+        fetchStub.setChangelogPage(1, emptyChangelogPage());
+        fetchStub.setCandidate(resourceId, { status: 500 });
+        await runZvooveOnboardingCycle();
+
+        const afterTransient = await getInboundByResourceId(resourceId);
+        expect(afterTransient.status).toBe("processing_failed");
+        expect(afterTransient.consecutive_not_found_count).toBe(1);
+        expect(afterTransient.first_not_found_at).toBe(afterFirst404.first_not_found_at);
+      });
+
+      test("J. concurrent/overlapping cycles: two runZvooveOnboardingCycle() calls racing the same checkpoint lease still produce exactly one applicant, one invitation, and one Resend send", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
+        pipelineResendSendMock.mockResolvedValue({ data: { id: "msg-j" }, error: null });
+
+        // Genuinely overlapping, not serialized: Promise.all invokes both
+        // async functions synchronously up to each one's own first await
+        // (the ingestion-lease RPC call) before either resolves, so both
+        // UPDATEs race the SAME checkpoint row at the database level —
+        // neither cycle waits for the other to finish before starting.
+        const [summaryA, summaryB] = await Promise.all([runZvooveOnboardingCycle(), runZvooveOnboardingCycle()]);
+
+        // Direct proof of ingestion-level lease/fencing (not just the
+        // downstream end-state): the fenced CAS in
+        // zvoove_inbound_acquire_ingestion_lease can let at most one of
+        // two truly concurrent callers observe "completed" — the other
+        // must see "lease_busy". Both cycles' ingestion stage ran for
+        // real (never mocked), so these are the real outcomes, using the
+        // actual IngestionRunOutcome union from lib/zvoove/inbound/
+        // ingestion-service.ts, not assumed/guessed strings.
+        const ingestionOutcomes = [summaryA, summaryB].map((summary) =>
+          summary.ingestion.status === "completed"
+            ? summary.ingestion.result.outcome
+            : `threw:${summary.ingestion.errorName}`,
+        );
+        expect(ingestionOutcomes.filter((outcome) => outcome === "completed")).toHaveLength(1);
+        expect(ingestionOutcomes).toContain("lease_busy");
+
+        // Downstream idempotent final state, unchanged from before.
+        const inbound = await getInboundByResourceId(resourceId);
+        expect(inbound.status).toBe("imported");
+        const applicantId = inbound.applicant_id!;
+        trackedApplicantIds.push(applicantId);
+
+        const { data: applicantRows } = await client.from("applicants").select("id").eq("id", applicantId);
+        expect(applicantRows).toHaveLength(1);
+
+        const { data: invitationRows } = await client
+          .from("applicant_invitations")
+          .select("id, status")
+          .eq("applicant_id", applicantId);
+        expect(invitationRows).toHaveLength(1);
+        expect(invitationRows![0].status).toBe("sent");
+
+        expect(pipelineResendSendMock).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("T8A internal route — real cycle, not mocked", () => {
+      function buildRequest(authorization?: string): Request {
+        const headers = new Headers();
+        if (authorization !== undefined) headers.set("authorization", authorization);
+        return new Request("http://127.0.0.1:3000/api/internal/zvoove-onboarding/run", { method: "POST", headers });
+      }
+
+      test("valid bearer secret reaches the real cycle and the returned status/body match the real classification", async () => {
+        await activatePipelinePolling();
+        const candidateId = nextSyntheticId();
+        const resourceId = trackCandidateId(candidateId);
+
+        fetchStub.setChangelogPage(1, changelogPage([{ candidateId }]));
+        fetchStub.setCandidate(resourceId, { status: 200, body: pipelineCandidate({ id: candidateId }) });
+        pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-route" }, error: null });
+
+        const response = await postZvooveOnboardingRun(
+          buildRequest(`Bearer ${SYNTHETIC_APP_ENV.ZVOOVE_ONBOARDING_CRON_SECRET}`),
+        );
+        const body = await response.json();
+
+        expect(response.status).toBe(200);
+        expect(body.ingestion.status).toBe("completed");
+        expect(body.processing.status).toBe("completed");
+        expect(body.invitations.status).toBe("completed");
+
+        const inbound = await getInboundByResourceId(resourceId);
+        expect(inbound.status).toBe("imported");
+        trackedApplicantIds.push(inbound.applicant_id!);
+      });
+
+      test("invalid bearer secret is rejected with 401 and the real cycle never runs (Zvoove is never called)", async () => {
+        const response = await postZvooveOnboardingRun(buildRequest("Bearer wrong-value"));
+        expect(response.status).toBe(401);
+        expect(fetchStub.calls).toHaveLength(0);
+      });
+    });
+  },
+);
 
 describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — anon/authenticated denial", () => {
   test("anon cannot select from the checkpoint or candidate tables", async () => {
