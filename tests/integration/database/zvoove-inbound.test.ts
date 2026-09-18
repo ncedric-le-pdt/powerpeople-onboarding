@@ -29,7 +29,20 @@ type InboundCandidateRow = {
   attempt_count: number;
   last_attempted_at: string | null;
   last_error_code: string | null;
+  applicant_id: string | null;
 };
+
+function email(): string {
+  return `zvoove-inbound-test-${Date.now()}-${randomUUID()}@example.invalid`;
+}
+
+function placeholderHash(): string {
+  // A syntactically valid, unique-per-call sha256-shaped hex string —
+  // exactly what the real generateResumeTokenPlaceholderHash() produces,
+  // without needing to import server-only application code into a pure
+  // SQL integration test.
+  return randomUUID().replace(/-/g, "").padEnd(64, "0");
+}
 
 // This suite's own dedicated home for the T4 inbound-processing
 // foundation — checkpoint activation/lease semantics and the durable
@@ -41,6 +54,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
   let client: SupabaseClient;
   let dbPool: Pool;
   const trackedCandidateIds: string[] = [];
+  const trackedApplicantIds: string[] = [];
 
   beforeEach(async () => {
     client = createTestServiceRoleClient();
@@ -49,9 +63,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
   });
 
   afterEach(async () => {
+    // Inbound rows first — some reference applicants via applicant_id
+    // (a plain FK, ON DELETE NO ACTION), so they must go before the
+    // applicants themselves.
     if (trackedCandidateIds.length > 0) {
       await dbPool.query("delete from public.zvoove_inbound_candidates where id = any($1::uuid[])", [trackedCandidateIds]);
       trackedCandidateIds.length = 0;
+    }
+    if (trackedApplicantIds.length > 0) {
+      // Cascades to applicant_profiles and zvoove_links (both ON DELETE CASCADE).
+      await dbPool.query("delete from public.applicants where id = any($1::uuid[])", [trackedApplicantIds]);
+      trackedApplicantIds.length = 0;
     }
   });
 
@@ -82,6 +104,29 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     // lease from the first call.
     await client.rpc("zvoove_inbound_release_ingestion_lease", { p_token: token });
     return { row, leaseToken: token };
+  }
+
+  async function discoverAndClaim(): Promise<{ inboundId: string; resourceId: string; claimToken: string }> {
+    const { row } = await discoverOne();
+    const claimed = expectRpcSuccess(
+      await client.rpc("zvoove_inbound_claim_candidate", { p_id: row.id }),
+    ) as InboundCandidateRow[];
+    return { inboundId: row.id, resourceId: row.zvoove_resource_id, claimToken: claimed[0].claim_token! };
+  }
+
+  function importArgs(overrides: Partial<Record<string, unknown>> = {}) {
+    return {
+      p_inbound_candidate_id: overrides.p_inbound_candidate_id,
+      p_claim_token: overrides.p_claim_token,
+      p_personalnummer: overrides.p_personalnummer ?? "PN-DEFAULT",
+      p_zvoove_resource_id: overrides.p_zvoove_resource_id ?? "resource-default",
+      p_zvoove_office_id: overrides.p_zvoove_office_id ?? 100,
+      p_first_name: overrides.p_first_name ?? "Jasin",
+      p_last_name: overrides.p_last_name ?? "Testperson",
+      p_email: overrides.p_email ?? email(),
+      p_phone: overrides.p_phone ?? "0151-1234567",
+      p_resume_token_hash: overrides.p_resume_token_hash ?? placeholderHash(),
+    };
   }
 
   describe("activation", () => {
@@ -616,6 +661,403 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     test("an invalid p_from_status is rejected with P0004", async () => {
       expectRpcError(await client.rpc("zvoove_inbound_requeue_blocked", { p_from_status: "discovered" }), "P0004");
       expectRpcError(await client.rpc("zvoove_inbound_requeue_blocked", { p_from_status: "imported" }), "P0004");
+    });
+  });
+
+  // T5: the atomic import RPC. Deliberately kept in this same file/
+  // describe block (not a separate file) — zvoove_inbound_checkpoint is
+  // a true singleton, and every helper here (discoverAndClaim, activate)
+  // touches it; a second file managing that same singleton independently
+  // races this one whenever vitest runs both files concurrently.
+  describe("zvoove_inbound_import_candidate (T5) — successful import", () => {
+    test("CASE A shape: resolved personalnummer equal to the resource id string", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, resourceId: resId, claimToken } = await discoverAndClaim();
+      const applicantEmail = email();
+
+      const rows = expectRpcSuccess(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({
+            p_inbound_candidate_id: inboundId,
+            p_claim_token: claimToken,
+            p_personalnummer: resId,
+            p_zvoove_resource_id: resId,
+            p_email: applicantEmail,
+          }),
+        ),
+      ) as Array<{ applicant_id: string }>;
+      const applicantId = rows[0].applicant_id;
+      trackedApplicantIds.push(applicantId);
+
+      const { data: applicant } = await client
+        .from("applicants")
+        .select("email, phone, resume_token_hash, resume_token_id")
+        .eq("id", applicantId)
+        .single();
+      expect(applicant!.email).toBe(applicantEmail.toLowerCase());
+      expect(applicant!.phone).toBe("0151-1234567");
+      expect(applicant!.resume_token_hash).toBeTruthy();
+      expect(applicant!.resume_token_id).toBeNull();
+
+      const { data: profile } = await client
+        .from("applicant_profiles")
+        .select("first_name, last_name, branch")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(profile).toEqual({ first_name: "Jasin", last_name: "Testperson", branch: "Mannheim" });
+
+      const { data: link } = await client
+        .from("zvoove_links")
+        .select("personalnummer, zvoove_resource_id, resource_type, zvoove_office_id, branch, applicant_id")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(link).toMatchObject({
+        personalnummer: resId,
+        zvoove_resource_id: resId,
+        resource_type: "candidate",
+        zvoove_office_id: 100,
+        branch: "Mannheim",
+        applicant_id: applicantId,
+      });
+
+      const { data: inbound } = await client
+        .from("zvoove_inbound_candidates")
+        .select("status, applicant_id, claim_token, claimed_at")
+        .eq("id", inboundId)
+        .single();
+      expect(inbound).toMatchObject({ status: "imported", applicant_id: applicantId, claim_token: null, claimed_at: null });
+    });
+
+    test("CASE B shape: resolved personalnummer completely different from the resource id", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const rows = expectRpcSuccess(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({
+            p_inbound_candidate_id: inboundId,
+            p_claim_token: claimToken,
+            p_personalnummer: "PN-987654",
+            p_zvoove_resource_id: "candidate-resource-123",
+          }),
+        ),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(rows[0].applicant_id);
+
+      const { data: link } = await client
+        .from("zvoove_links")
+        .select("personalnummer, zvoove_resource_id")
+        .eq("applicant_id", rows[0].applicant_id)
+        .single();
+      expect(link).toEqual({ personalnummer: "PN-987654", zvoove_resource_id: "candidate-resource-123" });
+    });
+
+    test("the placeholder resume_token_hash exists but constructs no usable resume URL: resume_token_id is NULL", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_import_candidate", importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken })),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(rows[0].applicant_id);
+
+      const { data } = await client.from("applicants").select("resume_token_hash, resume_token_id").eq("id", rows[0].applicant_id).single();
+      expect(data!.resume_token_hash).toMatch(/^[0-9a-f]{1,64}$/i);
+      expect(data!.resume_token_id).toBeNull();
+    });
+  });
+
+  describe("zvoove_inbound_import_candidate (T5) — validation and office resolution", () => {
+    test("blank personalnummer is rejected with P0004", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      expectRpcError(
+        await client.rpc("zvoove_inbound_import_candidate", importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken, p_personalnummer: "  " })),
+        "P0004",
+      );
+    });
+
+    test("unmapped office is rejected with P0004 and creates ZERO applicant/profile/link rows", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const emailAttempt = email();
+
+      expectRpcError(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken, p_zvoove_office_id: 987654321, p_email: emailAttempt }),
+        ),
+        "P0004",
+      );
+
+      const { data: applicantsForAttempt } = await client.from("applicants").select("id").eq("email", emailAttempt);
+      expect(applicantsForAttempt).toHaveLength(0);
+
+      const { data: inbound } = await client
+        .from("zvoove_inbound_candidates")
+        .select("status, applicant_id, claim_token")
+        .eq("id", inboundId)
+        .single();
+      expect(inbound!.applicant_id).toBeNull();
+      expect(inbound!.claim_token).toBe(claimToken);
+    });
+
+    test("wrong claim token is rejected with P0002 and creates ZERO rows", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId } = await discoverAndClaim();
+
+      const emailAttempt = email();
+      expectRpcError(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: randomUUID(), p_email: emailAttempt }),
+        ),
+        "P0002",
+      );
+      const { data: applicantsForAttempt } = await client.from("applicants").select("id").eq("email", emailAttempt);
+      expect(applicantsForAttempt).toHaveLength(0);
+    });
+  });
+
+  describe("zvoove_inbound_import_candidate (T5) — identity conflict classification (named-constraint precision)", () => {
+    test("a normalized email collision is a recognized identity conflict (P0003)", async () => {
+      await activate(new Date().toISOString());
+      const sharedEmail = email();
+
+      const first = await discoverAndClaim();
+      const firstRows = expectRpcSuccess(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: first.inboundId, p_claim_token: first.claimToken, p_personalnummer: "PN-first", p_email: sharedEmail }),
+        ),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(firstRows[0].applicant_id);
+
+      const second = await discoverAndClaim();
+      const collidingEmail = `  ${sharedEmail.toUpperCase()}  `;
+      expectRpcError(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: second.inboundId, p_claim_token: second.claimToken, p_personalnummer: "PN-second", p_email: collidingEmail }),
+        ),
+        "P0003",
+      );
+
+      const { data: onlyOneApplicant } = await client.from("applicants").select("id").eq("email", sharedEmail.toLowerCase());
+      expect(onlyOneApplicant).toHaveLength(1);
+    });
+
+    test("a personalnummer collision is a recognized identity conflict (P0003)", async () => {
+      await activate(new Date().toISOString());
+      const sharedPersonalnummer = `PN-shared-${randomUUID()}`;
+
+      const first = await discoverAndClaim();
+      const firstRows = expectRpcSuccess(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: first.inboundId, p_claim_token: first.claimToken, p_personalnummer: sharedPersonalnummer }),
+        ),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(firstRows[0].applicant_id);
+
+      const second = await discoverAndClaim();
+      expectRpcError(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: second.inboundId, p_claim_token: second.claimToken, p_personalnummer: sharedPersonalnummer }),
+        ),
+        "P0003",
+      );
+
+      const { data: links } = await client.from("zvoove_links").select("applicant_id").eq("personalnummer", sharedPersonalnummer);
+      expect(links).toHaveLength(1);
+    });
+
+    test("an unexpected unique violation (resume_token_hash collision) is NOT mislabeled as identity_conflict — it fails as an internal error (P0005)", async () => {
+      await activate(new Date().toISOString());
+      const fixedHash = placeholderHash();
+
+      const first = await discoverAndClaim();
+      const firstRows = expectRpcSuccess(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: first.inboundId, p_claim_token: first.claimToken, p_resume_token_hash: fixedHash }),
+        ),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(firstRows[0].applicant_id);
+
+      const second = await discoverAndClaim();
+      const error = expectRpcError(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: second.inboundId, p_claim_token: second.claimToken, p_resume_token_hash: fixedHash }),
+        ),
+        "P0005",
+      );
+      expect(error.code).not.toBe("P0003");
+    });
+  });
+
+  describe("zvoove_inbound_import_candidate (T5) — fencing: stale worker cannot commit after reclaim", () => {
+    test("Worker A's stale claim is reclaimed by Worker B; A's import attempt fails safely and creates ZERO rows; B's import succeeds", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, resourceId: resId, claimToken: tokenA } = await discoverAndClaim();
+
+      await dbPool.query("update public.zvoove_inbound_candidates set claimed_at = now() - interval '1 hour' where id = $1", [inboundId]);
+
+      const claimB = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+      ) as InboundCandidateRow[];
+      const tokenB = claimB[0].claim_token!;
+      expect(tokenB).not.toBe(tokenA);
+
+      const emailA = email();
+
+      expectRpcError(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: tokenA, p_personalnummer: "PN-worker-a", p_email: emailA }),
+        ),
+        "P0002",
+      );
+
+      const { data: applicantsForA } = await client.from("applicants").select("id").eq("email", emailA);
+      expect(applicantsForA).toHaveLength(0);
+
+      const { data: inboundAfterA } = await client.from("zvoove_inbound_candidates").select("status, applicant_id").eq("id", inboundId).single();
+      expect(inboundAfterA).toMatchObject({ status: "discovered", applicant_id: null });
+
+      const bRows = expectRpcSuccess(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: tokenB, p_personalnummer: resId }),
+        ),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(bRows[0].applicant_id);
+
+      const { data: inbound } = await client.from("zvoove_inbound_candidates").select("status, applicant_id").eq("id", inboundId).single();
+      expect(inbound).toMatchObject({ status: "imported", applicant_id: bRows[0].applicant_id });
+    });
+
+    test("two genuinely concurrent import attempts on the same claim token: exactly one succeeds, the other creates zero rows", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const connA = await dbPool.connect();
+      const connB = await dbPool.connect();
+      try {
+        const emailA = email();
+        const emailB = email();
+        const hashA = placeholderHash();
+        const hashB = placeholderHash();
+
+        const [resultA, resultB] = await Promise.allSettled([
+          connA.query(
+            "select * from public.zvoove_inbound_import_candidate($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+            [inboundId, claimToken, "PN-conc-a", "resource-conc-a", 100, "Alice", "Testperson", emailA, "0151-1111111", hashA],
+          ),
+          connB.query(
+            "select * from public.zvoove_inbound_import_candidate($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+            [inboundId, claimToken, "PN-conc-b", "resource-conc-b", 100, "Bob", "Testperson", emailB, "0151-2222222", hashB],
+          ),
+        ]);
+
+        const fulfilled = [resultA, resultB].filter((r) => r.status === "fulfilled");
+        const rejected = [resultA, resultB].filter((r) => r.status === "rejected");
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(1);
+
+        const winnerRows = (fulfilled[0] as PromiseFulfilledResult<{ rows: { applicant_id: string }[] }>).value.rows;
+        trackedApplicantIds.push(winnerRows[0].applicant_id);
+
+        const { data: applicants } = await client.from("applicants").select("id").in("email", [emailA, emailB]);
+        expect(applicants).toHaveLength(1);
+
+        const { data: inbound } = await client.from("zvoove_inbound_candidates").select("status, applicant_id").eq("id", inboundId).single();
+        expect(inbound!.status).toBe("imported");
+        expect(inbound!.applicant_id).toBe(winnerRows[0].applicant_id);
+      } finally {
+        connA.release();
+        connB.release();
+      }
+    });
+  });
+
+  describe("zvoove_inbound_import_candidate (T5) — idempotency after import", () => {
+    test("an imported row can never be claimed again", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_import_candidate", importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken })),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(rows[0].applicant_id);
+
+      const reclaim = expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })) as unknown[];
+      expect(reclaim).toEqual([]);
+    });
+  });
+
+  describe("T5 blocked-state additions (candidate_data_incomplete, identity_conflict, import_failed)", () => {
+    async function blockOnT5(status: "candidate_data_incomplete" | "identity_conflict") {
+      const { inboundId, claimToken } = await discoverAndClaim();
+      expectRpcSuccess(
+        await client.rpc("zvoove_inbound_finalize_candidate", {
+          p_id: inboundId,
+          p_claim_token: claimToken,
+          p_status: status,
+          p_zvoove_office_id: 100,
+          p_error_code: status,
+        }),
+      );
+      return inboundId;
+    }
+
+    test("candidate_data_incomplete and identity_conflict rows are never auto-claimable", async () => {
+      await activate(new Date().toISOString());
+      const incompleteId = await blockOnT5("candidate_data_incomplete");
+      const conflictId = await blockOnT5("identity_conflict");
+
+      expect(expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: incompleteId }))).toEqual([]);
+      expect(expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: conflictId }))).toEqual([]);
+    });
+
+    test("controlled requeue accepts candidate_data_incomplete", async () => {
+      await activate(new Date().toISOString());
+      const id = await blockOnT5("candidate_data_incomplete");
+      const requeued = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_requeue_blocked", { p_from_status: "candidate_data_incomplete" }),
+      ) as Array<{ id: string }>;
+      expect(requeued.map((r) => r.id)).toContain(id);
+      const { data } = await client.from("zvoove_inbound_candidates").select("status").eq("id", id).single();
+      expect(data!.status).toBe("discovered");
+    });
+
+    test("controlled requeue accepts identity_conflict", async () => {
+      await activate(new Date().toISOString());
+      const id = await blockOnT5("identity_conflict");
+      const requeued = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_requeue_blocked", { p_from_status: "identity_conflict" }),
+      ) as Array<{ id: string }>;
+      expect(requeued.map((r) => r.id)).toContain(id);
+    });
+
+    test("import_failed rows are automatically claimable again (retryable)", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      expectRpcSuccess(
+        await client.rpc("zvoove_inbound_finalize_candidate", {
+          p_id: inboundId,
+          p_claim_token: claimToken,
+          p_status: "import_failed",
+          p_zvoove_office_id: 100,
+          p_error_code: "P0005",
+        }),
+      );
+      const reclaim = expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })) as unknown[];
+      expect(reclaim).toHaveLength(1);
     });
   });
 });

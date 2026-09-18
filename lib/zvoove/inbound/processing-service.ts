@@ -1,12 +1,19 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getZvooveCandidate } from "../candidate-service";
+import { validateZvooveImportFields } from "./import-validation";
+import { resolvePersonalnummer } from "./personalnummer-resolver";
+import { generateResumeTokenPlaceholderHash } from "./resume-token-placeholder";
 
 export type ProcessCandidateOutcome =
   | { outcome: "not_claimable" }
   | { outcome: "processing_failed"; errorCode: string }
   | { outcome: "office_unmapped"; officeId: number }
+  | { outcome: "candidate_data_incomplete"; officeId: number }
   | { outcome: "personalnummer_unresolved"; officeId: number }
+  | { outcome: "identity_conflict"; officeId: number }
+  | { outcome: "import_failed"; officeId: number; errorCode: string }
+  | { outcome: "imported"; applicantId: string }
   | { outcome: "claim_lost" };
 
 type InboundCandidateRow = {
@@ -15,24 +22,30 @@ type InboundCandidateRow = {
   claim_token: string;
 };
 
+type FinalizeStatus =
+  | "processing_failed"
+  | "office_unmapped"
+  | "candidate_data_incomplete"
+  | "personalnummer_unresolved"
+  | "identity_conflict"
+  | "import_failed";
+
 /**
  * Claims and classifies one durable inbound work item:
- *   claim -> fetch candidate detail (T2's getZvooveCandidate) ->
- *   classify office mapping -> finalize.
+ *   claim -> fetch candidate detail (T2's getZvooveCandidate, reused
+ *   for the office check AND the import fields — no second GET) ->
+ *   office mapping -> candidate-data validation -> Personalnummer
+ *   resolver -> atomic import.
  *
- * Stops honestly at `personalnummer_unresolved` once the office is
- * mapped — no Personalnummer source exists today (per T3), so this
- * function never invents one, and never creates an applicant,
- * applicant_profiles row, or zvoove_links row. That is T5's
- * responsibility, once a legitimate resolution mechanism is
- * authorized.
- *
- * Never throws on an ordinary failure — every branch finalizes the
- * claimed row into a durable, retryable status instead. `claim_lost`
- * means this worker's fencing token was superseded (by a stale-claim
- * reclaim) between claiming and finalizing — its result is discarded;
- * the row remains correctly owned by whichever worker holds the
- * current token.
+ * Never invents a Personalnummer from `zvoove_resource_id` — a stopped
+ * `personalnummer_unresolved` result is the honest, correct outcome
+ * until a legitimate resolution mechanism exists (see
+ * personalnummer-resolver.ts). Never throws on an ordinary failure —
+ * every branch finalizes the claimed row into a durable, retryable
+ * status instead. `claim_lost` means this worker's fencing token was
+ * superseded between claiming and finalizing/importing — its result is
+ * discarded; the row remains correctly owned by whichever worker holds
+ * the current token.
  */
 export async function processZvooveInboundCandidate(inboundCandidateId: string): Promise<ProcessCandidateOutcome> {
   const supabase = createAdminClient();
@@ -65,7 +78,8 @@ export async function processZvooveInboundCandidate(inboundCandidateId: string):
     return finalized ? { outcome: "processing_failed", errorCode: candidateResult.error.code } : { outcome: "claim_lost" };
   }
 
-  const officeId = candidateResult.candidate.officeId;
+  const candidate = candidateResult.candidate;
+  const officeId = candidate.officeId;
 
   const { data: branchRows, error: branchError } = await supabase
     .from("zvoove_office_branches")
@@ -83,18 +97,75 @@ export async function processZvooveInboundCandidate(inboundCandidateId: string):
     return finalized ? { outcome: "office_unmapped", officeId } : { outcome: "claim_lost" };
   }
 
-  // Office is mapped. No legitimate Personalnummer source exists today
-  // (T3) — deliberately stop here rather than assuming
-  // personalnummer := zvoove_resource_id.
-  const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "personalnummer_unresolved", officeId, null);
-  return finalized ? { outcome: "personalnummer_unresolved", officeId } : { outcome: "claim_lost" };
+  // Office is mapped. Validate the four approved import fields against
+  // this same already-fetched candidate — no second Zvoove call.
+  const validation = validateZvooveImportFields(candidate);
+  if (!validation.valid) {
+    const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "candidate_data_incomplete", officeId, "candidate_data_incomplete");
+    return finalized ? { outcome: "candidate_data_incomplete", officeId } : { outcome: "claim_lost" };
+  }
+
+  // Resolve the business Personalnummer — never derived from
+  // candidate.id. Still fails closed today (T3): no legitimate
+  // mechanism exists yet.
+  const resolution = await resolvePersonalnummer(candidate);
+  if (!resolution.resolved) {
+    const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "personalnummer_unresolved", officeId, null);
+    return finalized ? { outcome: "personalnummer_unresolved", officeId } : { outcome: "claim_lost" };
+  }
+
+  // Atomic import. The placeholder resume token hash satisfies
+  // applicants.resume_token_hash's NOT NULL + UNIQUE constraint only —
+  // it is never a usable credential (see resume-token-placeholder.ts).
+  const { data: importRows, error: importError } = await supabase.rpc("zvoove_inbound_import_candidate", {
+    p_inbound_candidate_id: claimed.id,
+    p_claim_token: claimed.claim_token,
+    p_personalnummer: resolution.personalnummer,
+    p_zvoove_resource_id: claimed.zvoove_resource_id,
+    p_zvoove_office_id: officeId,
+    p_first_name: validation.fields.firstName,
+    p_last_name: validation.fields.lastName,
+    p_email: validation.fields.email,
+    p_phone: validation.fields.phone,
+    p_resume_token_hash: generateResumeTokenPlaceholderHash(),
+  });
+
+  if (importError) {
+    if (importError.code === "P0002") {
+      // The claim was already superseded by the time the import
+      // transaction's final fencing CAS ran — nothing was created
+      // (the whole transaction rolled back). Discard silently.
+      return { outcome: "claim_lost" };
+    }
+
+    if (importError.code === "P0003") {
+      const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "identity_conflict", officeId, "identity_conflict");
+      return finalized ? { outcome: "identity_conflict", officeId } : { outcome: "claim_lost" };
+    }
+
+    // Anything else (P0004/P0005/unrecognized) is an unexpected
+    // failure, not a recognized business conflict — retryable, logged
+    // loudly since this path should essentially never fire.
+    console.error("zvoove_inbound_import_candidate_failed", { code: importError.code ?? "UNKNOWN" });
+    const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "import_failed", officeId, importError.code ?? "UNKNOWN");
+    return finalized ? { outcome: "import_failed", officeId, errorCode: importError.code ?? "UNKNOWN" } : { outcome: "claim_lost" };
+  }
+
+  const imported = (importRows as { applicant_id: string }[] | null)?.[0];
+  if (!imported) {
+    // Should not happen if importError is null, but never assume.
+    console.error("zvoove_inbound_import_candidate_empty_result", {});
+    return { outcome: "claim_lost" };
+  }
+
+  return { outcome: "imported", applicantId: imported.applicant_id };
 }
 
 async function finalize(
   supabase: ReturnType<typeof createAdminClient>,
   id: string,
   claimToken: string,
-  status: "processing_failed" | "office_unmapped" | "personalnummer_unresolved",
+  status: FinalizeStatus,
   officeId: number | null,
   errorCode: string | null,
 ): Promise<boolean> {
@@ -123,10 +194,11 @@ export type ProcessingPassSummary = {
 const DEFAULT_BATCH_LIMIT = 20;
 
 /**
- * Processes up to `limit` pending (discovered/processing_failed)
- * inbound work items, one at a time. One candidate's failure — even an
- * unexpected exception — never stops the batch; every outcome
- * (including an unexpected error) is tallied and the pass continues.
+ * Processes up to `limit` pending (discovered/processing_failed/
+ * import_failed) inbound work items, one at a time. One candidate's
+ * failure — even an unexpected exception — never stops the batch;
+ * every outcome (including an unexpected error) is tallied and the
+ * pass continues.
  */
 export async function runZvooveInboundProcessingPass(limit = DEFAULT_BATCH_LIMIT): Promise<ProcessingPassSummary> {
   const supabase = createAdminClient();
@@ -134,7 +206,7 @@ export async function runZvooveInboundProcessingPass(limit = DEFAULT_BATCH_LIMIT
   const { data: rows, error } = await supabase
     .from("zvoove_inbound_candidates")
     .select("id")
-    .in("status", ["discovered", "processing_failed"])
+    .in("status", ["discovered", "processing_failed", "import_failed"])
     .limit(limit);
 
   if (error) {

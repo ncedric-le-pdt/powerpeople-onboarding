@@ -171,6 +171,19 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   { name: "zvoove_inbound_requeue_blocked", args: { p_from_status: "office_unmapped" } },
   { name: "zvoove_inbound_ingestion_lease_staleness_threshold", args: {} },
   { name: "zvoove_inbound_candidate_claim_staleness_threshold", args: {} },
+  // zvoove_inbound_import_candidate (Ticket T5) — service-role-only
+  // infrastructure, never reachable from a browser/applicant/office
+  // session. Same deliberately-invalid-argument convention as every
+  // other entry here; business-logic coverage lives in
+  // zvoove-inbound-import.test.ts.
+  {
+    name: "zvoove_inbound_import_candidate",
+    args: {
+      p_inbound_candidate_id: ZERO_UUID, p_claim_token: ZERO_UUID, p_personalnummer: "x",
+      p_zvoove_resource_id: "x", p_zvoove_office_id: 100, p_first_name: "x", p_last_name: "x",
+      p_email: "x@example.invalid", p_phone: "+49", p_resume_token_hash: "x",
+    },
+  },
 ];
 
 const BUSINESS_TABLES = [
