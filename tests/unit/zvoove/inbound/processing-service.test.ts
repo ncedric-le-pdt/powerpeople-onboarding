@@ -39,6 +39,17 @@ const VALID_CANDIDATE = {
   address: { phone1: "0151-1234567" },
 };
 
+// Every test that reaches a successful candidate-detail GET must queue
+// this as the RPC call immediately after claim — Ticket T8B Part 1
+// added a single, unconditional reset-streak call right after a
+// successful GET, before any downstream branch (office mapping,
+// validation, Personalnummer resolution, import) is attempted. See
+// processing-service.ts's own comment at that call site for why it is
+// one call covering every downstream outcome, not one per branch.
+function resetStreakSuccess(id = "row-1") {
+  return { data: [{ id }], error: null };
+}
+
 describe("processZvooveInboundCandidate", () => {
   test("returns not_claimable when claim finds no row", async () => {
     rpcMock.mockResolvedValueOnce({ data: [], error: null });
@@ -57,27 +68,104 @@ describe("processZvooveInboundCandidate", () => {
     expect(result).toEqual({ outcome: "not_claimable" });
   });
 
-  test("a candidate detail GET failure finalizes as processing_failed with the transport error code", async () => {
+  describe("candidate-detail 404 (Ticket T8B Part 1)", () => {
+    test("a 404 still under threshold routes to the dedicated not-found RPC and reports processing_failed", async () => {
+      rpcMock
+        .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null }) // claim
+        .mockResolvedValueOnce({ data: [{ id: "row-1", status: "processing_failed" }], error: null }); // finalize-not-found
+      getZvooveCandidateMock.mockResolvedValueOnce({ success: false, error: { code: "not_found", status: 404 } });
+
+      const result = await processZvooveInboundCandidate("row-1");
+
+      expect(result).toEqual({ outcome: "processing_failed", errorCode: "not_found" });
+      const call = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate_not_found");
+      expect(call?.[1]).toEqual({ p_id: "row-1", p_claim_token: "token-a" });
+      // Never routes through the generic finalize RPC for a 404.
+      expect(rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate")).toBeUndefined();
+    });
+
+    test("a 404 that crosses both thresholds reports candidate_not_found", async () => {
+      rpcMock
+        .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+        .mockResolvedValueOnce({ data: [{ id: "row-1", status: "candidate_not_found" }], error: null });
+      getZvooveCandidateMock.mockResolvedValueOnce({ success: false, error: { code: "not_found", status: 404 } });
+
+      const result = await processZvooveInboundCandidate("row-1");
+
+      expect(result).toEqual({ outcome: "candidate_not_found" });
+    });
+
+    test("a lost claim while finalizing a 404 (P0002) is reported as claim_lost, not logged as an error", async () => {
+      const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      rpcMock
+        .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+        .mockResolvedValueOnce({ data: null, error: { code: "P0002" } });
+      getZvooveCandidateMock.mockResolvedValueOnce({ success: false, error: { code: "not_found", status: 404 } });
+
+      const result = await processZvooveInboundCandidate("row-1");
+
+      expect(result).toEqual({ outcome: "claim_lost" });
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      consoleErrorSpy.mockRestore();
+    });
+  });
+
+  test("a non-404 candidate-GET failure still finalizes via the unmodified generic RPC — never touches the not-found streak in either direction", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null }) // claim
-      .mockResolvedValueOnce({ data: [{}], error: null }); // finalize
-    getZvooveCandidateMock.mockResolvedValueOnce({ success: false, error: { code: "not_found", status: 404 } });
+      .mockResolvedValueOnce({ data: [{}], error: null }); // generic finalize
+    getZvooveCandidateMock.mockResolvedValueOnce({ success: false, error: { code: "timeout" } });
 
     const result = await processZvooveInboundCandidate("row-1");
 
-    expect(result).toEqual({ outcome: "processing_failed", errorCode: "not_found" });
+    expect(result).toEqual({ outcome: "processing_failed", errorCode: "timeout" });
     const finalizeCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate");
     expect(finalizeCall?.[1]).toMatchObject({
       p_id: "row-1",
       p_claim_token: "token-a",
       p_status: "processing_failed",
-      p_error_code: "not_found",
+      p_error_code: "timeout",
     });
+    expect(rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate_not_found")).toBeUndefined();
+    expect(rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_reset_candidate_not_found_streak")).toBeUndefined();
+  });
+
+  test("a successful GET resets the not-found streak exactly once, before any downstream branch, regardless of the eventual outcome", async () => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null }) // claim
+      .mockResolvedValueOnce(resetStreakSuccess()) // reset streak
+      .mockResolvedValueOnce({ data: [{}], error: null }); // office_unmapped finalize
+    getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: { ...VALID_CANDIDATE, officeId: 999 } });
+    fromMock.mockReturnValueOnce(branchLookup({ data: [], error: null }));
+
+    const result = await processZvooveInboundCandidate("row-1");
+
+    expect(result).toEqual({ outcome: "office_unmapped", officeId: 999 });
+    const resetCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_reset_candidate_not_found_streak");
+    expect(resetCall?.[1]).toEqual({ p_id: "row-1", p_claim_token: "token-a" });
+    // The reset call precedes the office-mapping finalize in the actual call order.
+    expect(rpcMock.mock.invocationCallOrder[rpcMock.mock.calls.indexOf(resetCall!)]).toBeLessThan(
+      rpcMock.mock.invocationCallOrder[rpcMock.mock.calls.length - 1],
+    );
+  });
+
+  test("a lost claim while resetting the streak after a successful GET is reported as claim_lost — no downstream branch is attempted", async () => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce({ data: null, error: { code: "P0002" } }); // reset streak fails
+    getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
+
+    const result = await processZvooveInboundCandidate("row-1");
+
+    expect(result).toEqual({ outcome: "claim_lost" });
+    expect(fromMock).not.toHaveBeenCalled();
+    expect(resolvePersonalnummerMock).not.toHaveBeenCalled();
   });
 
   test("an unmapped office finalizes as office_unmapped — before validation/resolution are ever attempted", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
       .mockResolvedValueOnce({ data: [{}], error: null });
     getZvooveCandidateMock.mockResolvedValueOnce({
       success: true,
@@ -103,6 +191,7 @@ describe("processZvooveInboundCandidate", () => {
   ])("%s finalizes as candidate_data_incomplete — no resolver call, no import attempt", async (_label, overrides) => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
       .mockResolvedValueOnce({ data: [{}], error: null });
     getZvooveCandidateMock.mockResolvedValueOnce({
       success: true,
@@ -121,6 +210,7 @@ describe("processZvooveInboundCandidate", () => {
   test("valid candidate data, unresolved Personalnummer, finalizes as personalnummer_unresolved — never invents one", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
       .mockResolvedValueOnce({ data: [{}], error: null });
     getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
     fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
@@ -138,6 +228,7 @@ describe("processZvooveInboundCandidate", () => {
   test("CASE A: resolver returns personalnummer equal to the resource id string — imports successfully", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null }) // claim
+      .mockResolvedValueOnce(resetStreakSuccess()) // reset streak
       .mockResolvedValueOnce({ data: [{ applicant_id: "applicant-a" }], error: null }); // import
     getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
     fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
@@ -166,6 +257,7 @@ describe("processZvooveInboundCandidate", () => {
     const caseBCandidate = { ...VALID_CANDIDATE, id: 55555 };
     rpcMock
       .mockResolvedValueOnce({ data: [caseBRow], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess("row-2"))
       .mockResolvedValueOnce({ data: [{ applicant_id: "applicant-b" }], error: null });
     getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: caseBCandidate });
     fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
@@ -195,6 +287,7 @@ describe("processZvooveInboundCandidate", () => {
   test("a recognized identity conflict (P0003) finalizes as identity_conflict", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
       .mockResolvedValueOnce({ data: null, error: { code: "P0003", message: "an applicant with this email already exists" } })
       .mockResolvedValueOnce({ data: [{}], error: null }); // finalize
     getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
@@ -211,6 +304,7 @@ describe("processZvooveInboundCandidate", () => {
   test("an unexpected import failure (not P0002/P0003) finalizes as import_failed, retryable", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
       .mockResolvedValueOnce({ data: null, error: { code: "P0005", message: "unexpected unique constraint violation" } })
       .mockResolvedValueOnce({ data: [{}], error: null });
     getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
@@ -227,6 +321,7 @@ describe("processZvooveInboundCandidate", () => {
   test("a superseded claim (P0002) at import time is reported as claim_lost — no finalize call attempted", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
       .mockResolvedValueOnce({ data: null, error: { code: "P0002", message: "claim not found or already finalized" } });
     getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
     fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
@@ -253,6 +348,7 @@ describe("processZvooveInboundCandidate", () => {
   test("only one candidate detail GET is ever made per attempt — no redundant second fetch before import", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
       .mockResolvedValueOnce({ data: [{ applicant_id: "applicant-c" }], error: null });
     getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
     fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
@@ -267,6 +363,7 @@ describe("processZvooveInboundCandidate", () => {
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
       .mockResolvedValueOnce({ data: null, error: { code: "P0005", message: "unexpected" } })
       .mockResolvedValueOnce({ data: [{}], error: null });
     getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
@@ -311,7 +408,7 @@ describe("runZvooveInboundProcessingPass", () => {
     expect(summary.outcomes.not_claimable).toBe(1);
   });
 
-  test("lists discovered/processing_failed/import_failed candidates, honoring the limit", async () => {
+  test("lists discovered/processing_failed/import_failed candidates, honoring the limit — candidate_not_found is deliberately never listed", async () => {
     const inMock = vi.fn(() => ({ limit: vi.fn(() => Promise.resolve({ data: [], error: null })) }));
     fromMock.mockReturnValueOnce({ select: () => ({ in: inMock }) });
 

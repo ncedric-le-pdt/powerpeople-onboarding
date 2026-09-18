@@ -184,6 +184,16 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
       p_email: "x@example.invalid", p_phone: "+49", p_resume_token_hash: "x",
     },
   },
+  // Bounded candidate-detail 404 handling (Ticket T8B Part 1) —
+  // service-role-only infrastructure, never reachable from a browser/
+  // applicant/office session. Same deliberately-invalid-argument
+  // convention as every other entry here; business-logic coverage
+  // lives in zvoove-inbound.test.ts.
+  { name: "zvoove_inbound_candidate_not_found_count_threshold", args: {} },
+  { name: "zvoove_inbound_candidate_not_found_elapsed_threshold", args: {} },
+  { name: "zvoove_inbound_finalize_candidate_not_found", args: { p_id: ZERO_UUID, p_claim_token: ZERO_UUID } },
+  { name: "zvoove_inbound_reset_candidate_not_found_streak", args: { p_id: ZERO_UUID, p_claim_token: ZERO_UUID } },
+  { name: "zvoove_inbound_requeue_candidate_not_found", args: { p_id: ZERO_UUID } },
   // applicant_invitations/applicant_invitation_attempts RPCs (Ticket T6)
   // — service-role-only infrastructure, never reachable from a browser/
   // applicant/office session. Same deliberately-invalid-argument

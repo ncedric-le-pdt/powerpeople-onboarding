@@ -1097,6 +1097,369 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     sent_at: string | null;
   };
 
+  // ---------------------------------------------------------------------
+  // Bounded candidate-detail 404 handling (Ticket T8B Part 1)
+  // ---------------------------------------------------------------------
+  type StreakRow = {
+    status: string;
+    first_not_found_at: string | null;
+    consecutive_not_found_count: number;
+    last_error_code: string | null;
+    claim_token: string | null;
+    claimed_at: string | null;
+    applicant_id: string | null;
+  };
+
+  async function getStreak(inboundId: string): Promise<StreakRow> {
+    const { data } = await client
+      .from("zvoove_inbound_candidates")
+      .select("status, first_not_found_at, consecutive_not_found_count, last_error_code, claim_token, claimed_at, applicant_id")
+      .eq("id", inboundId)
+      .single();
+    return data as StreakRow;
+  }
+
+/** Finalizes one 404 against an ALREADY-held claim token — the exact atomic RPC processing-service.ts calls for a real 404. */
+  async function finalizeNotFound(inboundId: string, claimToken: string) {
+    return expectRpcSuccess(
+      await client.rpc("zvoove_inbound_finalize_candidate_not_found", { p_id: inboundId, p_claim_token: claimToken }),
+    ) as { id: string; status: string }[];
+  }
+
+  /** Claims fresh (the row must currently be un-held/stale-claimed) and finalizes one 404 — for every 404 AFTER the first, since discoverAndClaim() itself already holds the first claim. */
+  async function claimAndFinalizeNotFound(inboundId: string) {
+    const claimed = expectRpcSuccess(
+      await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+    ) as { claim_token: string }[];
+    return finalizeNotFound(inboundId, claimed[0].claim_token);
+  }
+
+  async function ageFirstNotFoundAt(inboundId: string, minutesAgo: number) {
+    await dbPool.query(
+      "update public.zvoove_inbound_candidates set first_not_found_at = now() - ($2 || ' minutes')::interval where id = $1",
+      [inboundId, minutesAgo],
+    );
+  }
+
+  describe("candidate-detail 404 bounded handling (T8B Part 1)", () => {
+    test("first 404: count=1, first_not_found_at set, status stays processing_failed", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const rows = await finalizeNotFound(inboundId, claimToken);
+
+      expect(rows[0].status).toBe("processing_failed");
+      const streak = await getStreak(inboundId);
+      expect(streak.consecutive_not_found_count).toBe(1);
+      expect(streak.first_not_found_at).toBeTruthy();
+      expect(streak.status).toBe("processing_failed");
+      expect(streak.last_error_code).toBe("not_found");
+      expect(streak.claim_token).toBeNull();
+    });
+
+    test("repeated 404s below threshold: count increments, first_not_found_at never moves", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      await finalizeNotFound(inboundId, claimToken);
+      const afterFirst = await getStreak(inboundId);
+
+      await claimAndFinalizeNotFound(inboundId);
+      await claimAndFinalizeNotFound(inboundId);
+      const afterThird = await getStreak(inboundId);
+
+      expect(afterThird.consecutive_not_found_count).toBe(3);
+      expect(afterThird.first_not_found_at).toBe(afterFirst.first_not_found_at);
+      expect(afterThird.status).toBe("processing_failed");
+    });
+
+    test("count >= 6 but elapsed time < 30 minutes: still processing_failed", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      await finalizeNotFound(inboundId, claimToken); // count=1
+      let lastRows;
+      for (let i = 0; i < 5; i++) {
+        lastRows = await claimAndFinalizeNotFound(inboundId); // count -> 6
+      }
+
+      expect(lastRows![0].status).toBe("processing_failed");
+      const streak = await getStreak(inboundId);
+      expect(streak.consecutive_not_found_count).toBe(6);
+      expect(streak.status).toBe("processing_failed");
+    });
+
+    test("elapsed time >= 30 minutes but count < 6: still processing_failed", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      await finalizeNotFound(inboundId, claimToken); // count=1
+      await ageFirstNotFoundAt(inboundId, 45);
+      const rows = await claimAndFinalizeNotFound(inboundId); // count=2, elapsed>=30min
+
+      expect(rows[0].status).toBe("processing_failed");
+      const streak = await getStreak(inboundId);
+      expect(streak.consecutive_not_found_count).toBe(2);
+    });
+
+    test("both thresholds satisfied: escalates to candidate_not_found, claim released", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      await finalizeNotFound(inboundId, claimToken); // count -> 1
+      for (let i = 0; i < 4; i++) {
+        await claimAndFinalizeNotFound(inboundId); // count -> 5
+      }
+      await ageFirstNotFoundAt(inboundId, 45);
+      const rows = await claimAndFinalizeNotFound(inboundId); // count -> 6, elapsed>=30min
+
+      expect(rows[0].status).toBe("candidate_not_found");
+      const streak = await getStreak(inboundId);
+      expect(streak.status).toBe("candidate_not_found");
+      expect(streak.consecutive_not_found_count).toBe(6);
+      expect(streak.claim_token).toBeNull();
+      expect(streak.claimed_at).toBeNull();
+    });
+
+    test("a successful retrieval (reset RPC) followed by a downstream finalize resets the streak", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      await finalizeNotFound(inboundId, claimToken);
+      await claimAndFinalizeNotFound(inboundId); // count=2, active streak
+
+      const claimed = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+      ) as { claim_token: string }[];
+      expectRpcSuccess(
+        await client.rpc("zvoove_inbound_reset_candidate_not_found_streak", { p_id: inboundId, p_claim_token: claimed[0].claim_token }),
+      );
+
+      const afterReset = await getStreak(inboundId);
+      expect(afterReset.first_not_found_at).toBeNull();
+      expect(afterReset.consecutive_not_found_count).toBe(0);
+
+      // A downstream finalize (e.g. office_unmapped) afterward must not
+      // disturb the already-reset streak.
+      await client.rpc("zvoove_inbound_finalize_candidate", {
+        p_id: inboundId,
+        p_claim_token: claimed[0].claim_token,
+        p_status: "office_unmapped",
+        p_zvoove_office_id: 999,
+        p_error_code: "office_unmapped",
+      });
+      const afterFinalize = await getStreak(inboundId);
+      expect(afterFinalize.first_not_found_at).toBeNull();
+      expect(afterFinalize.consecutive_not_found_count).toBe(0);
+    });
+
+    test("a successful retrieval followed by personalnummer_unresolved resets the streak", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      await finalizeNotFound(inboundId, claimToken);
+
+      const claimed = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+      ) as { claim_token: string }[];
+      await client.rpc("zvoove_inbound_reset_candidate_not_found_streak", { p_id: inboundId, p_claim_token: claimed[0].claim_token });
+      await client.rpc("zvoove_inbound_finalize_candidate", {
+        p_id: inboundId,
+        p_claim_token: claimed[0].claim_token,
+        p_status: "personalnummer_unresolved",
+        p_zvoove_office_id: 100,
+        p_error_code: null,
+      });
+
+      const streak = await getStreak(inboundId);
+      expect(streak.status).toBe("personalnummer_unresolved");
+      expect(streak.first_not_found_at).toBeNull();
+      expect(streak.consecutive_not_found_count).toBe(0);
+    });
+
+    test("an inconclusive non-404 failure (timeout) after an existing streak preserves it unchanged", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      await finalizeNotFound(inboundId, claimToken);
+      await claimAndFinalizeNotFound(inboundId); // count=2
+      const before = await getStreak(inboundId);
+
+      const claimed = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+      ) as { claim_token: string }[];
+      // Exactly what processing-service.ts does for a non-404 GET
+      // failure: the generic finalize RPC only, never the reset RPC.
+      await client.rpc("zvoove_inbound_finalize_candidate", {
+        p_id: inboundId,
+        p_claim_token: claimed[0].claim_token,
+        p_status: "processing_failed",
+        p_zvoove_office_id: null,
+        p_error_code: "timeout",
+      });
+
+      const after = await getStreak(inboundId);
+      expect(after.consecutive_not_found_count).toBe(before.consecutive_not_found_count);
+      expect(after.first_not_found_at).toBe(before.first_not_found_at);
+      expect(after.status).toBe("processing_failed");
+      expect(after.last_error_code).toBe("timeout");
+    });
+
+    test.each(["rate_limited", "server_error", "unexpected_status", "unauthorized"])(
+      "an inconclusive non-404 failure (%s) after an existing streak preserves it unchanged",
+      async (errorCode) => {
+        await activate(new Date().toISOString());
+        const { inboundId, claimToken } = await discoverAndClaim();
+        await finalizeNotFound(inboundId, claimToken);
+        const before = await getStreak(inboundId);
+
+        const claimed = expectRpcSuccess(
+          await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+        ) as { claim_token: string }[];
+        await client.rpc("zvoove_inbound_finalize_candidate", {
+          p_id: inboundId,
+          p_claim_token: claimed[0].claim_token,
+          p_status: "processing_failed",
+          p_zvoove_office_id: null,
+          p_error_code: errorCode,
+        });
+
+        const after = await getStreak(inboundId);
+        expect(after.consecutive_not_found_count).toBe(before.consecutive_not_found_count);
+        expect(after.first_not_found_at).toBe(before.first_not_found_at);
+      },
+    );
+
+    test("a 404 after an inconclusive failure increments the previously-preserved streak, not a fresh one", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      await finalizeNotFound(inboundId, claimToken); // count=1
+      const afterFirst404 = await getStreak(inboundId);
+
+      const claimed = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+      ) as { claim_token: string }[];
+      await client.rpc("zvoove_inbound_finalize_candidate", {
+        p_id: inboundId,
+        p_claim_token: claimed[0].claim_token,
+        p_status: "processing_failed",
+        p_zvoove_office_id: null,
+        p_error_code: "network_error",
+      }); // inconclusive — preserves count=1
+
+      const rows = await claimAndFinalizeNotFound(inboundId); // another 404 — should become count=2, not reset to 1
+
+      expect(rows[0].status).toBe("processing_failed");
+      const streak = await getStreak(inboundId);
+      expect(streak.consecutive_not_found_count).toBe(2);
+      expect(streak.first_not_found_at).toBe(afterFirst404.first_not_found_at);
+    });
+
+    test("candidate_not_found is not returned by the normal claim RPC", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      await finalizeNotFound(inboundId, claimToken); // count -> 1
+      for (let i = 0; i < 4; i++) await claimAndFinalizeNotFound(inboundId); // count -> 5
+      await ageFirstNotFoundAt(inboundId, 45);
+      await claimAndFinalizeNotFound(inboundId); // -> candidate_not_found
+
+      const claimAttempt = expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })) as unknown[];
+      expect(claimAttempt).toEqual([]);
+    });
+
+    test("explicit requeue: candidate_not_found -> discovered, streak reset, claims cleared, applicant_id untouched", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      await finalizeNotFound(inboundId, claimToken); // count -> 1
+      for (let i = 0; i < 4; i++) await claimAndFinalizeNotFound(inboundId); // count -> 5
+      await ageFirstNotFoundAt(inboundId, 45);
+      await claimAndFinalizeNotFound(inboundId); // -> candidate_not_found
+
+      const requeued = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_requeue_candidate_not_found", { p_id: inboundId }),
+      ) as { id: string }[];
+      expect(requeued[0].id).toBe(inboundId);
+
+      const streak = await getStreak(inboundId);
+      expect(streak.status).toBe("discovered");
+      expect(streak.first_not_found_at).toBeNull();
+      expect(streak.consecutive_not_found_count).toBe(0);
+      expect(streak.claim_token).toBeNull();
+      expect(streak.claimed_at).toBeNull();
+      expect(streak.applicant_id).toBeNull();
+
+      // Genuinely fresh: immediately claimable again.
+      const claimAttempt = expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })) as unknown[];
+      expect(claimAttempt).toHaveLength(1);
+    });
+
+    test("requeue rejects a row that is not currently candidate_not_found", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId } = await discoverAndClaim(); // still 'discovered', never blocked
+
+      const result = await client.rpc("zvoove_inbound_requeue_candidate_not_found", { p_id: inboundId });
+
+      expectRpcError(result, "P0002");
+    });
+
+    test("requeue rejects a nonexistent id", async () => {
+      const result = await client.rpc("zvoove_inbound_requeue_candidate_not_found", { p_id: randomUUID() });
+      expectRpcError(result, "P0002");
+    });
+
+    test("stale claim fencing: Worker A cannot finalize-not-found or reset-streak after Worker B reclaims", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken: workerAToken } = await discoverAndClaim();
+
+      // Age the claim and let Worker B reclaim it.
+      await dbPool.query("update public.zvoove_inbound_candidates set claimed_at = now() - interval '1 hour' where id = $1", [inboundId]);
+      await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId });
+
+      const notFoundResult = await client.rpc("zvoove_inbound_finalize_candidate_not_found", {
+        p_id: inboundId,
+        p_claim_token: workerAToken,
+      });
+      expectRpcError(notFoundResult, "P0002");
+
+      const resetResult = await client.rpc("zvoove_inbound_reset_candidate_not_found_streak", {
+        p_id: inboundId,
+        p_claim_token: workerAToken,
+      });
+      expectRpcError(resetResult, "P0002");
+    });
+
+    test("an imported (terminal) row can never reach candidate_not_found — it is never claimable again", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, resourceId: resId, claimToken } = await discoverAndClaim();
+      await client.rpc(
+        "zvoove_inbound_import_candidate",
+        importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken, p_personalnummer: resId, p_zvoove_resource_id: resId, p_email: email() }),
+      );
+
+      const streak = await getStreak(inboundId);
+      expect(streak.status).toBe("imported");
+      expect(streak.first_not_found_at).toBeNull();
+      expect(streak.consecutive_not_found_count).toBe(0);
+
+      // Cannot even be claimed, so the not-found RPCs can never be reached.
+      const claimAttempt = expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })) as unknown[];
+      expect(claimAttempt).toEqual([]);
+      const requeueAttempt = await client.rpc("zvoove_inbound_requeue_candidate_not_found", { p_id: inboundId });
+      expectRpcError(requeueAttempt, "P0002");
+    });
+
+    test("no PII is ever introduced into the streak/error metadata", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      await finalizeNotFound(inboundId, claimToken);
+
+      const streak = await getStreak(inboundId);
+      // The only new/error data is a timestamp, an integer, and the
+      // fixed closed string 'not_found' — never an email, name, or
+      // Zvoove resource id in the error code itself.
+      expect(streak.last_error_code).toBe("not_found");
+      expect(typeof streak.consecutive_not_found_count).toBe("number");
+      expect(streak.first_not_found_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    });
+  });
+
   /** Full T5 import via this file's own existing helpers, yielding a genuinely 'imported' inbound row + a real applicant — the exact T6 precondition. */
   async function importAndGetApplicant(): Promise<{ inboundId: string; applicantId: string }> {
     await activate(new Date().toISOString());

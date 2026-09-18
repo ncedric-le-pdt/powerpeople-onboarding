@@ -8,6 +8,7 @@ import { generateResumeTokenPlaceholderHash } from "./resume-token-placeholder";
 export type ProcessCandidateOutcome =
   | { outcome: "not_claimable" }
   | { outcome: "processing_failed"; errorCode: string }
+  | { outcome: "candidate_not_found" }
   | { outcome: "office_unmapped"; officeId: number }
   | { outcome: "candidate_data_incomplete"; officeId: number }
   | { outcome: "personalnummer_unresolved"; officeId: number }
@@ -67,6 +68,20 @@ export async function processZvooveInboundCandidate(inboundCandidateId: string):
   const candidateResult = await getZvooveCandidate(claimed.zvoove_resource_id);
 
   if (!candidateResult.success) {
+    // A 404 is the one candidate-GET failure that gets its own bounded,
+    // atomically-fenced streak/threshold RPC (see the migration's own
+    // header comment for why this is a dedicated RPC rather than a
+    // parameter on the generic finalize call below). Every OTHER
+    // failure code (timeout, network_error, rate_limited, server_error,
+    // unauthorized, forbidden, invalid_response, unexpected_status)
+    // proves neither that the candidate exists nor that it doesn't —
+    // it finalizes exactly as it always has, through the unmodified
+    // generic finalize RPC, and deliberately never touches the
+    // not-found streak in either direction.
+    if (candidateResult.error.code === "not_found") {
+      return finalizeNotFound(supabase, claimed.id, claimed.claim_token);
+    }
+
     const finalized = await finalize(
       supabase,
       claimed.id,
@@ -76,6 +91,20 @@ export async function processZvooveInboundCandidate(inboundCandidateId: string):
       candidateResult.error.code,
     );
     return finalized ? { outcome: "processing_failed", errorCode: candidateResult.error.code } : { outcome: "claim_lost" };
+  }
+
+  // The GET succeeded — this is proof the candidate's Zvoove resource
+  // currently exists, regardless of what happens in any of the several
+  // downstream branches below (office mapping, field validation,
+  // Personalnummer resolution, or import itself). Reset the not-found
+  // streak exactly once here, rather than duplicating the reset at each
+  // of those branches individually. If this fenced reset itself fails
+  // (almost always because the claim was superseded in the moment
+  // between claiming and the GET completing), nothing downstream should
+  // be attempted with a claim_token that is no longer valid anyway.
+  const resetOutcome = await resetNotFoundStreak(supabase, claimed.id, claimed.claim_token);
+  if (resetOutcome === "claim_lost") {
+    return { outcome: "claim_lost" };
   }
 
   const candidate = candidateResult.candidate;
@@ -184,6 +213,71 @@ async function finalize(
     return false;
   }
   return true;
+}
+
+/**
+ * The sole path for a candidate-detail 404. Delegates the entire
+ * streak-increment/threshold decision to the dedicated, atomically-
+ * fenced RPC (see the migration's own header comment for why this is
+ * not a parameter on the generic finalize() above) and maps its result
+ * to the corresponding outcome — `processing_failed` (still under
+ * threshold, retryable next pass) or the new `candidate_not_found`
+ * (threshold reached, blocked until an explicit requeue).
+ */
+async function finalizeNotFound(
+  supabase: ReturnType<typeof createAdminClient>,
+  id: string,
+  claimToken: string,
+): Promise<ProcessCandidateOutcome> {
+  const { data, error } = await supabase.rpc("zvoove_inbound_finalize_candidate_not_found", {
+    p_id: id,
+    p_claim_token: claimToken,
+  });
+
+  if (error) {
+    if (error.code !== "P0002") {
+      console.error("zvoove_inbound_finalize_candidate_not_found_failed", { code: error.code ?? "UNKNOWN" });
+    }
+    return { outcome: "claim_lost" };
+  }
+
+  const row = (data as { id: string; status: string }[] | null)?.[0];
+  if (!row) {
+    console.error("zvoove_inbound_finalize_candidate_not_found_empty_result", {});
+    return { outcome: "claim_lost" };
+  }
+
+  return row.status === "candidate_not_found"
+    ? { outcome: "candidate_not_found" }
+    : { outcome: "processing_failed", errorCode: "not_found" };
+}
+
+/**
+ * Resets the not-found streak after a successful candidate-detail GET —
+ * proof the resource currently exists, independent of what any
+ * downstream branch decides. Called exactly once, before any of those
+ * branches run. Returns "claim_lost" (never throws) on a fencing
+ * failure, so the caller can abandon this attempt the same way every
+ * other lost-claim path in this file already does, rather than
+ * proceeding with a claim_token that is no longer valid.
+ */
+async function resetNotFoundStreak(
+  supabase: ReturnType<typeof createAdminClient>,
+  id: string,
+  claimToken: string,
+): Promise<"reset" | "claim_lost"> {
+  const { error } = await supabase.rpc("zvoove_inbound_reset_candidate_not_found_streak", {
+    p_id: id,
+    p_claim_token: claimToken,
+  });
+
+  if (error) {
+    if (error.code !== "P0002") {
+      console.error("zvoove_inbound_reset_candidate_not_found_streak_failed", { code: error.code ?? "UNKNOWN" });
+    }
+    return "claim_lost";
+  }
+  return "reset";
 }
 
 export type ProcessingPassSummary = {
