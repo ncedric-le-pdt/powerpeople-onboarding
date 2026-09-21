@@ -6,6 +6,7 @@ import { test, expect } from "../helpers/e2e/fixtures";
 import { createSyntheticApplicant, completeEuApplicantProfile } from "../helpers/applicant-fixtures";
 import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 import { expectRpcSuccess } from "../helpers/rpc";
+import { setApplicantWorkflowExportedForTest } from "../helpers/database";
 
 // Ticket 5.13.6: Office Export v1. Getting the applicant to export_ready
 // goes through the real backend RPCs via the service-role test client —
@@ -114,6 +115,7 @@ test.describe("Office Export v1", () => {
   test("Dokumente herunterladen downloads a ZIP containing only Dokumente/, records export history, and never changes workflow status", async ({
     page,
     serviceClient,
+    dbPool,
     tracker,
   }) => {
     const marker = `e2oexp${randomUUID().slice(0, 8)}`;
@@ -179,13 +181,14 @@ test.describe("Office Export v1", () => {
     expect(historyAfterSecond!.map((r) => r.export_version)).toEqual([1, 2]);
 
     // Once the applicant is exported (via a confirmed Zvoove export,
-    // covered by its own dedicated spec — simulated here with a direct
-    // status write, matching this file's existing "not export_ready"
-    // test's own use of serviceClient for state setup rather than
-    // driving the real Zvoove HTTP flow through the UI), the ZIP button
+    // covered by its own dedicated spec — simulated here via the
+    // dedicated test-only helper rather than driving the real Zvoove
+    // HTTP flow through the UI; service_role has no UPDATE grant on
+    // applicant_office_workflow, by design, so this cannot be done
+    // through the ordinary serviceClient REST client), the ZIP button
     // must remain available and still workflow-neutral (Ticket T9.4
     // locked decision).
-    await serviceClient.from("applicant_office_workflow").update({ status: "exported" }).eq("applicant_id", applicantId);
+    await setApplicantWorkflowExportedForTest(dbPool, applicantId);
     await page.reload();
     await expect(workflowCard.getByText("Exportiert", { exact: true })).toBeVisible();
     await expect(workflowCard.getByRole("button", { name: "Dokumente herunterladen" })).toBeVisible();

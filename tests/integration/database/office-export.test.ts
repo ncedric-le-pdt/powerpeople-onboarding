@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, afterAll, describe, expect, test } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
-import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import { createTestDatabasePool, createTestServiceRoleClient, setApplicantWorkflowExportedForTest } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, completeEuApplicantProfile } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
@@ -196,7 +196,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
       // (zvoove_export_finalize_attempt) without pulling in the full
       // Zvoove claim/finalize flow, which is this file's own concern —
       // this test is about the ZIP RPC's behavior, not Zvoove's.
-      await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [applicantId]);
+      await setApplicantWorkflowExportedForTest(dbPool, applicantId);
 
       const result = expectRpcSuccess(await recordExport(applicantId, "Export-v1.zip")) as { export_version: number }[];
       expect(result[0].export_version).toBe(1);

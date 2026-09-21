@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, afterAll, describe, expect, test } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
-import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import { createTestDatabasePool, createTestServiceRoleClient, setApplicantWorkflowExportedForTest } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, completeEuApplicantProfile } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
@@ -272,7 +272,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
       // Directly simulate the ONLY current path to 'exported'
       // (zvoove_export_finalize_attempt) — this file's own concern is
       // the batch ZIP RPC's behavior, not Zvoove's.
-      await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [applicantId]);
+      await setApplicantWorkflowExportedForTest(dbPool, applicantId);
 
       const rows = expectRpcSuccess(await recordBatchExport([applicantId], "batch-already-exported.zip")) as {
         export_version: number;
@@ -286,7 +286,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
     test("C. a mixed batch (one export_ready, one already-exported) is workflow-neutral for both, and versions/history remain correct for each", async () => {
       const { applicantId: readyId } = await exportReadyApplicant();
       const { applicantId: exportedId } = await exportReadyApplicant();
-      await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [exportedId]);
+      await setApplicantWorkflowExportedForTest(dbPool, exportedId);
 
       const rows = expectRpcSuccess(await recordBatchExport([readyId, exportedId], "batch-mixed.zip")) as {
         applicant_id: string;

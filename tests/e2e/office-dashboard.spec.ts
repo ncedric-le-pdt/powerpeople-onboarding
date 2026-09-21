@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
 import { createSyntheticApplicant, completeEuApplicantProfile } from "../helpers/applicant-fixtures";
+import { setApplicantWorkflowExportedForTest } from "../helpers/database";
 
 // The Office dashboard operational overview at /office.
 // office_get_dashboard_summary now requires p_office_branch (branch/
@@ -37,6 +38,7 @@ test.describe("Office dashboard overview", () => {
   test("dashboard shows exactly three KPI cards, groups In Nachreichung across two statuses, and reflects Neu eingereicht / Exportbereit / Exportiert", async ({
     page,
     serviceClient,
+    dbPool,
     tracker,
   }) => {
     const marker = `e2edash${randomUUID().slice(0, 8)}`;
@@ -89,16 +91,6 @@ test.describe("Office dashboard overview", () => {
       expect(error).toBeNull();
     }
 
-    async function recordExport(applicantId: string, filename: string) {
-      const { error } = await serviceClient.rpc("office_record_applicant_export", {
-        p_applicant_id: applicantId,
-        p_office_user_id: officeUserId,
-        p_generated_filename: filename,
-        p_office_branch: "Mannheim",
-      });
-      expect(error).toBeNull();
-    }
-
     // Distinct scenarios, created in a deliberate order so
     // recently_submitted's ordering can be checked meaningfully.
     const missingInfoId = await submittedApplicant("MissingInfo");
@@ -113,7 +105,11 @@ test.describe("Office dashboard overview", () => {
 
     const exportedId = await submittedApplicant("Exported");
     await transition(exportedId, "export_ready");
-    await recordExport(exportedId, `${marker}-export.zip`);
+    // Ticket T9.4: the ZIP export RPC no longer transitions workflow
+    // status (only a confirmed Zvoove export does, which this dashboard
+    // test has no need to actually perform) — reach 'exported' directly
+    // via the dedicated test-only helper instead.
+    await setApplicantWorkflowExportedForTest(dbPool, exportedId);
 
     await loginOffice(page);
     await page.goto("/office");

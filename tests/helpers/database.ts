@@ -42,14 +42,14 @@ export function createTestAnonClient(): SupabaseClient {
 }
 
 /**
- * Privileged direct Postgres connection (via `pg`), used exclusively
- * for test cleanup — never for creating fixtures (every fixture is
- * created through a real RPC, exactly like the application itself
- * would) and never for arbitrary queries. Connects as the local
- * stack's `postgres` superuser/table-owner role, which is the only
- * role with DELETE on applicants (see the module comment above) short
- * of adding a production-accessible cleanup RPC, which this project
- * deliberately does not do.
+ * Privileged direct Postgres connection (via `pg`), used for test
+ * cleanup and — as of Ticket T9.4's setApplicantWorkflowExportedForTest
+ * below — exactly one narrow, explicitly-named exception to "every
+ * fixture is created through a real RPC, exactly like the application
+ * would." Connects as the local stack's `postgres` superuser/table-owner
+ * role, which is the only role with DELETE on applicants (see the module
+ * comment above) short of adding a production-accessible cleanup RPC,
+ * which this project deliberately does not do.
  *
  * Requires TEST_DATABASE_URL — assertSafeTestEnvironment() already
  * guarantees it is a localhost/127.0.0.1 connection string when
@@ -65,4 +65,36 @@ export function createTestDatabasePool(): Pool {
     );
   }
   return new Pool({ connectionString: databaseUrl });
+}
+
+/**
+ * TEST ONLY. Directly writes applicant_office_workflow.status to
+ * 'exported', bypassing every RPC. This exists solely because, as of
+ * Ticket T9.4, 'exported' is reachable in the real application only
+ * through a live Zvoove HTTP round-trip (zvoove_export_finalize_attempt,
+ * on a T9.2 "success"/"already_current" outcome) — no test, integration
+ * or E2E, may ever perform that round-trip merely to prepare fixture
+ * state. This is a deliberate, narrow exception to
+ * createTestDatabasePool's own "never for creating fixtures" rule above,
+ * restricted to exactly this one status: every other workflow state
+ * (missing_info_requested, supplied, export_ready) remains fully
+ * reachable through the real office_transition_applicant_workflow RPC
+ * and must keep being tested that way.
+ *
+ * Throws (never silently no-ops) if the update did not affect exactly
+ * one row — a wrong/nonexistent applicantId is a test-setup bug, not a
+ * condition to swallow. The error message never includes the raw
+ * applicantId's surrounding context beyond the id itself (no name/email/
+ * other PII passes through this helper's own signature to begin with).
+ */
+export async function setApplicantWorkflowExportedForTest(pool: Pool, applicantId: string): Promise<void> {
+  const result = await pool.query(
+    "update public.applicant_office_workflow set status = 'exported' where applicant_id = $1",
+    [applicantId],
+  );
+  if (result.rowCount !== 1) {
+    throw new Error(
+      `setApplicantWorkflowExportedForTest: expected to update exactly one applicant_office_workflow row for applicant ${applicantId}, updated ${result.rowCount}`,
+    );
+  }
 }
