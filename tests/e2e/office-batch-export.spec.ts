@@ -164,8 +164,17 @@ test.describe("Batch Export + Export History", () => {
     await expect(firstRow).toBeVisible();
     await expect(secondRow).toBeVisible();
 
-    await firstRow.getByRole("checkbox", { name: /für den Batch-Export auswählen/ }).check();
-    await secondRow.getByRole("checkbox", { name: /für den Batch-Export auswählen/ }).check();
+    const firstCheckbox = firstRow.getByRole("checkbox", { name: /für den Batch-Export auswählen/ });
+    await firstCheckbox.focus();
+    await expect(firstCheckbox).toBeFocused();
+    await firstCheckbox.press("Space");
+    await expect(firstCheckbox).toBeChecked();
+
+    const secondCheckbox = secondRow.getByRole("checkbox", { name: /für den Batch-Export auswählen/ });
+    await secondCheckbox.focus();
+    await expect(secondCheckbox).toBeFocused();
+    await secondCheckbox.press("Space");
+    await expect(secondCheckbox).toBeChecked();
 
     const exportButton = page.getByRole("button", { name: "Dokumente von 2 Bewerbern herunterladen" });
     await expect(exportButton).toBeEnabled();
