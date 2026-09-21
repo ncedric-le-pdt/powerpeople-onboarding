@@ -6,7 +6,7 @@ import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpe
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, completeEuApplicantProfile, saveValidPersonalData } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
-import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
+import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import type { Branch } from "@/lib/data/branches";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
@@ -593,11 +593,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
       );
     });
 
-    test("anon cannot see any rows in applicant_zvoove_export_attempts (RLS enabled, zero policies — the actual enforcement layer, matching this schema's established, already-audited posture on every other business table; broad table-level grants to anon/authenticated are a pre-existing, schema-wide default-privileges condition — confirmed by the identical, already-failing 'anon cannot read zvoove_office_branches' assertion in zvoove-links.test.ts — not something RLS-bypass-relevant, so the real behavior to assert is zero visible rows, not a permission error)", async () => {
+    test("anon cannot read applicant_zvoove_export_attempts", async () => {
       const { createTestAnonClient } = await import("../../helpers/database");
       const anon = createTestAnonClient();
-      const { data } = await anon.from("applicant_zvoove_export_attempts").select("*").limit(1);
-      expect(data).toEqual([]);
+      const result = await anon.from("applicant_zvoove_export_attempts").select("*").limit(1);
+      expectPermissionDenied(result);
     });
   });
 
