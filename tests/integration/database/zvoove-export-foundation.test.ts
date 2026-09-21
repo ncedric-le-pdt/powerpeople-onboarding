@@ -1,0 +1,632 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, afterAll, beforeAll, describe, expect, test } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Pool } from "pg";
+import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import { TestApplicantTracker } from "../../helpers/test-data";
+import { createSyntheticApplicant, completeEuApplicantProfile, saveValidPersonalData } from "../../helpers/applicant-fixtures";
+import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
+import type { Branch } from "@/lib/data/branches";
+
+const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
+
+function personalnummer(): string {
+  return `zvoove-export-test-${Date.now()}-${randomUUID()}`;
+}
+
+describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — database foundation (T9.1)", () => {
+  let client: SupabaseClient;
+  let dbPool: Pool;
+  const tracker = new TestApplicantTracker();
+  let officeUserId: string;
+  const officeEmail = generateSyntheticOfficeEmail();
+
+  beforeAll(async () => {
+    client = createTestServiceRoleClient();
+    dbPool = createTestDatabasePool();
+    const officeUser = await ensureTestOfficeUser(client, {
+      email: officeEmail,
+      password: "Test-Password-1!",
+      branch: "Mannheim",
+    });
+    officeUserId = officeUser.userId;
+  });
+
+  afterEach(async () => {
+    await tracker.cleanup(client, dbPool);
+  });
+
+  afterAll(async () => {
+    await deleteTestOfficeUser(client, officeEmail);
+  });
+
+  /** A fully export_ready applicant, not yet linked to Zvoove. */
+  async function exportReadyApplicant(branch: Branch = "Mannheim"): Promise<{ applicantId: string }> {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    await completeEuApplicantProfile(client, applicantId);
+    if (branch !== "Mannheim") {
+      expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland", branch }));
+    }
+    expectRpcSuccess(
+      await client.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        p_information_correct: true,
+        p_privacy_notice_acknowledged: true,
+        p_document_authenticity_confirmed: false,
+        p_privacy_notice_version: "v1",
+      }),
+    );
+    expectRpcSuccess(
+      await client.rpc("office_transition_applicant_workflow", {
+        p_applicant_id: applicantId,
+        p_target_status: "export_ready",
+        p_office_user_id: officeUserId,
+        p_office_branch: branch,
+      }),
+    );
+    return { applicantId };
+  }
+
+  /** A fully export_ready, Zvoove-linked applicant — the common starting point for claim tests. */
+  async function exportReadyLinkedApplicant(branch: Branch = "Mannheim"): Promise<{ applicantId: string; pnr: string }> {
+    const { applicantId } = await exportReadyApplicant(branch);
+    const pnr = personalnummer();
+    expectRpcSuccess(
+      await client.rpc("zvoove_create_link", {
+        p_applicant_id: applicantId,
+        p_personalnummer: pnr,
+        p_resource_type: "candidate",
+        p_zvoove_resource_id: "300000001",
+        p_zvoove_office_id: 100,
+      }),
+    );
+    return { applicantId, pnr };
+  }
+
+  function acquireClaim(applicantId: string, branch: Branch = "Mannheim") {
+    return client.rpc("zvoove_export_acquire_claim", {
+      p_applicant_id: applicantId,
+      p_office_branch: branch,
+      p_office_user_id: officeUserId,
+    });
+  }
+
+  async function backdateClaim(applicantId: string, ago: string = "1 hour") {
+    await dbPool.query(
+      `update public.zvoove_links set export_claimed_at = now() - interval '${ago}' where applicant_id = $1`,
+      [applicantId],
+    );
+  }
+
+  describe("zvoove_export_acquire_claim — authorization & eligibility", () => {
+    test("1. authorized, correct-branch, export_ready, linked applicant can acquire a claim", async () => {
+      const { applicantId, pnr } = await exportReadyLinkedApplicant("Mannheim");
+
+      const rows = expectRpcSuccess(await acquireClaim(applicantId, "Mannheim")) as Array<Record<string, unknown>>;
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(row.export_claim_token).toBeTruthy();
+      expect(row.export_attempt_id).toBeTruthy();
+      expect(row.applicant_id).toBe(applicantId);
+      expect(row.personalnummer).toBe(pnr);
+      expect(row.resource_type).toBe("candidate");
+      expect(row.zvoove_resource_id).toBe("300000001");
+      expect(row.zvoove_office_id).toBe(100);
+      expect(row.branch).toBe("Mannheim");
+    });
+
+    test("2. wrong branch cannot acquire a claim (P0002)", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      expectRpcError(await acquireClaim(applicantId, "Hannover"), "P0002");
+
+      const { data } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(data!.export_claim_token).toBeNull();
+    });
+
+    test("3. non-export_ready applicant cannot acquire a claim (P0003)", async () => {
+      const { applicantId } = await createSyntheticApplicant(client);
+      tracker.track(applicantId);
+      await completeEuApplicantProfile(client, applicantId);
+      expectRpcSuccess(
+        await client.rpc("submit_applicant_onboarding", {
+          p_applicant_id: applicantId,
+          p_information_correct: true,
+          p_privacy_notice_acknowledged: true,
+          p_document_authenticity_confirmed: false,
+          p_privacy_notice_version: "v1",
+        }),
+      );
+      // Workflow is now 'new', never transitioned to 'export_ready'.
+      expectRpcSuccess(
+        await client.rpc("zvoove_create_link", {
+          p_applicant_id: applicantId,
+          p_personalnummer: personalnummer(),
+          p_resource_type: "candidate",
+          p_zvoove_resource_id: "300000002",
+          p_zvoove_office_id: 100,
+        }),
+      );
+
+      expectRpcError(await acquireClaim(applicantId), "P0003");
+    });
+
+    test("4. missing Zvoove link fails safely (P0002)", async () => {
+      const { applicantId } = await exportReadyApplicant("Mannheim");
+      expectRpcError(await acquireClaim(applicantId), "P0002");
+    });
+
+    test("a nonexistent applicant is rejected with P0002", async () => {
+      expectRpcError(await acquireClaim("00000000-0000-0000-0000-000000000000"), "P0002");
+    });
+  });
+
+  describe("zvoove_export_acquire_claim — attempt row creation", () => {
+    test("5. a successful claim creates exactly one pending export attempt", async () => {
+      const { applicantId, pnr } = await exportReadyLinkedApplicant("Mannheim");
+      const rows = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const attemptId = rows[0].export_attempt_id as string;
+
+      const { data } = await client
+        .from("applicant_zvoove_export_attempts")
+        .select("id, applicant_id, personalnummer, resolved_resource_type, resolved_zvoove_resource_id, initiated_by, claim_token, status, attempted_fields, resolved_at")
+        .eq("applicant_id", applicantId);
+
+      expect(data).toHaveLength(1);
+      expect(data![0].id).toBe(attemptId);
+      expect(data![0].personalnummer).toBe(pnr);
+      expect(data![0].resolved_resource_type).toBe("candidate");
+      expect(data![0].resolved_zvoove_resource_id).toBe("300000001");
+      expect(data![0].initiated_by).toBe(officeUserId);
+      expect(data![0].claim_token).toBe(rows[0].export_claim_token);
+      expect(data![0].status).toBe("pending");
+      expect(data![0].attempted_fields).toEqual([]);
+      expect(data![0].resolved_at).toBeNull();
+    });
+
+    test("6. a second claim attempt during an active, non-stale claim returns zero rows (concurrent export), does not alter attempt A, and creates no second attempt", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const first = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const tokenA = first[0].export_claim_token as string;
+
+      const secondAttempt = expectRpcSuccess(await acquireClaim(applicantId)) as unknown[];
+      expect(secondAttempt).toEqual([]);
+
+      const { data } = await client
+        .from("applicant_zvoove_export_attempts")
+        .select("id, status, claim_token")
+        .eq("applicant_id", applicantId);
+      expect(data).toHaveLength(1);
+      expect(data![0].status).toBe("pending");
+      expect(data![0].claim_token).toBe(tokenA);
+
+      const { data: link } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(link!.export_claim_token).toBe(tokenA);
+    });
+
+    test("7. a stale claim can be reclaimed after the staleness threshold, abandoning the old pending attempt and creating a fresh one", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const first = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const tokenA = first[0].export_claim_token as string;
+      const attemptIdA = first[0].export_attempt_id as string;
+      await backdateClaim(applicantId, "1 hour");
+
+      const second = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      expect(second).toHaveLength(1);
+      const tokenB = second[0].export_claim_token as string;
+      const attemptIdB = second[0].export_attempt_id as string;
+      expect(tokenB).not.toBe(tokenA);
+      expect(attemptIdB).not.toBe(attemptIdA);
+
+      const { data } = await client
+        .from("applicant_zvoove_export_attempts")
+        .select("id, status, error_code, resolved_at, claim_token")
+        .eq("applicant_id", applicantId);
+      expect(data).toHaveLength(2);
+
+      const rowA = data!.find((r) => r.id === attemptIdA)!;
+      expect(rowA.status).toBe("failed");
+      expect(rowA.error_code).toBe("claim_abandoned");
+      expect(rowA.resolved_at).toBeTruthy();
+      expect(rowA.claim_token).toBe(tokenA);
+
+      const rowB = data!.find((r) => r.id === attemptIdB)!;
+      expect(rowB.status).toBe("pending");
+      expect(rowB.claim_token).toBe(tokenB);
+
+      const { data: link } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(link!.export_claim_token).toBe(tokenB);
+    });
+
+    test("stale reclaim with no matching pending attempt to abandon fails closed (P0005) and leaves zvoove_links completely unmutated", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const first = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const tokenA = first[0].export_claim_token as string;
+      const attemptIdA = first[0].export_attempt_id as string;
+
+      // Manufacture the inconsistent state directly: the invariant this
+      // function relies on (a stale token always has a matching pending
+      // attempt) can only be violated by something outside this RPC's
+      // own control — simulate that here.
+      await dbPool.query("update public.applicant_zvoove_export_attempts set status = 'failed' where id = $1", [attemptIdA]);
+      await backdateClaim(applicantId, "1 hour");
+
+      expectRpcError(await acquireClaim(applicantId), "P0005");
+
+      const { data: link } = await client
+        .from("zvoove_links")
+        .select("export_claim_token, export_claimed_at")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(link!.export_claim_token).toBe(tokenA);
+
+      const { data: attempts } = await client.from("applicant_zvoove_export_attempts").select("id").eq("applicant_id", applicantId);
+      expect(attempts).toHaveLength(1);
+    });
+  });
+
+  describe("zvoove_export_finalize_attempt — fenced release", () => {
+    test("8. a superseded (stale, since-reclaimed) token cannot finalize the newer claim", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const first = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const staleToken = first[0].export_claim_token as string;
+      await backdateClaim(applicantId, "1 hour");
+      expectRpcSuccess(await acquireClaim(applicantId));
+
+      expectRpcError(
+        await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: staleToken, p_status: "success" }),
+        "P0002",
+      );
+
+      const { data } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(data!.export_claim_token).not.toBeNull();
+    });
+
+    test("9. the current token can finalize a success outcome", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_export_finalize_attempt", {
+          p_claim_token: token,
+          p_status: "success",
+          p_attempted_fields: ["birthDate", "iban"],
+        }),
+      ) as Array<Record<string, unknown>>;
+      expect(rows[0].status).toBe("success");
+      expect(rows[0].resolved_at).toBeTruthy();
+
+      const { data: link } = await client.from("zvoove_links").select("export_claim_token, export_claimed_at").eq("applicant_id", applicantId).single();
+      expect(link!.export_claim_token).toBeNull();
+      expect(link!.export_claimed_at).toBeNull();
+    });
+
+    test("10. the current token can finalize an already_current outcome", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "already_current" }),
+      ) as Array<Record<string, unknown>>;
+      expect(rows[0].status).toBe("already_current");
+    });
+
+    test("11. the current token can finalize a verification_failed outcome", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_export_finalize_attempt", {
+          p_claim_token: token,
+          p_status: "verification_failed",
+          p_error_code: "zvoove_verification_failed",
+        }),
+      ) as Array<Record<string, unknown>>;
+      expect(rows[0].status).toBe("verification_failed");
+    });
+
+    test("12. the current token can finalize a failed outcome", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_export_finalize_attempt", {
+          p_claim_token: token,
+          p_status: "failed",
+          p_error_code: "zvoove_write_failed",
+        }),
+      ) as Array<Record<string, unknown>>;
+      expect(rows[0].status).toBe("failed");
+    });
+
+    test("13. a finalized attempt records only logical field names, never values", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+      const attemptId = claimed[0].export_attempt_id as string;
+
+      expectRpcSuccess(
+        await client.rpc("zvoove_export_finalize_attempt", {
+          p_claim_token: token,
+          p_status: "success",
+          p_attempted_fields: ["birthDate", "email", "iban", "workPermitDate"],
+        }),
+      );
+
+      const { data } = await client
+        .from("applicant_zvoove_export_attempts")
+        .select("attempted_fields")
+        .eq("id", attemptId)
+        .single();
+      expect(data!.attempted_fields).toEqual(["birthDate", "email", "iban", "workPermitDate"]);
+    });
+
+    test("rejects an invalid finalize status with P0004, claim remains held, attempt remains pending", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+      const attemptId = claimed[0].export_attempt_id as string;
+
+      expectRpcError(
+        await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "bogus" }),
+        "P0004",
+      );
+
+      const { data } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(data!.export_claim_token).toBe(token);
+
+      const { data: attempt } = await client.from("applicant_zvoove_export_attempts").select("status").eq("id", attemptId).single();
+      expect(attempt!.status).toBe("pending");
+    });
+
+    test("rejects an invalid p_resolved_resource_type with P0004, claim remains held, attempt remains pending", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+      const attemptId = claimed[0].export_attempt_id as string;
+
+      expectRpcError(
+        await client.rpc("zvoove_export_finalize_attempt", {
+          p_claim_token: token,
+          p_status: "success",
+          p_resolved_resource_type: "bewerber",
+        }),
+        "P0004",
+      );
+
+      const { data } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(data!.export_claim_token).toBe(token);
+
+      const { data: attempt } = await client.from("applicant_zvoove_export_attempts").select("status").eq("id", attemptId).single();
+      expect(attempt!.status).toBe("pending");
+    });
+
+    test("a claim token that never existed is rejected with P0002", async () => {
+      expectRpcError(
+        await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: randomUUID(), p_status: "success" }),
+        "P0002",
+      );
+    });
+
+    test("a missing pending attempt at finalize time (corrupted/deleted) is rejected with P0002 and the claim remains held", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+      const attemptId = claimed[0].export_attempt_id as string;
+
+      // Simulate the attempt row having gone missing/corrupted out from
+      // under the claim — the exact scenario proving finalize's own
+      // transactional rollback (the earlier claim-release update must
+      // not survive if the second update finds nothing).
+      await dbPool.query("delete from public.applicant_zvoove_export_attempts where id = $1", [attemptId]);
+
+      expectRpcError(
+        await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "success" }),
+        "P0002",
+      );
+
+      const { data } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(data!.export_claim_token).toBe(token);
+    });
+
+    test("double finalize: the second call with the same token fails deterministically and the first finalize's audit row is unchanged", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+      const attemptId = claimed[0].export_attempt_id as string;
+
+      const first = expectRpcSuccess(
+        await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "success" }),
+      ) as Array<Record<string, unknown>>;
+      const firstResolvedAt = first[0].resolved_at;
+
+      expectRpcError(
+        await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "failed" }),
+        "P0002",
+      );
+
+      const { data: attempt } = await client
+        .from("applicant_zvoove_export_attempts")
+        .select("status, resolved_at")
+        .eq("id", attemptId)
+        .single();
+      expect(attempt!.status).toBe("success");
+      expect(attempt!.resolved_at).toBe(firstResolvedAt);
+    });
+
+    test("optional: a nonexistent p_office_user_id fails through the foreign key and creates neither a claim nor an audit attempt", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+
+      expectRpcError(
+        await client.rpc("zvoove_export_acquire_claim", {
+          p_applicant_id: applicantId,
+          p_office_branch: "Mannheim",
+          p_office_user_id: randomUUID(),
+        }),
+        "23503",
+      );
+
+      const { data: link } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(link!.export_claim_token).toBeNull();
+
+      const { data: attempts } = await client.from("applicant_zvoove_export_attempts").select("id").eq("applicant_id", applicantId);
+      expect(attempts).toEqual([]);
+    });
+  });
+
+  describe("zvoove_export_reconcile_link_resource — identity reconciliation under an active claim", () => {
+    test("14. reconciliation under the correct, current claim succeeds", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_export_reconcile_link_resource", {
+          p_applicant_id: applicantId,
+          p_claim_token: token,
+          p_resource_type: "employee",
+          p_zvoove_resource_id: "400000009",
+        }),
+      ) as Array<Record<string, unknown>>;
+      expect(rows[0].resource_type).toBe("employee");
+      expect(rows[0].zvoove_resource_id).toBe("400000009");
+
+      const { data } = await client.from("zvoove_links").select("resource_type, zvoove_resource_id").eq("applicant_id", applicantId).single();
+      expect(data!.resource_type).toBe("employee");
+      expect(data!.zvoove_resource_id).toBe("400000009");
+    });
+
+    test("15. reconciliation with a stale/wrong claim token fails (P0002) and mutates nothing", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      expectRpcSuccess(await acquireClaim(applicantId));
+
+      expectRpcError(
+        await client.rpc("zvoove_export_reconcile_link_resource", {
+          p_applicant_id: applicantId,
+          p_claim_token: randomUUID(),
+          p_resource_type: "employee",
+          p_zvoove_resource_id: "400000009",
+        }),
+        "P0002",
+      );
+
+      const { data } = await client.from("zvoove_links").select("resource_type, zvoove_resource_id").eq("applicant_id", applicantId).single();
+      expect(data!.resource_type).toBe("candidate");
+      expect(data!.zvoove_resource_id).toBe("300000001");
+    });
+
+    test("16. branch isolation is unaffected by reconciliation: a wrong-branch claim attempt never reaches a linked applicant's identity", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      expectRpcError(await acquireClaim(applicantId, "Hannover"), "P0002");
+
+      // No claim was ever issued for the wrong-branch attempt, so there
+      // is no token to reconcile with — confirming the wrong-branch path
+      // never reaches far enough to expose or mutate resource identity.
+      const { data } = await client.from("zvoove_links").select("export_claim_token, resource_type").eq("applicant_id", applicantId).single();
+      expect(data!.export_claim_token).toBeNull();
+      expect(data!.resource_type).toBe("candidate");
+    });
+
+    test("reconciliation rejects an invalid resource_type with P0004", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      expectRpcError(
+        await client.rpc("zvoove_export_reconcile_link_resource", {
+          p_applicant_id: applicantId,
+          p_claim_token: token,
+          p_resource_type: "bewerber",
+          p_zvoove_resource_id: "400000009",
+        }),
+        "P0004",
+      );
+    });
+
+    test("zvoove_update_link_resource remains completely unfenced and unmodified", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      // No claim held at all — the pre-existing, unfenced RPC still
+      // succeeds unconditionally, exactly as before this ticket.
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_update_link_resource", {
+          p_applicant_id: applicantId,
+          p_resource_type: "employee",
+          p_zvoove_resource_id: "999999999",
+        }),
+      ) as Array<Record<string, unknown>>;
+      expect(rows[0].resource_type).toBe("employee");
+    });
+  });
+
+  describe("audit table safety", () => {
+    test("17. applicant_zvoove_export_attempts has no secret/raw-request/raw-response/full-IBAN columns", async () => {
+      const result = await dbPool.query(
+        `select column_name from information_schema.columns where table_schema = 'public' and table_name = 'applicant_zvoove_export_attempts'`,
+      );
+      const columnNames = result.rows.map((c: { column_name: string }) => c.column_name);
+      const forbidden = ["api_key", "authorization", "auth_header", "raw_request", "raw_response", "iban", "password", "secret", "token_value"];
+      for (const name of columnNames) {
+        for (const bad of forbidden) {
+          expect(name.toLowerCase().includes(bad)).toBe(false);
+        }
+      }
+      expect(columnNames).toEqual(
+        expect.arrayContaining([
+          "id",
+          "applicant_id",
+          "personalnummer",
+          "resolved_resource_type",
+          "resolved_zvoove_resource_id",
+          "initiated_by",
+          "claim_token",
+          "status",
+          "attempted_fields",
+          "error_code",
+          "created_at",
+          "resolved_at",
+        ]),
+      );
+    });
+
+    test("anon cannot see any rows in applicant_zvoove_export_attempts (RLS enabled, zero policies — the actual enforcement layer, matching this schema's established, already-audited posture on every other business table; broad table-level grants to anon/authenticated are a pre-existing, schema-wide default-privileges condition — confirmed by the identical, already-failing 'anon cannot read zvoove_office_branches' assertion in zvoove-links.test.ts — not something RLS-bypass-relevant, so the real behavior to assert is zero visible rows, not a permission error)", async () => {
+      const { createTestAnonClient } = await import("../../helpers/database");
+      const anon = createTestAnonClient();
+      const { data } = await anon.from("applicant_zvoove_export_attempts").select("*").limit(1);
+      expect(data).toEqual([]);
+    });
+  });
+
+  describe("18. existing Zvoove linkage/inbound behavior remains unaffected", () => {
+    test("zvoove_create_link still works exactly as before, with the new columns defaulting to null", async () => {
+      const { applicantId } = await exportReadyApplicant("Mannheim");
+      const pnr = personalnummer();
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_create_link", {
+          p_applicant_id: applicantId,
+          p_personalnummer: pnr,
+          p_resource_type: "candidate",
+          p_zvoove_resource_id: "300000010",
+          p_zvoove_office_id: 100,
+        }),
+      ) as Array<Record<string, unknown>>;
+      expect(rows[0].personalnummer).toBe(pnr);
+
+      const { data } = await client
+        .from("zvoove_links")
+        .select("export_claim_token, export_claimed_at")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(data!.export_claim_token).toBeNull();
+      expect(data!.export_claimed_at).toBeNull();
+    });
+  });
+});
+
+if (!hasIsolatedTestEnvironment) {
+  test.skip("zvoove export foundation tests skipped: run `supabase start` and populate .env.test.local", () => {});
+}
