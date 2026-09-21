@@ -25,6 +25,20 @@ export function getCountryByCode(code: string): CountryRecord | undefined {
   return COUNTRIES.find((country) => country.code === code);
 }
 
+/**
+ * Exact-match only (Ticket T9.2) — deliberately not fuzzy/case-
+ * insensitive/alias-aware. applicant_profiles.country is validated at
+ * write time against this exact catalog's `name` values
+ * (lib/onboarding/address-schema.ts's `optionalFromSet(COUNTRY_NAMES, ...)`),
+ * so every value already reaching here is guaranteed byte-identical to
+ * one of these names. A fuzzy matcher would reintroduce exactly the
+ * guessing risk the Zvoove export's fail-closed country rule exists to
+ * prevent.
+ */
+export function getCountryCodeByName(name: string): string | undefined {
+  return COUNTRIES.find((country) => country.name === name)?.code;
+}
+
 export const normalizeCountrySearch = normalizeForSearch;
 
 function searchTermsFor(country: CountryRecord): string[] {

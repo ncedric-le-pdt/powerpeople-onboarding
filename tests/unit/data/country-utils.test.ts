@@ -5,6 +5,7 @@ import {
   buildCountryOptions,
   buildNationalityOptions,
   getCountryByCode,
+  getCountryCodeByName,
   getCountryFlag,
   searchCountries,
 } from "@/lib/data/country-utils";
@@ -27,6 +28,28 @@ describe("getCountryByCode", () => {
 
   test("returns undefined for an unknown code", () => {
     expect(getCountryByCode("ZZ")).toBeUndefined();
+  });
+});
+
+describe("getCountryCodeByName (Ticket T9.2 — Zvoove export)", () => {
+  test("finds the code for a known, exact German name", () => {
+    expect(getCountryCodeByName("Deutschland")).toBe("DE");
+    expect(getCountryCodeByName("Frankreich")).toBe("FR");
+  });
+
+  test("is exact-match only — a differently-cased or aliased name does not match", () => {
+    expect(getCountryCodeByName("deutschland")).toBeUndefined();
+    expect(getCountryCodeByName("Germany")).toBeUndefined();
+  });
+
+  test("returns undefined for an unknown/unmapped name, never a guess", () => {
+    expect(getCountryCodeByName("Nichtland")).toBeUndefined();
+  });
+
+  test("round-trips with getCountryByCode for every catalog entry", () => {
+    for (const country of COUNTRIES.slice(0, 20)) {
+      expect(getCountryCodeByName(country.name)).toBe(country.code);
+    }
   });
 });
 

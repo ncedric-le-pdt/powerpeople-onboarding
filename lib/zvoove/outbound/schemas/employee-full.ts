@@ -1,0 +1,56 @@
+import { z } from "zod";
+
+// Broad, preservation-capable read schema for EmployeeV5Response
+// (Ticket T9.2) — the employee-side counterpart to candidate-full.ts.
+// Deliberately separate from lib/zvoove/schemas/employee.ts, which stays
+// scoped to its own narrow purpose. Only fields that UpdateEmployeeV3Request
+// actually accepts are modeled here (confirmed exhaustively against the
+// OpenAPI contract) — workPermitDate, privacySettings, disabilities,
+// sourceOfSupply, mobility, and idDocument do not exist anywhere in the
+// employee update contract and are correctly absent from this schema too.
+
+const addressSchema = z.object({
+  addressId: z.number().int().nullable().optional(),
+  street: z.string().nullable().optional(),
+  streetNumber: z.string().nullable().optional(),
+  zipCode: z.string().nullable().optional(),
+  streetAddress: z.string().nullable().optional(),
+  cityName: z.string().nullable().optional(),
+  countryCode: z.string().nullable().optional(),
+  phone1: z.string().nullable().optional(),
+  phone2: z.string().nullable().optional(),
+  postalLicensePlate: z.string().nullable().optional(),
+});
+
+export const zvooveEmployeeFullSchema = z.object({
+  id: z.number().int(),
+  officeId: z.number().int(),
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
+  gender: z.string().nullable().optional(),
+  candidateGuid: z.string().nullable().optional(),
+  status: z.string().nullable().optional(),
+  citizenshipCountryCode: z.string().nullable().optional(),
+  birthCountryCode: z.string().nullable().optional(),
+  jobName: z.string().nullable().optional(),
+  maritalStatus: z.string().nullable().optional(),
+  birthName: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  letterSalutation: z.string().nullable().optional(),
+  salutation: z.string().nullable().optional(),
+  dispatcherId: z.string().nullable().optional(),
+  externalPayrollEmployeeNumber: z.number().int().nullable().optional(),
+  entryDate: z.string().nullable().optional(),
+  endTrialPeriod: z.string().nullable().optional(),
+  unlimitedResidencePermit: z.boolean().nullable().optional(),
+  email: z.string().nullable().optional(),
+  iban: z.string().nullable().optional(),
+  birthDate: z.string().nullable().optional(),
+  birthPlace: z.string().nullable().optional(),
+  address: addressSchema.nullable().optional(),
+  // userId / dataProtectionConsentValidUntil are intentionally NOT
+  // modeled here — never read, never preserved, never sent (both
+  // authoritatively confirmed safe to omit — see employee-mapping.ts).
+});
+
+export type ZvooveEmployeeFull = z.infer<typeof zvooveEmployeeFullSchema>;

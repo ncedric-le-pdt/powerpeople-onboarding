@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { zvooveGet } from "@/lib/zvoove/http-client";
+import { zvooveGet, zvoovePut } from "@/lib/zvoove/http-client";
 
 vi.mock("server-only", () => ({}));
 
@@ -14,6 +14,19 @@ function malformedJsonResponse(status: number): Response {
   return {
     status,
     json: () => Promise.reject(new SyntaxError("Unexpected token in JSON")),
+  } as unknown as Response;
+}
+
+// A 204 has no body by contract — .json() must never be called on it.
+// Any call fails the test immediately rather than returning a value,
+// so a regression back to unconditional body-parsing is caught here
+// even if the returned result would otherwise look correct.
+function noBodyResponse(status: number): Response {
+  return {
+    status,
+    json: () => {
+      throw new Error("zvoovePut must not call .json() on a 204 No Content response");
+    },
   } as unknown as Response;
 }
 
@@ -149,5 +162,146 @@ describe("zvooveGet", () => {
     }
 
     expect(consoleErrorSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("zvoovePut", () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    envSnapshot = { ...process.env };
+    process.env.ZVOOVE_API_KEY = "test-only-fake-key-value";
+    consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    process.env = envSnapshot;
+    vi.unstubAllGlobals();
+    consoleErrorSpy.mockRestore();
+  });
+
+  test("204 No Content is success, with no data and no body parsed — the documented candidate PUT response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(noBodyResponse(204)));
+
+    const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
+
+    expect(result).toEqual({ success: true, data: null });
+  });
+
+  test("200 with a JSON body is success — the documented employee PUT response", async () => {
+    const body = { id: 400000009 };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, body)));
+
+    const result = await zvoovePut("/temp-staffing-de/v3/employees/400000009", { firstName: "Jasin" });
+
+    expect(result).toEqual({ success: true, data: body });
+  });
+
+  test("sends PUT with Authorization: Bearer <key>, Content-Type: application/json, and a JSON-serialized body", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(noBodyResponse(204));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const requestBody = { firstName: "Jasin", lastName: "Beispiel" };
+    await zvoovePut("/temp-staffing-de/v5/candidates/300006125", requestBody);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.zvoove.cloud/temp-staffing-de/v5/candidates/300006125");
+    expect(init.method).toBe("PUT");
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer test-only-fake-key-value");
+    expect(headers["Content-Type"]).toBe("application/json");
+    expect(init.body).toBe(JSON.stringify(requestBody));
+  });
+
+  test("the Authorization header value is never present in the returned result", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(noBodyResponse(204)));
+
+    const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
+
+    expect(JSON.stringify(result)).not.toContain("test-only-fake-key-value");
+  });
+
+  test.each([
+    [400, "unexpected_status"],
+    [401, "unauthorized"],
+    [404, "not_found"],
+    [429, "rate_limited"],
+    [500, "server_error"],
+    [503, "server_error"],
+  ] as const)("HTTP %d normalizes to %s", async (status, code) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(status, { message: "irrelevant body" })));
+
+    const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
+
+    expect(result).toEqual({ success: false, error: { code, status } });
+  });
+
+  test("a timeout (AbortError) normalizes to timeout, not network_error", async () => {
+    const abortError = Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError));
+
+    const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
+
+    expect(result).toEqual({ success: false, error: { code: "timeout" } });
+  });
+
+  test("a network-level failure normalizes to network_error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+
+    const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
+
+    expect(result).toEqual({ success: false, error: { code: "network_error" } });
+  });
+
+  test("never retries automatically — exactly one fetch call regardless of outcome", async () => {
+    const scenarios: Array<() => void> = [
+      () => vi.stubGlobal("fetch", vi.fn().mockResolvedValue(noBodyResponse(204))),
+      () => vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(500, {}))),
+      () => vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed"))),
+    ];
+
+    for (const setUp of scenarios) {
+      setUp();
+      await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("malformed JSON on an otherwise-200 response is treated as success with no data, not a parse failure", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(malformedJsonResponse(200)));
+
+    const result = await zvoovePut("/temp-staffing-de/v3/employees/400000009", { firstName: "Jasin" });
+
+    expect(result).toEqual({ success: true, data: null });
+  });
+
+  test("this layer never logs anything itself on any failure", async () => {
+    const scenarios: Array<() => void> = [
+      () => vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(401, {}))),
+      () => vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(500, { secret: "should never leak" }))),
+      () => vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed"))),
+    ];
+
+    for (const setUp of scenarios) {
+      setUp();
+      await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
+      vi.unstubAllGlobals();
+    }
+
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+  });
+
+  test("configuration_error when ZVOOVE_API_KEY is missing — never calls fetch", async () => {
+    delete process.env.ZVOOVE_API_KEY;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
+
+    expect(result).toEqual({ success: false, error: { code: "configuration_error" } });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

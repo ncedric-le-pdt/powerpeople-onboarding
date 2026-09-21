@@ -67,7 +67,7 @@ export async function zvooveGet(path: string): Promise<ZvooveGetResult<unknown>>
     clearTimeout(timeoutHandle);
   }
 
-  const statusError = mapStatusToError(response.status);
+  const statusError = mapGetStatusToError(response.status);
   if (statusError) {
     return { success: false, error: statusError };
   }
@@ -82,12 +82,93 @@ export async function zvooveGet(path: string): Promise<ZvooveGetResult<unknown>>
   return { success: true, data };
 }
 
-function mapStatusToError(status: number): ZvooveError | null {
-  if (status === 200) return null;
+/**
+ * The write counterpart to zvooveGet (Ticket T9.2) — same timeout,
+ * same auth, same never-log-anything discipline. Callers are
+ * responsible for constructing `body` from an already-validated request
+ * object (see lib/zvoove/outbound/) — this function never spreads,
+ * mutates, or inspects the body's shape.
+ *
+ * Success status is PUT-specific, not GET's: the OpenAPI contract
+ * documents candidate PUT (`/v5/candidates/{id}`) as returning 204 No
+ * Content on success and employee PUT (`/v3/employees/{id}`) as
+ * returning 200 — both are accepted as success here. A 204 body is
+ * never read (`.json()` is never called on it) since a 204 response has
+ * no body to parse by definition.
+ */
+export async function zvoovePut(path: string, body: unknown): Promise<ZvooveGetResult<unknown>> {
+  let config;
+  try {
+    config = getZvooveConfig();
+  } catch {
+    return { success: false, error: zvooveError("configuration_error") };
+  }
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(`${config.baseUrl}${path}`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
+    return { success: false, error };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+
+  const statusError = mapPutStatusToError(response.status);
+  if (statusError) {
+    return { success: false, error: statusError };
+  }
+
+  // 204 No Content has no body by definition — never call .json() on it.
+  if (response.status === 204) {
+    return { success: true, data: null };
+  }
+
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    // A successful PUT with no/invalid JSON body is not itself an
+    // error — treat it as success with no data rather than a parse
+    // failure.
+    return { success: true, data: null };
+  }
+
+  return { success: true, data };
+}
+
+// Error statuses shared by every Zvoove operation, verb-independent.
+// Success is verb-specific and handled separately by each caller below.
+function mapKnownErrorStatus(status: number): ZvooveError | null {
   if (status === 401) return zvooveError("unauthorized", status);
   if (status === 403) return zvooveError("forbidden", status);
   if (status === 404) return zvooveError("not_found", status);
   if (status === 429) return zvooveError("rate_limited", status);
   if (status >= 500) return zvooveError("server_error", status);
-  return zvooveError("unexpected_status", status);
+  return null;
+}
+
+function mapGetStatusToError(status: number): ZvooveError | null {
+  if (status === 200) return null;
+  return mapKnownErrorStatus(status) ?? zvooveError("unexpected_status", status);
+}
+
+// PUT's documented success status differs by endpoint (204 for
+// candidate, 200 for employee) — both are accepted here since this
+// client has no per-endpoint dispatch, only per-verb.
+function mapPutStatusToError(status: number): ZvooveError | null {
+  if (status === 200 || status === 204) return null;
+  return mapKnownErrorStatus(status) ?? zvooveError("unexpected_status", status);
 }
