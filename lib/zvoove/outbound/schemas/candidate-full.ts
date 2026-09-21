@@ -19,7 +19,16 @@ import { z } from "zod";
 // leak into the PUT body.
 
 const addressSchema = z.object({
-  addressId: z.number().int().nullable().optional(),
+  // Response-only, and structurally excluded from buildAddressRequest's
+  // ExistingAddressForBuild type (canonicalize.ts) — never read, never
+  // preserved, never sent on the candidate PUT. Modeled as a digit-only
+  // string, not number().int(): a live read-only sample of 4 real
+  // candidate resources across two different offices (Ticket T10.2)
+  // returned addressId as a non-empty digit-only string in every case,
+  // which the original number() assumption did not account for. No
+  // fixed length is enforced — four samples happening to share a length
+  // is not evidence that every valid addressId must.
+  addressId: z.string().regex(/^[0-9]+$/).nullable().optional(),
   zipCode: z.string().nullable().optional(),
   streetAddress: z.string().nullable().optional(),
   cityName: z.string().nullable().optional(),

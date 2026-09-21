@@ -54,6 +54,64 @@ describe("zvooveCandidateFullSchema — desiredMaxTravelDistance", () => {
   });
 });
 
+describe("zvooveCandidateFullSchema — address.addressId", () => {
+  // Ticket T10.2: a live read-only sample of 4 real candidate resources
+  // across two different offices returned addressId as a non-empty
+  // digit-only string in every case — the schema's original
+  // number().int() assumption was demonstrably incompatible with the
+  // real API. addressId is response-only, never read by application
+  // logic, and structurally excluded from the candidate PUT request
+  // (see candidate-mapping.test.ts's own dedicated assertion) — this
+  // block tests only the read-side acceptance/rejection shape.
+  test("a digit-only string addressId parses successfully", () => {
+    const result = zvooveCandidateFullSchema.safeParse({
+      ...MINIMAL_CANDIDATE,
+      address: { addressId: "123456789" },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  test("a null addressId parses successfully — contract-supported nullability", () => {
+    const result = zvooveCandidateFullSchema.safeParse({
+      ...MINIMAL_CANDIDATE,
+      address: { addressId: null },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  test("an absent addressId parses successfully — contract-supported optionality", () => {
+    const result = zvooveCandidateFullSchema.safeParse({
+      ...MINIMAL_CANDIDATE,
+      address: { zipCode: "68159" },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  test("a numeric addressId is rejected — the live API never returns this shape", () => {
+    const result = zvooveCandidateFullSchema.safeParse({
+      ...MINIMAL_CANDIDATE,
+      address: { addressId: 123456789 },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  test("an alphabetic/non-digit string addressId is rejected", () => {
+    const result = zvooveCandidateFullSchema.safeParse({
+      ...MINIMAL_CANDIDATE,
+      address: { addressId: "abc123" },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  test("an empty string addressId is rejected", () => {
+    const result = zvooveCandidateFullSchema.safeParse({
+      ...MINIMAL_CANDIDATE,
+      address: { addressId: "" },
+    });
+    expect(result.success).toBe(false);
+  });
+});
+
 describe("updateCandidateV5RequestSchema — desiredMaxTravelDistance", () => {
   test("an integer value parses successfully", () => {
     const result = updateCandidateV5RequestSchema.safeParse({ desiredMaxTravelDistance: 50 });

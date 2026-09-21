@@ -46,7 +46,7 @@ function candidate(overrides: Partial<ZvooveCandidateFull> = {}): ZvooveCandidat
     workPermitDate: null,
     careerHistory: "First entry: 01.09.2019",
     address: {
-      addressId: 1,
+      addressId: "1",
       zipCode: "80331",
       streetAddress: "Old Street 1",
       cityName: "Munich",
