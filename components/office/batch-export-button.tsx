@@ -34,17 +34,24 @@ function extractFilename(contentDisposition: string | null): string {
 }
 
 /**
- * "N Bewerber exportieren" (Part A §9-10) — disabled at zero selected,
- * same POST-then-Blob-download pattern as ExportActions' single-export
- * button, just against the batch route and with a list of ids in the
- * request body instead of one id in the URL.
+ * "Dokumente von N Bewerbern herunterladen" (renamed from "N Bewerber
+ * exportieren" in Ticket T9.4 — this action only downloads a ZIP of
+ * document bundles; it does not export anyone to Zvoove or transition
+ * any applicant's workflow status, exactly like the single-applicant
+ * "Dokumente herunterladen" button it mirrors). Disabled at zero
+ * selected, same POST-then-Blob-download pattern as that button, just
+ * against the batch route and with a list of ids in the request body
+ * instead of one id in the URL.
  */
 export function BatchExportButton({ selectedApplicantIds }: BatchExportButtonProps) {
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const selectedCount = selectedApplicantIds.length;
-  const label = selectedCount === 1 ? "1 Bewerber exportieren" : `${selectedCount} Bewerber exportieren`;
+  const label =
+    selectedCount === 1
+      ? "Dokumente von 1 Bewerber herunterladen"
+      : `Dokumente von ${selectedCount} Bewerbern herunterladen`;
 
   async function handleBatchExport() {
     setExportError(null);
@@ -90,7 +97,7 @@ export function BatchExportButton({ selectedApplicantIds }: BatchExportButtonPro
   return (
     <div className="flex flex-col items-start gap-1.5 sm:items-end">
       <Button type="button" onClick={handleBatchExport} disabled={selectedCount === 0 || isExporting}>
-        {isExporting ? "Export wird erstellt…" : label}
+        {isExporting ? "Dokumente werden heruntergeladen…" : label}
       </Button>
       {exportError && (
         <p role="alert" className="text-sm text-red-600">

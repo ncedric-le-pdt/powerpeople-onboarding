@@ -162,49 +162,58 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
     });
   });
 
-  describe("workflow transition — export_ready -> exported", () => {
-    test("a successful export moves the workflow status from export_ready to exported", async () => {
-      const { applicantId } = await exportReadyApplicant();
-
-      expectRpcSuccess(await recordExport(applicantId, "Export.zip"));
-
-      const workflow = expectRpcSuccess(
+  // Ticket T9.4: the ZIP/document bundle export is now workflow-neutral
+  // — a confirmed structured Zvoove export (zvoove_export_finalize_attempt,
+  // see zvoove-export-foundation.test.ts) is the sole authoritative
+  // export_ready -> exported mechanism now.
+  describe("workflow neutrality — ZIP export never mutates applicant_office_workflow (T9.4)", () => {
+    async function workflowStatus(applicantId: string): Promise<string> {
+      const rows = expectRpcSuccess(
         await client.rpc("office_get_applicant_workflow", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { status: string }[];
-      expect(workflow[0].status).toBe("exported");
-    });
+      return rows[0].status;
+    }
 
-    test("the transition is logged as exactly one export_ready -> exported workflow event", async () => {
-      const { applicantId } = await exportReadyApplicant();
-
-      expectRpcSuccess(await recordExport(applicantId, "Export.zip"));
-
+    async function exportedTransitions(applicantId: string) {
       const history = expectRpcSuccess(
         await client.rpc("office_get_applicant_workflow_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
       ) as { from_status: string | null; to_status: string }[];
-      const transitions = history.filter((e) => e.from_status === "export_ready" && e.to_status === "exported");
-      expect(transitions).toHaveLength(1);
+      return history.filter((e) => e.to_status === "exported");
+    }
+
+    test("a ZIP export from export_ready leaves the workflow at export_ready and logs no transition event", async () => {
+      const { applicantId } = await exportReadyApplicant();
+
+      expectRpcSuccess(await recordExport(applicantId, "Export.zip"));
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+      expect(await exportedTransitions(applicantId)).toHaveLength(0);
     });
 
-    test("re-exporting an already-exported applicant succeeds (RPC-level escape hatch), stays at status 'exported', and logs no additional transition event", async () => {
+    test("a ZIP export from an already-exported applicant (e.g. via a confirmed Zvoove export) leaves the workflow at exported and logs no additional transition event", async () => {
+      const { applicantId } = await exportReadyApplicant();
+      // Directly simulate the ONLY current path to 'exported'
+      // (zvoove_export_finalize_attempt) without pulling in the full
+      // Zvoove claim/finalize flow, which is this file's own concern —
+      // this test is about the ZIP RPC's behavior, not Zvoove's.
+      await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [applicantId]);
+
+      const result = expectRpcSuccess(await recordExport(applicantId, "Export-v1.zip")) as { export_version: number }[];
+      expect(result[0].export_version).toBe(1);
+
+      expect(await workflowStatus(applicantId)).toBe("exported");
+      expect(await exportedTransitions(applicantId)).toHaveLength(0);
+    });
+
+    test("repeated ZIP exports never log a transition event regardless of eligibility state, and history/versioning still work exactly as before", async () => {
       const { applicantId } = await exportReadyApplicant();
       expectRpcSuccess(await recordExport(applicantId, "Export-v1.zip"));
 
-      const second = expectRpcSuccess(await recordExport(applicantId, "Export-v2.zip")) as {
-        export_version: number;
-      }[];
+      const second = expectRpcSuccess(await recordExport(applicantId, "Export-v2.zip")) as { export_version: number }[];
       expect(second[0].export_version).toBe(2);
 
-      const workflow = expectRpcSuccess(
-        await client.rpc("office_get_applicant_workflow", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
-      ) as { status: string }[];
-      expect(workflow[0].status).toBe("exported");
-
-      const history = expectRpcSuccess(
-        await client.rpc("office_get_applicant_workflow_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
-      ) as { from_status: string | null; to_status: string }[];
-      const transitions = history.filter((e) => e.to_status === "exported");
-      expect(transitions).toHaveLength(1);
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+      expect(await exportedTransitions(applicantId)).toHaveLength(0);
     });
 
     test("office_transition_applicant_workflow never allows a client-requested transition to 'exported'", async () => {

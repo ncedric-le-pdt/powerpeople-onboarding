@@ -116,11 +116,14 @@ test.describe("Office applicant review workflow", () => {
     await expect(workflowCard.getByText("Exportbereit", { exact: true })).toBeVisible();
 
     // 8. Terminal: no further workflow-transition action available —
-    // only "Exportieren" (covered by its own dedicated spec,
-    // office-export.spec.ts) and "Exportverlauf" (Batch Export +
-    // Export History ticket, covered by office-batch-export.spec.ts).
-    await expect(workflowCard.getByRole("button")).toHaveCount(2);
-    await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toBeVisible();
+    // only "An zvoove übertragen" (Ticket T9.4, the sole remaining
+    // export_ready -> exported mechanism, covered by its own dedicated
+    // spec), "Dokumente herunterladen" (renamed from "Exportieren" in
+    // T9.4, covered by office-export.spec.ts) and "Exportverlauf" (Batch
+    // Export + Export History ticket, covered by office-batch-export.spec.ts).
+    await expect(workflowCard.getByRole("button")).toHaveCount(3);
+    await expect(workflowCard.getByRole("button", { name: "An zvoove übertragen" })).toBeVisible();
+    await expect(workflowCard.getByRole("button", { name: "Dokumente herunterladen" })).toBeVisible();
     await expect(workflowCard.getByRole("button", { name: "Exportverlauf" })).toBeVisible();
 
     // Verlauf shows the full history, oldest first. "In Nachreichung ->

@@ -20,7 +20,7 @@ function jsonError(message: string, status: number): Response {
  * on every successful call, see the migration), so this is deliberately
  * not a plain-link/GET download the browser could revisit, prefetch, or
  * re-issue on refresh without the user meaning to trigger another export.
- * The "Exportieren" button (components/office/export-actions.tsx) calls
+ * The "Dokumente herunterladen" button (components/office/export-actions.tsx) calls
  * this via fetch() and turns the binary response into a Blob download
  * itself — see that component for why (no signed URL/redirect exists to
  * open in a popup the way document downloads do; the ZIP is generated

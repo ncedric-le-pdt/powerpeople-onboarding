@@ -40,9 +40,12 @@ describe("ExportActions", () => {
     vi.unstubAllGlobals();
   });
 
-  test("renders nothing unless status is export_ready", () => {
-    const { container } = render(<ExportActions applicantId={APPLICANT_ID} status="supplied" />);
-    expect(container).toBeEmptyDOMElement();
+  test("renders nothing for new/missing_info_requested/supplied", () => {
+    for (const status of ["new", "missing_info_requested", "supplied"] as const) {
+      const { container, unmount } = render(<ExportActions applicantId={APPLICANT_ID} status={status} />);
+      expect(container).toBeEmptyDOMElement();
+      unmount();
+    }
   });
 
   test("renders nothing when status is null (no workflow yet)", () => {
@@ -50,23 +53,28 @@ describe("ExportActions", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  test("renders nothing once status is exported — the export flow is one-way in the UI", () => {
-    const { container } = render(<ExportActions applicantId={APPLICANT_ID} status="exported" />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  test("export_ready renders exactly the Exportieren button", () => {
+  // Ticket T9.4: the ZIP/document bundle is now workflow-neutral and
+  // available for both export_ready and exported — it no longer
+  // disappears once the applicant is exported, since it never mutates
+  // workflow status any more (the structured Zvoove export now owns
+  // that transition entirely).
+  test("export_ready renders exactly the Dokumente herunterladen button", () => {
     render(<ExportActions applicantId={APPLICANT_ID} status="export_ready" />);
-    expect(screen.getByRole("button", { name: "Exportieren" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dokumente herunterladen" })).toBeInTheDocument();
   });
 
-  test("clicking Exportieren POSTs to the export route and triggers a download", async () => {
+  test("exported also renders the Dokumente herunterladen button", () => {
+    render(<ExportActions applicantId={APPLICANT_ID} status="exported" />);
+    expect(screen.getByRole("button", { name: "Dokumente herunterladen" })).toBeInTheDocument();
+  });
+
+  test("clicking Dokumente herunterladen POSTs to the export route and triggers a download", async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(zipResponse("Anna_Muster_2026-08-15_Export.zip"));
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
     render(<ExportActions applicantId={APPLICANT_ID} status="export_ready" />);
-    await user.click(screen.getByRole("button", { name: "Exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente herunterladen" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/office/applicants/${APPLICANT_ID}/export`, { method: "POST" }));
     expect(createObjectUrlMock).toHaveBeenCalled();
@@ -76,18 +84,18 @@ describe("ExportActions", () => {
     clickSpy.mockRestore();
   });
 
-  test("shows a loading label while the export is in flight", async () => {
+  test("shows a loading label while the download is in flight", async () => {
     const user = userEvent.setup();
     let resolveFetch!: (value: Response) => void;
     fetchMock.mockReturnValue(new Promise<Response>((resolve) => { resolveFetch = resolve; }));
 
     render(<ExportActions applicantId={APPLICANT_ID} status="export_ready" />);
-    await user.click(screen.getByRole("button", { name: "Exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente herunterladen" }));
 
-    expect(screen.getByRole("button", { name: "Export wird erstellt…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dokumente werden heruntergeladen…" })).toBeDisabled();
 
     resolveFetch(zipResponse("x.zip"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Exportieren" })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Dokumente herunterladen" })).not.toBeDisabled());
   });
 
   test("a 422 (not export-ready) error response shows the server's own message", async () => {
@@ -95,7 +103,7 @@ describe("ExportActions", () => {
     fetchMock.mockResolvedValue(errorResponse(422, "Dieser Bewerber ist nicht mehr exportbereit. Bitte laden Sie die Seite neu."));
 
     render(<ExportActions applicantId={APPLICANT_ID} status="export_ready" />);
-    await user.click(screen.getByRole("button", { name: "Exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente herunterladen" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("nicht mehr exportbereit");
     expect(createObjectUrlMock).not.toHaveBeenCalled();
@@ -106,7 +114,7 @@ describe("ExportActions", () => {
     fetchMock.mockRejectedValue(new Error("network down"));
 
     render(<ExportActions applicantId={APPLICANT_ID} status="export_ready" />);
-    await user.click(screen.getByRole("button", { name: "Exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente herunterladen" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.",
@@ -125,24 +133,24 @@ describe("ExportActions", () => {
     } as unknown as Response);
 
     render(<ExportActions applicantId={APPLICANT_ID} status="export_ready" />);
-    await user.click(screen.getByRole("button", { name: "Exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente herunterladen" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.",
     );
   });
 
-  test("a successful export clears any earlier error", async () => {
+  test("a successful download clears any earlier error", async () => {
     const user = userEvent.setup();
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     fetchMock.mockResolvedValueOnce(errorResponse(422, "Dieser Bewerber ist nicht mehr exportbereit."));
     fetchMock.mockResolvedValueOnce(zipResponse("x.zip"));
 
     render(<ExportActions applicantId={APPLICANT_ID} status="export_ready" />);
-    await user.click(screen.getByRole("button", { name: "Exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente herunterladen" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente herunterladen" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
 
     clickSpy.mockRestore();

@@ -16,7 +16,7 @@ import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 import { expectRpcSuccess } from "../helpers/rpc";
 
 // Batch Export + Export History: the Office applicant list's checkbox
-// selection, the "N Bewerber exportieren" batch button, and the
+// selection, the "Dokumente von N Bewerbern herunterladen" batch button, and the
 // Exportverlauf dialog on the applicant detail page. Applicants are
 // driven straight to export_ready via the real backend RPCs, exactly
 // like tests/e2e/office-export.spec.ts already does for the single-
@@ -167,7 +167,7 @@ test.describe("Batch Export + Export History", () => {
     await firstRow.getByRole("checkbox", { name: /für den Batch-Export auswählen/ }).check();
     await secondRow.getByRole("checkbox", { name: /für den Batch-Export auswählen/ }).check();
 
-    const exportButton = page.getByRole("button", { name: "2 Bewerber exportieren" });
+    const exportButton = page.getByRole("button", { name: "Dokumente von 2 Bewerbern herunterladen" });
     await expect(exportButton).toBeEnabled();
 
     const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()]);
@@ -320,7 +320,7 @@ test.describe("Batch Export + Export History", () => {
     // Still on the list — the checkbox click never triggered the row's
     // own stretched-link navigation.
     await expect(page).toHaveURL(/\/office\/applicants(\?|$)/);
-    await expect(page.getByRole("button", { name: "1 Bewerber exportieren" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" })).toBeEnabled();
   });
 
   test("a non-export_ready applicant has no selectable checkbox on the list", async ({
@@ -362,7 +362,7 @@ test.describe("Batch Export + Export History", () => {
 
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "1 Bewerber exportieren" }).click(),
+      page.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" }).click(),
     ]);
     const downloadedFilename = download.suggestedFilename();
 

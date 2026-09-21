@@ -43,12 +43,17 @@ describe("BatchExportButton", () => {
 
   test("is disabled and shows a zero count when nothing is selected", () => {
     render(<BatchExportButton selectedApplicantIds={[]} />);
-    expect(screen.getByRole("button", { name: "0 Bewerber exportieren" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dokumente von 0 Bewerbern herunterladen" })).toBeDisabled();
   });
 
   test("shows the selected count in the label", () => {
     render(<BatchExportButton selectedApplicantIds={[APPLICANT_ID_1, APPLICANT_ID_2]} />);
-    expect(screen.getByRole("button", { name: "2 Bewerber exportieren" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Dokumente von 2 Bewerbern herunterladen" })).toBeEnabled();
+  });
+
+  test("uses the singular form for exactly one selected applicant", () => {
+    render(<BatchExportButton selectedApplicantIds={[APPLICANT_ID_1]} />);
+    expect(screen.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" })).toBeEnabled();
   });
 
   test("clicking POSTs the selected ids to the batch export route and triggers a download", async () => {
@@ -57,7 +62,7 @@ describe("BatchExportButton", () => {
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
     render(<BatchExportButton selectedApplicantIds={[APPLICANT_ID_1, APPLICANT_ID_2]} />);
-    await user.click(screen.getByRole("button", { name: "2 Bewerber exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente von 2 Bewerbern herunterladen" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/office/applicants/batch-export", {
@@ -73,18 +78,20 @@ describe("BatchExportButton", () => {
     clickSpy.mockRestore();
   });
 
-  test("shows a loading label while the export is in flight", async () => {
+  test("shows a loading label while the download is in flight", async () => {
     const user = userEvent.setup();
     let resolveFetch!: (value: Response) => void;
     fetchMock.mockReturnValue(new Promise<Response>((resolve) => { resolveFetch = resolve; }));
 
     render(<BatchExportButton selectedApplicantIds={[APPLICANT_ID_1]} />);
-    await user.click(screen.getByRole("button", { name: "1 Bewerber exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" }));
 
-    expect(screen.getByRole("button", { name: "Export wird erstellt…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dokumente werden heruntergeladen…" })).toBeDisabled();
 
     resolveFetch(zipResponse("x.zip"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "1 Bewerber exportieren" })).not.toBeDisabled());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" })).not.toBeDisabled(),
+    );
   });
 
   test("a stale-selection error response shows the server's own message", async () => {
@@ -94,7 +101,7 @@ describe("BatchExportButton", () => {
     );
 
     render(<BatchExportButton selectedApplicantIds={[APPLICANT_ID_1]} />);
-    await user.click(screen.getByRole("button", { name: "1 Bewerber exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("nicht mehr exportbereit");
     expect(createObjectUrlMock).not.toHaveBeenCalled();
@@ -105,7 +112,7 @@ describe("BatchExportButton", () => {
     fetchMock.mockRejectedValue(new Error("network down"));
 
     render(<BatchExportButton selectedApplicantIds={[APPLICANT_ID_1]} />);
-    await user.click(screen.getByRole("button", { name: "1 Bewerber exportieren" }));
+    await user.click(screen.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.",

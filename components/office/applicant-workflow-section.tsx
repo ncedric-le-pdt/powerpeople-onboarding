@@ -1,6 +1,7 @@
 import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
 import { WorkflowActions } from "@/components/office/workflow-actions";
 import { ExportActions } from "@/components/office/export-actions";
+import { ZvooveExportActions } from "@/components/office/zvoove-export-actions";
 import { ExportHistoryDialog } from "@/components/office/export-history-dialog";
 import { formatGermanDateTime, formatWorkflowStatusLabel } from "@/lib/office/applicant-labels";
 import type { OfficeApplicantWorkflow, OfficeWorkflowEvent } from "@/lib/office/applicant-workflow-service";
@@ -41,6 +42,7 @@ export function ApplicantWorkflowSection({ applicantId, workflow, history }: App
           )}
 
           <WorkflowActions applicantId={applicantId} status={workflow.status} />
+          <ZvooveExportActions applicantId={applicantId} status={workflow.status} />
           <ExportActions applicantId={applicantId} status={workflow.status} />
           {/* Shown once an export has become possible (export_ready) and stays visible after the applicant is actually exported — the history itself doesn't disappear just because ExportActions' own button does. */}
           {(workflow.status === "export_ready" || workflow.status === "exported") && (

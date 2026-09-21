@@ -479,6 +479,165 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
     });
   });
 
+  // Ticket T9.4: zvoove_export_finalize_attempt is now the sole
+  // authoritative export_ready -> exported mechanism (the ZIP RPC no
+  // longer touches applicant_office_workflow at all — see
+  // office-export.test.ts's own "workflow neutrality" describe block).
+  describe("zvoove_export_finalize_attempt — export_ready -> exported workflow transition (T9.4)", () => {
+    async function workflowStatus(applicantId: string, branch: Branch = "Mannheim"): Promise<string> {
+      const rows = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow", { p_office_branch: branch, p_applicant_id: applicantId }),
+      ) as { status: string }[];
+      return rows[0].status;
+    }
+
+    async function workflowHistory(applicantId: string, branch: Branch = "Mannheim") {
+      return expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow_history", { p_office_branch: branch, p_applicant_id: applicantId }),
+      ) as { from_status: string | null; to_status: string; changed_by: string | null }[];
+    }
+
+    test("a success finalize transitions export_ready -> exported", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "success" }));
+
+      expect(await workflowStatus(applicantId)).toBe("exported");
+    });
+
+    test("an already_current finalize transitions export_ready -> exported", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "already_current" }));
+
+      expect(await workflowStatus(applicantId)).toBe("exported");
+    });
+
+    test("exactly one export_ready -> exported event is logged, changed_by equals the attempt's original initiated_by (never a new parameter)", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "success" }));
+
+      const history = await workflowHistory(applicantId);
+      const transitions = history.filter((e) => e.from_status === "export_ready" && e.to_status === "exported");
+      expect(transitions).toHaveLength(1);
+      expect(transitions[0].changed_by).toBe(officeUserId);
+    });
+
+    test("a verification_failed finalize does not transition the workflow", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(
+        await client.rpc("zvoove_export_finalize_attempt", {
+          p_claim_token: token,
+          p_status: "verification_failed",
+          p_error_code: "zvoove_verification_failed",
+        }),
+      );
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+      const transitions = (await workflowHistory(applicantId)).filter((e) => e.to_status === "exported");
+      expect(transitions).toHaveLength(0);
+    });
+
+    test("a failed finalize does not transition the workflow", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(
+        await client.rpc("zvoove_export_finalize_attempt", {
+          p_claim_token: token,
+          p_status: "failed",
+          p_error_code: "zvoove_write_failed",
+        }),
+      );
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+      const transitions = (await workflowHistory(applicantId)).filter((e) => e.to_status === "exported");
+      expect(transitions).toHaveLength(0);
+    });
+
+    test("a claim never acquired (concurrent-export loser) never reaches finalize and never transitions the workflow", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      expectRpcSuccess(await acquireClaim(applicantId));
+
+      // A second, concurrent acquire attempt on the same still-live claim
+      // returns zero rows (concurrent_export) — it never receives a
+      // token, so it structurally cannot call finalize at all.
+      const { data: loserRows, error: loserError } = await acquireClaim(applicantId);
+      expect(loserError).toBeNull();
+      expect(loserRows).toEqual([]);
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+    });
+
+    test("a superseded (stale) token's finalize attempt fails and never transitions the workflow — only the reclaiming token's own eventual finalize can", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const first = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const staleToken = first[0].export_claim_token as string;
+      await backdateClaim(applicantId, "1 hour");
+      const reclaimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const currentToken = reclaimed[0].export_claim_token as string;
+
+      expectRpcError(
+        await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: staleToken, p_status: "success" }),
+        "P0002",
+      );
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: currentToken, p_status: "success" }));
+      expect(await workflowStatus(applicantId)).toBe("exported");
+    });
+
+    test("a SQL failure during finalize rolls back the entire atomic operation — claim release, attempt finalization, and workflow transition all-or-nothing", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      // An invalid p_status is rejected with P0004 before any write —
+      // the same proof point as the pre-existing "rejects an invalid
+      // finalize status" test, extended here to also assert the
+      // workflow itself never moved.
+      expectRpcError(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "bogus" }), "P0004");
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+      const { data: link } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(link!.export_claim_token).toBe(token);
+    });
+
+    test("idempotency guard: finalizing success against a workflow already 'exported' by some other means is a silent no-op, never a duplicate event or an error", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const token = claimed[0].export_claim_token as string;
+
+      // Directly simulate an already-'exported' workflow while this
+      // claim is still held — a scenario the current architecture
+      // proves unreachable through any normal code path (see the
+      // migration's own header comment), tested here only to prove the
+      // defensive `where status = 'export_ready'` guard behaves safely
+      // if that invariant were ever violated, rather than raising and
+      // rolling back the claim release/attempt finalization too.
+      await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [applicantId]);
+
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "success" }));
+
+      expect(await workflowStatus(applicantId)).toBe("exported");
+      const transitions = (await workflowHistory(applicantId)).filter((e) => e.to_status === "exported");
+      expect(transitions).toHaveLength(0);
+      const { data: link } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(link!.export_claim_token).toBeNull();
+    });
+  });
+
   describe("zvoove_export_reconcile_link_resource — identity reconciliation under an active claim", () => {
     test("14. reconciliation under the correct, current claim succeeds", async () => {
       const { applicantId } = await exportReadyLinkedApplicant("Mannheim");

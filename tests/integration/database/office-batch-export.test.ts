@@ -235,6 +235,76 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
     });
   });
 
+  // Ticket T9.4: office_record_batch_applicant_export delegates entirely
+  // to office_record_applicant_export per applicant, which no longer
+  // mutates applicant_office_workflow at all — this proves the batch
+  // path actually inherits that fix, rather than relying on code-reading
+  // alone (a prior review round flagged this as an untested assumption).
+  describe("workflow neutrality (T9.4) — batch ZIP export never mutates applicant_office_workflow", () => {
+    async function workflowStatus(applicantId: string): Promise<string> {
+      const rows = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
+      ) as { status: string }[];
+      return rows[0].status;
+    }
+
+    async function exportedTransitions(applicantId: string) {
+      const history = expectRpcSuccess(
+        await client.rpc("office_get_applicant_workflow_history", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
+      ) as { from_status: string | null; to_status: string }[];
+      return history.filter((e) => e.to_status === "exported");
+    }
+
+    test("A. a batch containing an export_ready applicant leaves it at export_ready, with no export_ready -> exported event, and still records history", async () => {
+      const { applicantId } = await exportReadyApplicant();
+
+      const rows = expectRpcSuccess(await recordBatchExport([applicantId], "batch-export-ready.zip")) as {
+        export_version: number;
+      }[];
+      expect(rows[0].export_version).toBe(1);
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+      expect(await exportedTransitions(applicantId)).toHaveLength(0);
+    });
+
+    test("B. a batch containing an already-exported applicant leaves it at exported, with no additional transition event, and still records history", async () => {
+      const { applicantId } = await exportReadyApplicant();
+      // Directly simulate the ONLY current path to 'exported'
+      // (zvoove_export_finalize_attempt) — this file's own concern is
+      // the batch ZIP RPC's behavior, not Zvoove's.
+      await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [applicantId]);
+
+      const rows = expectRpcSuccess(await recordBatchExport([applicantId], "batch-already-exported.zip")) as {
+        export_version: number;
+      }[];
+      expect(rows[0].export_version).toBe(1);
+
+      expect(await workflowStatus(applicantId)).toBe("exported");
+      expect(await exportedTransitions(applicantId)).toHaveLength(0);
+    });
+
+    test("C. a mixed batch (one export_ready, one already-exported) is workflow-neutral for both, and versions/history remain correct for each", async () => {
+      const { applicantId: readyId } = await exportReadyApplicant();
+      const { applicantId: exportedId } = await exportReadyApplicant();
+      await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [exportedId]);
+
+      const rows = expectRpcSuccess(await recordBatchExport([readyId, exportedId], "batch-mixed.zip")) as {
+        applicant_id: string;
+        export_version: number;
+      }[];
+      expect(rows.find((r) => r.applicant_id === readyId)?.export_version).toBe(1);
+      expect(rows.find((r) => r.applicant_id === exportedId)?.export_version).toBe(1);
+
+      expect(await workflowStatus(readyId)).toBe("export_ready");
+      expect(await workflowStatus(exportedId)).toBe("exported");
+      expect(await exportedTransitions(readyId)).toHaveLength(0);
+      expect(await exportedTransitions(exportedId)).toHaveLength(0);
+
+      expect(await historyRowsFor(readyId)).toHaveLength(1);
+      expect(await historyRowsFor(exportedId)).toHaveLength(1);
+    });
+  });
+
   describe("permissions", () => {
     test("no public/anon/authenticated execution — service_role only", async () => {
       for (const role of ["public", "anon", "authenticated"] as const) {

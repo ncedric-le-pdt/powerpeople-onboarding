@@ -39,7 +39,7 @@ function item(overrides: Partial<OfficeApplicantListItem>): OfficeApplicantListI
 describe("ApplicantBatchExportPanel", () => {
   test("starts with nothing selected — button disabled at zero", () => {
     render(<ApplicantBatchExportPanel items={[item({})]} params={BASE_PARAMS} />);
-    expect(screen.getByRole("button", { name: "0 Bewerber exportieren" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dokumente von 0 Bewerbern herunterladen" })).toBeDisabled();
   });
 
   test("checking one eligible applicant enables the button and updates its count", async () => {
@@ -49,7 +49,7 @@ describe("ApplicantBatchExportPanel", () => {
     const checkbox = screen.getByRole("checkbox", { name: /Anna Muster für den Batch-Export auswählen/ });
     await user.click(checkbox);
 
-    expect(screen.getByRole("button", { name: "1 Bewerber exportieren" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" })).toBeEnabled();
   });
 
   test("unchecking returns the button to disabled", async () => {
@@ -60,7 +60,7 @@ describe("ApplicantBatchExportPanel", () => {
     await user.click(checkbox);
     await user.click(checkbox);
 
-    expect(screen.getByRole("button", { name: "0 Bewerber exportieren" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dokumente von 0 Bewerbern herunterladen" })).toBeDisabled();
   });
 
   test('"select all eligible" selects every export_ready applicant on the page but skips ineligible ones', async () => {
@@ -79,7 +79,7 @@ describe("ApplicantBatchExportPanel", () => {
     const selectAll = screen.getByRole("checkbox", { name: "Alle exportbereiten Bewerber:innen auf dieser Seite auswählen" });
     await user.click(selectAll);
 
-    expect(screen.getByRole("button", { name: "2 Bewerber exportieren" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Dokumente von 2 Bewerbern herunterladen" })).toBeEnabled();
   });
 
   test("clicking select-all again deselects every eligible applicant", async () => {
@@ -88,9 +88,9 @@ describe("ApplicantBatchExportPanel", () => {
 
     const selectAll = screen.getByRole("checkbox", { name: "Alle exportbereiten Bewerber:innen auf dieser Seite auswählen" });
     await user.click(selectAll);
-    expect(screen.getByRole("button", { name: "1 Bewerber exportieren" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" })).toBeEnabled();
 
     await user.click(selectAll);
-    expect(screen.getByRole("button", { name: "0 Bewerber exportieren" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dokumente von 0 Bewerbern herunterladen" })).toBeDisabled();
   });
 });

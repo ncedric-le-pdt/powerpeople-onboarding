@@ -10,6 +10,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
   transitionWorkflowAction: vi.fn(),
   getExportHistoryAction: vi.fn(),
+  exportApplicantToZvooveAction: vi.fn(),
 }));
 
 const APPLICANT_ID = "77777777-7777-7777-7777-777777777777";
@@ -101,13 +102,14 @@ describe("ApplicantWorkflowSection", () => {
     expect(items[2]).toHaveTextContent("In Nachreichung → Nachgereicht");
   });
 
-  test("the terminal export_ready state renders no workflow-transition buttons, only Exportieren and Exportverlauf", () => {
+  test("the terminal export_ready state renders no workflow-transition buttons, only An zvoove übertragen, Dokumente herunterladen, and Exportverlauf", () => {
     const workflow: OfficeApplicantWorkflow = { ...MISSING_INFO_WORKFLOW, status: "export_ready" };
     render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={workflow} history={[]} />);
 
     expect(screen.getByText("Exportbereit")).toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Exportieren" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "An zvoove übertragen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dokumente herunterladen" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Exportverlauf" })).toBeInTheDocument();
   });
 
@@ -115,5 +117,20 @@ describe("ApplicantWorkflowSection", () => {
     render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={MISSING_INFO_WORKFLOW} history={[]} />);
 
     expect(screen.queryByRole("button", { name: "Exportverlauf" })).not.toBeInTheDocument();
+  });
+
+  // Ticket T9.4: once exported, "An zvoove übertragen" disappears (no
+  // re-export path exists), but "Dokumente herunterladen" and
+  // Exportverlauf remain available — the ZIP/document bundle no longer
+  // has any bearing on workflow status.
+  test("the exported state renders only Dokumente herunterladen and Exportverlauf — no An zvoove übertragen, no workflow-transition buttons", () => {
+    const workflow: OfficeApplicantWorkflow = { ...MISSING_INFO_WORKFLOW, status: "exported" };
+    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={workflow} history={[]} />);
+
+    expect(screen.getByText("Exportiert")).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "An zvoove übertragen" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dokumente herunterladen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Exportverlauf" })).toBeInTheDocument();
   });
 });

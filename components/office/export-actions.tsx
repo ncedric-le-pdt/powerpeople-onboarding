@@ -37,21 +37,33 @@ function extractFilename(contentDisposition: string | null): string {
 }
 
 /**
- * The "Exportieren" button — only ever rendered for a workflow already
- * in 'export_ready' (Ticket 5.13.6), the terminal state WorkflowActions
- * itself renders nothing for. Unlike DocumentActions' Öffnen button
- * (which navigates a popup to a Supabase Storage signed URL), this
- * calls the Route Handler directly via fetch(): the ZIP is generated
- * fresh on every call rather than pointing at anything already sitting
- * in Storage, so there is no URL to hand a popup ahead of time. The
- * response Blob is turned into a download via a synthetic, momentary
- * <a download> click — no popup, so no popup-blocker concern either.
+ * The "Dokumente herunterladen" button (renamed from "Exportieren" in
+ * Ticket T9.4 — this action is now purely a local documents/download
+ * utility and must never be confused with the separate structured
+ * Zvoove transfer performed by ZvooveExportActions/"An zvoove
+ * übertragen"). Rendered for both 'export_ready' and 'exported' (Ticket
+ * T9.4 locked decision): the workflow-mutation side effect this RPC
+ * used to have on a first call has been removed entirely
+ * (office_record_applicant_export no longer touches
+ * applicant_office_workflow at all — see the T9.4 migration), so
+ * downloading the document bundle is now always workflow-neutral
+ * regardless of which of these two states the applicant is in. Not
+ * rendered for 'new'/'missing_info_requested'/'supplied' — no ZIP
+ * eligibility change beyond adding 'exported'.
+ *
+ * Unlike DocumentActions' Öffnen button (which navigates a popup to a
+ * Supabase Storage signed URL), this calls the Route Handler directly
+ * via fetch(): the ZIP is generated fresh on every call rather than
+ * pointing at anything already sitting in Storage, so there is no URL
+ * to hand a popup ahead of time. The response Blob is turned into a
+ * download via a synthetic, momentary <a download> click — no popup, so
+ * no popup-blocker concern either.
  */
 export function ExportActions({ applicantId, status }: ExportActionsProps) {
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  if (status !== "export_ready") {
+  if (status !== "export_ready" && status !== "exported") {
     return null;
   }
 
@@ -95,7 +107,7 @@ export function ExportActions({ applicantId, status }: ExportActionsProps) {
   return (
     <div className="flex flex-col items-start gap-1.5 border-t border-brand-border pt-3">
       <Button type="button" onClick={handleExport} disabled={isExporting}>
-        {isExporting ? "Export wird erstellt…" : "Exportieren"}
+        {isExporting ? "Dokumente werden heruntergeladen…" : "Dokumente herunterladen"}
       </Button>
       {exportError && (
         <p role="alert" className="text-sm text-red-600">

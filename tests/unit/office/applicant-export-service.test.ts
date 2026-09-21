@@ -119,6 +119,19 @@ describe("generateApplicantExport", () => {
     expect(getOfficeApplicantDetailMock).not.toHaveBeenCalled();
   });
 
+  // Ticket T9.4: 'exported' passes this fast-fail gate too — the ZIP/
+  // document bundle is now a workflow-neutral download available for
+  // both export_ready and exported applicants, matching the RPC's own
+  // (unchanged) eligibility check.
+  test("an already-exported applicant passes the fast-fail gate — not rejected the way a genuinely ineligible status is", async () => {
+    getOfficeApplicantWorkflowMock.mockResolvedValue({ ...EXPORT_READY_WORKFLOW, status: "exported" });
+    getOfficeApplicantDetailMock.mockResolvedValue({ status: "not_found" });
+
+    await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
+
+    expect(getOfficeApplicantDetailMock).toHaveBeenCalledWith(APPLICANT_ID, "Mannheim");
+  });
+
   test("applicant not found returns a generic error", async () => {
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "not_found" });
 

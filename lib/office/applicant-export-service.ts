@@ -204,8 +204,14 @@ export async function generateApplicantExport(
   // wrong-branch applicantId identically to a nonexistent one, so a
   // cross-branch export request is rejected here, before any Storage
   // read or ZIP assembly ever happens.
+  //
+  // Ticket T9.4: 'exported' is accepted here too, matching the RPC's own
+  // (unchanged) eligibility check — the ZIP/document bundle is a
+  // workflow-neutral download available for both export_ready and
+  // exported applicants; only a confirmed structured Zvoove export may
+  // ever move an applicant between those two states now.
   const workflow = await getOfficeApplicantWorkflow(applicantId, officeBranch);
-  if (workflow === null || workflow.status !== "export_ready") {
+  if (workflow === null || (workflow.status !== "export_ready" && workflow.status !== "exported")) {
     return { success: false, error: NOT_EXPORT_READY_ERROR_MESSAGE };
   }
 

@@ -104,7 +104,14 @@ test.describe("Office Export v1", () => {
 
   // UX refinement ticket, Change 8: the ZIP contains only Dokumente/ —
   // no Personalfragebogen PDF at the root any more.
-  test("Exportieren downloads a ZIP containing only Dokumente/, and records export history", async ({
+  //
+  // Ticket T9.4: this button was renamed "Exportieren" -> "Dokumente
+  // herunterladen" and is no longer a one-way workflow action — it is a
+  // purely local documents/download utility that never touches
+  // applicant_office_workflow. Only a confirmed structured Zvoove export
+  // (An zvoove übertragen, covered by its own dedicated spec) can ever
+  // move the applicant to Exportiert now.
+  test("Dokumente herunterladen downloads a ZIP containing only Dokumente/, records export history, and never changes workflow status", async ({
     page,
     serviceClient,
     tracker,
@@ -123,7 +130,7 @@ test.describe("Office Export v1", () => {
 
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      workflowCard.getByRole("button", { name: "Exportieren" }).click(),
+      workflowCard.getByRole("button", { name: "Dokumente herunterladen" }).click(),
     ]);
 
     expect(download.suggestedFilename()).toMatch(
@@ -151,36 +158,48 @@ test.describe("Office Export v1", () => {
     expect(historyRows![0].export_version).toBe(1);
     expect(historyRows![0].generated_filename).toBe(download.suggestedFilename());
 
-    // The export moved the applicant to Exportiert — the flow is one-way
-    // in the UI: the Exportieren button is gone, and re-clicking it is
-    // no longer possible.
+    // Workflow-neutral: still Exportbereit, and the button is still
+    // there — downloading the ZIP is not a one-way action any more.
     await page.reload();
-    await expect(workflowCard.getByText("Exportiert", { exact: true })).toBeVisible();
-    await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toHaveCount(0);
+    await expect(workflowCard.getByText("Exportbereit", { exact: true })).toBeVisible();
+    await expect(workflowCard.getByRole("button", { name: "Dokumente herunterladen" })).toBeVisible();
 
-    // The RPC-level re-export/versioning capability itself still exists
-    // (a deliberate escape hatch for a future manual re-generation need)
-    // — exercised directly here, not through any UI control, since no
-    // Office action in this ticket exposes it.
-    expectRpcSuccess(
-      await serviceClient.rpc("office_record_applicant_export", {
-        p_applicant_id: applicantId,
-        p_office_user_id: (await serviceClient.auth.admin.listUsers()).data.users.find(
-          (u) => u.email === OFFICE_EMAIL,
-        )!.id,
-        p_generated_filename: "manual-reexport.zip",
-        p_office_branch: "Mannheim",
-      }),
-    );
+    // Re-downloading increments the version exactly like before —
+    // through the same UI control this time, not only the RPC.
+    const [secondDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      workflowCard.getByRole("button", { name: "Dokumente herunterladen" }).click(),
+    ]);
+    expect(secondDownload.suggestedFilename()).toBe(download.suggestedFilename());
     const { data: historyAfterSecond } = await serviceClient
       .from("applicant_export_history")
       .select("export_version")
       .eq("applicant_id", applicantId)
       .order("export_version", { ascending: true });
     expect(historyAfterSecond!.map((r) => r.export_version)).toEqual([1, 2]);
+
+    // Once the applicant is exported (via a confirmed Zvoove export,
+    // covered by its own dedicated spec — simulated here with a direct
+    // status write, matching this file's existing "not export_ready"
+    // test's own use of serviceClient for state setup rather than
+    // driving the real Zvoove HTTP flow through the UI), the ZIP button
+    // must remain available and still workflow-neutral (Ticket T9.4
+    // locked decision).
+    await serviceClient.from("applicant_office_workflow").update({ status: "exported" }).eq("applicant_id", applicantId);
+    await page.reload();
+    await expect(workflowCard.getByText("Exportiert", { exact: true })).toBeVisible();
+    await expect(workflowCard.getByRole("button", { name: "Dokumente herunterladen" })).toBeVisible();
+
+    const [thirdDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      workflowCard.getByRole("button", { name: "Dokumente herunterladen" }).click(),
+    ]);
+    expect(thirdDownload.suggestedFilename()).toBe(download.suggestedFilename());
+    await page.reload();
+    await expect(workflowCard.getByText("Exportiert", { exact: true })).toBeVisible();
   });
 
-  test("an applicant not yet export_ready shows no Exportieren button", async ({ page, serviceClient, tracker }) => {
+  test("an applicant not yet export_ready shows no Dokumente herunterladen button", async ({ page, serviceClient, tracker }) => {
     const marker = `e2oexp-notready${randomUUID().slice(0, 8)}`;
     const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
     tracker.track(applicantId);
@@ -200,6 +219,6 @@ test.describe("Office Export v1", () => {
 
     const workflowCard = page.locator("section", { hasText: "Prüfstatus" });
     await expect(workflowCard.getByText("Neu", { exact: true })).toBeVisible();
-    await expect(workflowCard.getByRole("button", { name: "Exportieren" })).toHaveCount(0);
+    await expect(workflowCard.getByRole("button", { name: "Dokumente herunterladen" })).toHaveCount(0);
   });
 });

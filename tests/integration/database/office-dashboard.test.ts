@@ -82,18 +82,21 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
     });
   }
 
-  /** Submits, marks export_ready, and records an export — leaving the applicant at workflow status 'exported'. */
+  /**
+   * Submits and marks export_ready, then moves the workflow directly to
+   * 'exported'. Ticket T9.4: office_record_applicant_export (ZIP) no
+   * longer transitions the workflow — only a confirmed Zvoove structured
+   * export (zvoove_export_finalize_attempt) does that now, which is
+   * exercised in its own right by zvoove-export-foundation.test.ts. This
+   * dashboard test file's own concern is dashboard summary/filtering
+   * behavior for an applicant already at 'exported', not how it got
+   * there, so a direct SQL update is the correct, workflow-neutral way
+   * to reach that fixture state here.
+   */
   async function exportedApplicant(): Promise<{ applicantId: string }> {
     const { applicantId } = await submittedApplicant();
     expectRpcSuccess(await transition(applicantId, "export_ready"));
-    expectRpcSuccess(
-      await client.rpc("office_record_applicant_export", {
-        p_applicant_id: applicantId,
-        p_office_user_id: officeUserId,
-        p_generated_filename: "x.zip",
-        p_office_branch: "Mannheim",
-      }),
-    );
+    await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [applicantId]);
     return { applicantId };
   }
 
