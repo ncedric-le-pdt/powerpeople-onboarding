@@ -22,6 +22,7 @@ import {
 } from "@/lib/office/document-reminder-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import type { MissingDocument } from "@/lib/applicants/reminder-service";
+import { requestZvooveExport, type OfficeZvooveExportResult } from "@/lib/office/zvoove-export-service";
 
 const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
 const EXPORT_HISTORY_ERROR_MESSAGE = "Der Exportverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
@@ -191,4 +192,27 @@ export async function sendMissingDocumentsRequestAction(
     detailResult.detail.email,
     session.branch,
   );
+}
+
+/**
+ * The secure Office-only boundary around the T9.2 structured Zvoove
+ * export service (Ticket T9.3). Accepts only `applicantId` — officeUserId
+ * and officeBranch are never action parameters, always the verified
+ * caller's own session.userId/session.branch, exactly like every other
+ * action in this file. No visible button calls this yet (Ticket T9.4).
+ *
+ * verifyOfficeSession() is deliberately NOT wrapped in try/catch here,
+ * matching every other action in this file: an infrastructure failure
+ * (Auth service error, office_users query error) throws by that
+ * function's own design, and is meant to propagate to the existing
+ * Office error boundary (app/office/error.tsx) rather than be
+ * misrepresented as an ordinary "not authorized" result.
+ */
+export async function exportApplicantToZvooveAction(applicantId: string): Promise<OfficeZvooveExportResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, code: "not_authorized", nextAction: "none" };
+  }
+
+  return requestZvooveExport(applicantId, session.userId, session.branch);
 }
