@@ -84,6 +84,41 @@ test.describe("Magic-link consumption", () => {
     expect(sessionCookie!.value).not.toBe(minted.rawToken);
   });
 
+  // Ticket: invitation welcome page. A never-started applicant
+  // (current_step still at its default of 1 — no personal-data save
+  // yet, same real state a freshly Zvoove-imported applicant is always
+  // in) must land on the welcome page, not be skipped past it. Uses the
+  // exact same self-service recovery token-minting mechanism as every
+  // other test in this file — deliberately not distinguishing invitation
+  // from self-service recovery, per this ticket's own approved product
+  // decision (current_step === 1 is the only signal that matters).
+  test("consuming a valid token for a never-started applicant lands on the welcome page, and 'Onboarding starten' proceeds to personal-data", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createSyntheticApplicant(serviceClient);
+    tracker.track(applicant.applicantId);
+
+    const minted = await mintRecoveryToken(serviceClient, applicant.email);
+    expect(minted.eligible).toBe(true);
+
+    await page.goto(recoveryUrlPath(minted.rawToken));
+
+    // Root onboarding route (no step suffix) — the welcome step's own
+    // route per lib/onboarding/steps.ts's getStepRoutePath.
+    await expect(page).toHaveURL(/\/onboarding\/[^/]+$/);
+    // No first_name has been saved yet (applicant_profiles exists but
+    // first_name is still null) — the graceful, no-name heading.
+    await expect(page.getByRole("heading", { name: "Willkommen bei PowerPeople!" })).toBeVisible();
+
+    const cta = page.getByRole("link", { name: "Onboarding starten" });
+    await expect(cta).toBeVisible();
+    await cta.click();
+
+    await expect(page).toHaveURL(/\/personal-data$/);
+  });
+
   test("a terminal-status applicant is always sent to Review, regardless of current_step", async ({
     page,
     serviceClient,
