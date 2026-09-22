@@ -24,21 +24,28 @@ export type ProcessInvitationOutcome =
   | { outcome: "blocked_data" }
   | { outcome: "attempt_creation_failed" }
   | { outcome: "stale_ownership_lost" }
+  | { outcome: "unexpected_verification_result" }
+  | { outcome: "applicant_no_longer_eligible" }
   | { outcome: "sent" }
   | { outcome: "failed"; errorCode: string };
 
 /**
  * Claims and processes one durable invitation work item:
  *   claim -> look up recipient (email/first name) -> validate email ->
- *   create attempt + mint token -> pre-send ownership check -> send ->
- *   finalize.
+ *   create attempt + mint token -> pre-send ownership + lifecycle check
+ *   -> send -> finalize.
  *
  * Never throws on an ordinary failure — every branch either finalizes
  * the claimed row into a durable, retryable/blocked status, or
  * deliberately does nothing and lets the durable claim/staleness state
- * resolve itself (see the "attempt_creation_failed" and
- * "stale_ownership_lost" branches below for exactly which cases and
- * why).
+ * resolve itself. "attempt_creation_failed", "stale_ownership_lost", and
+ * "unexpected_verification_result" are all the latter (nothing here is
+ * confidently this worker's own problem to resolve, so nothing here is
+ * ever finalized — see each branch below for exactly why);
+ * "applicant_no_longer_eligible" is the former — this worker genuinely,
+ * positively owns the row and must finalize it itself, since
+ * claim_zvoove_invitation's own applicant-status requirement means no
+ * other worker will ever be able to reclaim it once released here.
  */
 export async function processZvooveInvitation(invitationId: string): Promise<ProcessInvitationOutcome> {
   const supabase = createAdminClient();
@@ -93,31 +100,111 @@ export async function processZvooveInvitation(invitationId: string): Promise<Pro
     return { outcome: "attempt_creation_failed" };
   }
 
-  // Required pre-send ownership check (added during architecture
-  // review): verifies, as late as possible before the external call,
-  // that this exact claim still owns this exact invitation/attempt.
-  // This narrows — it cannot fully close — the microscopic race between
-  // this check and the network request actually leaving the process;
-  // its purpose is specifically to catch a worker that stalled long
-  // enough for another worker to reclaim the invitation and complete its
-  // own send, then woke up much later and would otherwise have sent
-  // anyway despite no longer owning the work.
+  // Required pre-send ownership + lifecycle check (ownership added
+  // during T6 architecture review; the eligible column added by the
+  // invitation-lifecycle-eligibility ticket): verifies, as late as
+  // possible before the external call, both that this exact claim still
+  // owns this exact invitation/attempt AND that the applicant is still
+  // in_progress. These are deliberately two independent questions with
+  // two independent failure branches below — collapsing them into one
+  // boolean would conflate "not mine to send" (another worker's problem
+  // to resolve) with "mine, but must never be sent" (this worker's own
+  // responsibility to finalize) — see the RPC's own header comment.
+  //
+  // The ownership half narrows — it cannot fully close — the
+  // microscopic race between this check and the network request
+  // actually leaving the process; its purpose is specifically to catch
+  // a worker that stalled long enough for another worker to reclaim the
+  // invitation and complete its own send, then woke up much later and
+  // would otherwise have sent anyway despite no longer owning the work.
   const { data: ownershipRows, error: ownershipError } = await supabase.rpc(
     "verify_zvoove_invitation_attempt_ownership",
     { p_invitation_id: claimed.id, p_claim_token: claimed.claim_token, p_attempt_id: attempt.attemptId },
   );
 
-  const owned = !ownershipError && (ownershipRows as { owned: boolean }[] | null)?.[0]?.owned === true;
-  if (!owned) {
-    if (ownershipError) {
-      console.error("verify_zvoove_invitation_attempt_ownership_failed", { code: ownershipError.code ?? "UNKNOWN" });
-    }
+  if (ownershipError) {
+    console.error("verify_zvoove_invitation_attempt_ownership_failed", { code: ownershipError.code ?? "UNKNOWN" });
     // Ownership already lost — never call Resend, never finalize
     // lifecycle state that now belongs to whichever worker reclaimed it.
     // The orphaned 'pending' attempt row this call created is reaped by
     // a future create_zvoove_invitation_attempt call once it too goes
     // stale (see that RPC's own reap step).
     return { outcome: "stale_ownership_lost" };
+  }
+
+  // Strict boolean checks, deliberately never bare truthiness: this RPC's
+  // own SELECT has no FROM clause, so a genuinely successful call always
+  // returns exactly one row — but the response is still untrusted input
+  // until its shape is actually confirmed. A malformed/unexpected row
+  // must never be silently treated as either legitimate business
+  // outcome (a confirmed claim, or a confirmed ineligible applicant) —
+  // see the "unexpected_verification_result" branches below.
+  const verificationRow = (ownershipRows as unknown[] | null)?.[0] as
+    | { owned?: unknown; eligible?: unknown }
+    | undefined;
+
+  if (verificationRow === undefined) {
+    // RPC succeeded but returned zero rows — structurally shouldn't
+    // happen (see above), so this is logged distinctly from a genuine
+    // RPC error, but handled identically: ownership cannot be
+    // positively established, so nothing here is ever finalized.
+    console.error("verify_zvoove_invitation_attempt_ownership_unexpected_result", { reason: "zero_rows" });
+    return { outcome: "stale_ownership_lost" };
+  }
+
+  if (typeof verificationRow.owned !== "boolean") {
+    console.error("verify_zvoove_invitation_attempt_ownership_unexpected_result", { reason: "owned_not_boolean" });
+    return { outcome: "stale_ownership_lost" };
+  }
+
+  if (verificationRow.owned !== true) {
+    // Ownership positively confirmed lost — never call Resend, never
+    // finalize lifecycle state that now belongs to whichever worker
+    // reclaimed it. Same reasoning as the RPC-error branch above.
+    return { outcome: "stale_ownership_lost" };
+  }
+
+  // Ownership is now positively established (owned === true). Only from
+  // here on may this worker ever finalize the attempt itself.
+  if (typeof verificationRow.eligible !== "boolean") {
+    // Ownership is genuinely ours, but the eligibility half of the
+    // response is malformed/missing — this is NOT evidence that the
+    // applicant has actually become ineligible, so it must never be
+    // finalized as applicant_no_longer_eligible (that would write a
+    // false business conclusion). Never call Resend either. Do nothing
+    // durable: the smallest mechanism available is to leave this claim
+    // exactly as claim_zvoove_invitation left it, protected by the
+    // existing stale-claim reclaim mechanism (10-minute threshold) —
+    // the same safety net "stale_ownership_lost" already relies on —
+    // rather than inventing a new durable status for a case that should
+    // never occur given this RPC's own SELECT (coalesce(..., false)
+    // always produces a real boolean for a well-formed row).
+    console.error("verify_zvoove_invitation_attempt_ownership_unexpected_result", { reason: "eligible_not_boolean" });
+    return { outcome: "unexpected_verification_result" };
+  }
+
+  if (verificationRow.eligible === false) {
+    // The legitimate business condition: ownership is genuinely ours,
+    // but the applicant is no longer in_progress (submitted/completed/
+    // archived) — the one case this worker, not some other worker, must
+    // resolve. Never call Resend. Finalize the attempt as a confirmed
+    // 'failed' outcome (not a silent no-op, unlike the branches above):
+    // because claim_zvoove_invitation now also requires applicants.
+    // status = 'in_progress', this invitation can never be reclaimed
+    // again once released here, so 'failed' is effectively terminal for
+    // this row without needing a new status.
+    const { error: finalizeError } = await supabase.rpc("finalize_zvoove_invitation_attempt", {
+      p_attempt_id: attempt.attemptId,
+      p_claim_token: claimed.claim_token,
+      p_status: "failed",
+      p_error_code: "applicant_no_longer_eligible",
+    });
+
+    if (finalizeError) {
+      console.error("finalize_zvoove_invitation_attempt_failed", { code: finalizeError.code ?? "UNKNOWN" });
+    }
+
+    return { outcome: "applicant_no_longer_eligible" };
   }
 
   const sendResult = await sendZvooveInvitationEmail({

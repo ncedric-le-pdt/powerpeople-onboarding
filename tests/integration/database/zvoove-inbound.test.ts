@@ -2,9 +2,21 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
-import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import {
+  createTestAnonClient,
+  createTestDatabasePool,
+  createTestServiceRoleClient,
+  setApplicantStatusForTest,
+} from "../../helpers/database";
 import { assertSafeTestEnvironment } from "../../helpers/environment";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
+import {
+  completeEuApplicantProfile,
+  uploadRequiredDocumentsForTest,
+  officeVerifyDocumentsForTest,
+} from "../../helpers/applicant-fixtures";
+import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { TestApplicantTracker } from "../../helpers/test-data";
 import { ZvooveFetchStub } from "../e2e/helpers/zvoove-fetch-stub";
 import { runZvooveOnboardingCycle } from "@/lib/zvoove/onboarding-cycle";
 import { runZvooveInboundIngestion } from "@/lib/zvoove/inbound/ingestion-service";
@@ -1611,6 +1623,34 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     await dbPool.query("update public.applicant_invitations set claimed_at = now() - interval '1 hour' where id = $1", [invitationId]);
   }
 
+  const INVITATION_LIFECYCLE_TEST_DECLARATIONS = {
+    p_information_correct: true,
+    p_privacy_notice_acknowledged: true,
+    p_document_authenticity_confirmed: false,
+    p_privacy_notice_version: "test-v1",
+  };
+
+  /**
+   * Transitions a Zvoove-imported applicant from 'in_progress' to
+   * 'submitted' through the real completeEuApplicantProfile +
+   * submit_applicant_onboarding RPCs — the exact same "every fixture
+   * through a real RPC" convention every other applicant-status
+   * transition in this repository's tests already follows (see
+   * tests/helpers/database.ts's own header comment). Used by the
+   * invitation-lifecycle-eligibility tests below to prove the
+   * Jasin-equivalent case: an applicant who legitimately completes
+   * onboarding after their invitation reconciles/claims/is created.
+   */
+  async function submitApplicant(applicantId: string): Promise<void> {
+    await completeEuApplicantProfile(client, applicantId);
+    expectRpcSuccess(
+      await client.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        ...INVITATION_LIFECYCLE_TEST_DECLARATIONS,
+      }),
+    );
+  }
+
   // This suite's own home for the T6 invitation-workflow foundation.
   // Deliberately appended into this same file (not a new one), same
   // reasoning as T5's own tests living here rather than in a separate
@@ -1660,6 +1700,125 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
 
         const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
         expect(data).toHaveLength(1);
+      });
+    });
+
+    describe("lifecycle eligibility (invitation-lifecycle-eligibility ticket)", () => {
+      test("an imported candidate whose applicant is still in_progress reconciles (positive allowlist, baseline)", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+
+        const { data: before } = await client.from("applicants").select("status").eq("id", applicantId).single();
+        expect(before!.status).toBe("in_progress");
+
+        await reconcileAndGetInvitation(inboundId);
+
+        const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
+        expect(data).toHaveLength(1);
+      });
+
+      test("an imported candidate whose applicant has already submitted gets no invitation row (Jasin-equivalent)", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        await submitApplicant(applicantId);
+
+        const { data: statusAfter } = await client.from("applicants").select("status").eq("id", applicantId).single();
+        expect(statusAfter!.status).toBe("submitted");
+
+        expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile"));
+
+        const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
+        expect(data).toEqual([]);
+      });
+
+      test("an imported candidate whose applicant is 'completed' gets no invitation row (unreachable in production, positive allowlist proven anyway)", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        await setApplicantStatusForTest(dbPool, applicantId, "completed");
+
+        expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile"));
+
+        const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
+        expect(data).toEqual([]);
+      });
+
+      test("an imported candidate whose applicant is 'archived' gets no invitation row (unreachable in production, positive allowlist proven anyway)", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        await setApplicantStatusForTest(dbPool, applicantId, "archived");
+
+        expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile"));
+
+        const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
+        expect(data).toEqual([]);
+      });
+
+      test("Jasin-equivalent: submitted + export_ready office workflow + no invitation — still zero reconciliation eligibility", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+
+        // office_transition_applicant_workflow's own required-document
+        // gate (Ticket T11) only allows a transition INTO 'export_ready'
+        // once every required document is uploaded and office-verified.
+        // Document requirements are only seeded by
+        // completeEuApplicantProfile (the last step inside it), and
+        // upload/confirm both require the applicant to still be
+        // 'in_progress' — so profile completion and document upload must
+        // both happen before submit_applicant_onboarding, unlike
+        // submitApplicant()'s own bundled order.
+        await completeEuApplicantProfile(client, applicantId);
+        const docTracker = new TestApplicantTracker();
+        const uploaded = await uploadRequiredDocumentsForTest(client, applicantId, docTracker);
+
+        expectRpcSuccess(
+          await client.rpc("submit_applicant_onboarding", {
+            p_applicant_id: applicantId,
+            // Unlike submitApplicant()'s no-documents case, this test has
+            // real uploaded documents by this point, so authenticity
+            // confirmation is required.
+            ...INVITATION_LIFECYCLE_TEST_DECLARATIONS,
+            p_document_authenticity_confirmed: true,
+          }),
+        );
+
+        // Office workflow status is a separate axis, deliberately never
+        // referenced by zvoove_invitation_reconcile (confirmed by
+        // inspection — see this migration's own header comment). Driving
+        // it all the way to 'export_ready' through the real office RPCs
+        // here proves that structurally-guaranteed irrelevance
+        // empirically, not just by code reading — this is the exact
+        // state Jasin was found in during the September 2026 production
+        // investigation.
+        const officeEmail = generateSyntheticOfficeEmail();
+        const officeUser = await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!" });
+        try {
+          await officeVerifyDocumentsForTest(
+            client,
+            applicantId,
+            uploaded.map((d) => d.documentId),
+            officeUser.userId,
+            officeUser.branch,
+          );
+
+          expectRpcSuccess(
+            await client.rpc("office_transition_applicant_workflow", {
+              p_applicant_id: applicantId,
+              p_target_status: "export_ready",
+              p_office_user_id: officeUser.userId,
+              p_office_branch: officeUser.branch,
+            }),
+          );
+
+          const { data: workflow } = await client
+            .from("applicant_office_workflow")
+            .select("status")
+            .eq("applicant_id", applicantId)
+            .single();
+          expect(workflow!.status).toBe("export_ready");
+
+          expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile"));
+
+          const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
+          expect(data).toEqual([]);
+        } finally {
+          await deleteTestOfficeUser(client, officeEmail);
+          await docTracker.cleanup(client, dbPool);
+        }
       });
     });
 
@@ -1831,8 +1990,72 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
       });
     });
 
+    describe("claim/reclaim lifecycle eligibility (invitation-lifecycle-eligibility ticket)", () => {
+      test("a pending invitation whose applicant submits before claim cannot be claimed", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        expect(invitation.status).toBe("pending");
+
+        await submitApplicant(applicantId);
+
+        const claimAttempt = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expect(claimAttempt).toEqual([]);
+
+        const { data } = await client.from("applicant_invitations").select("status").eq("id", invitation.id).single();
+        expect(data!.status).toBe("pending"); // untouched — never moved to 'claimed'
+      });
+
+      test("a failed invitation whose applicant submits before retry cannot be reclaimed", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attempt = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string }[];
+        expectRpcSuccess(
+          await client.rpc("finalize_zvoove_invitation_attempt", {
+            p_attempt_id: attempt[0].attempt_id,
+            p_claim_token: claimed[0].claim_token,
+            p_status: "failed",
+            p_error_code: "provider_error",
+          }),
+        );
+
+        const { data: statusBefore } = await client.from("applicant_invitations").select("status").eq("id", invitation.id).single();
+        expect(statusBefore!.status).toBe("failed");
+
+        await submitApplicant(applicantId);
+
+        const retryAttempt = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expect(retryAttempt).toEqual([]);
+
+        const { data: statusAfter } = await client.from("applicant_invitations").select("status").eq("id", invitation.id).single();
+        expect(statusAfter!.status).toBe("failed"); // permanently unreclaimable, but no new status was introduced
+      });
+
+      test("a stale claimed invitation whose applicant submits before reclaim cannot be reclaimed", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        await claimInvitation(invitation.id);
+        await ageInvitationClaim(invitation.id);
+
+        await submitApplicant(applicantId);
+
+        const reclaimAttempt = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expect(reclaimAttempt).toEqual([]);
+
+        const { data } = await client.from("applicant_invitations").select("status, claim_token").eq("id", invitation.id).single();
+        expect(data!.status).toBe("claimed"); // left exactly as it was — stale, but no longer reclaimable by anyone
+      });
+    });
+
     describe("pre-send ownership check", () => {
-      test("reports owned=true for the current legitimate claim", async () => {
+      test("reports owned=true, eligible=true for the current legitimate claim of an in_progress applicant (owned_and_eligible)", async () => {
         const { inboundId } = await importAndGetApplicant();
         const invitation = await reconcileAndGetInvitation(inboundId);
         const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
@@ -1851,9 +2074,41 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
             p_claim_token: claimed[0].claim_token,
             p_attempt_id: attempt[0].attempt_id,
           }),
-        ) as { owned: boolean }[];
+        ) as { owned: boolean; eligible: boolean }[];
 
         expect(owned[0].owned).toBe(true);
+        expect(owned[0].eligible).toBe(true);
+      });
+
+      test("reports owned=true, eligible=false when the applicant submits after claim/attempt but before this final check (applicant_no_longer_eligible)", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        const attempt = expectRpcSuccess(
+          await client.rpc("create_zvoove_invitation_attempt", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_token_hash: placeholderHash(),
+            p_expires_at: threeDaysFromNow(),
+          }),
+        ) as { attempt_id: string }[];
+
+        // The exact race the architecture report analyzed: the token was
+        // already minted above, and only now does the applicant submit —
+        // ownership is still entirely valid (this worker holds the only
+        // live claim_token), but the applicant is no longer eligible.
+        await submitApplicant(applicantId);
+
+        const verification = expectRpcSuccess(
+          await client.rpc("verify_zvoove_invitation_attempt_ownership", {
+            p_invitation_id: invitation.id,
+            p_claim_token: claimed[0].claim_token,
+            p_attempt_id: attempt[0].attempt_id,
+          }),
+        ) as { owned: boolean; eligible: boolean }[];
+
+        expect(verification[0].owned).toBe(true);
+        expect(verification[0].eligible).toBe(false);
       });
 
       test("reports owned=false once another worker has reclaimed the invitation", async () => {

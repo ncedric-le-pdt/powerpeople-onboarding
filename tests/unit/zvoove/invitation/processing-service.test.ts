@@ -165,7 +165,7 @@ describe("processZvooveInvitation", () => {
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null }) // claim
       .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null }) // recipient
       .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null }) // create attempt
-      .mockResolvedValueOnce({ data: [{ owned: false }], error: null }); // ownership check: lost
+      .mockResolvedValueOnce({ data: [{ owned: false, eligible: true }], error: null }); // ownership check: lost — eligible is irrelevant here
 
     const result = await processZvooveInvitation("invitation-1");
 
@@ -177,7 +177,22 @@ describe("processZvooveInvitation", () => {
     expect(rpcMock).not.toHaveBeenCalledWith("finalize_zvoove_invitation_blocked", expect.anything());
   });
 
-  test("stale_ownership_lost when the ownership-check RPC itself errors — fails closed, never sends", async () => {
+  test("stale_ownership_lost when owned=false regardless of the eligible value (owned is checked and short-circuited first)", async () => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: false, eligible: false }], error: null });
+
+    const result = await processZvooveInvitation("invitation-1");
+
+    expect(result).toEqual({ outcome: "stale_ownership_lost" });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(rpcMock).not.toHaveBeenCalledWith("finalize_zvoove_invitation_attempt", expect.anything());
+  });
+
+  test("stale_ownership_lost when the ownership-check RPC itself errors — fails closed, never sends, logs the genuine RPC error", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
       .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
@@ -188,6 +203,116 @@ describe("processZvooveInvitation", () => {
 
     expect(result).toEqual({ outcome: "stale_ownership_lost" });
     expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(rpcMock).not.toHaveBeenCalledWith("finalize_zvoove_invitation_attempt", expect.anything());
+    expect(consoleErrorSpy).toHaveBeenCalledWith("verify_zvoove_invitation_attempt_ownership_failed", { code: "UNKNOWN" });
+    consoleErrorSpy.mockRestore();
+  });
+
+  test("stale_ownership_lost with a diagnostic log when the RPC succeeds but returns zero rows", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [], error: null }); // zero rows — should be structurally unreachable, but handled
+
+    const result = await processZvooveInvitation("invitation-1");
+
+    expect(result).toEqual({ outcome: "stale_ownership_lost" });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(rpcMock).not.toHaveBeenCalledWith("finalize_zvoove_invitation_attempt", expect.anything());
+    expect(consoleErrorSpy).toHaveBeenCalledWith("verify_zvoove_invitation_attempt_ownership_unexpected_result", {
+      reason: "zero_rows",
+    });
+    consoleErrorSpy.mockRestore();
+  });
+
+  test("stale_ownership_lost with a diagnostic log when owned is present but not a boolean — never treated as truthy", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: "true", eligible: true }], error: null }); // malformed: string, not boolean
+
+    const result = await processZvooveInvitation("invitation-1");
+
+    expect(result).toEqual({ outcome: "stale_ownership_lost" });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(rpcMock).not.toHaveBeenCalledWith("finalize_zvoove_invitation_attempt", expect.anything());
+    expect(consoleErrorSpy).toHaveBeenCalledWith("verify_zvoove_invitation_attempt_ownership_unexpected_result", {
+      reason: "owned_not_boolean",
+    });
+    consoleErrorSpy.mockRestore();
+  });
+
+  test("applicant_no_longer_eligible when ownership is positively true but the applicant has since submitted — Resend is never called, attempt is finalized failed, claim is released", async () => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null }) // claim
+      .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null }) // recipient
+      .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null }) // create attempt
+      .mockResolvedValueOnce({ data: [{ owned: true, eligible: false }], error: null }) // ownership check: owned, but no longer eligible
+      .mockResolvedValueOnce({
+        data: [{ attempt_id: "attempt-1", invitation_id: "invitation-1", status: "failed" }],
+        error: null,
+      }); // finalize
+
+    const result = await processZvooveInvitation("invitation-1");
+
+    expect(result).toEqual({ outcome: "applicant_no_longer_eligible" });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    // Unlike stale_ownership_lost, this worker genuinely owns the row and
+    // must finalize it itself — no other worker will ever reclaim it,
+    // since claim_zvoove_invitation now also requires the applicant to
+    // be in_progress.
+    expect(rpcMock).toHaveBeenNthCalledWith(5, "finalize_zvoove_invitation_attempt", {
+      p_attempt_id: "attempt-1",
+      p_claim_token: "claim-token-1",
+      p_status: "failed",
+      p_error_code: "applicant_no_longer_eligible",
+    });
+  });
+
+  test("unexpected_verification_result (NOT applicant_no_longer_eligible) when owned=true but eligible is missing — never finalized as a false business conclusion, diagnostic logged", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: true }], error: null }); // no eligible column at all
+
+    const result = await processZvooveInvitation("invitation-1");
+
+    expect(result).toEqual({ outcome: "unexpected_verification_result" });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    // The critical assertion: a malformed eligible value must never be
+    // silently finalized as the legitimate applicant_no_longer_eligible
+    // business condition — that would write a false conclusion to durable
+    // state. Nothing is finalized at all.
+    expect(rpcMock).not.toHaveBeenCalledWith("finalize_zvoove_invitation_attempt", expect.anything());
+    expect(consoleErrorSpy).toHaveBeenCalledWith("verify_zvoove_invitation_attempt_ownership_unexpected_result", {
+      reason: "eligible_not_boolean",
+    });
+    consoleErrorSpy.mockRestore();
+  });
+
+  test("unexpected_verification_result when owned=true but eligible is a non-boolean malformed value", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: true, eligible: "false" }], error: null }); // string, not boolean
+
+    const result = await processZvooveInvitation("invitation-1");
+
+    expect(result).toEqual({ outcome: "unexpected_verification_result" });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(rpcMock).not.toHaveBeenCalledWith("finalize_zvoove_invitation_attempt", expect.anything());
+    expect(consoleErrorSpy).toHaveBeenCalledWith("verify_zvoove_invitation_attempt_ownership_unexpected_result", {
+      reason: "eligible_not_boolean",
+    });
+    consoleErrorSpy.mockRestore();
   });
 
   test("owned + send success -> finalizes 'sent' with the attempt's own claim token, returns outcome sent", async () => {
@@ -195,7 +320,7 @@ describe("processZvooveInvitation", () => {
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
       .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
       .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
-      .mockResolvedValueOnce({ data: [{ owned: true }], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: true, eligible: true }], error: null })
       .mockResolvedValueOnce({ data: [{ attempt_id: "attempt-1", invitation_id: "invitation-1", status: "sent" }], error: null });
     sendEmailMock.mockResolvedValueOnce({ success: true, messageId: "msg-1" });
 
@@ -215,7 +340,7 @@ describe("processZvooveInvitation", () => {
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
       .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
       .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
-      .mockResolvedValueOnce({ data: [{ owned: true }], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: true, eligible: true }], error: null })
       .mockResolvedValueOnce({ data: [{ attempt_id: "attempt-1", invitation_id: "invitation-1", status: "failed" }], error: null });
     sendEmailMock.mockResolvedValueOnce({ success: false, code: "internal_server_error" });
 
@@ -235,7 +360,7 @@ describe("processZvooveInvitation", () => {
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
       .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
       .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
-      .mockResolvedValueOnce({ data: [{ owned: true }], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: true, eligible: true }], error: null })
       .mockResolvedValueOnce({ data: [{ attempt_id: "attempt-1", invitation_id: "invitation-1", status: "sent" }], error: null });
     sendEmailMock.mockResolvedValueOnce({ success: true, messageId: "msg-1" });
 
@@ -251,7 +376,7 @@ describe("processZvooveInvitation", () => {
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
       .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
       .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
-      .mockResolvedValueOnce({ data: [{ owned: true }], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: true, eligible: true }], error: null })
       .mockResolvedValueOnce({ data: null, error: { code: "UNKNOWN" } }); // finalize itself fails
     sendEmailMock.mockResolvedValueOnce({ success: true, messageId: "msg-1" });
 
