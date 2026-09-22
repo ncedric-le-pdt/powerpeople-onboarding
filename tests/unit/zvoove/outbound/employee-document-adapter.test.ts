@@ -60,7 +60,7 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
 
     const result = await exportDocumentToEmployee(FILE);
 
-    expect(result).toEqual({ outcome: "failed", errorCode: "not_found" });
+    expect(result).toEqual({ outcome: "failed", errorCode: "not_found", errorHttpStatus: 404 });
   });
 
   test("Ticket T11 pre-commit review: a 500 during upload is NOT a clean failure — it reconciles via before/after diff like a timeout", async () => {
@@ -89,7 +89,7 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
 
     const result = await exportDocumentToEmployee(FILE);
 
-    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error" });
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error", errorHttpStatus: undefined });
   });
 
   test("the initial document-list read failing fails the whole export cleanly, before any upload is attempted", async () => {
@@ -99,5 +99,21 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
 
     expect(result).toEqual({ outcome: "failed" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
+  });
+
+  test("Ticket T11.2 — an unresolved unexpected_status 409 upload persists reconciliation_required / unexpected_status / 409", async () => {
+    vi.useFakeTimers();
+    try {
+      mockGet.mockResolvedValueOnce(documentsResponse([])).mockResolvedValue(documentsResponse([]));
+      mockPostMultipart.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 409 } });
+
+      const pending = exportDocumentToEmployee({ ...FILE, expectedSha256: CHECKSUM });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 409 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

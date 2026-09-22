@@ -194,7 +194,7 @@ async function exportAsCandidate(
           zvooveContactId: adapterResult.zvooveContactId,
           zvooveContactDbId: adapterResult.zvooveContactDbId,
         }
-      : { errorCode: adapterResult.errorCode }),
+      : { errorCode: adapterResult.errorCode, errorHttpStatus: adapterResult.errorHttpStatus }),
   });
 
   if (!recorded.recorded) {
@@ -230,7 +230,7 @@ async function exportAsEmployee(
     status: adapterResult.outcome,
     ...(adapterResult.outcome === "success"
       ? { zvooveContactId: adapterResult.zvooveContactId, zvooveContactDbId: adapterResult.zvooveContactDbId }
-      : { errorCode: adapterResult.errorCode }),
+      : { errorCode: adapterResult.errorCode, errorHttpStatus: adapterResult.errorHttpStatus }),
   });
 
   if (!recorded.recorded) {

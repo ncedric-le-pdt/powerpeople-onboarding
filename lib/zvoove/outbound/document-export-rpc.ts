@@ -19,6 +19,12 @@ export type RecordDocumentExportResultInput = {
   // (see lib/zvoove/errors.ts). Never a raw response body, header,
   // applicant-derived value, filename, storage path, or checksum.
   errorCode?: ZvooveErrorCode;
+  // Ticket T11.2 — the numeric HTTP status that produced errorCode, when
+  // one is actually available (see the adapters' own notes on exactly
+  // when it isn't). Pure protocol metadata — never a response body,
+  // header, API key, or applicant-derived value. The RPC rejects this
+  // being set on a 'success' row and rejects any value outside 100-599.
+  errorHttpStatus?: number;
   zvooveKontaktId?: number;
   zvooveContactId?: number;
   zvooveContactDbId?: number;
@@ -48,6 +54,7 @@ export async function recordDocumentExportResult(
     p_document_route: input.documentRoute,
     p_status: input.status,
     p_error_code: input.errorCode ?? null,
+    p_error_http_status: input.errorHttpStatus ?? null,
     p_zvoove_kontakt_id: input.zvooveKontaktId ?? null,
     p_zvoove_contact_id: input.zvooveContactId ?? null,
     p_zvoove_contact_db_id: input.zvooveContactDbId ?? null,
