@@ -33,7 +33,7 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     tracker.track(applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}`);
-    await page.getByRole("link", { name: "Weiter" }).click();
+    await page.getByRole("link", { name: "Onboarding starten" }).click();
 
     await fillPersonalDataStep(page, {
       firstName: "Jean",
