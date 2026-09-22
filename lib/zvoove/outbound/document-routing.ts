@@ -22,14 +22,37 @@ export const CANDIDATE_DOCUMENT_ROUTE = {
 export type CandidateKontaktType = (typeof CANDIDATE_DOCUMENT_ROUTE)[keyof typeof CANDIDATE_DOCUMENT_ROUTE];
 
 /**
+ * Ticket T11.4 — TEMPORARY operational override, active only while
+ * candidate PA Kontakt-create returns Zvoove HTTP 400 (Ticket T11.2's
+ * production investigation: error_code unexpected_status, error_http_status
+ * 400, confirmed zero remote side effect — see Jasin's own
+ * reconciliation_required audit row). identity_document must still reach
+ * Zvoove even though PA itself is unusable right now, so it is routed to
+ * the existing, already-working AE Kontakt instead. This does NOT change
+ * the canonical/intended mapping in CANDIDATE_DOCUMENT_ROUTE above
+ * (identity_document -> PA remains documented there, unchanged) — this
+ * override is consulted first by candidateKontaktTypeFor below and wins
+ * only for the entries listed here. Deleting this override (or the one
+ * entry) restores PA automatically, with no other code change required.
+ */
+const TEMPORARY_CANDIDATE_ROUTE_OVERRIDE: Partial<Record<keyof typeof CANDIDATE_DOCUMENT_ROUTE, CandidateKontaktType>> = {
+  identity_document: "AE",
+};
+
+/**
  * Resolves a PP document_type to its Zvoove Kontakt type code, or null
  * for any document type with no confirmed route (e.g. an obsolete
  * document type, or any future PP document type not yet mapped) — the
  * orchestrator must treat null as "nothing to export for this document",
  * never as an error, and never as a block on an otherwise-eligible
- * document.
+ * document. Checks TEMPORARY_CANDIDATE_ROUTE_OVERRIDE first so an active
+ * override always wins over the canonical table.
  */
 export function candidateKontaktTypeFor(documentType: string): CandidateKontaktType | null {
+  const override = (TEMPORARY_CANDIDATE_ROUTE_OVERRIDE as Record<string, CandidateKontaktType | undefined>)[documentType];
+  if (override !== undefined) {
+    return override;
+  }
   return (CANDIDATE_DOCUMENT_ROUTE as Record<string, CandidateKontaktType | undefined>)[documentType] ?? null;
 }
 

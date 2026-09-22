@@ -260,3 +260,55 @@ describe("runDocumentExportPhase — read failure", () => {
     expect(result).toEqual({ outcome: "phase_error" });
   });
 });
+
+describe("runDocumentExportPhase — Ticket T11.4 temporary identity_document -> AE routing", () => {
+  test("identity_document is actually exported — NOT silently skipped — and its adapter call/audit record use route AE, never PA", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 601, zvooveContactDbId: 9000 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "clear" });
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "AE" }));
+    expect(mockFindSettled).toHaveBeenCalledWith(expect.objectContaining({ documentRoute: "AE" }));
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ documentRoute: "AE" }));
+    expect(mockRecord).not.toHaveBeenCalledWith(expect.objectContaining({ documentRoute: "PA" }));
+  });
+
+  test("identity_document + residence_permit + work_permit in one run: all three route to AE, all three get independent adapter calls and audit records distinguished by applicant_document_id/checksum", async () => {
+    const VERIFIED_RESIDENCE_PERMIT = { requirementId: "req-2", documentType: "residence_permit", isRequired: false, documentId: "doc-2", status: "verified" as const };
+    const VERIFIED_WORK_PERMIT = { requirementId: "req-3", documentType: "work_permit", isRequired: false, documentId: "doc-3", status: "verified" as const };
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC, VERIFIED_RESIDENCE_PERMIT, VERIFIED_WORK_PERMIT]);
+    mockExportCandidate
+      .mockResolvedValueOnce({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 601, zvooveContactDbId: 9000 })
+      .mockResolvedValueOnce({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 602, zvooveContactDbId: 9000 })
+      .mockResolvedValueOnce({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 603, zvooveContactDbId: 9000 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "clear" });
+    expect(mockExportCandidate).toHaveBeenCalledTimes(3);
+    expect(mockExportCandidate.mock.calls.every((call) => call[0].kontaktType === "AE")).toBe(true);
+    expect(mockRecord).toHaveBeenCalledTimes(3);
+    const recordedDocIds = mockRecord.mock.calls.map((call) => call[0].applicantDocumentId);
+    expect(new Set(recordedDocIds).size).toBe(3); // three distinct documents, never conflated
+    expect(mockRecord.mock.calls.every((call) => call[0].documentRoute === "AE")).toBe(true);
+  });
+
+  test("a historical settled PA row for this exact document is irrelevant — the idempotency lookup is keyed on route AE, so a PA-keyed settlement (simulated by the mock returning null) never suppresses the export", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    // Simulates the real DB: a settled PA row exists but does not match
+    // this lookup's (document_route: "AE") key, so findSettledDocumentExport
+    // legitimately returns null here — proving the code never even asks
+    // for a PA-keyed row once the override is active.
+    mockFindSettled.mockResolvedValue(null);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 601, zvooveContactDbId: 9000 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "clear" });
+    expect(mockFindSettled).toHaveBeenCalledWith(expect.objectContaining({ documentRoute: "AE" }));
+    expect(mockFindSettled).not.toHaveBeenCalledWith(expect.objectContaining({ documentRoute: "PA" }));
+  });
+});

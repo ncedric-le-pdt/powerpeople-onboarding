@@ -416,6 +416,57 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export �
     });
   });
 
+  describe("applicant_zvoove_document_exports — Ticket T11.4: PA and AE rows for the same source document coexist", () => {
+    test("a settled reconciliation_required PA row and a settled success AE row for the exact same document/checksum can both exist, because document_route differentiates their settled identity", async () => {
+      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const claimed1 = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken1 = claimed1[0].export_claim_token as string;
+
+      // Historical evidence: a PA-routed attempt settled at reconciliation_required
+      // (mirrors Jasin's real T11.2 audit row) — recorded first, under its own claim.
+      expectRpcSuccess(
+        await recordDocumentResult({
+          claimToken: claimToken1,
+          applicantId,
+          documentId: identityDocumentId,
+          status: "reconciliation_required",
+          route: "PA",
+          errorCode: "unexpected_status",
+          errorHttpStatus: 400,
+        }),
+      );
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: claimToken1, p_status: "partial_success" }));
+
+      // A later, unrelated attempt records the SAME document, SAME checksum,
+      // but routed to AE (Ticket T11.4's temporary override) and settling
+      // at success — must not collide with the historical PA row.
+      const claimed2 = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken2 = claimed2[0].export_claim_token as string;
+      expectRpcSuccess(
+        await recordDocumentResult({
+          claimToken: claimToken2,
+          applicantId,
+          documentId: identityDocumentId,
+          status: "success",
+          route: "AE",
+          kontaktId: 3,
+          contactId: 601,
+          contactDbId: 9000,
+        }),
+      );
+
+      const { data: rows } = await client
+        .from("applicant_zvoove_document_exports")
+        .select("document_route, status, error_code, error_http_status, zvoove_kontakt_id")
+        .eq("applicant_document_id", identityDocumentId)
+        .order("created_at");
+
+      expect(rows).toHaveLength(2);
+      expect(rows![0]).toMatchObject({ document_route: "PA", status: "reconciliation_required", error_code: "unexpected_status", error_http_status: 400 });
+      expect(rows![1]).toMatchObject({ document_route: "AE", status: "success", zvoove_kontakt_id: 3 });
+    });
+  });
+
   describe("retention — Ticket T11 pre-commit review correction", () => {
     test("deleting an applicant with document-export evidence is blocked, not silently cascaded", async () => {
       const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
