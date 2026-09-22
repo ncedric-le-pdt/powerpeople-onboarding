@@ -318,3 +318,91 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
     expect(result).not.toHaveProperty("errorHttpStatus");
   });
 });
+
+describe("exportDocumentToCandidate — Ticket T11.4 shared-AE orchestration (identity_document + residence_permit + work_permit, real adapter calls in sequence, only the HTTP layer mocked)", () => {
+  test("no existing AE Kontakt: the first of three AE-routed documents creates it, the second and third observe and reuse it — exactly one Kontakt-create POST, three uploads", async () => {
+    const docA = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("identity-bytes"), expectedSha256: sha256Hex(Buffer.from("identity-bytes")), filename: "identity.pdf" };
+    const docB = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("residence-bytes"), expectedSha256: sha256Hex(Buffer.from("residence-bytes")), filename: "residence.pdf" };
+    const docC = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("work-permit-bytes"), expectedSha256: sha256Hex(Buffer.from("work-permit-bytes")), filename: "work-permit.pdf" };
+
+    // Call 1 (identity_document): no AE Kontakt exists yet.
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([])) // listContacts (before create)
+      .mockResolvedValueOnce(filesResponse([])); // listContactFiles (beforeFiles)
+    mockPostJson.mockResolvedValueOnce({ success: true, data: 50 }); // creates Kontakt 50
+    mockPostMultipart.mockResolvedValueOnce({ success: true, data: { contactId: 501, contactDbId: 9000 } });
+    mockGetBinary.mockResolvedValueOnce({ success: true, data: docA.fileBuffer });
+
+    const resultA = await exportDocumentToCandidate(docA);
+    expect(resultA).toEqual({ outcome: "success", zvooveKontaktId: 50, zvooveContactId: 501, zvooveContactDbId: 9000 });
+
+    // Call 2 (residence_permit): Kontakt 50 now exists remotely (simulating
+    // real post-create state) — must be reused, not re-created.
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([{ id: 50, contactTypeId: "AE" }])) // listContacts finds it
+      .mockResolvedValueOnce(filesResponse([{ contactId: 501, contactDbId: 9000 }])); // beforeFiles includes doc A's file
+    mockPostMultipart.mockResolvedValueOnce({ success: true, data: { contactId: 502, contactDbId: 9000 } });
+    mockGetBinary.mockResolvedValueOnce({ success: true, data: docB.fileBuffer });
+
+    const resultB = await exportDocumentToCandidate(docB);
+    expect(resultB).toEqual({ outcome: "success", zvooveKontaktId: 50, zvooveContactId: 502, zvooveContactDbId: 9000 });
+
+    // Call 3 (work_permit): same Kontakt, now with two prior files.
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([{ id: 50, contactTypeId: "AE" }]))
+      .mockResolvedValueOnce(
+        filesResponse([
+          { contactId: 501, contactDbId: 9000 },
+          { contactId: 502, contactDbId: 9000 },
+        ]),
+      );
+    mockPostMultipart.mockResolvedValueOnce({ success: true, data: { contactId: 503, contactDbId: 9000 } });
+    mockGetBinary.mockResolvedValueOnce({ success: true, data: docC.fileBuffer });
+
+    const resultC = await exportDocumentToCandidate(docC);
+    expect(resultC).toEqual({ outcome: "success", zvooveKontaktId: 50, zvooveContactId: 503, zvooveContactDbId: 9000 });
+
+    // The whole point of the scenario: exactly one Kontakt-create POST
+    // across all three documents, and exactly three file uploads.
+    expect(mockPostJson).toHaveBeenCalledTimes(1);
+    expect(mockPostMultipart).toHaveBeenCalledTimes(3);
+    expect([resultA, resultB, resultC].map((r) => (r as { zvooveKontaktId: number }).zvooveKontaktId)).toEqual([50, 50, 50]);
+    expect([resultA, resultB, resultC].map((r) => (r as { zvooveContactId: number }).zvooveContactId)).toEqual([501, 502, 503]);
+  });
+
+  test("a pre-existing AE Kontakt is reused by all three documents — zero Kontakt-create POSTs", async () => {
+    const docA = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("identity-bytes-2"), expectedSha256: sha256Hex(Buffer.from("identity-bytes-2")), filename: "identity.pdf" };
+    const docB = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("residence-bytes-2"), expectedSha256: sha256Hex(Buffer.from("residence-bytes-2")), filename: "residence.pdf" };
+
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([{ id: 3, contactTypeId: "AE" }])) // already exists, e.g. Jasin's real AE Kontakt
+      .mockResolvedValueOnce(filesResponse([]));
+    mockPostMultipart.mockResolvedValueOnce({ success: true, data: { contactId: 601, contactDbId: 9000 } });
+    mockGetBinary.mockResolvedValueOnce({ success: true, data: docA.fileBuffer });
+    const resultA = await exportDocumentToCandidate(docA);
+
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([{ id: 3, contactTypeId: "AE" }]))
+      .mockResolvedValueOnce(filesResponse([{ contactId: 601, contactDbId: 9000 }]));
+    mockPostMultipart.mockResolvedValueOnce({ success: true, data: { contactId: 602, contactDbId: 9000 } });
+    mockGetBinary.mockResolvedValueOnce({ success: true, data: docB.fileBuffer });
+    const resultB = await exportDocumentToCandidate(docB);
+
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(resultA).toEqual({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 601, zvooveContactDbId: 9000 });
+    expect(resultB).toEqual({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 602, zvooveContactDbId: 9000 });
+  });
+
+  test("no request with contactTypeId 'PA' is ever sent while identity_document routes to AE", async () => {
+    const docA = { ...FILE, kontaktType: "AE" as const };
+    mockGet.mockResolvedValueOnce(contactsResponse([])).mockResolvedValueOnce(filesResponse([]));
+    mockPostJson.mockResolvedValueOnce({ success: true, data: 60 });
+    mockPostMultipart.mockResolvedValueOnce({ success: true, data: { contactId: 701, contactDbId: 9000 } });
+    mockGetBinary.mockResolvedValueOnce({ success: true, data: docA.fileBuffer });
+
+    await exportDocumentToCandidate(docA);
+
+    expect(mockPostJson).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ contactTypeId: "AE" }));
+    expect(mockPostJson).not.toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ contactTypeId: "PA" }));
+  });
+});
