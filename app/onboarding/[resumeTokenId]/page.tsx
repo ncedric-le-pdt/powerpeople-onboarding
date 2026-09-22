@@ -35,7 +35,7 @@ export default async function OnboardingSessionPage({
       currentStep={activeStep}
       furthestReachedStepNumber={result.currentStep}
     >
-      <WelcomeStep resumeTokenId={resumeTokenId} />
+      <WelcomeStep resumeTokenId={resumeTokenId} firstName={result.firstName} />
     </OnboardingShell>
   );
 }

@@ -33,7 +33,7 @@ test.describe("EU applicant journey (Deutschland)", () => {
       page.getByRole("heading", { level: 1, name: "Willkommen bei PowerPeople" }),
     ).toBeVisible();
     await expect(page.getByText("Schritt 1 von 8")).toBeVisible();
-    await page.getByRole("link", { name: "Weiter" }).click();
+    await page.getByRole("link", { name: "Onboarding starten" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/personal-data$`));
 
     // --- Personal Data -----------------------------------------------

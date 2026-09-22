@@ -12,6 +12,7 @@ export type VerifyApplicantSessionResult =
       applicantId: string;
       status: string;
       currentStep: number;
+      firstName: string | null;
     }
   | {
       valid: false;
@@ -23,9 +24,13 @@ export type VerifyApplicantSessionResult =
  * (from the URL). Both must match the same row — the public id alone is
  * never sufficient.
  *
- * Returns only the minimum needed to render the onboarding placeholder.
- * Never returns email, phone, the raw token, or the stored hash, and never
- * logs any of those either.
+ * Returns only the minimum needed to render the onboarding placeholder
+ * (now including firstName, for the welcome step's personalization —
+ * added to this same already-verified, already-scoped query rather than
+ * a second lookup, so a cross-applicant leak here is exactly as
+ * impossible as it already was for status/currentStep). Never returns
+ * email, phone, the raw token, or the stored hash, and never logs any
+ * of those either.
  */
 export async function verifyApplicantSession(
   resumeTokenId: string,
@@ -36,7 +41,7 @@ export async function verifyApplicantSession(
 
   const { data, error } = await supabase
     .from("applicants")
-    .select("id, status, current_step")
+    .select("id, status, current_step, applicant_profiles(first_name)")
     .eq("resume_token_id", resumeTokenId)
     .eq("resume_token_hash", resumeTokenHash)
     .maybeSingle();
@@ -53,11 +58,19 @@ export async function verifyApplicantSession(
     return { valid: false };
   }
 
+  // applicant_profiles is a strict one-to-one with applicants
+  // (applicant_id is its own primary key, per the schema migration), but
+  // PostgREST's embed can still surface it as an array depending on how
+  // the relationship is inferred — handled defensively either way,
+  // never assumed.
+  const profile = Array.isArray(data.applicant_profiles) ? data.applicant_profiles[0] : data.applicant_profiles;
+
   return {
     valid: true,
     applicantId: data.id,
     status: data.status,
     currentStep: data.current_step,
+    firstName: profile?.first_name ?? null,
   };
 }
 
