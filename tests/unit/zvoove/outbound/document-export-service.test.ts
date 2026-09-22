@@ -172,6 +172,57 @@ describe("runDocumentExportPhase — recording discipline", () => {
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "server_error" }));
   });
 
+  test("Ticket T11.2 — a failed candidate adapter outcome's numeric errorHttpStatus reaches recordDocumentExportResult alongside errorCode", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 400 });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "unexpected_status", errorHttpStatus: 400 }));
+  });
+
+  test("Ticket T11.2 — a reconciliation_required candidate adapter outcome's numeric errorHttpStatus reaches recordDocumentExportResult", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 422 });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 422 }),
+    );
+  });
+
+  test("Ticket T11.2 — a failed employee adapter outcome's numeric errorHttpStatus reaches recordDocumentExportResult", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 409 });
+
+    await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "unexpected_status", errorHttpStatus: 409 }));
+  });
+
+  test("Ticket T11.2 — a timeout (no HTTP status) candidate outcome passes errorHttpStatus as undefined, never a fabricated number", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout" });
+
+    await runDocumentExportPhase(PARAMS);
+
+    const call = mockRecord.mock.calls[0][0];
+    expect(call.errorCode).toBe("timeout");
+    expect(call.errorHttpStatus).toBeUndefined();
+  });
+
+  test("Ticket T11.2 — a success outcome never includes an errorHttpStatus field in the record call", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    await runDocumentExportPhase(PARAMS);
+
+    const call = mockRecord.mock.calls[0][0];
+    expect(call).not.toHaveProperty("errorHttpStatus");
+    expect(call).not.toHaveProperty("errorCode");
+  });
+
   test("a Storage download failure is recorded as a failed issue without ever calling the adapter", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
     mockDownload.mockResolvedValue(null);

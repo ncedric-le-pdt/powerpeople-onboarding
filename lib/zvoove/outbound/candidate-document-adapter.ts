@@ -51,8 +51,8 @@ async function downloadAndMatches(contactId: number, contactDbId: number, expect
 
 type ResolveKontaktResult =
   | { outcome: "resolved"; kontaktId: number }
-  | { outcome: "failed"; errorCode?: ZvooveErrorCode }
-  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number }
+  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number };
 
 /**
  * Resolves an existing Kontakt of the target type, or creates exactly one
@@ -77,7 +77,16 @@ type ResolveKontaktResult =
  * ZvooveErrorCode (or "invalid_response" for an unparseable 2xx body) is
  * carried through to a `reconciliation_required`/`failed` outcome so it
  * can be persisted for future diagnosis (Ticket T11.1) — never a raw
- * response body, header, or applicant-derived value.
+ * response body, header, or applicant-derived value. Ticket T11.2 adds
+ * the triggering numeric HTTP status alongside the code wherever one is
+ * actually available: zvoovePostJson's failure result carries it
+ * (`error.status`), so both the definitive-failure and ambiguous-error
+ * branches below thread it straight through. The "invalid_response"
+ * branch (a *successful* HTTP response whose body didn't parse) has no
+ * such status to thread — zvoovePostJson's own success return value
+ * (`{success:true,data}`) never carries the 200/201/204 it validated
+ * against, only its own failure branch does — so `errorHttpStatus` is
+ * genuinely unavailable there, not merely omitted.
  */
 async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: CandidateKontaktType): Promise<ResolveKontaktResult> {
   const before = await listContacts(candidateResourceId);
@@ -95,7 +104,7 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     completed: true,
   });
 
-  const reconcileCreate = async (triggerErrorCode: ZvooveErrorCode): Promise<ResolveKontaktResult> => {
+  const reconcileCreate = async (triggerErrorCode: ZvooveErrorCode, triggerHttpStatus?: number): Promise<ResolveKontaktResult> => {
     const reconciled = await reconcileAmbiguousWrite<ZvooveCandidateContact, number>({
       before,
       keyOf: (contact) => String(contact.id),
@@ -106,14 +115,14 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     if (reconciled.outcome === "success") {
       return { outcome: "resolved", kontaktId: reconciled.identity };
     }
-    return { outcome: "reconciliation_required", errorCode: triggerErrorCode };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus };
   };
 
   if (!createResult.success) {
     if (isAmbiguousZvooveError(createResult.error)) {
-      return reconcileCreate(createResult.error.code);
+      return reconcileCreate(createResult.error.code, createResult.error.status);
     }
-    return { outcome: "failed", errorCode: createResult.error.code };
+    return { outcome: "failed", errorCode: createResult.error.code, errorHttpStatus: createResult.error.status };
   }
 
   const parsedId = candidateContactCreateResponseSchema.safeParse(createResult.data);
@@ -123,6 +132,8 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     // rather than guessing. Reuses the closed ZvooveErrorCode vocabulary
     // ("invalid_response" — a documented-success-status response that
     // failed our own shape validation) rather than inventing a new code.
+    // No numeric status is available here — see this function's own
+    // docstring.
     return reconcileCreate("invalid_response");
   }
 
@@ -131,8 +142,8 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
 
 export type CandidateDocumentExportResult =
   | { outcome: "success"; zvooveKontaktId: number; zvooveContactId: number; zvooveContactDbId: number }
-  | { outcome: "failed"; errorCode?: ZvooveErrorCode }
-  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number }
+  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number };
 
 export async function exportDocumentToCandidate(params: {
   candidateResourceId: string;
@@ -159,7 +170,7 @@ export async function exportDocumentToCandidate(params: {
     "File",
   );
 
-  const reconcileUpload = async (triggerErrorCode: ZvooveErrorCode): Promise<CandidateDocumentExportResult> => {
+  const reconcileUpload = async (triggerErrorCode: ZvooveErrorCode, triggerHttpStatus?: number): Promise<CandidateDocumentExportResult> => {
     const reconciled = await reconcileAmbiguousWrite<ZvooveCandidateContactFile, { contactId: number; contactDbId: number }>({
       before: beforeFiles,
       keyOf: (file) => `${file.contactId}#${file.contactDbId}`,
@@ -175,18 +186,20 @@ export async function exportDocumentToCandidate(params: {
         zvooveContactDbId: reconciled.identity.contactDbId,
       };
     }
-    return { outcome: "reconciliation_required", errorCode: triggerErrorCode };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus };
   };
 
   if (!uploadResult.success) {
     if (isAmbiguousZvooveError(uploadResult.error)) {
-      return reconcileUpload(uploadResult.error.code);
+      return reconcileUpload(uploadResult.error.code, uploadResult.error.status);
     }
-    return { outcome: "failed", errorCode: uploadResult.error.code };
+    return { outcome: "failed", errorCode: uploadResult.error.code, errorHttpStatus: uploadResult.error.status };
   }
 
   const parsedUpload = uploadCandidateContactFileResponseSchema.safeParse(uploadResult.data);
   if (!parsedUpload.success) {
+    // No numeric status available — same reasoning as the create path's
+    // identical branch above.
     return reconcileUpload("invalid_response");
   }
 

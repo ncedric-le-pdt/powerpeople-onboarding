@@ -58,8 +58,8 @@ async function downloadAndMatches(contactId: number, contactDbId: number, expect
 
 export type EmployeeDocumentExportResult =
   | { outcome: "success"; zvooveContactId: number; zvooveContactDbId: number }
-  | { outcome: "failed"; errorCode?: ZvooveErrorCode }
-  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number }
+  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number };
 
 export async function exportDocumentToEmployee(params: {
   employeeResourceId: string;
@@ -80,7 +80,7 @@ export async function exportDocumentToEmployee(params: {
     "File",
   );
 
-  const reconcileUpload = async (triggerErrorCode: ZvooveErrorCode): Promise<EmployeeDocumentExportResult> => {
+  const reconcileUpload = async (triggerErrorCode: ZvooveErrorCode, triggerHttpStatus?: number): Promise<EmployeeDocumentExportResult> => {
     const reconciled = await reconcileAmbiguousWrite<IdentityPair, IdentityPair>({
       before,
       keyOf: (identity) => `${identity.contactId}#${identity.contactDbId}`,
@@ -91,18 +91,21 @@ export async function exportDocumentToEmployee(params: {
     if (reconciled.outcome === "success") {
       return { outcome: "success", zvooveContactId: reconciled.identity.contactId, zvooveContactDbId: reconciled.identity.contactDbId };
     }
-    return { outcome: "reconciliation_required", errorCode: triggerErrorCode };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus };
   };
 
   if (!uploadResult.success) {
     if (isAmbiguousZvooveError(uploadResult.error)) {
-      return reconcileUpload(uploadResult.error.code);
+      return reconcileUpload(uploadResult.error.code, uploadResult.error.status);
     }
-    return { outcome: "failed", errorCode: uploadResult.error.code };
+    return { outcome: "failed", errorCode: uploadResult.error.code, errorHttpStatus: uploadResult.error.status };
   }
 
   const parsedUpload = uploadEmployeeFileResponseSchema.safeParse(uploadResult.data);
   if (!parsedUpload.success) {
+    // No numeric status available — zvoovePostMultipart's success return
+    // value never carries the 200/201/204 it validated against, only its
+    // failure branch does (see the candidate adapter's identical note).
     return reconcileUpload("invalid_response");
   }
 

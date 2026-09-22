@@ -110,6 +110,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
     kontaktId?: number | null;
     contactId?: number | null;
     contactDbId?: number | null;
+    errorCode?: string | null;
+    errorHttpStatus?: number | null;
   }) {
     return client.rpc("zvoove_export_record_document_result", {
       p_claim_token: params.claimToken,
@@ -120,6 +122,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
       p_resolved_resource_id: params.resourceId ?? "300000001",
       p_document_route: params.route ?? "PA",
       p_status: params.status,
+      p_error_code: params.errorCode ?? null,
+      p_error_http_status: params.errorHttpStatus ?? null,
       p_zvoove_kontakt_id: params.kontaktId ?? null,
       p_zvoove_contact_id: params.contactId ?? null,
       p_zvoove_contact_db_id: params.contactDbId ?? null,
@@ -242,6 +246,109 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
         p_zvoove_contact_db_id: 0,
       });
       expect(error).not.toBeNull();
+    });
+  });
+
+  describe("zvoove_export_record_document_result â€” Ticket T11.2 error_http_status", () => {
+    test("records a failed row with a valid error_code and error_http_status together", async () => {
+      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(
+        await recordDocumentResult({
+          claimToken,
+          applicantId,
+          documentId: identityDocumentId,
+          status: "reconciliation_required",
+          errorCode: "unexpected_status",
+          errorHttpStatus: 400,
+        }),
+      );
+
+      const { data: row } = await client
+        .from("applicant_zvoove_document_exports")
+        .select("status, error_code, error_http_status")
+        .eq("applicant_document_id", identityDocumentId)
+        .single();
+      expect(row).toMatchObject({ status: "reconciliation_required", error_code: "unexpected_status", error_http_status: 400 });
+    });
+
+    test("a failed/reconciliation_required row with no error_http_status supplied persists NULL, exactly like historical rows", async () => {
+      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "failed" }));
+
+      const { data: row } = await client
+        .from("applicant_zvoove_document_exports")
+        .select("error_code, error_http_status")
+        .eq("applicant_document_id", identityDocumentId)
+        .single();
+      expect(row).toMatchObject({ error_code: null, error_http_status: null });
+    });
+
+    test("a success row carrying error_code is rejected with P0004, never inserted", async () => {
+      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken = claimed[0].export_claim_token as string;
+
+      expectRpcError(
+        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success", errorCode: "timeout" }),
+        "P0004",
+      );
+      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", identityDocumentId);
+      expect(rows).toEqual([]);
+    });
+
+    test("a success row carrying error_http_status is rejected with P0004, never inserted", async () => {
+      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken = claimed[0].export_claim_token as string;
+
+      expectRpcError(
+        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success", errorHttpStatus: 500 }),
+        "P0004",
+      );
+      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", identityDocumentId);
+      expect(rows).toEqual([]);
+    });
+
+    test.each([50, 99, 600, 1000, -1])("an out-of-range error_http_status (%i) is rejected with P0004, never inserted", async (badStatus) => {
+      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken = claimed[0].export_claim_token as string;
+
+      expectRpcError(
+        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "failed", errorHttpStatus: badStatus }),
+        "P0004",
+      );
+      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", identityDocumentId);
+      expect(rows).toEqual([]);
+    });
+
+    test.each([100, 400, 422, 599])("a boundary-valid error_http_status (%i) is accepted", async (goodStatus) => {
+      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(
+        await recordDocumentResult({
+          claimToken,
+          applicantId,
+          documentId: identityDocumentId,
+          status: "failed",
+          errorCode: "unexpected_status",
+          errorHttpStatus: goodStatus,
+        }),
+      );
+      const { data: row } = await client
+        .from("applicant_zvoove_document_exports")
+        .select("error_http_status")
+        .eq("applicant_document_id", identityDocumentId)
+        .single();
+      expect(row!.error_http_status).toBe(goodStatus);
     });
   });
 
