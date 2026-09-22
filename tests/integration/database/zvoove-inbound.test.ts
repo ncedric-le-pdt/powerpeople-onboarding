@@ -22,6 +22,7 @@ import { runZvooveOnboardingCycle } from "@/lib/zvoove/onboarding-cycle";
 import { runZvooveInboundIngestion } from "@/lib/zvoove/inbound/ingestion-service";
 import { consumeApplicantRecovery } from "@/lib/applicants/recovery-service";
 import { POST as postZvooveOnboardingRun } from "@/app/api/internal/zvoove-onboarding/run/route";
+import { processInvitationForApplicant } from "@/lib/zvoove/invitation/targeted-processing-service";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
@@ -2518,6 +2519,252 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
 
       const attemptsSelectResult = await anon.from("applicant_invitation_attempts").select("*").limit(1);
       expect(attemptsSelectResult.error).not.toBeNull();
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // Targeted invitation processing (T-EMAIL-ACTIVATION) — real
+  // processInvitationForApplicant() against local Postgres, RPC layer
+  // untouched, only "resend" itself mocked (module-level mock declared
+  // near the top of this file, shared with the Pipeline E2E block below).
+  // Sibling to "zvoove invitation workflow (T6)" — reuses its own
+  // helpers (importAndGetApplicant, reconcileAndGetInvitation,
+  // submitApplicant, placeholderHash, threeDaysFromNow) via closure.
+  // -----------------------------------------------------------------------
+  describe("targeted invitation processing (T-EMAIL-ACTIVATION)", () => {
+    // The only block inside this outer T4 describe that ever calls real
+    // application code (processInvitationForApplicant) rather than the
+    // RPC layer directly — so, like the Pipeline E2E block below (see
+    // its own header comment), it must shim the app-namespace vars the
+    // real createAdminClient() reads (NEXT_PUBLIC_SUPABASE_URL /
+    // SUPABASE_SECRET_KEY / SUPABASE_INTERNAL_URL), not just the
+    // test-harness TEST_* vars every other describe block already uses.
+    // Captured and restored exactly, same discipline, so nothing leaks
+    // into the Pipeline E2E block (which runs later, in its own
+    // sibling top-level describe) or between this block's own tests.
+    const ENV_KEYS_TO_RESTORE = [
+      "NEXT_PUBLIC_SUPABASE_URL",
+      "SUPABASE_SECRET_KEY",
+      "SUPABASE_INTERNAL_URL",
+      "RECOVERY_EMAIL_FROM",
+      "RESEND_API_KEY",
+      "NEXT_PUBLIC_APP_URL",
+    ] as const;
+    let originalEnv: Record<string, string | undefined> = {};
+
+    beforeAll(() => {
+      // Same ordering rationale as the Pipeline E2E block: validate
+      // first, before any app-namespace var is touched.
+      const testConfig = assertSafeTestEnvironment();
+
+      originalEnv = Object.fromEntries(ENV_KEYS_TO_RESTORE.map((key) => [key, process.env[key]]));
+
+      process.env.NEXT_PUBLIC_SUPABASE_URL = testConfig.supabaseUrl;
+      process.env.SUPABASE_SECRET_KEY = testConfig.serviceRoleKey;
+      delete process.env.SUPABASE_INTERNAL_URL;
+      process.env.RECOVERY_EMAIL_FROM = "PowerPeople <onboarding@example.invalid>";
+      process.env.RESEND_API_KEY = "test-key";
+      process.env.NEXT_PUBLIC_APP_URL = "https://bewerberbogen.power-people.eu";
+    });
+
+    beforeEach(() => {
+      // Re-applied before every test, not just once: one test in this
+      // block (the "not_configured" case) deletes RESEND_API_KEY
+      // inline to exercise that path, and nothing else would otherwise
+      // restore it before the next test runs.
+      process.env.RECOVERY_EMAIL_FROM = "PowerPeople <onboarding@example.invalid>";
+      process.env.RESEND_API_KEY = "test-key";
+    });
+
+    afterAll(() => {
+      for (const key of ENV_KEYS_TO_RESTORE) {
+        const value = originalEnv[key];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    test("not_configured when email env vars are missing — never reads the applicant, never reconciles", async () => {
+      delete process.env.RESEND_API_KEY;
+      const { applicantId } = await importAndGetApplicant();
+
+      const result = await processInvitationForApplicant(applicantId);
+
+      expect(result).toEqual({ outcome: "not_configured" });
+      const { data } = await client.from("applicant_invitations").select("id").eq("applicant_id", applicantId);
+      expect(data).toEqual([]);
+    });
+
+    test("not_eligible for a nonexistent applicant id", async () => {
+      const result = await processInvitationForApplicant(randomUUID());
+      expect(result).toEqual({ outcome: "not_eligible" });
+    });
+
+    test("not_eligible for a submitted applicant (Jasin-equivalent) — no invitation is created", async () => {
+      const { inboundId, applicantId } = await importAndGetApplicant();
+      await submitApplicant(applicantId);
+
+      const result = await processInvitationForApplicant(applicantId);
+
+      expect(result).toEqual({ outcome: "not_eligible" });
+      const { data } = await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId);
+      expect(data).toEqual([]);
+    });
+
+    test("eligible in_progress applicant is reconciled, claimed, and a real send is attempted through the real processor", async () => {
+      pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-targeted-1" }, error: null });
+      const { applicantId } = await importAndGetApplicant();
+
+      const result = await processInvitationForApplicant(applicantId);
+
+      expect(result).toEqual({ outcome: "sent" });
+      expect(pipelineResendSendMock).toHaveBeenCalledTimes(1);
+
+      const { data } = await client
+        .from("applicant_invitations")
+        .select("status")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(data!.status).toBe("sent");
+    });
+
+    test("a second, simultaneously eligible applicant becomes pending through the same global reconcile call, but is never claimed/processed/sent by this targeted call", async () => {
+      pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-targeted-2" }, error: null });
+      const target = await importAndGetApplicant();
+      const other = await importAndGetApplicant();
+
+      const result = await processInvitationForApplicant(target.applicantId);
+
+      expect(result).toEqual({ outcome: "sent" });
+      expect(pipelineResendSendMock).toHaveBeenCalledTimes(1); // only the target
+
+      const { data: otherInvitation } = await client
+        .from("applicant_invitations")
+        .select("status, claim_token")
+        .eq("applicant_id", other.applicantId)
+        .single();
+      expect(otherInvitation!.status).toBe("pending"); // reconciled by the same global call, but never touched further
+      expect(otherInvitation!.claim_token).toBeNull();
+    });
+
+    test("already_sent on a repeated invocation — no second Resend call, no duplicate attempt", async () => {
+      pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-targeted-3" }, error: null });
+      const { applicantId, inboundId } = await importAndGetApplicant();
+
+      const first = await processInvitationForApplicant(applicantId);
+      expect(first).toEqual({ outcome: "sent" });
+
+      const second = await processInvitationForApplicant(applicantId);
+
+      expect(second).toEqual({ outcome: "already_sent" });
+      expect(pipelineResendSendMock).toHaveBeenCalledTimes(1); // still exactly one real send
+      const { data: attempts } = await client
+        .from("applicant_invitation_attempts")
+        .select("id")
+        .eq(
+          "invitation_id",
+          (await client.from("applicant_invitations").select("id").eq("zvoove_inbound_candidate_id", inboundId).single())
+            .data!.id,
+        );
+      expect(attempts).toHaveLength(1);
+    });
+
+    test("a failed invitation remains retryable through the targeted path — preserves the existing processor's own retry semantics", async () => {
+      const { applicantId } = await importAndGetApplicant();
+      const invitation = await reconcileAndGetInvitation((await client.from("zvoove_inbound_candidates").select("id").eq("applicant_id", applicantId).single()).data!.id);
+      const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+      const attempt = expectRpcSuccess(
+        await client.rpc("create_zvoove_invitation_attempt", {
+          p_invitation_id: invitation.id,
+          p_claim_token: claimed[0].claim_token,
+          p_token_hash: placeholderHash(),
+          p_expires_at: threeDaysFromNow(),
+        }),
+      ) as { attempt_id: string }[];
+      expectRpcSuccess(
+        await client.rpc("finalize_zvoove_invitation_attempt", {
+          p_attempt_id: attempt[0].attempt_id,
+          p_claim_token: claimed[0].claim_token,
+          p_status: "failed",
+          p_error_code: "provider_error",
+        }),
+      );
+
+      pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-targeted-retry" }, error: null });
+      const result = await processInvitationForApplicant(applicantId);
+
+      expect(result).toEqual({ outcome: "sent" });
+    });
+
+    test("stale claimed invitation is reclaimed and sent through the targeted path — preserves the existing processor's own reclaim semantics", async () => {
+      const { applicantId } = await importAndGetApplicant();
+      const invitation = await reconcileAndGetInvitation((await client.from("zvoove_inbound_candidates").select("id").eq("applicant_id", applicantId).single()).data!.id);
+      await claimInvitation(invitation.id);
+      await ageInvitationClaim(invitation.id);
+
+      pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-targeted-stale" }, error: null });
+      const result = await processInvitationForApplicant(applicantId);
+
+      expect(result).toEqual({ outcome: "sent" });
+    });
+
+    test("a submitted applicant with an existing pending invitation is rejected by the targeted precheck and never sent", async () => {
+      // NOTE: this proves the targeted service's own applicant-lifecycle
+      // precheck (the first gate in processInvitationForApplicant, run
+      // before reconcile/claim/send are ever reached) — not the
+      // post-claim/pre-send race the T-EMAIL-SAFETY ticket's own
+      // verify_zvoove_invitation_attempt_ownership check exists for.
+      // That race is proven elsewhere: see this file's own
+      // "reports owned=true, eligible=false when the applicant submits
+      // after claim/attempt but before this final check" test in the
+      // "pre-send ownership check" describe block above (real DB, real
+      // RPC chain) plus processing-service.test.ts's own
+      // "applicant_no_longer_eligible when ownership is positively true
+      // but the applicant has since submitted" unit test (real branching
+      // logic in processZvooveInvitation, RPC responses mocked). This
+      // targeted service delegates to that same unmodified function for
+      // exactly that reason — it cannot bypass a protection it never
+      // reimplements.
+      const { applicantId } = await importAndGetApplicant();
+      const inboundId = (await client.from("zvoove_inbound_candidates").select("id").eq("applicant_id", applicantId).single()).data!.id;
+      await reconcileAndGetInvitation(inboundId);
+      await submitApplicant(applicantId);
+
+      const result = await processInvitationForApplicant(applicantId);
+
+      // not_eligible: the applicant lookup at the top of
+      // processInvitationForApplicant already rejects a submitted
+      // applicant before ever reaching reconcile/claim/send again.
+      expect(result).toEqual({ outcome: "not_eligible" });
+      expect(pipelineResendSendMock).not.toHaveBeenCalled();
+    });
+
+    test("provider failure is surfaced verbatim and finalized failed, exactly like the existing processor", async () => {
+      pipelineResendSendMock.mockResolvedValueOnce({ data: null, error: { name: "provider_rejected", message: "no" } });
+      const { applicantId } = await importAndGetApplicant();
+
+      const result = await processInvitationForApplicant(applicantId);
+
+      expect(result).toEqual({ outcome: "failed", errorCode: "provider_rejected" });
+    });
+
+    test("never invokes Zvoove ingestion — the ingestion checkpoint does not advance, and inbound total does not change", async () => {
+      pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-targeted-no-ingestion" }, error: null });
+      const { applicantId } = await importAndGetApplicant();
+
+      const { data: before } = await client.from("zvoove_inbound_checkpoint").select("last_confirmed_to").eq("id", 1).single();
+      const { data: inboundBefore } = await client.from("zvoove_inbound_candidates").select("id");
+
+      await processInvitationForApplicant(applicantId);
+
+      const { data: after } = await client.from("zvoove_inbound_checkpoint").select("last_confirmed_to").eq("id", 1).single();
+      const { data: inboundAfter } = await client.from("zvoove_inbound_candidates").select("id");
+
+      // A real ingestion call would advance the checkpoint and could
+      // discover new rows — a black-box proof this path never calls it,
+      // independent of any mock/spy on the ingestion module itself.
+      expect(after!.last_confirmed_to).toBe(before!.last_confirmed_to);
+      expect(inboundAfter!.length).toBe(inboundBefore!.length);
     });
   });
 });
