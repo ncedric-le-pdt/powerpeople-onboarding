@@ -5,8 +5,9 @@ import {
   hashResumeToken,
 } from "@/lib/applicants/tokens";
 import type { Branch } from "@/lib/data/branches";
-import { generateSyntheticApplicantEmail } from "./test-data";
+import { generateSyntheticApplicantEmail, type TestApplicantTracker } from "./test-data";
 import { expectRpcSuccess } from "./rpc";
+import { tinyPngFixture, uploadTinyFixture } from "./storage";
 
 export type CreatedApplicant = {
   applicantId: string;
@@ -240,6 +241,120 @@ export async function completeEuApplicantProfile(
   expectRpcSuccess(await saveValidBankDetails(client, applicantId));
   expectRpcSuccess(await saveValidAdditionalInfo(client, applicantId));
   expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
+}
+
+/**
+ * Ticket T11 — the upload half of satisfying the required-document gate
+ * (applicant_required_documents_verified). Uploads+confirms the tiny PNG
+ * fixture for every is_required=true requirement currently seeded for
+ * this applicant, via the real prepare_document_upload/
+ * confirm_document_upload RPCs — never a direct SQL write. MUST be
+ * called while the applicant is still status='in_progress' (both RPCs
+ * reject with "applicant is not in progress" otherwise) — i.e. before
+ * submit_applicant_onboarding, exactly like every other document-upload
+ * fixture in this project.
+ *
+ * Storage paths are tracked on the caller's own tracker so
+ * TestApplicantTracker.cleanup() removes them exactly like every other
+ * document fixture (see office-document-review.test.ts's own
+ * applicantWithUploadedDocument). Returns each created document id
+ * alongside its document_type, for a caller that needs to office-verify
+ * them later (see officeVerifyDocumentsForTest below) — e.g. after an
+ * intervening missing_info_requested/supplied transition.
+ */
+export async function uploadRequiredDocumentsForTest(
+  client: SupabaseClient,
+  applicantId: string,
+  tracker: TestApplicantTracker,
+): Promise<{ documentId: string; documentType: string }[]> {
+  const { data: requiredRequirements, error } = await client
+    .from("applicant_document_requirements")
+    .select("id, document_type")
+    .eq("applicant_id", applicantId)
+    .eq("is_required", true);
+
+  if (error) {
+    throw new Error(`uploadRequiredDocumentsForTest: failed to load required requirements: ${error.message}`);
+  }
+
+  const uploaded: { documentId: string; documentType: string }[] = [];
+
+  for (const requirement of requiredRequirements ?? []) {
+    const fixture = tinyPngFixture();
+    const prep = expectRpcSuccess(
+      await client.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: requirement.id,
+        p_original_filename: fixture.filename,
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      }),
+    )[0] as { document_id: string; storage_path: string };
+
+    await uploadTinyFixture(client, prep.storage_path);
+    tracker.trackStoragePath(prep.storage_path);
+
+    expectRpcSuccess(
+      await client.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: prep.document_id }),
+    );
+
+    uploaded.push({ documentId: prep.document_id, documentType: requirement.document_type });
+  }
+
+  return uploaded;
+}
+
+/**
+ * Ticket T11 — the office-side half: verifies each given document via
+ * the real office_verify_applicant_document RPC. Unlike upload/confirm,
+ * this RPC has no applicant-status restriction — it may run before or
+ * after submit_applicant_onboarding, and before or after any workflow
+ * transition.
+ */
+export async function officeVerifyDocumentsForTest(
+  client: SupabaseClient,
+  applicantId: string,
+  documentIds: string[],
+  officeUserId: string,
+  officeBranch: string = "Mannheim",
+): Promise<void> {
+  for (const documentId of documentIds) {
+    expectRpcSuccess(
+      await client.rpc("office_verify_applicant_document", {
+        p_applicant_id: applicantId,
+        p_document_id: documentId,
+        p_office_user_id: officeUserId,
+        p_office_branch: officeBranch,
+      }),
+    );
+  }
+}
+
+/**
+ * Ticket T11 — convenience wrapper for the common case: upload, confirm,
+ * AND office-verify every required document in one call. MUST be called
+ * while the applicant is still status='in_progress' (see
+ * uploadRequiredDocumentsForTest) — a caller needing to verify documents
+ * AFTER submission (e.g. after an intervening workflow transition) must
+ * instead call uploadRequiredDocumentsForTest pre-submission and
+ * officeVerifyDocumentsForTest afterward, separately.
+ */
+export async function verifyRequiredDocumentsForTest(
+  client: SupabaseClient,
+  applicantId: string,
+  officeUserId: string,
+  tracker: TestApplicantTracker,
+  officeBranch: string = "Mannheim",
+): Promise<void> {
+  const uploaded = await uploadRequiredDocumentsForTest(client, applicantId, tracker);
+  await officeVerifyDocumentsForTest(
+    client,
+    applicantId,
+    uploaded.map((doc) => doc.documentId),
+    officeUserId,
+    officeBranch,
+  );
 }
 
 /**

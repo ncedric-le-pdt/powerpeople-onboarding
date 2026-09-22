@@ -68,6 +68,9 @@ export async function acquireExportClaim(
     if (error.code === "P0003") {
       return { outcome: "denied", errorCode: "applicant_not_exportable" };
     }
+    if (error.code === "P0006") {
+      return { outcome: "denied", errorCode: "required_documents_not_verified" };
+    }
     console.error("zvoove_export_acquire_claim_failed", { code: error.code ?? "UNKNOWN" });
     return { outcome: "denied", errorCode: "unexpected_error" };
   }
@@ -121,7 +124,7 @@ export async function reconcileExportLink(
 
 export type FinalizeExportAttemptInput = {
   claimToken: string;
-  status: "success" | "already_current" | "verification_failed" | "failed";
+  status: "success" | "already_current" | "verification_failed" | "failed" | "partial_success";
   errorCode?: ExportErrorCode;
   attemptedFields?: ExportFieldName[];
   resolvedResourceType?: "candidate" | "employee";

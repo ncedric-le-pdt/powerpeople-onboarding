@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { zvooveGet, zvoovePut } from "@/lib/zvoove/http-client";
+import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart, zvoovePut } from "@/lib/zvoove/http-client";
 
 vi.mock("server-only", () => ({}));
 
@@ -303,5 +303,212 @@ describe("zvoovePut", () => {
 
     expect(result).toEqual({ success: false, error: { code: "configuration_error" } });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("zvoovePostJson — Ticket T11 candidate Kontakt creation", () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    envSnapshot = { ...process.env };
+    process.env.ZVOOVE_API_KEY = "test-only-fake-key-value";
+  });
+
+  afterEach(() => {
+    process.env = envSnapshot;
+    vi.unstubAllGlobals();
+  });
+
+  test("sends POST with Authorization, Content-Type: application/json, and a JSON-serialized body", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(201, [7]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const body = [{ contactTypeId: "PA", completed: true }];
+    const result = await zvoovePostJson("/temp-staffing-de/v1/candidates/100007136/contacts", body);
+
+    expect(result).toEqual({ success: true, data: [7] });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.zvoove.cloud/temp-staffing-de/v1/candidates/100007136/contacts");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+    expect(init.body).toBe(JSON.stringify(body));
+  });
+
+  test("201 is accepted as success (the documented Kontakt-create response)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(201, [7])));
+    const result = await zvoovePostJson("/temp-staffing-de/v1/candidates/100007136/contacts", []);
+    expect(result.success).toBe(true);
+  });
+
+  test("a timeout normalizes to timeout — the ambiguous-write signal", async () => {
+    const abortError = Object.assign(new Error("aborted"), { name: "AbortError" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError));
+
+    const result = await zvoovePostJson("/temp-staffing-de/v1/candidates/100007136/contacts", []);
+
+    expect(result).toEqual({ success: false, error: { code: "timeout" } });
+  });
+
+  test("a network-level failure normalizes to network_error — also an ambiguous-write signal", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+
+    const result = await zvoovePostJson("/temp-staffing-de/v1/candidates/100007136/contacts", []);
+
+    expect(result).toEqual({ success: false, error: { code: "network_error" } });
+  });
+
+  test("a definitive 400 normalizes to unexpected_status, never ambiguous", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(400, { message: "bad request" })));
+
+    const result = await zvoovePostJson("/temp-staffing-de/v1/candidates/100007136/contacts", []);
+
+    expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+  });
+});
+
+describe("zvoovePostMultipart — Ticket T11 file upload (candidate Kontakt file / employee direct file)", () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    envSnapshot = { ...process.env };
+    process.env.ZVOOVE_API_KEY = "test-only-fake-key-value";
+  });
+
+  afterEach(() => {
+    process.env = envSnapshot;
+    vi.unstubAllGlobals();
+  });
+
+  test("sends a multipart FormData body with the file under the given field name and every defined field appended", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(201, { contactId: 5, contactDbId: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await zvoovePostMultipart(
+      "/temp-staffing-de/v2/candidates/100007136/contacts/files",
+      { ContactId: "5", FileType: "File" },
+      { buffer: Buffer.from("file-bytes"), filename: "id.pdf", mimeType: "application/pdf" },
+      "File",
+    );
+
+    expect(result).toEqual({ success: true, data: { contactId: 5, contactDbId: 0 } });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeInstanceOf(FormData);
+    const form = init.body as FormData;
+    expect(form.get("ContactId")).toBe("5");
+    expect(form.get("FileType")).toBe("File");
+    const filePart = form.get("File") as File;
+    expect(filePart.name).toBe("id.pdf");
+    expect(filePart.type).toBe("application/pdf");
+  });
+
+  test("never sets Content-Type manually — left to fetch's own multipart boundary handling", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(201, {}));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await zvoovePostMultipart(
+      "/temp-staffing-de/v1/employees/400000009/files",
+      {},
+      { buffer: Buffer.from("x"), filename: "f.pdf", mimeType: "application/pdf" },
+      "File",
+    );
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers["Content-Type"]).toBeUndefined();
+  });
+
+  test("an undefined field value is omitted from the form, never sent as the string 'undefined'", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(201, {}));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await zvoovePostMultipart(
+      "/temp-staffing-de/v1/employees/400000009/files",
+      { Description: undefined },
+      { buffer: Buffer.from("x"), filename: "f.pdf", mimeType: "application/pdf" },
+      "File",
+    );
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const form = init.body as FormData;
+    expect(form.has("Description")).toBe(false);
+  });
+
+  test("a timeout normalizes to timeout — the ambiguous-write signal an upload adapter must reconcile, never retry blindly", async () => {
+    const abortError = Object.assign(new Error("aborted"), { name: "AbortError" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError));
+
+    const result = await zvoovePostMultipart(
+      "/temp-staffing-de/v2/candidates/100007136/contacts/files",
+      {},
+      { buffer: Buffer.from("x"), filename: "f.pdf", mimeType: "application/pdf" },
+      "File",
+    );
+
+    expect(result).toEqual({ success: false, error: { code: "timeout" } });
+  });
+
+  test("a definitive 400 normalizes to unexpected_status — a clean, safely-retryable failure, never ambiguous", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(400, { message: "bad request" })));
+
+    const result = await zvoovePostMultipart(
+      "/temp-staffing-de/v2/candidates/100007136/contacts/files",
+      {},
+      { buffer: Buffer.from("x"), filename: "f.pdf", mimeType: "application/pdf" },
+      "File",
+    );
+
+    expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+  });
+});
+
+describe("zvooveGetBinary — Ticket T11 document content read-back for checksum verification", () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    envSnapshot = { ...process.env };
+    process.env.ZVOOVE_API_KEY = "test-only-fake-key-value";
+  });
+
+  afterEach(() => {
+    process.env = envSnapshot;
+    vi.unstubAllGlobals();
+  });
+
+  test("returns the raw bytes as a Buffer, never calling .json()", async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const response = {
+      status: 200,
+      arrayBuffer: () => Promise.resolve(bytes.buffer),
+      json: () => {
+        throw new Error("zvooveGetBinary must never call .json()");
+      },
+    } as unknown as Response;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+    const result = await zvooveGetBinary("/temp-staffing-de/v1/documents/5/0/content");
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(Buffer.compare(result.data, Buffer.from(bytes))).toBe(0);
+    }
+  });
+
+  test("a 404 normalizes to not_found", async () => {
+    const response = { status: 404, arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)) } as unknown as Response;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+    const result = await zvooveGetBinary("/temp-staffing-de/v1/documents/5/0/content");
+
+    expect(result).toEqual({ success: false, error: { code: "not_found", status: 404 } });
+  });
+
+  test("a timeout normalizes to timeout", async () => {
+    const abortError = Object.assign(new Error("aborted"), { name: "AbortError" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError));
+
+    const result = await zvooveGetBinary("/temp-staffing-de/v1/documents/5/0/content");
+
+    expect(result).toEqual({ success: false, error: { code: "timeout" } });
   });
 });

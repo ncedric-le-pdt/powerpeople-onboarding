@@ -80,6 +80,26 @@ export async function ensureTestOfficeUser(
 }
 
 /**
+ * Ticket T11 — resolves an already-existing office user's id from its
+ * email via the real Admin API (same lookup findAuthUserByEmail already
+ * uses internally), without ever hardcoding a UUID. Exists for E2E specs
+ * that log in through the browser as a persistent, pre-provisioned
+ * office account (TEST_OFFICE_EMAIL/TEST_OFFICE_PASSWORD) rather than
+ * one created per-test by ensureTestOfficeUser, but still need that same
+ * account's id server-side (e.g. to office-verify a document via a
+ * direct RPC call as part of test setup, mirroring what the browser
+ * session would do). Throws if no such user exists — a missing test
+ * office account is a setup bug, not a condition to silently ignore.
+ */
+export async function resolveTestOfficeUserId(client: SupabaseClient, email: string): Promise<string> {
+  const existing = await findAuthUserByEmail(client, email);
+  if (!existing) {
+    throw new Error(`resolveTestOfficeUserId: no auth user found for ${email} — is TEST_OFFICE_EMAIL provisioned in this database?`);
+  }
+  return existing.id;
+}
+
+/**
  * Deletes the Supabase Auth user created by ensureTestOfficeUser (its
  * office_users row cascades via ON DELETE CASCADE). No-op if the user
  * doesn't exist. Same lookup-by-email mechanism as ensureTestOfficeUser,

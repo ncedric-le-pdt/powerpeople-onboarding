@@ -7,7 +7,8 @@ import { getZvooveCandidateFull, getZvooveEmployeeFull } from "./full-fetch";
 import { mapCandidateToUpdateRequest } from "./candidate-mapping";
 import { mapEmployeeToUpdateRequest } from "./employee-mapping";
 import { zvoovePut } from "../http-client";
-import type { ExportErrorCode, ExportFieldName, ExportOutcome } from "./errors";
+import { runDocumentExportPhase } from "./document-export-service";
+import type { DocumentExportIssue, ExportErrorCode, ExportFieldName, ExportOutcome } from "./errors";
 
 /**
  * The full structured Zvoove export sequence (Ticket T9.2), locked by
@@ -103,7 +104,7 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
   }
 
   if (targetsAlreadyCurrent(targets, mapped.current)) {
-    return finalize(claim.claimToken, { status: "already_current" }, [], resolvedResourceType, resolvedResourceId);
+    return finalizeStructuredSuccess(claim, "already_current", [], resolvedResourceType, resolvedResourceId);
   }
 
   const path =
@@ -179,7 +180,7 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
   const verifiedMatches = targetsAlreadyCurrent(targets, verifiedCurrent);
 
   if (verifiedMatches) {
-    return finalize(claim.claimToken, { status: "success", attemptedFields: fieldNames }, fieldNames, resolvedResourceType, resolvedResourceId);
+    return finalizeStructuredSuccess(claim, "success", fieldNames, resolvedResourceType, resolvedResourceId);
   }
 
   return finalize(
@@ -216,7 +217,55 @@ type FinalizeOutcome =
   | { status: "failed"; errorCode: ExportErrorCode }
   | { status: "already_current" }
   | { status: "success"; attemptedFields: ExportFieldName[] }
+  | { status: "partial_success"; attemptedFields: ExportFieldName[]; documentIssues: DocumentExportIssue[] }
   | { status: "verification_failed"; attemptedFields: ExportFieldName[] };
+
+/**
+ * Ticket T11 — runs the document-export phase after a confirmed
+ * structured success/already_current outcome, then finalizes exactly
+ * once with the combined result. A clear document phase finalizes with
+ * the structured outcome unchanged (so a genuinely document-free
+ * applicant, or one whose documents were already exported on a prior
+ * attempt, still reaches 'exported' exactly as before this ticket); any
+ * document issue (or an inability to even read document state) instead
+ * finalizes as 'partial_success' — never 'success'/'already_current' —
+ * so zvoove_export_finalize_attempt's own exported-transition gate can
+ * never fire while a document outcome is unresolved.
+ */
+async function finalizeStructuredSuccess(
+  claim: AcquiredExportClaim,
+  structuredStatus: "success" | "already_current",
+  attemptedFields: ExportFieldName[],
+  resolvedResourceType: "candidate" | "employee",
+  resolvedResourceId: string,
+): Promise<ExportOutcome> {
+  const documentPhase = await runDocumentExportPhase({
+    claimToken: claim.claimToken,
+    applicantId: claim.applicantId,
+    officeBranch: claim.branch,
+    resolvedResourceType,
+    resolvedResourceId,
+  });
+
+  if (documentPhase.outcome === "clear") {
+    return finalize(
+      claim.claimToken,
+      structuredStatus === "success" ? { status: "success", attemptedFields } : { status: "already_current" },
+      attemptedFields,
+      resolvedResourceType,
+      resolvedResourceId,
+    );
+  }
+
+  const documentIssues = documentPhase.outcome === "issues" ? documentPhase.issues : [];
+  return finalize(
+    claim.claimToken,
+    { status: "partial_success", attemptedFields, documentIssues },
+    attemptedFields,
+    resolvedResourceType,
+    resolvedResourceId,
+  );
+}
 
 async function finalize(
   claimToken: string,
@@ -244,6 +293,9 @@ async function finalize(
   }
   if (outcome.status === "success") {
     return { status: "success", attemptedFields: outcome.attemptedFields, finalizeFailed };
+  }
+  if (outcome.status === "partial_success") {
+    return { status: "partial_success", attemptedFields: outcome.attemptedFields, documentIssues: outcome.documentIssues, finalizeFailed };
   }
   return { status: "verification_failed", attemptedFields: outcome.attemptedFields, finalizeFailed };
 }

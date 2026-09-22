@@ -14,6 +14,7 @@ import {
 } from "../helpers/applicant-fixtures";
 import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 import { expectRpcSuccess } from "../helpers/rpc";
+import { resolveTestOfficeUserId } from "../helpers/office-fixtures";
 
 // Batch Export + Export History: the Office applicant list's checkbox
 // selection, the "Dokumente von N Bewerbern herunterladen" batch button, and the
@@ -76,10 +77,80 @@ test.describe("Batch Export + Export History", () => {
     return { applicantId, firstName, lastName };
   }
 
+  /**
+   * Ticket T11: office_transition_applicant_workflow now blocks
+   * export_ready unless every is_required=true document is current +
+   * verified. Idempotent with respect to a document a test already
+   * uploaded itself (e.g. the batch-ZIP-contents test below, which
+   * attaches identity_document manually to assert real folder contents)
+   * — verifies an existing uploaded-but-unverified document in place
+   * rather than creating a second one, and uploads+confirms+verifies a
+   * fresh tiny fixture only for a requirement with no document at all.
+   * Must run before submit_applicant_onboarding — prepare_document_upload/
+   * confirm_document_upload require applicants.status = 'in_progress'.
+   */
+  async function ensureRequiredDocumentsVerified(
+    serviceClient: Parameters<typeof createSyntheticApplicant>[0],
+    applicantId: string,
+    officeUserId: string,
+  ): Promise<void> {
+    const { data: requirements } = await serviceClient
+      .from("applicant_document_requirements")
+      .select("id")
+      .eq("applicant_id", applicantId)
+      .eq("is_required", true);
+
+    for (const requirement of requirements ?? []) {
+      const { data: existingDoc } = await serviceClient
+        .from("applicant_documents")
+        .select("id, status")
+        .eq("requirement_id", requirement.id)
+        .neq("status", "superseded")
+        .maybeSingle();
+
+      let documentId: string;
+      if (existingDoc) {
+        if (existingDoc.status === "verified") {
+          continue;
+        }
+        documentId = existingDoc.id;
+      } else {
+        const fixture = tinyPngFixture();
+        const prep = expectRpcSuccess(
+          await serviceClient.rpc("prepare_document_upload", {
+            p_applicant_id: applicantId,
+            p_requirement_id: requirement.id,
+            p_original_filename: fixture.filename,
+            p_mime_type: fixture.mimeType,
+            p_file_size: fixture.fileSize,
+            p_replaced_document_id: null,
+          }),
+        )[0] as { document_id: string; storage_path: string };
+        await uploadTinyFixture(serviceClient, prep.storage_path);
+        expectRpcSuccess(
+          await serviceClient.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: prep.document_id }),
+        );
+        documentId = prep.document_id;
+      }
+
+      expectRpcSuccess(
+        await serviceClient.rpc("office_verify_applicant_document", {
+          p_applicant_id: applicantId,
+          p_document_id: documentId,
+          p_office_user_id: officeUserId,
+          p_office_branch: "Mannheim",
+        }),
+      );
+    }
+  }
+
   async function submitAndMarkExportReady(
     serviceClient: Parameters<typeof createSyntheticApplicant>[0],
     applicantId: string,
   ): Promise<void> {
+    const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
+    await ensureRequiredDocumentsVerified(serviceClient, applicantId, officeUserId);
+
     expectRpcSuccess(
       await serviceClient.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
@@ -90,12 +161,11 @@ test.describe("Batch Export + Export History", () => {
       }),
     );
 
-    const officeUsers = await serviceClient.from("office_users").select("id").limit(1).single();
     expectRpcSuccess(
       await serviceClient.rpc("office_transition_applicant_workflow", {
         p_applicant_id: applicantId,
         p_target_status: "export_ready",
-        p_office_user_id: officeUsers.data!.id,
+        p_office_user_id: officeUserId,
         p_clarification_reason: null,
         p_office_branch: "Mannheim",
       }),

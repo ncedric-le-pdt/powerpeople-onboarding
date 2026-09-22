@@ -34,6 +34,14 @@ describe("acquireExportClaim — P0002 neutralization", () => {
     expect(result).toEqual({ outcome: "denied", errorCode: "applicant_not_exportable" });
   });
 
+  test("P0006 (Ticket T11 required-document gate) maps to required_documents_not_verified", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0006" } });
+
+    const result = await acquireExportClaim(APPLICANT_ID, "Mannheim", OFFICE_USER_ID);
+
+    expect(result).toEqual({ outcome: "denied", errorCode: "required_documents_not_verified" });
+  });
+
   test("any other RPC error maps to unexpected_error, not a business rejection code", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0005" } });
 

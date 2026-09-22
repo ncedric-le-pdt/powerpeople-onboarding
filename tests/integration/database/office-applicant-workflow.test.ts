@@ -7,6 +7,9 @@ import {
   createSyntheticApplicant,
   completeEuApplicantProfile,
   saveValidPersonalData,
+  uploadRequiredDocumentsForTest,
+  officeVerifyDocumentsForTest,
+  verifyRequiredDocumentsForTest,
 } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
@@ -46,21 +49,45 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     await deleteTestOfficeUser(client, officeEmail);
   });
 
-  /** A fully-submitted EU applicant — status='submitted', workflow row already created by submit_applicant_onboarding itself. */
-  async function submittedApplicant(): Promise<{ applicantId: string }> {
+  /**
+   * A fully-submitted EU applicant — status='submitted', workflow row
+   * already created by submit_applicant_onboarding itself.
+   *
+   * `beforeSubmit`, when supplied, runs after the profile is complete but
+   * BEFORE submission — document upload/confirm (prepare_document_upload/
+   * confirm_document_upload) requires applicants.status = 'in_progress'
+   * and would otherwise reject with "applicant is not in progress" once
+   * submitted. Office-side actions (office_verify_applicant_document/
+   * office_reject_applicant_document) have no such restriction and may
+   * run either inside this hook or after this function returns.
+   */
+  async function submittedApplicant(beforeSubmit?: (applicantId: string) => Promise<void>): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await completeEuApplicantProfile(client, applicantId);
+    if (beforeSubmit) {
+      await beforeSubmit(applicantId);
+    }
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
+        // submit_applicant_onboarding requires this true whenever the
+        // applicant already has an active (uploaded/verified/rejected)
+        // document at submission time — true exactly when beforeSubmit
+        // uploaded one, false otherwise (an applicant with zero
+        // documents has nothing to confirm).
+        p_document_authenticity_confirmed: beforeSubmit !== undefined,
         p_privacy_notice_version: "v1",
       }),
     );
     return { applicantId };
+  }
+
+  /** Uploads+confirms (pre-submission) and office-verifies every required document — see verifyRequiredDocumentsForTest. */
+  function withRequiredDocuments(applicantId: string): Promise<void> {
+    return verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
   }
 
   async function transition(
@@ -221,7 +248,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     });
 
     test("new -> export_ready directly (nothing missing)", async () => {
-      const { applicantId } = await submittedApplicant();
+      const { applicantId } = await submittedApplicant(withRequiredDocuments);
 
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
@@ -234,9 +261,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     });
 
     test("supplied -> export_ready", async () => {
-      const { applicantId } = await submittedApplicant();
+      let uploaded: { documentId: string; documentType: string }[] = [];
+      const { applicantId } = await submittedApplicant(async (id) => {
+        uploaded = await uploadRequiredDocumentsForTest(client, id, tracker);
+      });
       expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
       expectRpcSuccess(await transition(applicantId, "supplied"));
+      await officeVerifyDocumentsForTest(client, applicantId, uploaded.map((d) => d.documentId), officeUserId);
 
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
@@ -263,14 +294,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     });
 
     test("export_ready -> missing_info_requested is rejected (P0003) — terminal state", async () => {
-      const { applicantId } = await submittedApplicant();
+      const { applicantId } = await submittedApplicant(withRequiredDocuments);
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       expectRpcError(await transition(applicantId, "missing_info_requested", "x"), "P0003");
     });
 
     test("export_ready -> supplied is rejected (P0003) — terminal state", async () => {
-      const { applicantId } = await submittedApplicant();
+      const { applicantId } = await submittedApplicant(withRequiredDocuments);
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       expectRpcError(await transition(applicantId, "supplied"), "P0003");
@@ -281,6 +312,65 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       expectRpcSuccess(await transition(applicantId, "missing_info_requested", "x"));
 
       expectRpcError(await transition(applicantId, "missing_info_requested", "x"), "P0003");
+    });
+  });
+
+  describe("office_transition_applicant_workflow — Ticket T11 required-document gate (export_ready only)", () => {
+    test("new -> export_ready is rejected with P0006 when a required document was never uploaded", async () => {
+      const { applicantId } = await submittedApplicant();
+
+      expectRpcError(await transition(applicantId, "export_ready"), "P0006");
+
+      const { data: row } = await client
+        .from("applicant_office_workflow")
+        .select("status")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(row!.status).toBe("new");
+    });
+
+    test("rejected with P0006 when a required document is uploaded but not yet verified", async () => {
+      const { applicantId } = await submittedApplicant((id) => uploadRequiredDocumentsForTest(client, id, tracker).then(() => undefined));
+
+      expectRpcError(await transition(applicantId, "export_ready"), "P0006");
+    });
+
+    test("rejected with P0006 when a required document is rejected (the exact Jasin-class production bug this ticket closes)", async () => {
+      let uploaded: { documentId: string; documentType: string }[] = [];
+      const { applicantId } = await submittedApplicant(async (id) => {
+        uploaded = await uploadRequiredDocumentsForTest(client, id, tracker);
+      });
+      // Verify every required document EXCEPT identity_document, which
+      // is rejected instead — the exact shape of the production bug
+      // this ticket closes (Jasin reached export_ready with a rejected
+      // identity_document while every other required document was fine).
+      const identityDoc = uploaded.find((doc) => doc.documentType === "identity_document")!;
+      const otherRequiredDocIds = uploaded.filter((doc) => doc.documentType !== "identity_document").map((doc) => doc.documentId);
+      await officeVerifyDocumentsForTest(client, applicantId, otherRequiredDocIds, officeUserId);
+      expectRpcSuccess(
+        await client.rpc("office_reject_applicant_document", {
+          p_applicant_id: applicantId,
+          p_document_id: identityDoc.documentId,
+          p_office_user_id: officeUserId,
+          p_rejection_reason: "Dokument ist nicht lesbar",
+          p_office_branch: "Mannheim",
+        }),
+      );
+
+      expectRpcError(await transition(applicantId, "export_ready"), "P0006");
+    });
+
+    test("succeeds once every required document is verified — an optional document left untouched does not block", async () => {
+      const { applicantId } = await submittedApplicant(withRequiredDocuments);
+
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
+
+      const { data: row } = await client
+        .from("applicant_office_workflow")
+        .select("status")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(row!.status).toBe("export_ready");
     });
   });
 
@@ -339,7 +429,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     });
 
     test("concurrent transition attempts: exactly one of two simultaneous calls succeeds", async () => {
-      const { applicantId } = await submittedApplicant();
+      const { applicantId } = await submittedApplicant(withRequiredDocuments);
 
       const [first, second] = await Promise.all([
         transition(applicantId, "export_ready"),
@@ -397,9 +487,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
 
   describe("office_get_applicant_workflow_history", () => {
     test("returns every transition in chronological order", async () => {
-      const { applicantId } = await submittedApplicant();
+      let uploaded: { documentId: string; documentType: string }[] = [];
+      const { applicantId } = await submittedApplicant(async (id) => {
+        uploaded = await uploadRequiredDocumentsForTest(client, id, tracker);
+      });
       expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
       expectRpcSuccess(await transition(applicantId, "supplied"));
+      await officeVerifyDocumentsForTest(client, applicantId, uploaded.map((d) => d.documentId), officeUserId);
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const history = expectRpcSuccess(

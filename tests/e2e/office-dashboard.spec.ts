@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
-import { createSyntheticApplicant, completeEuApplicantProfile } from "../helpers/applicant-fixtures";
+import { createSyntheticApplicant, completeEuApplicantProfile, verifyRequiredDocumentsForTest } from "../helpers/applicant-fixtures";
 import { setApplicantWorkflowExportedForTest } from "../helpers/database";
 
 // The Office dashboard operational overview at /office.
@@ -51,7 +51,12 @@ test.describe("Office dashboard overview", () => {
     } = await serviceClient.auth.admin.listUsers();
     const officeUserId = officeUsers.find((u) => u.email === OFFICE_EMAIL)!.id;
 
-    async function submittedApplicant(firstName: string): Promise<string> {
+    // Ticket T11: office_transition_applicant_workflow now blocks
+    // export_ready unless every required document is current + verified
+    // — only the two applicants below that actually reach export_ready
+    // need one; document upload/confirm requires applicants.status =
+    // 'in_progress', so this must happen before submit_applicant_onboarding.
+    async function submittedApplicant(firstName: string, withRequiredDocuments = false): Promise<string> {
       const { applicantId } = await createSyntheticApplicant(serviceClient, {
         email: `${marker}-${firstName.toLowerCase()}@example.invalid`,
       });
@@ -69,11 +74,14 @@ test.describe("Office dashboard overview", () => {
         p_marital_status: "Ledig",
         p_branch: "Mannheim",
       });
+      if (withRequiredDocuments) {
+        await verifyRequiredDocumentsForTest(serviceClient, applicantId, officeUserId, tracker);
+      }
       const { error } = await serviceClient.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
+        p_document_authenticity_confirmed: withRequiredDocuments,
         p_privacy_notice_version: "v1",
       });
       expect(error).toBeNull();
@@ -100,10 +108,10 @@ test.describe("Office dashboard overview", () => {
     await transition(suppliedId, "missing_info_requested", "x");
     await transition(suppliedId, "supplied");
 
-    const exportReadyId = await submittedApplicant("ExportReady");
+    const exportReadyId = await submittedApplicant("ExportReady", true);
     await transition(exportReadyId, "export_ready");
 
-    const exportedId = await submittedApplicant("Exported");
+    const exportedId = await submittedApplicant("Exported", true);
     await transition(exportedId, "export_ready");
     // Ticket T9.4: the ZIP export RPC no longer transitions workflow
     // status (only a confirmed Zvoove export does, which this dashboard

@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient, setApplicantWorkflowExportedForTest } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
-import { createSyntheticApplicant, completeEuApplicantProfile } from "../../helpers/applicant-fixtures";
+import { createSyntheticApplicant, completeEuApplicantProfile, verifyRequiredDocumentsForTest } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 
@@ -56,16 +56,26 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
     await deleteTestOfficeUser(client, officeEmail);
   });
 
-  async function submittedApplicant(): Promise<{ applicantId: string }> {
+  /**
+   * `withDocuments`, when true, uploads+confirms+office-verifies every
+   * required document BEFORE submission — prepare_document_upload/
+   * confirm_document_upload require applicants.status = 'in_progress',
+   * so this must happen before submit_applicant_onboarding, never after
+   * (Ticket T11).
+   */
+  async function submittedApplicant(withDocuments = false): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await completeEuApplicantProfile(client, applicantId);
+    if (withDocuments) {
+      await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
+    }
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
+        p_document_authenticity_confirmed: withDocuments,
         p_privacy_notice_version: "v1",
       }),
     );
@@ -94,7 +104,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
    * to reach that fixture state here.
    */
   async function exportedApplicant(): Promise<{ applicantId: string }> {
-    const { applicantId } = await submittedApplicant();
+    const { applicantId } = await submittedApplicant(true);
     expectRpcSuccess(await transition(applicantId, "export_ready"));
     await setApplicantWorkflowExportedForTest(dbPool, applicantId);
     return { applicantId };
@@ -176,7 +186,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
       const { applicantId: sSupplied } = await submittedApplicant();
       expectRpcSuccess(await transition(sSupplied, "missing_info_requested", "x"));
       expectRpcSuccess(await transition(sSupplied, "supplied"));
-      const { applicantId: sExportReady } = await submittedApplicant();
+      const { applicantId: sExportReady } = await submittedApplicant(true);
       expectRpcSuccess(await transition(sExportReady, "export_ready"));
 
       const { rpc, reference } = await snapshotCompare();
@@ -241,7 +251,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
 
   describe("Exportbereit — export_ready_applicants", () => {
     test("an export_ready applicant appears with the correct fields", async () => {
-      const { applicantId } = await submittedApplicant();
+      const { applicantId } = await submittedApplicant(true);
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const summary = await dashboardSummary();
@@ -278,7 +288,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
     });
 
     test("an export_ready (not yet exported) applicant does not appear", async () => {
-      const { applicantId } = await submittedApplicant();
+      const { applicantId } = await submittedApplicant(true);
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
       const summary = await dashboardSummary();

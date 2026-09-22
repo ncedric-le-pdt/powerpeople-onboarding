@@ -149,6 +149,192 @@ export async function zvoovePut(path: string, body: unknown): Promise<ZvooveGetR
   return { success: true, data };
 }
 
+/**
+ * The write counterpart to zvoovePut for a POST that expects a JSON
+ * response (Ticket T11 candidate Kontakt creation) — same timeout, auth,
+ * and never-log discipline. Distinct from zvoovePut only in HTTP verb;
+ * every documented candidate Kontakt-create success status (200/201) is
+ * accepted.
+ */
+export async function zvoovePostJson(path: string, body: unknown): Promise<ZvooveGetResult<unknown>> {
+  let config;
+  try {
+    config = getZvooveConfig();
+  } catch {
+    return { success: false, error: zvooveError("configuration_error") };
+  }
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(`${config.baseUrl}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
+    return { success: false, error };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+
+  const statusError = mapPostStatusToError(response.status);
+  if (statusError) {
+    return { success: false, error: statusError };
+  }
+
+  if (response.status === 204) {
+    return { success: true, data: null };
+  }
+
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    return { success: true, data: null };
+  }
+
+  return { success: true, data };
+}
+
+export type ZvooveMultipartFile = {
+  buffer: Buffer;
+  filename: string;
+  mimeType: string;
+};
+
+/**
+ * Multipart/form-data POST (Ticket T11 candidate Kontakt file upload /
+ * employee direct file upload) — the one HTTP shape neither zvoovePut nor
+ * zvoovePostJson can express. `fields` are sent as plain form fields
+ * (string values only, undefined entries omitted); `file` is sent under
+ * `fileFieldName` (the exact multipart field name the target endpoint
+ * documents — "File" for both candidate and employee upload endpoints).
+ * Content-Type (including the multipart boundary) is left for `fetch`'s
+ * own FormData handling to set — never set manually here.
+ *
+ * Same timeout/auth/never-log discipline as every other function in this
+ * file. The caller (a document-export adapter) is responsible for
+ * classifying the returned error: `timeout`/`network_error` mean the
+ * outcome is genuinely unknown (see lib/zvoove/outbound/ambiguous-write.ts)
+ * and must never be treated as a clean, safely-retryable failure.
+ */
+export async function zvoovePostMultipart(
+  path: string,
+  fields: Record<string, string | undefined>,
+  file: ZvooveMultipartFile,
+  fileFieldName: string,
+): Promise<ZvooveGetResult<unknown>> {
+  let config;
+  try {
+    config = getZvooveConfig();
+  } catch {
+    return { success: false, error: zvooveError("configuration_error") };
+  }
+
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) {
+      form.append(key, value);
+    }
+  }
+  form.append(fileFieldName, new Blob([new Uint8Array(file.buffer)], { type: file.mimeType }), file.filename);
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(`${config.baseUrl}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        Accept: "application/json",
+      },
+      body: form,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
+    return { success: false, error };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+
+  const statusError = mapPostStatusToError(response.status);
+  if (statusError) {
+    return { success: false, error: statusError };
+  }
+
+  if (response.status === 204) {
+    return { success: true, data: null };
+  }
+
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    return { success: true, data: null };
+  }
+
+  return { success: true, data };
+}
+
+/**
+ * Raw-bytes GET (Ticket T11 document-content read-back for checksum
+ * verification) — the OpenAPI contract documents this response as binary
+ * regardless of its declared content type, so `.json()` is never called;
+ * the body is always read as an ArrayBuffer and returned as a Buffer.
+ */
+export async function zvooveGetBinary(path: string): Promise<{ success: true; data: Buffer } | { success: false; error: ZvooveError }> {
+  let config;
+  try {
+    config = getZvooveConfig();
+  } catch {
+    return { success: false, error: zvooveError("configuration_error") };
+  }
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(`${config.baseUrl}${path}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        Accept: "application/octet-stream",
+      },
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
+    return { success: false, error };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+
+  const statusError = mapGetStatusToError(response.status);
+  if (statusError) {
+    return { success: false, error: statusError };
+  }
+
+  try {
+    const arrayBuffer = await response.arrayBuffer();
+    return { success: true, data: Buffer.from(arrayBuffer) };
+  } catch {
+    return { success: false, error: zvooveError("invalid_response", response.status) };
+  }
+}
+
 // Error statuses shared by every Zvoove operation, verb-independent.
 // Success is verb-specific and handled separately by each caller below.
 function mapKnownErrorStatus(status: number): ZvooveError | null {
@@ -170,5 +356,14 @@ function mapGetStatusToError(status: number): ZvooveError | null {
 // client has no per-endpoint dispatch, only per-verb.
 function mapPutStatusToError(status: number): ZvooveError | null {
   if (status === 200 || status === 204) return null;
+  return mapKnownErrorStatus(status) ?? zvooveError("unexpected_status", status);
+}
+
+// Every documented POST success status across the endpoints this client
+// calls (200/201 Kontakt create and file upload, 204 accepted for
+// consistency with PUT) is accepted here, for the same "no per-endpoint
+// dispatch, only per-verb" reason as mapPutStatusToError above.
+function mapPostStatusToError(status: number): ZvooveError | null {
+  if (status === 200 || status === 201 || status === 204) return null;
   return mapKnownErrorStatus(status) ?? zvooveError("unexpected_status", status);
 }

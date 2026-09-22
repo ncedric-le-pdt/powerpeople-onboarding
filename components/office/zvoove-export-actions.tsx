@@ -19,6 +19,10 @@ const CONCURRENT_EXPORT_MESSAGE =
 const EXPORT_UNAVAILABLE_MESSAGE =
   "Die Übertragung ist derzeit nicht möglich. Bitte wenden Sie sich an einen Administrator.";
 const NOT_EXPORT_READY_MESSAGE = "Dieser Bewerber ist nicht mehr exportbereit. Bitte laden Sie die Seite neu.";
+const REQUIRED_DOCUMENTS_PENDING_MESSAGE =
+  "Es müssen zunächst alle erforderlichen Dokumente geprüft und bestätigt werden, bevor an Zvoove übertragen werden kann.";
+const DOCUMENT_TRANSFER_INCOMPLETE_MESSAGE =
+  "Die Bewerberdaten wurden übertragen, mindestens ein Dokument konnte jedoch nicht vollständig übertragen werden. Bitte wenden Sie sich an einen Administrator, bevor Sie es erneut versuchen.";
 const DATA_INVALID_MESSAGE = "Die Bewerberdaten konnten nicht übertragen werden. Bitte prüfen Sie die Angaben.";
 const IDENTITY_RECONCILIATION_MESSAGE =
   "Die Zvoove-Verknüpfung konnte nicht eindeutig bestätigt werden. Bitte wenden Sie sich an einen Administrator.";
@@ -88,6 +92,8 @@ function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
       // The page's own idea of "still export_ready" is stale — refresh
       // so the badge/button reflect the applicant's real current state.
       return { message: NOT_EXPORT_READY_MESSAGE, severity: "warning", shouldRefresh: true };
+    case "required_documents_pending":
+      return { message: REQUIRED_DOCUMENTS_PENDING_MESSAGE, severity: "warning", shouldRefresh: false };
     case "data_invalid":
       return { message: DATA_INVALID_MESSAGE, severity: "error", shouldRefresh: false };
     case "identity_reconciliation_required":
@@ -98,6 +104,8 @@ function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
       return { message: WRITE_UNCONFIRMED_MESSAGE, severity: "warning", shouldRefresh: false };
     case "verification_failed":
       return { message: VERIFICATION_FAILED_MESSAGE, severity: "error", shouldRefresh: false };
+    case "document_transfer_incomplete":
+      return { message: DOCUMENT_TRANSFER_INCOMPLETE_MESSAGE, severity: "error", shouldRefresh: false };
     case "unexpected_error":
       return { message: UNEXPECTED_ERROR_MESSAGE, severity: "error", shouldRefresh: false };
   }

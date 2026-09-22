@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient, setApplicantWorkflowExportedForTest } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
-import { createSyntheticApplicant, completeEuApplicantProfile } from "../../helpers/applicant-fixtures";
+import { createSyntheticApplicant, completeEuApplicantProfile, verifyRequiredDocumentsForTest } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 
@@ -68,12 +68,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await completeEuApplicantProfile(client, applicantId);
+    await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
+        p_document_authenticity_confirmed: true,
         p_privacy_notice_version: "v1",
       }),
     );
@@ -349,12 +350,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await completeEuApplicantProfile(client, applicantId);
+    await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
+        p_document_authenticity_confirmed: true,
         p_privacy_notice_version: "v1",
       }),
     );

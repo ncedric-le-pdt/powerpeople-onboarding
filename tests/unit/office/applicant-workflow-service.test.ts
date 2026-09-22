@@ -251,6 +251,21 @@ describe("transitionOfficeApplicantWorkflow", () => {
     }
   });
 
+  test("a P0006 (Ticket T11 required-document gate) error maps to its own actionable message, not the generic stale-state one", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "P0006", message: "required documents are not all verified for internal-id-123" },
+    });
+
+    const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "export_ready", "Mannheim");
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("erforderlichen Dokumente");
+      expect(result.error).not.toContain("geändert");
+    }
+  });
+
   test("a P0002 (not found) error maps to the generic message, not the raw detail", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0002", message: "workflow not found for internal-id-123" } });
 

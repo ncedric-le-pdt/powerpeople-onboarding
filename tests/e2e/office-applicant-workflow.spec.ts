@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
-import { createSyntheticApplicant, completeEuApplicantProfile, saveValidPersonalData } from "../helpers/applicant-fixtures";
+import { createSyntheticApplicant, completeEuApplicantProfile, saveValidPersonalData, verifyRequiredDocumentsForTest } from "../helpers/applicant-fixtures";
+import { resolveTestOfficeUserId } from "../helpers/office-fixtures";
 
 // Ticket 5.13.4: the Office HR-review workflow on the applicant detail
 // page. Getting the applicant to 'submitted' (profile completion +
@@ -50,11 +51,21 @@ test.describe("Office applicant review workflow", () => {
     const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
     tracker.track(applicantId);
     await completeEuApplicantProfile(serviceClient, applicantId);
+    // Ticket T11: the real production required-document gate now blocks
+    // "Exportbereit markieren" (step 7 below) unless every required
+    // document is already verified. Document upload/confirm requires
+    // applicants.status = 'in_progress', so this must happen before
+    // submit_applicant_onboarding — resolveTestOfficeUserId looks up the
+    // real, already-authenticated TEST_OFFICE_EMAIL account's id (no
+    // hardcoded UUID) so office_verify_applicant_document can run as
+    // that exact office user, the same one this test logs in as below.
+    const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
+    await verifyRequiredDocumentsForTest(serviceClient, applicantId, officeUserId, tracker);
     const { error: submitError } = await serviceClient.rpc("submit_applicant_onboarding", {
       p_applicant_id: applicantId,
       p_information_correct: true,
       p_privacy_notice_acknowledged: true,
-      p_document_authenticity_confirmed: false,
+      p_document_authenticity_confirmed: true,
       p_privacy_notice_version: "v1",
     });
     expect(submitError).toBeNull();

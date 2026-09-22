@@ -4,7 +4,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
-import { createSyntheticApplicant, completeEuApplicantProfile, saveValidPersonalData } from "../../helpers/applicant-fixtures";
+import {
+  createSyntheticApplicant,
+  completeEuApplicantProfile,
+  saveValidPersonalData,
+  verifyRequiredDocumentsForTest,
+} from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import type { Branch } from "@/lib/data/branches";
@@ -49,12 +54,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
     if (branch !== "Mannheim") {
       expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland", branch }));
     }
+    await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker, branch);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
+        p_document_authenticity_confirmed: true,
         p_privacy_notice_version: "v1",
       }),
     );
@@ -159,6 +165,37 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
 
     test("a nonexistent applicant is rejected with P0002", async () => {
       expectRpcError(await acquireClaim("00000000-0000-0000-0000-000000000000"), "P0002");
+    });
+
+    test("Ticket T11: an export_ready applicant with an unverified required document cannot acquire a claim (P0006), even if export_ready was reached by some means other than the (also-gated) transition RPC", async () => {
+      const { applicantId } = await exportReadyApplicant("Mannheim");
+      // Reject the already-verified identity_document post-hoc — no RPC
+      // can ever produce this exact combination (export_ready +
+      // unverified required doc) anymore, since office_transition_
+      // applicant_workflow's own gate would refuse it; this directly
+      // simulates the defense-in-depth scenario the acquire-claim gate
+      // exists for regardless (e.g. a legacy row, or a future bypass).
+      const { data: doc } = await client
+        .from("applicant_documents")
+        .select("id")
+        .eq("applicant_id", applicantId)
+        .eq("document_type", "identity_document")
+        .single();
+      await dbPool.query("update public.applicant_documents set status = 'rejected' where id = $1", [doc!.id]);
+      expectRpcSuccess(
+        await client.rpc("zvoove_create_link", {
+          p_applicant_id: applicantId,
+          p_personalnummer: personalnummer(),
+          p_resource_type: "candidate",
+          p_zvoove_resource_id: "300000099",
+          p_zvoove_office_id: 100,
+        }),
+      );
+
+      expectRpcError(await acquireClaim(applicantId), "P0006");
+
+      const { data: link } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
+      expect(link!.export_claim_token).toBeNull();
     });
   });
 

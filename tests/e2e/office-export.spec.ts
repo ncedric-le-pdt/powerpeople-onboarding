@@ -7,6 +7,7 @@ import { createSyntheticApplicant, completeEuApplicantProfile } from "../helpers
 import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 import { expectRpcSuccess } from "../helpers/rpc";
 import { setApplicantWorkflowExportedForTest } from "../helpers/database";
+import { resolveTestOfficeUserId } from "../helpers/office-fixtures";
 
 // Ticket 5.13.6: Office Export v1. Getting the applicant to export_ready
 // goes through the real backend RPCs via the service-role test client —
@@ -53,13 +54,26 @@ test.describe("Office Export v1", () => {
     await expect(page).toHaveURL(/\/office\/login$/);
   });
 
-  /** Drives an EU applicant all the way to export_ready with one uploaded, verified document, via real RPCs. */
+  /**
+   * Drives an EU applicant all the way to export_ready with one
+   * uploaded, VERIFIED document (identity_document, kept as the
+   * filename this spec asserts on), via real RPCs.
+   *
+   * Ticket T11: office_transition_applicant_workflow now blocks
+   * export_ready unless EVERY is_required=true document is current +
+   * verified — an EU applicant has two (identity_document AND
+   * infection_protection_instruction), and the original version of this
+   * helper only ever uploaded the first, never verified either one.
+   * Document upload/confirm requires applicants.status = 'in_progress',
+   * so all of this runs before submit_applicant_onboarding.
+   */
   async function exportReadyApplicantWithDocument(
     serviceClient: Parameters<typeof createSyntheticApplicant>[0],
     marker: string,
   ): Promise<{ applicantId: string; firstName: string; lastName: string }> {
     const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
     await completeEuApplicantProfile(serviceClient, applicantId);
+    const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
 
     const fixture = tinyPngFixture();
     const { data: reqs } = await serviceClient
@@ -83,6 +97,45 @@ test.describe("Office Export v1", () => {
       await serviceClient.rpc("confirm_document_upload", {
         p_applicant_id: applicantId,
         p_document_id: prep.document_id,
+      }),
+    );
+    expectRpcSuccess(
+      await serviceClient.rpc("office_verify_applicant_document", {
+        p_applicant_id: applicantId,
+        p_document_id: prep.document_id,
+        p_office_user_id: officeUserId,
+        p_office_branch: "Mannheim",
+      }),
+    );
+
+    // The applicant's other required document (infection_protection_instruction)
+    // has no assertion of its own in this spec — a plain upload+confirm+verify
+    // is enough to satisfy the gate.
+    const { data: otherReqs } = await serviceClient
+      .from("applicant_document_requirements")
+      .select("id")
+      .eq("applicant_id", applicantId)
+      .eq("document_type", "infection_protection_instruction");
+    const otherPrep = expectRpcSuccess(
+      await serviceClient.rpc("prepare_document_upload", {
+        p_applicant_id: applicantId,
+        p_requirement_id: otherReqs![0].id,
+        p_original_filename: fixture.filename,
+        p_mime_type: fixture.mimeType,
+        p_file_size: fixture.fileSize,
+        p_replaced_document_id: null,
+      }),
+    )[0] as { document_id: string; storage_path: string };
+    await uploadTinyFixture(serviceClient, otherPrep.storage_path);
+    expectRpcSuccess(
+      await serviceClient.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: otherPrep.document_id }),
+    );
+    expectRpcSuccess(
+      await serviceClient.rpc("office_verify_applicant_document", {
+        p_applicant_id: applicantId,
+        p_document_id: otherPrep.document_id,
+        p_office_user_id: officeUserId,
+        p_office_branch: "Mannheim",
       }),
     );
 

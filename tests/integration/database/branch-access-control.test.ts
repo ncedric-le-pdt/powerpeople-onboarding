@@ -3,7 +3,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
-import { createSyntheticApplicant, completeEuApplicantProfile, saveValidPersonalData } from "../../helpers/applicant-fixtures";
+import {
+  createSyntheticApplicant,
+  completeEuApplicantProfile,
+  saveValidPersonalData,
+  verifyRequiredDocumentsForTest,
+} from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
@@ -57,6 +62,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
   async function submittedApplicantInBranch(
     branch: string,
     personalDataOverrides: { firstName?: string } = {},
+    withDocuments = false,
   ): Promise<string> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
@@ -70,12 +76,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
         }),
       );
     }
+    // Ticket T11: document upload/confirm requires applicants.status =
+    // 'in_progress' — must happen before submit_applicant_onboarding.
+    if (withDocuments) {
+      await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker, branch);
+    }
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
+        p_document_authenticity_confirmed: withDocuments,
         p_privacy_notice_version: "v1",
       }),
     );
@@ -94,7 +105,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
 
   /** An export_ready EU applicant in a specific branch. */
   async function exportReadyApplicantInBranch(branch: string): Promise<string> {
-    const applicantId = await submittedApplicantInBranch(branch);
+    const applicantId = await submittedApplicantInBranch(branch, {}, true);
     expectRpcSuccess(await transition(applicantId, "export_ready", branch));
     return applicantId;
   }
@@ -244,7 +255,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
     });
 
     test("a workflow transition is denied cross-branch with P0002, and never mutates the workflow row", async () => {
-      const hannoverId = await submittedApplicantInBranch("Hannover");
+      const hannoverId = await submittedApplicantInBranch("Hannover", {}, true);
 
       const result = await transition(hannoverId, "export_ready", "Mannheim");
       expectRpcError(result, "P0002");

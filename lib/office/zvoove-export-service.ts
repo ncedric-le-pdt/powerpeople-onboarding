@@ -19,11 +19,13 @@ export type OfficeZvooveExportCode =
   | "concurrent_export"
   | "export_unavailable"
   | "not_export_ready"
+  | "required_documents_pending"
   | "data_invalid"
   | "identity_reconciliation_required"
   | "write_uncertain"
   | "write_unconfirmed"
   | "verification_failed"
+  | "document_transfer_incomplete"
   | "unexpected_error";
 
 export type OfficeZvooveExportWarning = "finalization_uncertain";
@@ -84,6 +86,13 @@ function mapErrorCode(errorCode: ExportErrorCode): { code: OfficeZvooveExportCod
       return { code: "export_unavailable", nextAction: "manual_review" };
     case "applicant_not_exportable":
       return { code: "not_export_ready", nextAction: "correct_data" };
+    case "required_documents_not_verified":
+      // Ticket T11 — a hard DB-level precondition (zvoove_export_acquire_claim's
+      // own required-document gate), not a Zvoove-side failure at all.
+      // "correct_data" here means "go verify the outstanding required
+      // document(s)", exactly the same actionable meaning it already has
+      // for applicant_not_exportable above.
+      return { code: "required_documents_pending", nextAction: "correct_data" };
     case "zvoove_identity_reconciliation_required":
       return { code: "identity_reconciliation_required", nextAction: "manual_review" };
     case "zvoove_write_failed":
@@ -143,6 +152,20 @@ export function mapExportOutcome(outcome: ExportOutcome): OfficeZvooveExportResu
 
   if (outcome.status === "already_current") {
     return { success: true, code: "already_current", nextAction: "none", ...warningField };
+  }
+
+  if (outcome.status === "partial_success") {
+    // Ticket T11: the structured data transferred (or was already
+    // current), but at least one eligible document did not — including,
+    // possibly, one now sitting at reconciliation_required. Never
+    // "success": the workflow deliberately did not move to 'exported'
+    // (zvoove_export_finalize_attempt's own gate). Office's own
+    // per-document detail (which document, which of failed/
+    // reconciliation_required) is intentionally NOT surfaced through
+    // this closed vocabulary — outcome.documentIssues carries only
+    // document TYPE + a two-value outcome, safe to log server-side, but
+    // this boundary stays as narrow as every other OfficeZvooveExportCode.
+    return { success: false, code: "document_transfer_incomplete", nextAction: "manual_review", ...warningField };
   }
 
   // outcome.status === "verification_failed": PUT + verification GET

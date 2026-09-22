@@ -46,3 +46,48 @@ export function zvooveError(code: ZvooveErrorCode, status?: number): ZvooveError
 export function zvooveErrorMessage(error: ZvooveError): string {
   return SAFE_MESSAGES[error.code];
 }
+
+/**
+ * Ticket T11's ambiguous-write classification (pre-commit review
+ * correction — an earlier version of this function treated every
+ * non-timeout/non-network_error code as a clean failure, which
+ * incorrectly included `server_error`; corrected here).
+ *
+ * `timeout`/`network_error`: the request may never have reached Zvoove
+ * at all, or reached it and the response was simply lost — genuinely
+ * unknown either way.
+ *
+ * `server_error` (5xx): an HTTP response DID arrive, but a 5xx proves
+ * nothing about whether the mutation itself committed before the server
+ * failed while producing that response — a request can perfectly well
+ * reach the database, commit, and then error during logging, response
+ * serialization, or a downstream side effect. Without positive evidence
+ * from the API contract that a 5xx guarantees no write occurred (no such
+ * guarantee is documented), this must be treated exactly like a timeout.
+ *
+ * `unexpected_status`: an undocumented status this client doesn't
+ * recognize as either a documented success or a documented failure —
+ * by definition we have no basis to classify it as definitive, so it is
+ * treated the same way.
+ *
+ * `unauthorized`/`forbidden`/`not_found`/`rate_limited`: definitive.
+ * Every real REST API's auth, rate-limiting, and route-resolution
+ * middleware conventionally runs BEFORE business logic/persistence —
+ * these responses mean the request was rejected before ever reaching a
+ * point where it could mutate anything. `configuration_error`: this
+ * client never even attempted the request. `invalid_response` is never
+ * actually returned by a write call in this codebase (zvoovePut/
+ * zvoovePostJson/zvoovePostMultipart all treat an unparseable body on a
+ * documented success status as success with null data, precisely
+ * because the HTTP layer alone cannot prove the write failed) — it is
+ * listed here as non-ambiguous only because GET's own use of it means
+ * "the read itself failed," which is a different, non-write concern.
+ *
+ * Callers performing a write (candidate/employee document adapters)
+ * must route every ambiguous case to reconciliation, never to an
+ * automatic retry — a false positive (an unnecessary manual review) is
+ * always preferable to a duplicate HR document.
+ */
+export function isAmbiguousZvooveError(error: ZvooveError): boolean {
+  return error.code === "timeout" || error.code === "network_error" || error.code === "server_error" || error.code === "unexpected_status";
+}

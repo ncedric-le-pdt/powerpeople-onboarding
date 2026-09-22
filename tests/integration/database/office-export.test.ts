@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient, setApplicantWorkflowExportedForTest } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
-import { createSyntheticApplicant, completeEuApplicantProfile } from "../../helpers/applicant-fixtures";
+import { createSyntheticApplicant, completeEuApplicantProfile, verifyRequiredDocumentsForTest } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 
@@ -59,12 +59,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await completeEuApplicantProfile(client, applicantId);
+    // Ticket T11: document upload/confirm requires applicants.status =
+    // 'in_progress' — must happen before submit_applicant_onboarding.
+    await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         p_information_correct: true,
         p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
+        p_document_authenticity_confirmed: true,
         p_privacy_notice_version: "v1",
       }),
     );

@@ -99,6 +99,11 @@ describe("mapExportOutcome — primary business outcomes", () => {
     expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "not_export_ready", nextAction: "correct_data" });
   });
 
+  test("claim_denied / required_documents_not_verified (Ticket T11) -> required_documents_pending / correct_data", () => {
+    const outcome: ExportOutcome = { status: "claim_denied", errorCode: "required_documents_not_verified" };
+    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "required_documents_pending", nextAction: "correct_data" });
+  });
+
   test("identity reconciliation required -> identity_reconciliation_required / manual_review", () => {
     const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_identity_reconciliation_required" };
     expect(mapExportOutcome(outcome)).toEqual({
@@ -126,6 +131,30 @@ describe("mapExportOutcome — primary business outcomes", () => {
   test("verification_failed status -> verification_failed / manual_review", () => {
     const outcome: ExportOutcome = { status: "verification_failed", attemptedFields: ["iban"] };
     expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "verification_failed", nextAction: "manual_review" });
+  });
+
+  test("partial_success (Ticket T11 — structured succeeded, a document did not) -> document_transfer_incomplete / manual_review, never success", () => {
+    const outcome: ExportOutcome = {
+      status: "partial_success",
+      attemptedFields: [],
+      documentIssues: [{ documentType: "identity_document", outcome: "reconciliation_required" }],
+    };
+    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "document_transfer_incomplete", nextAction: "manual_review" });
+  });
+
+  test("partial_success + finalizeFailed preserves document_transfer_incomplete, only adds the warning", () => {
+    const outcome: ExportOutcome = {
+      status: "partial_success",
+      attemptedFields: [],
+      documentIssues: [{ documentType: "infection_protection_instruction", outcome: "failed" }],
+      finalizeFailed: true,
+    };
+    expect(mapExportOutcome(outcome)).toEqual({
+      success: false,
+      code: "document_transfer_incomplete",
+      nextAction: "manual_review",
+      warning: "finalization_uncertain",
+    });
   });
 
   test.each(UNEXPECTED_ERROR_CODES)("failed / %s -> unexpected_error / manual_review", (errorCode) => {

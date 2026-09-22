@@ -116,6 +116,17 @@ describe("ZvooveExportActions — result presentation and refresh", () => {
     await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
   });
 
+  test("required_documents_pending (Ticket T11) shows its own message and does not refresh", async () => {
+    const user = userEvent.setup();
+    exportApplicantToZvooveActionMock.mockResolvedValue(result({ code: "required_documents_pending", nextAction: "correct_data" }));
+
+    render(<ZvooveExportActions applicantId={APPLICANT_ID} status="export_ready" />);
+    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
+
+    expect(await screen.findByText(/erforderlichen Dokumente geprüft und bestätigt/)).toBeInTheDocument();
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
   test.each<[OfficeZvooveExportCode, string]>([
     ["not_authorized", "Diese Aktion ist nicht verfügbar"],
     ["invalid_request", "Ungültige Bewerber-ID"],
@@ -126,6 +137,7 @@ describe("ZvooveExportActions — result presentation and refresh", () => {
     ["write_uncertain", "Die Übertragung konnte nicht bestätigt werden"],
     ["write_unconfirmed", "möglicherweise bereits durchgeführt"],
     ["verification_failed", "stimmen jedoch nicht überein"],
+    ["document_transfer_incomplete", "mindestens ein Dokument konnte jedoch nicht vollständig übertragen werden"],
     ["unexpected_error", "unerwarteter Fehler"],
   ])("code %s shows its own fixed message and does not refresh", async (code, expectedSubstring) => {
     const user = userEvent.setup();

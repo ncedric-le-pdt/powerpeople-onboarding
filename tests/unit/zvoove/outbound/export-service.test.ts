@@ -10,6 +10,7 @@ import { getZvooveCandidateFull, getZvooveEmployeeFull } from "@/lib/zvoove/outb
 import { mapCandidateToUpdateRequest } from "@/lib/zvoove/outbound/candidate-mapping";
 import { mapEmployeeToUpdateRequest } from "@/lib/zvoove/outbound/employee-mapping";
 import { zvoovePut } from "@/lib/zvoove/http-client";
+import { runDocumentExportPhase } from "@/lib/zvoove/outbound/document-export-service";
 import { EXPORT_FIELD_NAMES, type ExportErrorCode } from "@/lib/zvoove/outbound/errors";
 
 vi.mock("@/lib/zvoove/outbound/export-claim-rpc", () => ({
@@ -23,6 +24,13 @@ vi.mock("@/lib/zvoove/outbound/full-fetch", () => ({ getZvooveCandidateFull: vi.
 vi.mock("@/lib/zvoove/outbound/candidate-mapping", () => ({ mapCandidateToUpdateRequest: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/employee-mapping", () => ({ mapEmployeeToUpdateRequest: vi.fn() }));
 vi.mock("@/lib/zvoove/http-client", () => ({ zvoovePut: vi.fn() }));
+// Ticket T11: the document-export phase is exercised by its own
+// dedicated test file (document-export-service.test.ts) and by
+// export-service.test.ts's own "document phase integration" describe
+// block below — every other pre-existing test in this file cares only
+// about the structured phase, so the document phase defaults to "clear"
+// (nothing to export / nothing pending) here.
+vi.mock("@/lib/zvoove/outbound/document-export-service", () => ({ runDocumentExportPhase: vi.fn() }));
 
 const mockAcquire = vi.mocked(acquireExportClaim);
 const mockReconcile = vi.mocked(reconcileExportLink);
@@ -34,6 +42,7 @@ const mockGetEmployee = vi.mocked(getZvooveEmployeeFull);
 const mockMapCandidate = vi.mocked(mapCandidateToUpdateRequest);
 const mockMapEmployee = vi.mocked(mapEmployeeToUpdateRequest);
 const mockPut = vi.mocked(zvoovePut);
+const mockDocumentPhase = vi.mocked(runDocumentExportPhase);
 
 const CLAIM = {
   claimToken: "11111111-1111-1111-1111-111111111111",
@@ -76,6 +85,7 @@ beforeEach(() => {
   mockFetchPp.mockResolvedValue(PP_FIELDS);
   mockResolve.mockResolvedValue(resolvedUnchanged());
   mockFinalize.mockResolvedValue({ finalized: true });
+  mockDocumentPhase.mockResolvedValue({ outcome: "clear" });
 });
 
 describe("exportApplicantToZvoove — claim acquisition gate", () => {
@@ -308,5 +318,91 @@ describe("exportApplicantToZvoove — employee workPermitDate scoping", () => {
     // incorrectly force a PUT.
     expect(result.status).toBe("already_current");
     expect(mockGetEmployee).not.toHaveBeenCalled();
+  });
+});
+
+describe("exportApplicantToZvoove — Ticket T11 document phase integration", () => {
+  beforeEach(() => {
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: {} });
+  });
+
+  test("document phase is never run when the structured phase itself fails", async () => {
+    mockMapCandidate.mockReturnValue({ success: false, errorCode: "zvoove_validation_failed" });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("failed");
+    expect(mockDocumentPhase).not.toHaveBeenCalled();
+  });
+
+  test("a clear document phase after already_current still finalizes already_current", async () => {
+    mockDocumentPhase.mockResolvedValue({ outcome: "clear" });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("already_current");
+    expect(mockDocumentPhase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        claimToken: CLAIM.claimToken,
+        applicantId: CLAIM.applicantId,
+        officeBranch: CLAIM.branch,
+        resolvedResourceType: "candidate",
+        resolvedResourceId: CLAIM.zvooveResourceId,
+      }),
+    );
+  });
+
+  test("document issues after a structured already_current finalize as partial_success, never already_current", async () => {
+    mockDocumentPhase.mockResolvedValue({
+      outcome: "issues",
+      issues: [{ documentType: "identity_document", outcome: "reconciliation_required" }],
+    });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("partial_success");
+    if (result.status === "partial_success") {
+      expect(result.documentIssues).toEqual([{ documentType: "identity_document", outcome: "reconciliation_required" }]);
+    }
+    expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ status: "partial_success" }));
+  });
+
+  test("a phase_error (documents could not even be read) also finalizes partial_success, never a silent success", async () => {
+    mockDocumentPhase.mockResolvedValue({ outcome: "phase_error" });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("partial_success");
+    if (result.status === "partial_success") {
+      expect(result.documentIssues).toEqual([]);
+    }
+  });
+
+  test("document issues after a structured success (PUT path) finalize as partial_success", async () => {
+    mockFetchPp.mockResolvedValue({ ...PP_FIELDS, email: "new@example.invalid" });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetCandidate.mockResolvedValue({ success: true, candidate: { ...CANDIDATE_FIXTURE, email: "new@example.invalid" } as never });
+    mockDocumentPhase.mockResolvedValue({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }] });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("partial_success");
+    expect(mockPut).toHaveBeenCalledTimes(1);
+  });
+
+  test("document phase runs for an employee-resolved export too, with the resolved employee id", async () => {
+    mockResolve.mockResolvedValue({
+      resolved: true,
+      resourceType: "employee",
+      resourceId: "400000009",
+      changed: false,
+      employee: { id: 400000009, officeId: 100, firstName: "Jasin", lastName: "Beispiel" } as never,
+    });
+    mockMapEmployee.mockReturnValue({ success: true, request: {} as never, current: {} });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("already_current");
+    expect(mockDocumentPhase).toHaveBeenCalledWith(expect.objectContaining({ resolvedResourceType: "employee", resolvedResourceId: "400000009" }));
   });
 });

@@ -8,8 +8,11 @@ import {
   saveValidEmployment,
   saveValidBankDetails,
   saveValidAdditionalInfo,
+  verifyRequiredDocumentsForTest,
 } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
+import { resolveTestOfficeUserId } from "../helpers/office-fixtures";
+import { TestApplicantTracker } from "../helpers/test-data";
 
 // Global (cross-applicant) Export History — the /office/export-history
 // page and its sidebar nav entry, added on top of the per-applicant
@@ -30,11 +33,22 @@ async function loginOffice(page: Page): Promise<void> {
 test.describe("Global Export History", () => {
   test.describe.configure({ mode: "serial" });
 
-  /** Drives an EU applicant all the way to export_ready via real RPCs, with a distinguishing marker in the name. */
+  /**
+   * Drives an EU applicant all the way to export_ready via real RPCs,
+   * with a distinguishing marker in the name.
+   *
+   * Ticket T11: office_transition_applicant_workflow now blocks
+   * export_ready unless every required document is current + verified
+   * — document upload/confirm requires applicants.status =
+   * 'in_progress', so this runs before submit_applicant_onboarding.
+   * resolveTestOfficeUserId looks up the real TEST_OFFICE_EMAIL
+   * account's id (no hardcoded UUID).
+   */
   async function exportReadyApplicant(
     serviceClient: Parameters<typeof createSyntheticApplicant>[0],
     marker: string,
     suffix: string,
+    tracker: TestApplicantTracker,
   ): Promise<{ applicantId: string; firstName: string; lastName: string }> {
     const firstName = `${marker}FN${suffix}`;
     const lastName = `${marker}LN${suffix}`;
@@ -51,6 +65,10 @@ test.describe("Global Export History", () => {
     expectRpcSuccess(
       await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }),
     );
+
+    const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
+    await verifyRequiredDocumentsForTest(serviceClient, applicantId, officeUserId, tracker);
+
     expectRpcSuccess(
       await serviceClient.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
@@ -61,12 +79,11 @@ test.describe("Global Export History", () => {
       }),
     );
 
-    const officeUsers = await serviceClient.from("office_users").select("id").limit(1).single();
     expectRpcSuccess(
       await serviceClient.rpc("office_transition_applicant_workflow", {
         p_applicant_id: applicantId,
         p_target_status: "export_ready",
-        p_office_user_id: officeUsers.data!.id,
+        p_office_user_id: officeUserId,
         p_clarification_reason: null,
         p_office_branch: "Mannheim",
       }),
@@ -109,9 +126,9 @@ test.describe("Global Export History", () => {
     tracker,
   }) => {
     const marker = `e2ghist${randomUUID().slice(0, 6)}`;
-    const first = await exportReadyApplicant(serviceClient, marker, "a");
+    const first = await exportReadyApplicant(serviceClient, marker, "a", tracker);
     tracker.track(first.applicantId);
-    const second = await exportReadyApplicant(serviceClient, marker, "b");
+    const second = await exportReadyApplicant(serviceClient, marker, "b", tracker);
     tracker.track(second.applicantId);
 
     expectRpcSuccess(
@@ -161,7 +178,7 @@ test.describe("Global Export History", () => {
     tracker,
   }) => {
     const marker = `e2ghistlink${randomUUID().slice(0, 6)}`;
-    const applicant = await exportReadyApplicant(serviceClient, marker, "a");
+    const applicant = await exportReadyApplicant(serviceClient, marker, "a", tracker);
     tracker.track(applicant.applicantId);
 
     expectRpcSuccess(
@@ -186,9 +203,9 @@ test.describe("Global Export History", () => {
     tracker,
   }) => {
     const marker = `e2ghistbatch${randomUUID().slice(0, 6)}`;
-    const first = await exportReadyApplicant(serviceClient, marker, "a");
+    const first = await exportReadyApplicant(serviceClient, marker, "a", tracker);
     tracker.track(first.applicantId);
-    const second = await exportReadyApplicant(serviceClient, marker, "b");
+    const second = await exportReadyApplicant(serviceClient, marker, "b", tracker);
     tracker.track(second.applicantId);
 
     const officeUserId = (await serviceClient.from("office_users").select("id").limit(1).single()).data!.id;
@@ -233,7 +250,7 @@ test.describe("Global Export History", () => {
 
   test("pagination controls are present once results exist", async ({ page, serviceClient, tracker }) => {
     const marker = `e2ghistpage${randomUUID().slice(0, 6)}`;
-    const applicant = await exportReadyApplicant(serviceClient, marker, "a");
+    const applicant = await exportReadyApplicant(serviceClient, marker, "a", tracker);
     tracker.track(applicant.applicantId);
     expectRpcSuccess(
       await serviceClient.rpc("office_record_applicant_export", {
