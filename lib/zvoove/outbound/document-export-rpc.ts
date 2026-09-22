@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { ZvooveErrorCode } from "../errors";
 
 // Thin TypeScript wrappers over the T11 document-export database objects
 // — mirrors export-claim-rpc.ts's own "no business logic here, only shape
@@ -14,7 +15,10 @@ export type RecordDocumentExportResultInput = {
   resolvedResourceId: string;
   documentRoute: string;
   status: "success" | "failed" | "reconciliation_required";
-  errorCode?: string;
+  // Ticket T11.1 — the sanitized, closed ZvooveErrorCode vocabulary only
+  // (see lib/zvoove/errors.ts). Never a raw response body, header,
+  // applicant-derived value, filename, storage path, or checksum.
+  errorCode?: ZvooveErrorCode;
   zvooveKontaktId?: number;
   zvooveContactId?: number;
   zvooveContactDbId?: number;

@@ -1,6 +1,6 @@
 import "server-only";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart } from "../http-client";
-import { isAmbiguousZvooveError } from "../errors";
+import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { sha256Hex } from "./document-bytes";
 import type { CandidateKontaktType } from "./document-routing";
@@ -51,16 +51,33 @@ async function downloadAndMatches(contactId: number, contactDbId: number, expect
 
 type ResolveKontaktResult =
   | { outcome: "resolved"; kontaktId: number }
-  | { outcome: "failed" }
-  | { outcome: "reconciliation_required" };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode }
+  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode };
 
 /**
  * Resolves an existing Kontakt of the target type, or creates exactly one
- * if none exists. An ambiguous create (transport timeout/network error) —
- * or a definitive 2xx response whose body could not be parsed for a
- * created id — is resolved the same way: a before/after diff against a
- * fresh Kontakt list, per lib/zvoove/outbound/ambiguous-write.ts's own
- * fail-closed rule. Never creates a second Kontakt of the same type.
+ * if none exists via POST /temp-staffing-de/v2/candidates/{id}/contacts —
+ * Ticket T11.1: the v1 batch endpoint this previously called
+ * (POST /v1/candidates/{id}/contacts, body a JSON array) is documented
+ * `deprecated: true` (removal date 2026-11-21) in favor of this v2
+ * single-contact endpoint, confirmed against the live Zvoove OpenAPI spec.
+ * Body is a single object, not array-wrapped; the response is a bare
+ * created id (int), not an array of ids. Deliberately minimal — only
+ * contactTypeId/completed are sent; every other v2 request field
+ * (contactOperatorId, subject, description, dispatcher, direction, card,
+ * articleId, reminderDate, reminderOperators) is optional/nullable per
+ * the spec and current product behavior needs none of them.
+ *
+ * An ambiguous create (transport timeout/network error/5xx/unexpected
+ * status) — or a definitive 2xx response whose body could not be parsed
+ * for a created id — is resolved the same way: a before/after diff
+ * against a fresh Kontakt list, per
+ * lib/zvoove/outbound/ambiguous-write.ts's own fail-closed rule. Never
+ * creates a second Kontakt of the same type. The triggering
+ * ZvooveErrorCode (or "invalid_response" for an unparseable 2xx body) is
+ * carried through to a `reconciliation_required`/`failed` outcome so it
+ * can be persisted for future diagnosis (Ticket T11.1) — never a raw
+ * response body, header, or applicant-derived value.
  */
 async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: CandidateKontaktType): Promise<ResolveKontaktResult> {
   const before = await listContacts(candidateResourceId);
@@ -73,11 +90,12 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     return { outcome: "resolved", kontaktId: existing.id };
   }
 
-  const createResult = await zvoovePostJson(`/temp-staffing-de/v1/candidates/${encodeURIComponent(candidateResourceId)}/contacts`, [
-    { contactTypeId: kontaktType, completed: true },
-  ]);
+  const createResult = await zvoovePostJson(`/temp-staffing-de/v2/candidates/${encodeURIComponent(candidateResourceId)}/contacts`, {
+    contactTypeId: kontaktType,
+    completed: true,
+  });
 
-  const reconcileCreate = async (): Promise<ResolveKontaktResult> => {
+  const reconcileCreate = async (triggerErrorCode: ZvooveErrorCode): Promise<ResolveKontaktResult> => {
     const reconciled = await reconcileAmbiguousWrite<ZvooveCandidateContact, number>({
       before,
       keyOf: (contact) => String(contact.id),
@@ -88,32 +106,33 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     if (reconciled.outcome === "success") {
       return { outcome: "resolved", kontaktId: reconciled.identity };
     }
-    return { outcome: "reconciliation_required" };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode };
   };
 
   if (!createResult.success) {
     if (isAmbiguousZvooveError(createResult.error)) {
-      return reconcileCreate();
+      return reconcileCreate(createResult.error.code);
     }
-    return { outcome: "failed" };
+    return { outcome: "failed", errorCode: createResult.error.code };
   }
 
-  const parsedIds = candidateContactCreateResponseSchema.safeParse(createResult.data);
-  const newId = parsedIds.success ? parsedIds.data[0] : undefined;
-  if (newId === undefined) {
+  const parsedId = candidateContactCreateResponseSchema.safeParse(createResult.data);
+  if (!parsedId.success) {
     // A definitive 2xx response whose body did not contain a usable
     // created id — determine the true state via the same diff mechanism
-    // rather than guessing.
-    return reconcileCreate();
+    // rather than guessing. Reuses the closed ZvooveErrorCode vocabulary
+    // ("invalid_response" — a documented-success-status response that
+    // failed our own shape validation) rather than inventing a new code.
+    return reconcileCreate("invalid_response");
   }
 
-  return { outcome: "resolved", kontaktId: newId };
+  return { outcome: "resolved", kontaktId: parsedId.data };
 }
 
 export type CandidateDocumentExportResult =
   | { outcome: "success"; zvooveKontaktId: number; zvooveContactId: number; zvooveContactDbId: number }
-  | { outcome: "failed" }
-  | { outcome: "reconciliation_required" };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode }
+  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode };
 
 export async function exportDocumentToCandidate(params: {
   candidateResourceId: string;
@@ -140,7 +159,7 @@ export async function exportDocumentToCandidate(params: {
     "File",
   );
 
-  const reconcileUpload = async (): Promise<CandidateDocumentExportResult> => {
+  const reconcileUpload = async (triggerErrorCode: ZvooveErrorCode): Promise<CandidateDocumentExportResult> => {
     const reconciled = await reconcileAmbiguousWrite<ZvooveCandidateContactFile, { contactId: number; contactDbId: number }>({
       before: beforeFiles,
       keyOf: (file) => `${file.contactId}#${file.contactDbId}`,
@@ -156,19 +175,19 @@ export async function exportDocumentToCandidate(params: {
         zvooveContactDbId: reconciled.identity.contactDbId,
       };
     }
-    return { outcome: "reconciliation_required" };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode };
   };
 
   if (!uploadResult.success) {
     if (isAmbiguousZvooveError(uploadResult.error)) {
-      return reconcileUpload();
+      return reconcileUpload(uploadResult.error.code);
     }
-    return { outcome: "failed" };
+    return { outcome: "failed", errorCode: uploadResult.error.code };
   }
 
   const parsedUpload = uploadCandidateContactFileResponseSchema.safeParse(uploadResult.data);
   if (!parsedUpload.success) {
-    return reconcileUpload();
+    return reconcileUpload("invalid_response");
   }
 
   // A definitive success response with a parsed id pair still gets its
@@ -186,5 +205,9 @@ export async function exportDocumentToCandidate(params: {
     };
   }
 
-  return { outcome: "reconciliation_required" };
+  // A checksum mismatch (or a failed content-read inside downloadAndMatches)
+  // after an otherwise-definitive upload response — not proof of failure,
+  // reuses "invalid_response" for the same reason the unparseable-body
+  // case above does: the response we got was not the one we could trust.
+  return { outcome: "reconciliation_required", errorCode: "invalid_response" };
 }

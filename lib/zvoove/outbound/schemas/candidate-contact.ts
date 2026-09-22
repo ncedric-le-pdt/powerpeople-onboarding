@@ -20,9 +20,13 @@ export type ZvooveCandidateContact = z.infer<typeof candidateContactSchema>;
 
 export const candidateContactListSchema = z.array(candidateContactSchema);
 
-// POST /temp-staffing-de/v1/candidates/{candidateId}/contacts response —
-// an array of newly created Kontakt ids.
-export const candidateContactCreateResponseSchema = z.array(z.number().int());
+// POST /temp-staffing-de/v2/candidates/{candidateId}/contacts response —
+// Ticket T11.1: the v2 single-contact endpoint returns a bare created
+// Kontakt id (int), not an array — a genuine contract difference from
+// the deprecated v1 batch endpoint this replaced (POST
+// /v1/candidates/{id}/contacts, which returned an array of ids for its
+// array-of-requests body).
+export const candidateContactCreateResponseSchema = z.number().int();
 
 // GET /temp-staffing-de/v2/candidates/{candidateId}/contacts/files —
 // CandidateContactFileV2Response. contactId + contactDbId together are

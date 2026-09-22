@@ -52,16 +52,21 @@ describe("exportDocumentToCandidate — Kontakt reuse policy", () => {
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 5, zvooveContactId: 5, zvooveContactDbId: 0 });
   });
 
-  test("creates exactly one Kontakt when none of the target type exists", async () => {
+  test("creates exactly one Kontakt when none of the target type exists — Ticket T11.1 v2 single-contact contract", async () => {
     mockGet.mockResolvedValueOnce(contactsResponse([])).mockResolvedValueOnce(filesResponse([]));
-    mockPostJson.mockResolvedValue({ success: true, data: [7] });
+    mockPostJson.mockResolvedValue({ success: true, data: 7 });
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 7, contactDbId: 0 } });
     mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("x") });
 
     const result = await exportDocumentToCandidate(FILE);
 
     expect(mockPostJson).toHaveBeenCalledTimes(1);
-    expect(mockPostJson).toHaveBeenCalledWith(expect.stringContaining("/contacts"), [expect.objectContaining({ contactTypeId: "PA" })]);
+    // v2 endpoint, single object body (not array-wrapped) — the
+    // deprecated v1 batch contract this replaced sent `[{...}]`.
+    expect(mockPostJson).toHaveBeenCalledWith(
+      expect.stringMatching(/\/v2\/candidates\/.*\/contacts$/),
+      { contactTypeId: "PA", completed: true },
+    );
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 7, zvooveContactId: 7, zvooveContactDbId: 0 });
   });
 
@@ -84,7 +89,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
 
     const result = await exportDocumentToCandidate(FILE);
 
-    expect(result).toEqual({ outcome: "reconciliation_required" });
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "invalid_response" });
   });
 
   test("a definitive upload failure (e.g. 404, the Kontakt not found) is a clean, safely-retryable failed — never reconciliation_required", async () => {
@@ -93,7 +98,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
 
     const result = await exportDocumentToCandidate(FILE);
 
-    expect(result).toEqual({ outcome: "failed" });
+    expect(result).toEqual({ outcome: "failed", errorCode: "not_found" });
   });
 
   test("Ticket T11 pre-commit review: a 500 during upload is NOT a clean failure — it reconciles via before/after diff like a timeout", async () => {
@@ -122,7 +127,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
       await vi.runAllTimersAsync();
       const result = await pending;
 
-      expect(result).toEqual({ outcome: "reconciliation_required" });
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status" });
     } finally {
       vi.useRealTimers();
     }
@@ -156,7 +161,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
       await vi.runAllTimersAsync();
       const result = await pending;
 
-      expect(result).toEqual({ outcome: "reconciliation_required" });
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error" });
     } finally {
       vi.useRealTimers();
     }
@@ -174,5 +179,85 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
     const result = await exportDocumentToCandidate(FILE);
 
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 0 });
+  });
+
+  test("zero new Kontakte after every bounded recheck remains reconciliation_required, never a fresh create retry, and carries the triggering error code", async () => {
+    vi.useFakeTimers();
+    try {
+      mockGet
+        .mockResolvedValueOnce(contactsResponse([])) // before create
+        .mockResolvedValue(contactsResponse([])); // every recheck still shows zero new contacts
+      mockPostJson.mockResolvedValue({ success: false, error: { code: "timeout" } });
+
+      const pending = exportDocumentToCandidate({ ...FILE, expectedSha256: CHECKSUM });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(mockPostJson).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "timeout" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("multiple new Kontakte appearing during reconciliation is genuinely ambiguous — reconciliation_required, never a guess", async () => {
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([])) // before create
+      .mockResolvedValueOnce(
+        contactsResponse([
+          { id: 10, contactTypeId: "PA" },
+          { id: 11, contactTypeId: "PA" },
+        ]),
+      ); // reconcile re-list: two new contacts, can't tell which (if any) is ours
+    mockPostJson.mockResolvedValue({ success: false, error: { code: "network_error" } });
+
+    const result = await exportDocumentToCandidate(FILE);
+
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error" });
+    expect(mockPostMultipart).not.toHaveBeenCalled();
+  });
+
+  test("a 2xx create response whose body isn't a bare integer is treated as ambiguous, not a parse failure that guesses an id", async () => {
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([])) // before create
+      .mockResolvedValueOnce(contactsResponse([{ id: 12, contactTypeId: "PA" }])) // reconcile re-list
+      .mockResolvedValueOnce(filesResponse([]));
+    mockPostJson.mockResolvedValue({ success: true, data: [12] }); // legacy v1 array shape — no longer valid for v2
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 12, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("x") });
+
+    const result = await exportDocumentToCandidate(FILE);
+
+    expect(result).toEqual({ outcome: "success", zvooveKontaktId: 12, zvooveContactId: 12, zvooveContactDbId: 0 });
+  });
+
+  test("an unparseable 2xx create body, followed by zero new Kontakte after bounded rechecks, stays reconciliation_required with errorCode invalid_response — not the transport-error vocabulary", async () => {
+    vi.useFakeTimers();
+    try {
+      mockGet
+        .mockResolvedValueOnce(contactsResponse([])) // before create
+        .mockResolvedValue(contactsResponse([])); // every recheck still shows zero new contacts
+      mockPostJson.mockResolvedValue({ success: true, data: "not-a-number" });
+
+      const pending = exportDocumentToCandidate({ ...FILE, expectedSha256: CHECKSUM });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "invalid_response" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a reconciliation re-list failure after an ambiguous create stays reconciliation_required, carrying the original triggering error code (not the re-list's own)", async () => {
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([])) // before create
+      .mockResolvedValueOnce({ success: false, error: { code: "server_error", status: 503 } }); // reconcile re-list itself fails
+    mockPostJson.mockResolvedValue({ success: false, error: { code: "timeout" } });
+
+    const result = await exportDocumentToCandidate(FILE);
+
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "timeout" });
+    expect(mockPostMultipart).not.toHaveBeenCalled();
   });
 });

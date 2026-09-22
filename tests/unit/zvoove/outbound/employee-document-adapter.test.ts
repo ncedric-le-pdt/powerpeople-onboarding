@@ -51,7 +51,7 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
 
     const result = await exportDocumentToEmployee(FILE);
 
-    expect(result).toEqual({ outcome: "reconciliation_required" });
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "invalid_response" });
   });
 
   test("a definitive upload failure (e.g. 404) is a clean, safely-retryable failed", async () => {
@@ -60,7 +60,7 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
 
     const result = await exportDocumentToEmployee(FILE);
 
-    expect(result).toEqual({ outcome: "failed" });
+    expect(result).toEqual({ outcome: "failed", errorCode: "not_found" });
   });
 
   test("Ticket T11 pre-commit review: a 500 during upload is NOT a clean failure — it reconciles via before/after diff like a timeout", async () => {
@@ -89,7 +89,7 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
 
     const result = await exportDocumentToEmployee(FILE);
 
-    expect(result).toEqual({ outcome: "reconciliation_required" });
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error" });
   });
 
   test("the initial document-list read failing fails the whole export cleanly, before any upload is attempted", async () => {
