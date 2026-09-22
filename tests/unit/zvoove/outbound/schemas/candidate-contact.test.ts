@@ -12,9 +12,10 @@ describe("candidate-contact schemas — Ticket T11", () => {
     expect(result.success).toBe(true);
   });
 
-  test("candidateContactCreateResponseSchema parses the array-of-ids create response", () => {
-    expect(candidateContactCreateResponseSchema.safeParse([7]).success).toBe(true);
-    expect(candidateContactCreateResponseSchema.safeParse([]).success).toBe(true);
+  test("candidateContactCreateResponseSchema parses the v2 bare-integer create response", () => {
+    expect(candidateContactCreateResponseSchema.safeParse(7).success).toBe(true);
+    expect(candidateContactCreateResponseSchema.safeParse([7]).success).toBe(false);
+    expect(candidateContactCreateResponseSchema.safeParse("7").success).toBe(false);
   });
 
   test("candidateContactFileListSchema requires contactId/contactDbId — the v2 files endpoint's own identifier pair", () => {

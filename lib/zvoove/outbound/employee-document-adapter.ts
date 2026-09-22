@@ -1,6 +1,6 @@
 import "server-only";
 import { zvooveGet, zvooveGetBinary, zvoovePostMultipart } from "../http-client";
-import { isAmbiguousZvooveError } from "../errors";
+import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { sha256Hex } from "./document-bytes";
 import {
@@ -58,8 +58,8 @@ async function downloadAndMatches(contactId: number, contactDbId: number, expect
 
 export type EmployeeDocumentExportResult =
   | { outcome: "success"; zvooveContactId: number; zvooveContactDbId: number }
-  | { outcome: "failed" }
-  | { outcome: "reconciliation_required" };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode }
+  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode };
 
 export async function exportDocumentToEmployee(params: {
   employeeResourceId: string;
@@ -80,7 +80,7 @@ export async function exportDocumentToEmployee(params: {
     "File",
   );
 
-  const reconcileUpload = async (): Promise<EmployeeDocumentExportResult> => {
+  const reconcileUpload = async (triggerErrorCode: ZvooveErrorCode): Promise<EmployeeDocumentExportResult> => {
     const reconciled = await reconcileAmbiguousWrite<IdentityPair, IdentityPair>({
       before,
       keyOf: (identity) => `${identity.contactId}#${identity.contactDbId}`,
@@ -91,19 +91,19 @@ export async function exportDocumentToEmployee(params: {
     if (reconciled.outcome === "success") {
       return { outcome: "success", zvooveContactId: reconciled.identity.contactId, zvooveContactDbId: reconciled.identity.contactDbId };
     }
-    return { outcome: "reconciliation_required" };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode };
   };
 
   if (!uploadResult.success) {
     if (isAmbiguousZvooveError(uploadResult.error)) {
-      return reconcileUpload();
+      return reconcileUpload(uploadResult.error.code);
     }
-    return { outcome: "failed" };
+    return { outcome: "failed", errorCode: uploadResult.error.code };
   }
 
   const parsedUpload = uploadEmployeeFileResponseSchema.safeParse(uploadResult.data);
   if (!parsedUpload.success) {
-    return reconcileUpload();
+    return reconcileUpload("invalid_response");
   }
 
   const matches = await downloadAndMatches(parsedUpload.data.contactId, parsedUpload.data.contactDbId, params.expectedSha256);
@@ -111,5 +111,8 @@ export async function exportDocumentToEmployee(params: {
     return { outcome: "success", zvooveContactId: parsedUpload.data.contactId, zvooveContactDbId: parsedUpload.data.contactDbId };
   }
 
-  return { outcome: "reconciliation_required" };
+  // Checksum mismatch or a failed content-read after an otherwise-
+  // definitive upload response — see the candidate adapter's identical
+  // reasoning for reusing "invalid_response" here (Ticket T11.1).
+  return { outcome: "reconciliation_required", errorCode: "invalid_response" };
 }

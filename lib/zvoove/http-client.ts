@@ -151,10 +151,14 @@ export async function zvoovePut(path: string, body: unknown): Promise<ZvooveGetR
 
 /**
  * The write counterpart to zvoovePut for a POST that expects a JSON
- * response (Ticket T11 candidate Kontakt creation) — same timeout, auth,
- * and never-log discipline. Distinct from zvoovePut only in HTTP verb;
- * every documented candidate Kontakt-create success status (200/201) is
- * accepted.
+ * response (Ticket T11.1 candidate Kontakt creation, POST
+ * /temp-staffing-de/v2/candidates/{id}/contacts — the current documented
+ * contract; the deprecated v1 batch endpoint this replaced documented
+ * only 201) — same timeout, auth, and never-log discipline. Distinct from
+ * zvoovePut only in HTTP verb; this client accepts every documented POST
+ * success status across the endpoints it calls (200/201/204), matching
+ * mapPostStatusToError's own "no per-endpoint dispatch, only per-verb"
+ * design rather than special-casing any one endpoint's exact status.
  */
 export async function zvoovePostJson(path: string, body: unknown): Promise<ZvooveGetResult<unknown>> {
   let config;

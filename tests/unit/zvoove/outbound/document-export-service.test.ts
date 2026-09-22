@@ -144,6 +144,34 @@ describe("runDocumentExportPhase — recording discipline", () => {
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
   });
 
+  test("Ticket T11.1 — a failed candidate adapter outcome's sanitized ZvooveErrorCode reaches recordDocumentExportResult", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "failed", errorCode: "not_found" });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "not_found" }));
+  });
+
+  test("Ticket T11.1 — a reconciliation_required candidate adapter outcome's sanitized ZvooveErrorCode reaches recordDocumentExportResult", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout" });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "issues", issues: [{ documentType: "identity_document", outcome: "reconciliation_required" }] });
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", errorCode: "timeout" }));
+  });
+
+  test("Ticket T11.1 — a failed employee adapter outcome's sanitized ZvooveErrorCode reaches recordDocumentExportResult", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
+    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "server_error" });
+
+    await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "server_error" }));
+  });
+
   test("a Storage download failure is recorded as a failed issue without ever calling the adapter", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC]);
     mockDownload.mockResolvedValue(null);
