@@ -98,3 +98,33 @@ export async function setApplicantWorkflowExportedForTest(pool: Pool, applicantI
     );
   }
 }
+
+/**
+ * TEST ONLY. Directly writes applicants.status to 'completed' or
+ * 'archived', bypassing every RPC. A second, equally narrow exception to
+ * "every fixture is created through a real RPC" — actually a stronger
+ * case than setApplicantWorkflowExportedForTest above: 'completed' and
+ * 'archived' are not merely hard to reach in a test, they are
+ * confirmed unreachable through any RPC in this codebase at all (see
+ * 20260814090000_office_applicant_review_workflow.sql's own audit
+ * finding: "no RPC in this codebase has ever set applicants.status to
+ * 'completed' or 'archived'"). Exists solely to prove the invitation-
+ * lifecycle-eligibility migration's positive allowlist (status =
+ * 'in_progress') genuinely excludes every other enum value, not just
+ * the one ('submitted') reachable via submit_applicant_onboarding.
+ *
+ * Throws (never silently no-ops) if the update did not affect exactly
+ * one row, for the same reason setApplicantWorkflowExportedForTest does.
+ */
+export async function setApplicantStatusForTest(
+  pool: Pool,
+  applicantId: string,
+  status: "completed" | "archived",
+): Promise<void> {
+  const result = await pool.query("update public.applicants set status = $2 where id = $1", [applicantId, status]);
+  if (result.rowCount !== 1) {
+    throw new Error(
+      `setApplicantStatusForTest: expected to update exactly one applicants row for applicant ${applicantId}, updated ${result.rowCount}`,
+    );
+  }
+}
