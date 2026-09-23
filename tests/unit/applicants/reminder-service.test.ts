@@ -207,32 +207,59 @@ describe("computeMissingOrRejectedDocuments", () => {
 });
 
 describe("runAutomaticReminders", () => {
-  // claim: undefined uses the default "successfully claimed" stub;
-  // null simulates claim_automatic_document_reminder returning zero
-  // rows (already claimed/sent by another run — see that RPC's own
-  // header comment for why this is a plain empty result, not a thrown
-  // error).
+  const INFECTION_REQUIREMENT_ID = "req-infection";
+
+  function infectionRequirement() {
+    return requirement({ id: INFECTION_REQUIREMENT_ID, documentType: "infection_protection_instruction" });
+  }
+
+  // Category-aware mock: internal_list_automatic_reminder_candidates is
+  // now called once per category (dispatched on params.p_category);
+  // claim_automatic_document_reminder/finalize_automatic_document_reminder
+  // both carry a category too. claimResponses lets a test override the
+  // default "successfully claimed" stub per category — `null` simulates
+  // the RPC returning zero rows (already claimed/sent by another run —
+  // see that RPC's own header comment for why this is a plain empty
+  // result, not a thrown error).
   function mockRpc(options: {
-    candidates: { applicant_id: string; email: string }[];
-    claim?: { reminder_id: string } | null;
+    standardCandidates?: { applicant_id: string; email: string }[];
+    infectionCandidates?: { applicant_id: string; email: string }[];
+    claimResponses?: Partial<Record<"standard" | "infection_protection", { reminder_id: string } | null>>;
+    combinedFinalizeError?: { code: string } | null;
   }) {
-    const claimRow = options.claim === undefined ? { reminder_id: "claim-1" } : options.claim;
-    rpcMock.mockImplementation((name: string) => {
+    const standardCandidates = options.standardCandidates ?? [];
+    const infectionCandidates = options.infectionCandidates ?? [];
+    const claimResponses = options.claimResponses ?? {};
+    const combinedFinalizeError = options.combinedFinalizeError ?? null;
+
+    rpcMock.mockImplementation((name: string, params?: Record<string, unknown>) => {
       if (name === "internal_list_automatic_reminder_candidates") {
-        return Promise.resolve({ data: options.candidates, error: null });
+        const data = params?.p_category === "infection_protection" ? infectionCandidates : standardCandidates;
+        return Promise.resolve({ data, error: null });
       }
       if (name === "claim_automatic_document_reminder") {
+        const category = params?.p_category as "standard" | "infection_protection";
+        const claimRow = category in claimResponses ? claimResponses[category] : { reminder_id: `claim-${category}` };
         return Promise.resolve({ data: claimRow ? [claimRow] : [], error: null });
       }
       if (name === "finalize_automatic_document_reminder") {
         return Promise.resolve({ data: null, error: null });
+      }
+      if (name === "finalize_combined_automatic_document_reminders") {
+        if (combinedFinalizeError) {
+          return Promise.resolve({ data: null, error: combinedFinalizeError });
+        }
+        return Promise.resolve({
+          data: [{ standard_reminder_id: params?.p_standard_reminder_id, infection_reminder_id: params?.p_infection_reminder_id }],
+          error: null,
+        });
       }
       throw new Error(`unexpected RPC: ${name}`);
     });
   }
 
   test("an empty candidate list sends nothing", async () => {
-    mockRpc({ candidates: [] });
+    mockRpc({});
 
     const summary = await runAutomaticReminders();
 
@@ -247,7 +274,7 @@ describe("runAutomaticReminders", () => {
   });
 
   test("a candidate with nothing missing is skipped — no claim attempted, nothing sent", async () => {
-    mockRpc({ candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
+    mockRpc({ standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
       documents: [document({ status: "uploaded" })],
@@ -262,11 +289,8 @@ describe("runAutomaticReminders", () => {
     expect(rpcMock).not.toHaveBeenCalledWith("claim_automatic_document_reminder", expect.anything());
   });
 
-  test("a candidate with a missing document is claimed before anything is sent, then finalized as sent with a stable per-applicant idempotency key", async () => {
-    mockRpc({
-      candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
-      claim: { reminder_id: "claim-1" },
-    });
+  test("a standard-only candidate is claimed before anything is sent, then finalized as sent with a category-scoped idempotency key", async () => {
+    mockRpc({ standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
       documents: [],
@@ -286,6 +310,7 @@ describe("runAutomaticReminders", () => {
       "claim_automatic_document_reminder",
       expect.objectContaining({
         p_applicant_id: APPLICANT_ID,
+        p_category: "standard",
         p_recipient_email: "a@example.invalid",
         p_missing_document_types: ["identity_document"],
       }),
@@ -294,22 +319,90 @@ describe("runAutomaticReminders", () => {
       expect.objectContaining({
         recipientEmail: "a@example.invalid",
         missingDocumentLabels: ["Ausweisdokument"],
-        idempotencyKey: `automatic-document-reminder:${APPLICANT_ID}`,
+        idempotencyKey: `automatic-document-reminder:standard:${APPLICANT_ID}`,
       }),
     );
     expect(rpcMock).toHaveBeenCalledWith(
       "finalize_automatic_document_reminder",
-      expect.objectContaining({ p_reminder_id: "claim-1", p_status: "sent", p_recovery_token_id: "token-id" }),
+      expect.objectContaining({
+        p_reminder_id: "claim-standard",
+        p_expected_category: "standard",
+        p_status: "sent",
+        p_recovery_token_id: "token-id",
+      }),
     );
     // The old, now-removed automatic path through office_record_document_reminder
     // must never be called for the automatic reminder type.
     expect(rpcMock).not.toHaveBeenCalledWith("office_record_document_reminder", expect.anything());
   });
 
+  test("an infection_protection-only candidate is claimed and sent under its own category, never the standard one", async () => {
+    mockRpc({ infectionCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
+    loadApplicantDocumentsDraftMock.mockResolvedValue({
+      requirements: [infectionRequirement()],
+      documents: [],
+      completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+    });
+    createReminderRecoveryTokenMock.mockResolvedValue({
+      success: true,
+      rawToken: "raw-token",
+      recoveryTokenId: "token-id",
+    });
+    sendDocumentReminderEmailMock.mockResolvedValue({ success: true, messageId: "msg-1" });
+
+    const summary = await runAutomaticReminders();
+
+    expect(summary.sentCount).toBe(1);
+    expect(rpcMock).toHaveBeenCalledWith(
+      "claim_automatic_document_reminder",
+      expect.objectContaining({ p_category: "infection_protection", p_missing_document_types: ["infection_protection_instruction"] }),
+    );
+    expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        missingDocumentLabels: ["Infektionsschutzbelehrung"],
+        idempotencyKey: `automatic-document-reminder:infection_protection:${APPLICANT_ID}`,
+      }),
+    );
+    expect(rpcMock).not.toHaveBeenCalledWith(
+      "claim_automatic_document_reminder",
+      expect.objectContaining({ p_category: "standard" }),
+    );
+  });
+
+  test("a 48h-eligible-only applicant missing both documents is sent a standard reminder that NEVER mentions Infektionsschutzbelehrung", async () => {
+    // Eligible for "standard" only (not yet 7 days old, so absent from
+    // the infection_protection candidate list) — even though the health
+    // document happens to also be missing, its own deadline has not
+    // arrived, and it must never be claimed or mentioned here.
+    mockRpc({ standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
+    loadApplicantDocumentsDraftMock.mockResolvedValue({
+      requirements: [requirement(), infectionRequirement()],
+      documents: [],
+      completion: { requiredCount: 2, completedRequiredCount: 0, isComplete: false },
+    });
+    createReminderRecoveryTokenMock.mockResolvedValue({
+      success: true,
+      rawToken: "raw-token",
+      recoveryTokenId: "token-id",
+    });
+    sendDocumentReminderEmailMock.mockResolvedValue({ success: true, messageId: "msg-1" });
+
+    await runAutomaticReminders();
+
+    expect(sendDocumentReminderEmailMock).toHaveBeenCalledTimes(1);
+    const call = sendDocumentReminderEmailMock.mock.calls[0][0];
+    expect(call.missingDocumentLabels).toEqual(["Ausweisdokument"]);
+    expect(call.missingDocumentLabels).not.toContain("Infektionsschutzbelehrung");
+    expect(rpcMock).not.toHaveBeenCalledWith(
+      "claim_automatic_document_reminder",
+      expect.objectContaining({ p_category: "infection_protection" }),
+    );
+  });
+
   test("a candidate already claimed or sent by another run is skipped, not treated as a failure", async () => {
     mockRpc({
-      candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
-      claim: null,
+      standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+      claimResponses: { standard: null },
     });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
@@ -326,10 +419,7 @@ describe("runAutomaticReminders", () => {
   });
 
   test("a failed send finalizes the claim as failed — this is what frees the applicant up for a future retry, not an unrecorded send", async () => {
-    mockRpc({
-      candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
-      claim: { reminder_id: "claim-1" },
-    });
+    mockRpc({ standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
       documents: [],
@@ -348,15 +438,12 @@ describe("runAutomaticReminders", () => {
     expect(summary.sentCount).toBe(0);
     expect(rpcMock).toHaveBeenCalledWith(
       "finalize_automatic_document_reminder",
-      expect.objectContaining({ p_reminder_id: "claim-1", p_status: "failed" }),
+      expect.objectContaining({ p_reminder_id: "claim-standard", p_expected_category: "standard", p_status: "failed" }),
     );
   });
 
   test("a resume-link failure after a successful claim also finalizes it as failed, never leaving the claim stuck", async () => {
-    mockRpc({
-      candidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
-      claim: { reminder_id: "claim-1" },
-    });
+    mockRpc({ standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
       documents: [],
@@ -370,17 +457,21 @@ describe("runAutomaticReminders", () => {
     expect(sendDocumentReminderEmailMock).not.toHaveBeenCalled();
     expect(rpcMock).toHaveBeenCalledWith(
       "finalize_automatic_document_reminder",
-      expect.objectContaining({ p_reminder_id: "claim-1", p_status: "failed", p_recovery_token_id: null }),
+      expect.objectContaining({
+        p_reminder_id: "claim-standard",
+        p_expected_category: "standard",
+        p_status: "failed",
+        p_recovery_token_id: null,
+      }),
     );
   });
 
   test("one candidate's failure never blocks another candidate's successful reminder", async () => {
     mockRpc({
-      candidates: [
+      standardCandidates: [
         { applicant_id: "aaaaaaaa-0000-0000-0000-000000000000", email: "fails@example.invalid" },
         { applicant_id: "bbbbbbbb-0000-0000-0000-000000000000", email: "succeeds@example.invalid" },
       ],
-      claim: { reminder_id: "claim-1" },
     });
     loadApplicantDocumentsDraftMock.mockResolvedValue({
       requirements: [requirement()],
@@ -397,6 +488,240 @@ describe("runAutomaticReminders", () => {
     expect(summary.candidateCount).toBe(2);
     expect(summary.failedCount).toBe(1);
     expect(summary.sentCount).toBe(1);
+  });
+
+  // -------------------------------------------------------------
+  // Same-run >=7-day combined case (T-REMINDER)
+  // -------------------------------------------------------------
+  describe("combined send (both categories eligible and missing in the same run)", () => {
+    function mockBothEligible() {
+      mockRpc({
+        standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        infectionCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+      });
+      loadApplicantDocumentsDraftMock.mockResolvedValue({
+        requirements: [requirement(), infectionRequirement()],
+        documents: [],
+        completion: { requiredCount: 2, completedRequiredCount: 0, isComplete: false },
+      });
+    }
+
+    test("H: claims both categories, mints exactly one token, sends exactly one email with the union of labels, invokes the atomic combined-finalize RPC exactly once (never two single finalizations)", async () => {
+      mockBothEligible();
+      createReminderRecoveryTokenMock.mockResolvedValue({
+        success: true,
+        rawToken: "raw-token",
+        recoveryTokenId: "token-id",
+      });
+      sendDocumentReminderEmailMock.mockResolvedValue({ success: true, messageId: "msg-1" });
+
+      const summary = await runAutomaticReminders();
+
+      expect(summary.sentCount).toBe(1);
+      expect(createReminderRecoveryTokenMock).toHaveBeenCalledTimes(1);
+      expect(sendDocumentReminderEmailMock).toHaveBeenCalledTimes(1);
+      expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          missingDocumentLabels: ["Ausweisdokument", "Infektionsschutzbelehrung"],
+          idempotencyKey: `automatic-document-reminder:combined:${APPLICANT_ID}`,
+        }),
+      );
+      const combinedCalls = rpcMock.mock.calls.filter(
+        (call: unknown[]) => call[0] === "finalize_combined_automatic_document_reminders",
+      );
+      expect(combinedCalls).toHaveLength(1);
+      expect(combinedCalls[0][1]).toEqual(
+        expect.objectContaining({
+          p_standard_reminder_id: "claim-standard",
+          p_infection_reminder_id: "claim-infection_protection",
+          p_status: "sent",
+          p_recovery_token_id: "token-id",
+        }),
+      );
+      // The single-row finalize RPC must never be called for the
+      // both-claims-obtained combined path.
+      expect(rpcMock).not.toHaveBeenCalledWith("finalize_automatic_document_reminder", expect.anything());
+    });
+
+    test("partial claim (only standard obtained) degrades to a standard-only send — never a combined one", async () => {
+      mockRpc({
+        standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        infectionCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        claimResponses: { infection_protection: null },
+      });
+      loadApplicantDocumentsDraftMock.mockResolvedValue({
+        requirements: [requirement(), infectionRequirement()],
+        documents: [],
+        completion: { requiredCount: 2, completedRequiredCount: 0, isComplete: false },
+      });
+      createReminderRecoveryTokenMock.mockResolvedValue({
+        success: true,
+        rawToken: "raw-token",
+        recoveryTokenId: "token-id",
+      });
+      sendDocumentReminderEmailMock.mockResolvedValue({ success: true, messageId: "msg-1" });
+
+      const summary = await runAutomaticReminders();
+
+      expect(summary.sentCount).toBe(1);
+      expect(createReminderRecoveryTokenMock).toHaveBeenCalledTimes(1);
+      expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          missingDocumentLabels: ["Ausweisdokument"],
+          idempotencyKey: `automatic-document-reminder:standard:${APPLICANT_ID}`,
+        }),
+      );
+      expect(rpcMock).toHaveBeenCalledWith(
+        "finalize_automatic_document_reminder",
+        expect.objectContaining({ p_expected_category: "standard", p_status: "sent" }),
+      );
+      // The category that was never claimed here must never be finalized.
+      expect(rpcMock).not.toHaveBeenCalledWith(
+        "finalize_automatic_document_reminder",
+        expect.objectContaining({ p_expected_category: "infection_protection" }),
+      );
+    });
+
+    test("partial claim (only infection_protection obtained) degrades to an infection-only send", async () => {
+      mockRpc({
+        standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        infectionCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        claimResponses: { standard: null },
+      });
+      loadApplicantDocumentsDraftMock.mockResolvedValue({
+        requirements: [requirement(), infectionRequirement()],
+        documents: [],
+        completion: { requiredCount: 2, completedRequiredCount: 0, isComplete: false },
+      });
+      createReminderRecoveryTokenMock.mockResolvedValue({
+        success: true,
+        rawToken: "raw-token",
+        recoveryTokenId: "token-id",
+      });
+      sendDocumentReminderEmailMock.mockResolvedValue({ success: true, messageId: "msg-1" });
+
+      const summary = await runAutomaticReminders();
+
+      expect(summary.sentCount).toBe(1);
+      expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          missingDocumentLabels: ["Infektionsschutzbelehrung"],
+          idempotencyKey: `automatic-document-reminder:infection_protection:${APPLICANT_ID}`,
+        }),
+      );
+      expect(rpcMock).not.toHaveBeenCalledWith(
+        "finalize_automatic_document_reminder",
+        expect.objectContaining({ p_expected_category: "standard" }),
+      );
+    });
+
+    test("neither claim obtained: skipped, never sent, never finalized", async () => {
+      mockRpc({
+        standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        infectionCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        claimResponses: { standard: null, infection_protection: null },
+      });
+      loadApplicantDocumentsDraftMock.mockResolvedValue({
+        requirements: [requirement(), infectionRequirement()],
+        documents: [],
+        completion: { requiredCount: 2, completedRequiredCount: 0, isComplete: false },
+      });
+
+      const summary = await runAutomaticReminders();
+
+      expect(summary.skippedAlreadyClaimedCount).toBe(1);
+      expect(summary.sentCount).toBe(0);
+      expect(sendDocumentReminderEmailMock).not.toHaveBeenCalled();
+      expect(rpcMock).not.toHaveBeenCalledWith("finalize_automatic_document_reminder", expect.anything());
+    });
+
+    test("I: token-mint failure after both claims succeed uses one atomic combined finalization to failed", async () => {
+      mockBothEligible();
+      createReminderRecoveryTokenMock.mockResolvedValue({ success: false });
+
+      const summary = await runAutomaticReminders();
+
+      expect(summary.failedCount).toBe(1);
+      expect(sendDocumentReminderEmailMock).not.toHaveBeenCalled();
+      const combinedCalls = rpcMock.mock.calls.filter(
+        (call: unknown[]) => call[0] === "finalize_combined_automatic_document_reminders",
+      );
+      expect(combinedCalls).toHaveLength(1);
+      expect(combinedCalls[0][1]).toEqual(
+        expect.objectContaining({
+          p_standard_reminder_id: "claim-standard",
+          p_infection_reminder_id: "claim-infection_protection",
+          p_status: "failed",
+          p_recovery_token_id: null,
+        }),
+      );
+      expect(rpcMock).not.toHaveBeenCalledWith("finalize_automatic_document_reminder", expect.anything());
+    });
+
+    test("J: provider-send failure after both claims succeed uses one atomic combined finalization to failed, with the already-minted token id recorded", async () => {
+      mockBothEligible();
+      createReminderRecoveryTokenMock.mockResolvedValue({
+        success: true,
+        rawToken: "raw-token",
+        recoveryTokenId: "token-id",
+      });
+      sendDocumentReminderEmailMock.mockResolvedValue({ success: false, error: "boom" });
+
+      const summary = await runAutomaticReminders();
+
+      expect(summary.failedCount).toBe(1);
+      expect(summary.sentCount).toBe(0);
+      const combinedCalls = rpcMock.mock.calls.filter(
+        (call: unknown[]) => call[0] === "finalize_combined_automatic_document_reminders",
+      );
+      expect(combinedCalls).toHaveLength(1);
+      expect(combinedCalls[0][1]).toEqual(
+        expect.objectContaining({
+          p_standard_reminder_id: "claim-standard",
+          p_infection_reminder_id: "claim-infection_protection",
+          p_status: "failed",
+          p_recovery_token_id: "token-id",
+        }),
+      );
+      expect(rpcMock).not.toHaveBeenCalledWith("finalize_automatic_document_reminder", expect.anything());
+    });
+
+    test("K: combined-finalize RPC failure after a successful provider send does not count as sent, and never falls back to a second finalize/token/send", async () => {
+      mockBothEligible();
+      createReminderRecoveryTokenMock.mockResolvedValue({
+        success: true,
+        rawToken: "raw-token",
+        recoveryTokenId: "token-id",
+      });
+      sendDocumentReminderEmailMock.mockResolvedValue({ success: true, messageId: "msg-1" });
+      // Override just for this test: the atomic finalize RPC itself
+      // reports a database-level failure even though the email already
+      // sent successfully — the exact ambiguity this design accepts
+      // (see processCombinedReminder's own doc comment) without ever
+      // silently reporting it as a successful send.
+      mockRpc({
+        standardCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        infectionCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }],
+        combinedFinalizeError: { code: "UNKNOWN" },
+      });
+
+      const summary = await runAutomaticReminders();
+
+      // Not counted as sent, even though the email really did go out —
+      // durable recording is part of what "sent" means in this summary.
+      expect(summary.sentCount).toBe(0);
+      expect(summary.failedCount).toBe(1);
+      // Exactly one email attempt, one token mint, one combined-finalize
+      // attempt — no retry loop, no fallback to the single-row finalize
+      // RPC, no second token, no second send.
+      expect(sendDocumentReminderEmailMock).toHaveBeenCalledTimes(1);
+      expect(createReminderRecoveryTokenMock).toHaveBeenCalledTimes(1);
+      const combinedCalls = rpcMock.mock.calls.filter(
+        (call: unknown[]) => call[0] === "finalize_combined_automatic_document_reminders",
+      );
+      expect(combinedCalls).toHaveLength(1);
+      expect(rpcMock).not.toHaveBeenCalledWith("finalize_automatic_document_reminder", expect.anything());
+    });
   });
 });
 
