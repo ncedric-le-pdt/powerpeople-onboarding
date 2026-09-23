@@ -324,6 +324,7 @@ test.describe("Office Nachreichung anfordern", () => {
     const claimed = expectRpcSuccess(
       await serviceClient.rpc("claim_automatic_document_reminder", {
         p_applicant_id: applicant.applicantId,
+        p_category: "standard",
         p_recipient_email: applicant.email,
         p_missing_document_types: ["identity_document"],
       }),
@@ -331,6 +332,7 @@ test.describe("Office Nachreichung anfordern", () => {
     expectRpcSuccess(
       await serviceClient.rpc("finalize_automatic_document_reminder", {
         p_reminder_id: claimed[0].reminder_id,
+        p_expected_category: "standard",
         p_status: "sent",
         p_recovery_token_id: null,
       }),
@@ -405,6 +407,7 @@ test.describe("Global Kommunikationsverlauf", () => {
     const claimed = expectRpcSuccess(
       await serviceClient.rpc("claim_automatic_document_reminder", {
         p_applicant_id: automaticApplicant.applicantId,
+        p_category: "standard",
         p_recipient_email: automaticApplicant.email,
         p_missing_document_types: ["identity_document"],
       }),
@@ -412,6 +415,7 @@ test.describe("Global Kommunikationsverlauf", () => {
     expectRpcSuccess(
       await serviceClient.rpc("finalize_automatic_document_reminder", {
         p_reminder_id: claimed[0].reminder_id,
+        p_expected_category: "standard",
         p_status: "sent",
         p_recovery_token_id: null,
       }),

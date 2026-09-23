@@ -5,6 +5,7 @@ import { createReminderRecoveryToken } from "@/lib/applicants/recovery-service";
 import { buildApplicantRecoveryUrl } from "@/lib/applicants/recovery-links";
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
+  DOCUMENT_TYPE,
   isVisuallyRequired,
 } from "@/lib/onboarding/document-requirements";
 import {
@@ -180,8 +181,19 @@ async function recordManualReminder(input: {
 }
 
 // ---------------------------------------------------------------------
-// Automatic 48-hour reminder
+// Automatic reminders — two independent categories (T-REMINDER)
 // ---------------------------------------------------------------------
+// "standard" (every applicable required document except the health
+// declaration) fires at 48 hours since first_activity_at; "infection_protection"
+// (infection_protection_instruction only) fires separately at 7 days
+// since the same timestamp. The two categories are independent
+// end-to-end: independent DB eligibility windows, independent claim
+// exclusivity (see the migration's widened unique index), independent
+// idempotency keys — with one deliberate exception, the same-run
+// combined send below, needed only because both categories mint from
+// the same single-live-token recovery mechanism.
+
+export type AutomaticReminderCategory = "standard" | "infection_protection";
 
 type AutomaticReminderCandidateRow = {
   applicant_id: string;
@@ -189,35 +201,59 @@ type AutomaticReminderCandidateRow = {
 };
 
 export type RunAutomaticRemindersSummary = {
+  /** Distinct applicants considered this run, across both categories. */
   candidateCount: number;
+  /** Reminder emails actually sent — a combined send (both categories at once) counts as one. */
   sentCount: number;
   skippedNoMissingDocumentsCount: number;
-  /** Another concurrent/prior run already claimed or sent this applicant's automatic reminder — not a failure, the exclusivity working as designed. */
+  /** Another concurrent/prior run already claimed or sent this applicant's reminder for the category in question — not a failure, the exclusivity working as designed. */
   skippedAlreadyClaimedCount: number;
   failedCount: number;
 };
 
+async function listAutomaticReminderCandidates(
+  category: AutomaticReminderCategory,
+): Promise<AutomaticReminderCandidateRow[]> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("internal_list_automatic_reminder_candidates", {
+    p_category: category,
+  });
+
+  if (error) {
+    console.error("Failed to list automatic reminder candidates", { code: error.code ?? "UNKNOWN", category });
+    return [];
+  }
+
+  return (data ?? []) as AutomaticReminderCandidateRow[];
+}
+
 /**
- * Reserves one automatic-reminder attempt for an applicant via
- * claim_automatic_document_reminder — before any email is sent. Returns
- * null when the RPC reports no claim (another run already owns this
- * applicant, or a genuine RPC error), which the caller treats
- * identically: this candidate is not this run's to send.
+ * Reserves one automatic-reminder attempt for an applicant, scoped to
+ * one category, via claim_automatic_document_reminder — before any
+ * email is sent. Returns null when the RPC reports no claim (another
+ * run already owns this applicant+category, or a genuine RPC error),
+ * which the caller treats identically: this candidate/category is not
+ * this run's to send. Claiming "standard" and "infection_protection"
+ * for the same applicant are entirely independent calls — the widened
+ * (applicant_id, reminder_category) unique index means one can succeed
+ * while the other fails (or vice versa) with no interaction between them.
  */
 async function claimAutomaticReminder(
   applicantId: string,
+  category: AutomaticReminderCategory,
   recipientEmail: string,
   missingDocumentTypes: string[],
 ): Promise<{ reminderId: string } | null> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("claim_automatic_document_reminder", {
     p_applicant_id: applicantId,
+    p_category: category,
     p_recipient_email: recipientEmail,
     p_missing_document_types: missingDocumentTypes,
   });
 
   if (error) {
-    console.error("Failed to claim automatic document reminder", { code: error.code ?? "UNKNOWN" });
+    console.error("Failed to claim automatic document reminder", { code: error.code ?? "UNKNOWN", category });
     return null;
   }
 
@@ -227,43 +263,299 @@ async function claimAutomaticReminder(
 
 /**
  * Transitions a claimed automatic-reminder row to its terminal outcome.
- * Never throws — this runs after the email has already been sent (or
- * definitively failed to send); a finalize failure here is logged and
- * left for the claim to age past the staleness threshold and be reaped
- * as 'failed' by a future run's own claim attempt (see the migration's
- * claim_automatic_document_reminder for that reap logic), rather than
- * blocking the batch or attempting a risky retry loop from here.
+ * p_expected_category must match the row's own reminder_category
+ * (immutable, set only at claim time) — a mismatch is a caller bug, not
+ * a legitimate race, and the RPC rejects it loudly (P0002) rather than
+ * finalizing the wrong row. Never throws — this runs after the email
+ * has already been sent (or definitively failed to send); a finalize
+ * failure here is logged and left for the claim to age past the
+ * staleness threshold and be reaped as 'failed' by a future run's own
+ * claim attempt for that same category, rather than blocking the batch
+ * or attempting a risky retry loop from here.
  */
 async function finalizeAutomaticReminder(
   reminderId: string,
+  category: AutomaticReminderCategory,
   status: "sent" | "failed",
   recoveryTokenId: string | null,
 ): Promise<void> {
   const supabase = createAdminClient();
   const { error } = await supabase.rpc("finalize_automatic_document_reminder", {
     p_reminder_id: reminderId,
+    p_expected_category: category,
     p_status: status,
     p_recovery_token_id: recoveryTokenId,
   });
 
   if (error) {
-    console.error("Failed to finalize automatic document reminder", { code: error.code ?? "UNKNOWN" });
+    console.error("Failed to finalize automatic document reminder", { code: error.code ?? "UNKNOWN", category });
   }
 }
 
 /**
- * Entry point for the scheduled job (the internal API route). Reads
- * candidates via internal_list_automatic_reminder_candidates (already
- * status/48h-since-first-activity/no-active-reminder filtered at the
- * database layer — see that RPC's own header comment), then for each
- * candidate independently: computes the current missing-document list,
- * skips if there is nothing missing, otherwise *claims* the attempt
- * before doing anything else observable, issues a resume link, sends
- * the email (with a stable per-applicant Resend idempotency key, see
- * sendDocumentReminderEmail's own input type), and finalizes the claim
- * to 'sent' or 'failed' — never leaving a successful send unrecorded,
- * which was the exact gap this claim/finalize design (see the
- * migration's section 5 header comment) closes at the database level.
+ * Atomically finalizes the (standard, infection_protection) row pair a
+ * combined send claimed — via finalize_combined_automatic_document_reminders,
+ * which performs both rows' validation and both UPDATEs inside one
+ * PL/pgSQL function call, so a failure partway through rolls back
+ * everything that call did (see the migration's own header comment).
+ * Returns whether finalization actually succeeded — unlike
+ * finalizeAutomaticReminder (which never throws and returns void), the
+ * caller here needs to know the outcome: sentCount must only be
+ * incremented when both the send AND this atomic finalize succeeded.
+ */
+async function finalizeCombinedAutomaticReminder(
+  standardReminderId: string,
+  infectionReminderId: string,
+  status: "sent" | "failed",
+  recoveryTokenId: string | null,
+): Promise<boolean> {
+  const supabase = createAdminClient();
+  const { error } = await supabase.rpc("finalize_combined_automatic_document_reminders", {
+    p_standard_reminder_id: standardReminderId,
+    p_infection_reminder_id: infectionReminderId,
+    p_status: status,
+    p_recovery_token_id: recoveryTokenId,
+  });
+
+  if (error) {
+    console.error("Failed to atomically finalize combined automatic document reminder", {
+      code: error.code ?? "UNKNOWN",
+    });
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Shared tail end of a single-category send, given a claim already
+ * held for that exact category: mint a resume link, send the email
+ * listing only this category's own missing documents, finalize. Used
+ * both by the ordinary single-category path and by the combined path's
+ * own partial-claim degradation (see processCombinedReminder) — in
+ * both cases the claim itself has already been obtained by the caller.
+ */
+async function sendAndFinalizeSingleCategoryReminder(input: {
+  applicantId: string;
+  category: AutomaticReminderCategory;
+  recipientEmail: string;
+  missingDocuments: MissingDocument[];
+  reminderId: string;
+  summary: RunAutomaticRemindersSummary;
+}): Promise<void> {
+  const { applicantId, category, recipientEmail, missingDocuments, reminderId, summary } = input;
+
+  const resumeLink = await issueReminderResumeLink(applicantId);
+  if (!resumeLink) {
+    await finalizeAutomaticReminder(reminderId, category, "failed", null);
+    summary.failedCount += 1;
+    return;
+  }
+
+  const sendResult = await sendDocumentReminderEmail({
+    recipientEmail,
+    resumeUrl: resumeLink.resumeUrl,
+    missingDocumentLabels: missingDocuments.map((document) => document.label),
+    // Stable per-category, per-applicant (never per-attempt) — a
+    // category's own database claim already guarantees at most one
+    // successful send for that category, ever, so this key is only
+    // ever reused across retries of that same single logical reminder.
+    idempotencyKey: `automatic-document-reminder:${category}:${applicantId}`,
+  });
+
+  if (!sendResult.success) {
+    await finalizeAutomaticReminder(reminderId, category, "failed", resumeLink.recoveryTokenId);
+    summary.failedCount += 1;
+    return;
+  }
+
+  await finalizeAutomaticReminder(reminderId, category, "sent", resumeLink.recoveryTokenId);
+  summary.sentCount += 1;
+}
+
+async function processSingleCategoryReminder(input: {
+  applicantId: string;
+  category: AutomaticReminderCategory;
+  recipientEmail: string;
+  missingDocuments: MissingDocument[];
+  summary: RunAutomaticRemindersSummary;
+}): Promise<void> {
+  const { applicantId, category, recipientEmail, missingDocuments, summary } = input;
+
+  const claim = await claimAutomaticReminder(
+    applicantId,
+    category,
+    recipientEmail,
+    missingDocuments.map((document) => document.documentType),
+  );
+  if (!claim) {
+    summary.skippedAlreadyClaimedCount += 1;
+    return;
+  }
+
+  await sendAndFinalizeSingleCategoryReminder({
+    applicantId,
+    category,
+    recipientEmail,
+    missingDocuments,
+    reminderId: claim.reminderId,
+    summary,
+  });
+}
+
+/**
+ * The same-run ≥7-day mixed case: an applicant who is independently
+ * eligible for *both* categories in the same run, with both partitions
+ * non-empty (by construction this only happens once the
+ * infection_protection 7-day threshold has itself already elapsed —
+ * never a premature "already overdue" claim about a document whose own
+ * deadline hasn't arrived yet).
+ *
+ * Sends exactly ONE email and mints exactly ONE recovery token, never
+ * two — create_applicant_reminder_recovery_token invalidates any prior
+ * unconsumed token for the applicant, so minting a second token here
+ * would silently break the first email's still-unclicked link within
+ * the same run (see this ticket's own architecture report). The two
+ * category rows are still claimed independently (so per-category
+ * exclusivity and audit history stay exactly correct — each category
+ * has its own claim, its own row, its own future eligibility), but once
+ * both claims are obtained for this combined path, they are finalized
+ * atomically together via finalize_combined_automatic_document_reminders
+ * (see that RPC's own header comment) — never as two separate finalize
+ * calls. This only collapses the *delivery* (token + email) and the
+ * *finalization* into one each, never the claiming/record-keeping.
+ *
+ * Failure-atomicity, reasoned through explicitly (never blindly assumed
+ * atomic — there is no cross-row transaction here, by design, matching
+ * this codebase's existing claim/finalize posture elsewhere):
+ *   - If only one of the two claims is obtained (the other lost a race
+ *     to a concurrent run, or hit a genuine RPC error), this is no
+ *     longer a combined send — degrade to the ordinary single-category
+ *     path for whichever claim *was* obtained, and touch nothing for
+ *     the other (it was never claimed by this call, so there is
+ *     nothing to roll back).
+ *   - If neither claim is obtained, this applicant/run contributes
+ *     nothing (skippedAlreadyClaimedCount), exactly like the
+ *     single-category "already claimed" case.
+ *   - If the shared token mint fails after both claims succeed, both
+ *     rows finalize 'failed' together via the one atomic RPC call —
+ *     both remain independently retryable on a future run, exactly
+ *     like a single-category token-mint failure.
+ *   - If the Resend send fails after both claims succeed, same
+ *     treatment: both rows finalize 'failed' together, since the one
+ *     physical email covering both never went out.
+ *   - Finalization of the two claimed rows is itself atomic —
+ *     finalize_combined_automatic_document_reminders performs both
+ *     rows' validation and both UPDATEs inside one PL/pgSQL function
+ *     call (see that migration's own header comment), so the two rows
+ *     can never be left split (one 'sent', one still 'claimed') as a
+ *     result of this function, regardless of what happens to either
+ *     individual UPDATE inside it. If that atomic finalize call itself
+ *     fails (a real, if rare, database/connection failure distinct from
+ *     "the email didn't send"), this counts as a failed attempt in the
+ *     summary — never as sent — even though the one physical email may
+ *     already be irreversibly delivered; this is the one unavoidable
+ *     external-provider/database ambiguity inherent to sending an email
+ *     and recording that fact as two separate systems, not something a
+ *     broader distributed transaction across this codebase's RPCs would
+ *     eliminate. What this specifically closes is the previously-real
+ *     PARTIAL finalization state (one row sent, one row still claimed),
+ *     not that ambiguity itself.
+ */
+async function processCombinedReminder(input: {
+  applicantId: string;
+  recipientEmail: string;
+  standardMissing: MissingDocument[];
+  infectionMissing: MissingDocument[];
+  summary: RunAutomaticRemindersSummary;
+}): Promise<void> {
+  const { applicantId, recipientEmail, standardMissing, infectionMissing, summary } = input;
+
+  const standardClaim = await claimAutomaticReminder(
+    applicantId,
+    "standard",
+    recipientEmail,
+    standardMissing.map((document) => document.documentType),
+  );
+  const infectionClaim = await claimAutomaticReminder(
+    applicantId,
+    "infection_protection",
+    recipientEmail,
+    infectionMissing.map((document) => document.documentType),
+  );
+
+  if (!standardClaim || !infectionClaim) {
+    if (standardClaim) {
+      await sendAndFinalizeSingleCategoryReminder({
+        applicantId,
+        category: "standard",
+        recipientEmail,
+        missingDocuments: standardMissing,
+        reminderId: standardClaim.reminderId,
+        summary,
+      });
+    } else if (infectionClaim) {
+      await sendAndFinalizeSingleCategoryReminder({
+        applicantId,
+        category: "infection_protection",
+        recipientEmail,
+        missingDocuments: infectionMissing,
+        reminderId: infectionClaim.reminderId,
+        summary,
+      });
+    } else {
+      summary.skippedAlreadyClaimedCount += 1;
+    }
+    return;
+  }
+
+  const resumeLink = await issueReminderResumeLink(applicantId);
+  if (!resumeLink) {
+    await finalizeCombinedAutomaticReminder(standardClaim.reminderId, infectionClaim.reminderId, "failed", null);
+    summary.failedCount += 1;
+    return;
+  }
+
+  const sendResult = await sendDocumentReminderEmail({
+    recipientEmail,
+    resumeUrl: resumeLink.resumeUrl,
+    missingDocumentLabels: [...standardMissing, ...infectionMissing].map((document) => document.label),
+    idempotencyKey: `automatic-document-reminder:combined:${applicantId}`,
+  });
+
+  const finalStatus: "sent" | "failed" = sendResult.success ? "sent" : "failed";
+  const finalizeSucceeded = await finalizeCombinedAutomaticReminder(
+    standardClaim.reminderId,
+    infectionClaim.reminderId,
+    finalStatus,
+    resumeLink.recoveryTokenId,
+  );
+
+  // sentCount reflects a fully durable, correctly-recorded send — never
+  // just "the provider accepted it" — so a send that succeeded but
+  // whose atomic finalize call itself then failed is counted as failed,
+  // not sent (see this function's own doc comment for why this specific
+  // ambiguity is unavoidable and not something a broader transaction
+  // would remove).
+  if (sendResult.success && finalizeSucceeded) {
+    summary.sentCount += 1;
+  } else {
+    summary.failedCount += 1;
+  }
+}
+
+/**
+ * Entry point for the scheduled job (the internal API route). Fetches
+ * both categories' candidates independently (each already status/age/
+ * no-active-reminder filtered at the database layer, per category — see
+ * internal_list_automatic_reminder_candidates's own header comment),
+ * then for each distinct applicant appearing in either list: computes
+ * the current missing-document list exactly once, partitions it into
+ * standardMissing/infectionMissing, and processes whichever category(ies)
+ * are both threshold-eligible and have something in their own partition
+ * — the ordinary single-category path when only one qualifies, or the
+ * combined path (see processCombinedReminder) when both do in the same
+ * run.
  *
  * One candidate's failure never aborts the batch — every candidate is
  * processed independently, and the summary reports counts rather than
@@ -272,7 +564,6 @@ async function finalizeAutomaticReminder(
  * candidate in the same run.
  */
 export async function runAutomaticReminders(): Promise<RunAutomaticRemindersSummary> {
-  const supabase = createAdminClient();
   const summary: RunAutomaticRemindersSummary = {
     candidateCount: 0,
     sentCount: 0,
@@ -281,65 +572,70 @@ export async function runAutomaticReminders(): Promise<RunAutomaticRemindersSumm
     failedCount: 0,
   };
 
-  const { data, error } = await supabase.rpc("internal_list_automatic_reminder_candidates");
+  const [standardCandidates, infectionCandidates] = await Promise.all([
+    listAutomaticReminderCandidates("standard"),
+    listAutomaticReminderCandidates("infection_protection"),
+  ]);
 
-  if (error) {
-    console.error("Failed to list automatic reminder candidates", { code: error.code ?? "UNKNOWN" });
-    return summary;
-  }
+  const standardEligible = new Map(standardCandidates.map((row) => [row.applicant_id, row.email]));
+  const infectionEligible = new Map(infectionCandidates.map((row) => [row.applicant_id, row.email]));
 
-  const candidates = (data ?? []) as AutomaticReminderCandidateRow[];
-  summary.candidateCount = candidates.length;
+  const applicantIds = new Set<string>([...standardEligible.keys(), ...infectionEligible.keys()]);
+  summary.candidateCount = applicantIds.size;
 
-  for (const candidate of candidates) {
-    const missing = await computeMissingOrRejectedDocuments(candidate.applicant_id);
+  for (const applicantId of applicantIds) {
+    const recipientEmail = standardEligible.get(applicantId) ?? infectionEligible.get(applicantId);
+    if (!recipientEmail) {
+      // Unreachable in practice (applicantId only ever comes from one of
+      // the two maps' own keys), kept as an explicit guard rather than a
+      // non-null assertion.
+      summary.failedCount += 1;
+      continue;
+    }
+
+    const missing = await computeMissingOrRejectedDocuments(applicantId);
     if (missing === null) {
       summary.failedCount += 1;
       continue;
     }
-    if (missing.length === 0) {
+
+    const standardMissing = missing.filter(
+      (document) => document.documentType !== DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION,
+    );
+    const infectionMissing = missing.filter(
+      (document) => document.documentType === DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION,
+    );
+
+    const wantsStandard = standardEligible.has(applicantId) && standardMissing.length > 0;
+    const wantsInfection = infectionEligible.has(applicantId) && infectionMissing.length > 0;
+
+    if (!wantsStandard && !wantsInfection) {
       summary.skippedNoMissingDocumentsCount += 1;
       continue;
     }
 
-    const claim = await claimAutomaticReminder(
-      candidate.applicant_id,
-      candidate.email,
-      missing.map((document) => document.documentType),
-    );
-    if (!claim) {
-      summary.skippedAlreadyClaimedCount += 1;
+    if (wantsStandard && wantsInfection) {
+      await processCombinedReminder({ applicantId, recipientEmail, standardMissing, infectionMissing, summary });
       continue;
     }
 
-    const resumeLink = await issueReminderResumeLink(candidate.applicant_id);
-    if (!resumeLink) {
-      await finalizeAutomaticReminder(claim.reminderId, "failed", null);
-      summary.failedCount += 1;
-      continue;
+    if (wantsStandard) {
+      await processSingleCategoryReminder({
+        applicantId,
+        category: "standard",
+        recipientEmail,
+        missingDocuments: standardMissing,
+        summary,
+      });
+    } else {
+      await processSingleCategoryReminder({
+        applicantId,
+        category: "infection_protection",
+        recipientEmail,
+        missingDocuments: infectionMissing,
+        summary,
+      });
     }
-
-    const sendResult = await sendDocumentReminderEmail({
-      recipientEmail: candidate.email,
-      resumeUrl: resumeLink.resumeUrl,
-      missingDocumentLabels: missing.map((document) => document.label),
-      // Stable per-applicant (never per-attempt) — see this input
-      // type's own comment for why a per-attempt key would defeat the
-      // purpose. Applicant-scoped alone is sufficient: the database
-      // claim already guarantees at most one successful automatic send
-      // per applicant, ever, so this key is only ever reused across
-      // retries of that same single logical reminder.
-      idempotencyKey: `automatic-document-reminder:${candidate.applicant_id}`,
-    });
-
-    if (!sendResult.success) {
-      await finalizeAutomaticReminder(claim.reminderId, "failed", resumeLink.recoveryTokenId);
-      summary.failedCount += 1;
-      continue;
-    }
-
-    await finalizeAutomaticReminder(claim.reminderId, "sent", resumeLink.recoveryTokenId);
-    summary.sentCount += 1;
   }
 
   return summary;
