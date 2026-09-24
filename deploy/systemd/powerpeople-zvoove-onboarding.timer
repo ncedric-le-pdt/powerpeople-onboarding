@@ -3,11 +3,11 @@
 # DO NOT INSTALL/ENABLE/START THIS UNIT YET — see
 # deploy/systemd/README-zvoove-onboarding.md.
 #
-# OnCalendar: runs on a fixed wall-clock grid, every 5 minutes past the
-# hour. Unlike a boot- or last-activation-relative schedule, this always
-# computes a real next run time regardless of how long the host has
-# already been up — enabling this timer never depends on the machine's
-# boot age.
+# OnCalendar: runs on a fixed wall-clock grid, once every minute, on
+# the minute boundary. Unlike a boot- or last-activation-relative
+# schedule, this always computes a real next run time regardless of
+# how long the host has already been up — enabling this timer never
+# depends on the machine's boot age.
 #
 # Overlap safety comes entirely from two independent layers, never from
 # this schedule's spacing:
@@ -31,10 +31,10 @@
 # ticks, one run happens shortly after the timer unit is next started,
 # instead of waiting for the next regular grid point.
 [Unit]
-Description=Run the PowerPeople Zvoove onboarding cycle every 5 minutes
+Description=Run the PowerPeople Zvoove onboarding cycle every minute
 
 [Timer]
-OnCalendar=*:0/5
+OnCalendar=*-*-* *:*:00
 Persistent=true
 
 [Install]

@@ -27,9 +27,9 @@ describe("zvoove onboarding systemd artifacts (Ticket T8A — inert, not install
     expect(service).toMatch(/After=powerpeople-onboarding\.service/);
   });
 
-  test("the timer's cadence is approximately every 5 minutes", () => {
+  test("the timer's cadence is once per minute", () => {
     const timer = read(TIMER_PATH);
-    expect(timer).toMatch(/OnCalendar=\*:0\/5/);
+    expect(timer).toMatch(/OnCalendar=\*-\*-\* \*:\*:00/);
     expect(timer).toMatch(/Persistent=true/);
   });
 

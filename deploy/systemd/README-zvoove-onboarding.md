@@ -37,7 +37,7 @@ The service triggers the app's own internal route
 interface, authenticated with a dedicated `ZVOOVE_ONBOARDING_CRON_SECRET`
 — never the document-reminder job's own secret (see the sibling
 `README.md` in this directory for that unrelated job). The timer requests
-a new run roughly every 5 minutes.
+a new run once every minute.
 
 **Network reachability**: this route is intended to be called only via
 127.0.0.1, by this VM's own timer. Whether the production nginx
