@@ -29,7 +29,7 @@ describe("zvoove onboarding systemd artifacts (Ticket T8A — inert, not install
 
   test("the timer's cadence is approximately every 5 minutes", () => {
     const timer = read(TIMER_PATH);
-    expect(timer).toMatch(/OnUnitActiveSec=5min/);
+    expect(timer).toMatch(/OnCalendar=\*:0\/5/);
     expect(timer).toMatch(/Persistent=true/);
   });
 

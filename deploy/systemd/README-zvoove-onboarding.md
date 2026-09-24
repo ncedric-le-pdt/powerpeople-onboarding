@@ -56,8 +56,8 @@ eventually confirmed to be configured.
 **Overlap safety**: comes entirely from the existing Zvoove ingestion
 lease and per-candidate/per-invitation claim fencing already built into
 T4/T5/T6 (proven safe under genuine concurrent execution by their own
-existing tests) — never from this timer's `OnUnitActiveSec` scheduling
-or from curl's `--max-time`, neither of which bounds or prevents
+existing tests) — never from this timer's own scheduling mechanism or
+from curl's `--max-time`, neither of which bounds or prevents
 overlapping execution on the server side. See the T8 architecture
 report for the full reasoning.
 
@@ -116,6 +116,16 @@ sudo systemctl start powerpeople-zvoove-onboarding.service
 systemctl status powerpeople-zvoove-onboarding.service
 journalctl -u powerpeople-zvoove-onboarding.service -n 50 --no-pager
 ```
+
+**Operational invariant:** after enabling or restarting this timer,
+`systemctl list-timers` must show a real `NEXT` execution time. A `NEXT`
+of `-`, a `Trigger` of `n/a`, or an infinite next-elapse means the
+activation failed and must be investigated before considering the
+automation live — do not assume it will start working on its own.
+
+This job uses `OnCalendar=` rather than a boot- or last-run-relative
+schedule specifically so that enabling or restarting it on a
+long-running host never depends on the machine's boot age.
 
 A successful run's log shows the JSON `ZvooveOnboardingCycleSummary` from
 `runZvooveOnboardingCycle()`. A non-zero exit / failed unit status means

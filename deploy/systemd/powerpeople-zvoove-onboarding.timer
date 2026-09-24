@@ -3,17 +3,14 @@
 # DO NOT INSTALL/ENABLE/START THIS UNIT YET — see
 # deploy/systemd/README-zvoove-onboarding.md.
 #
-# OnUnitActiveSec=5min schedules the NEXT activation attempt 5 minutes
-# after the service unit was last ACTIVATED (started) — not 5 minutes
-# after it last completed (systemd.timer(5): "defines a timer relative
-# to when the unit the timer is activating was last activated"). For a
-# cycle that completes quickly this distinction is invisible; it stops
-# being invisible if a cycle's own duration approaches or exceeds 5
-# minutes, in which case the next scheduled activation can occur while
-# the previous one is still running.
+# OnCalendar: runs on a fixed wall-clock grid, every 5 minutes past the
+# hour. Unlike a boot- or last-activation-relative schedule, this always
+# computes a real next run time regardless of how long the host has
+# already been up — enabling this timer never depends on the machine's
+# boot age.
 #
-# That overlap is handled at two independent layers, deliberately, not
-# by this timer's own arithmetic:
+# Overlap safety comes entirely from two independent layers, never from
+# this schedule's spacing:
 #   - systemd itself does not run two concurrent ExecStart processes
 #     under the same (non-templated) unit name — a start request
 #     arriving while the unit is still "activating" is coalesced
@@ -30,15 +27,14 @@
 #     orchestration layer — see the T8 architecture report for why one
 #     is not needed.
 #
-# Persistent=true: if the VM was down/rebooting when a run would have
-# fired, one run happens shortly after the timer unit is next started,
-# rather than silently skipping straight to the next scheduled interval.
+# Persistent=true: if the VM was down across one or more scheduled
+# ticks, one run happens shortly after the timer unit is next started,
+# instead of waiting for the next regular grid point.
 [Unit]
 Description=Run the PowerPeople Zvoove onboarding cycle every 5 minutes
 
 [Timer]
-OnBootSec=2min
-OnUnitActiveSec=5min
+OnCalendar=*:0/5
 Persistent=true
 
 [Install]
