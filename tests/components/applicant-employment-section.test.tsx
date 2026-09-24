@@ -10,8 +10,36 @@ describe("ApplicantEmploymentSection", () => {
 
     expect(screen.getByText("Beschäftigt")).toBeInTheDocument();
     expect(screen.getByText("Vollzeit")).toBeInTheDocument();
-    expect(screen.getByText("Hauptbeschäftigung")).toBeInTheDocument();
     expect(screen.getByText("01.01.2027")).toBeInTheDocument();
+  });
+
+  // Launch-critical Office UI ticket: display-only removal. The
+  // underlying fields (detail.weeklyHours/detail.employmentPriority)
+  // are still loaded and typed on OfficeApplicantDetail — only their
+  // Office detail-page rows are gone. Values chosen (weeklyHours="40",
+  // employmentPriority="primary") are the fixture's own defaults, whose
+  // rendered label ("Hauptbeschäftigung") must not leak anywhere on the
+  // page as a side effect of removing its row.
+  test("'Gewünschte Wochenstunden' and 'Haupt- oder Nebenbeschäftigung' no longer render", () => {
+    render(
+      <ApplicantEmploymentSection
+        detail={buildOfficeApplicantDetail({ weeklyHours: "40", employmentPriority: "primary" })}
+      />,
+    );
+
+    expect(screen.queryByText("Gewünschte Wochenstunden")).not.toBeInTheDocument();
+    expect(screen.queryByText("Haupt- oder Nebenbeschäftigung")).not.toBeInTheDocument();
+    expect(screen.queryByText("40")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hauptbeschäftigung")).not.toBeInTheDocument();
+  });
+
+  test("other Beschäftigung rows still render after the two removals", () => {
+    render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail()} />);
+
+    expect(screen.getByText("Aktueller Status")).toBeInTheDocument();
+    expect(screen.getByText("Art der Beschäftigung")).toBeInTheDocument();
+    expect(screen.getByText("Gewünschter Eintrittstermin")).toBeInTheDocument();
+    expect(screen.getByText("Nebenbeschäftigung")).toBeInTheDocument();
   });
 
   test("'Sonstiger Status' only appears when current_status is 'other'", () => {
@@ -68,11 +96,5 @@ describe("ApplicantEmploymentSection", () => {
     );
     expect(screen.getByText("Ausbildungsbetrieb")).toBeInTheDocument();
     expect(screen.getByText("Muster GmbH")).toBeInTheDocument();
-  });
-
-  test("weekly hours are displayed exactly as stored, no unit suffix invented", () => {
-    render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ weeklyHours: "37.5" })} />);
-
-    expect(screen.getByText("37.5")).toBeInTheDocument();
   });
 });

@@ -60,7 +60,22 @@ export function ApplicantWorkflowSection({ applicantId, workflow, history }: App
                     {formatGermanDateTime(event.createdAt)} —{" "}
                     {event.fromStatus ? `${formatWorkflowStatusLabel(event.fromStatus)} → ` : ""}
                     {formatWorkflowStatusLabel(event.toStatus)}
-                    {event.reason ? `: „${event.reason}“` : ""}
+                    {/*
+                      office_transition_applicant_workflow (the only
+                      product path that ever writes this table) sets a
+                      non-null reason exclusively for the
+                      "missing_info_requested" transition (the
+                      Rückfragegrund) — every other transition it can
+                      produce always writes reason=null. A non-null
+                      reason on any OTHER transition can therefore only
+                      come from a direct, out-of-band administrative
+                      write (e.g. a one-time controlled-test reset),
+                      never from normal Office usage, so it's excluded
+                      from this normal Office-facing Verlauf without
+                      needing to name any specific applicant or match
+                      any specific note text.
+                    */}
+                    {event.reason && event.toStatus === "missing_info_requested" ? `: „${event.reason}“` : ""}
                   </li>
                 ))}
               </ul>

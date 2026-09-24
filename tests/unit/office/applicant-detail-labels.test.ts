@@ -13,6 +13,8 @@ import {
   formatInsuranceTypeLabel,
   formatMaritalStatusLabel,
   formatSecondaryEmploymentTypeLabel,
+  formatZvooveAttemptStatusLabel,
+  formatZvooveDocumentExportStatusLabel,
 } from "@/lib/office/applicant-detail-labels";
 
 describe("displayValue", () => {
@@ -130,5 +132,34 @@ describe("formatDocumentStatusLabel", () => {
     ["rejected", "Abgelehnt"],
   ] as const)("%s → %s", (status, label) => {
     expect(formatDocumentStatusLabel(status)).toBe(label);
+  });
+});
+
+describe("formatZvooveAttemptStatusLabel", () => {
+  test("already_current is never worded as a failure", () => {
+    const label = formatZvooveAttemptStatusLabel("already_current");
+    expect(label).toBe("Bereits aktuell");
+    expect(label.toLowerCase()).not.toContain("fehlge");
+  });
+
+  test.each([
+    ["pending", "Ausstehend"],
+    ["success", "Erfolgreich"],
+    ["verification_failed", "Prüfung fehlgeschlagen"],
+    ["failed", "Fehlgeschlagen"],
+    ["partial_success", "Teilweise erfolgreich"],
+  ] as const)("%s → %s", (status, label) => {
+    expect(formatZvooveAttemptStatusLabel(status)).toBe(label);
+  });
+});
+
+describe("formatZvooveDocumentExportStatusLabel", () => {
+  test.each([
+    ["pending", "Ausstehend"],
+    ["success", "Erfolgreich"],
+    ["failed", "Fehlgeschlagen"],
+    ["reconciliation_required", "Abstimmung erforderlich"],
+  ] as const)("%s → %s", (status, label) => {
+    expect(formatZvooveDocumentExportStatusLabel(status)).toBe(label);
   });
 });

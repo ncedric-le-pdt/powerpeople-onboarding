@@ -1,15 +1,29 @@
 // @vitest-environment jsdom
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ExportHistoryDialog } from "@/components/office/export-history-dialog";
 import type { OfficeExportHistoryEntry } from "@/lib/office/export-history-service";
+import type { ZvooveExportAttemptEntry } from "@/lib/office/zvoove-export-history-service";
 
-const { getExportHistoryActionMock } = vi.hoisted(() => ({ getExportHistoryActionMock: vi.fn() }));
+const { getExportHistoryActionMock, getZvooveExportHistoryActionMock } = vi.hoisted(() => ({
+  getExportHistoryActionMock: vi.fn(),
+  getZvooveExportHistoryActionMock: vi.fn(),
+}));
 
 vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
   getExportHistoryAction: getExportHistoryActionMock,
+  getZvooveExportHistoryAction: getZvooveExportHistoryActionMock,
 }));
+
+// Every existing (pre-Zvoove-history) test only cares about the PDF
+// "Dokumentenexport" section — default the new Zvoove call to an empty,
+// successful result so none of them need to know about it. Tests that
+// specifically exercise Zvoove history override this per-test.
+beforeEach(() => {
+  getZvooveExportHistoryActionMock.mockReset();
+  getZvooveExportHistoryActionMock.mockResolvedValue({ success: true, entries: [] });
+});
 
 // jsdom's lack of <dialog>'s showModal()/close() is already polyfilled
 // globally in tests/setup/vitest.setup.ts.
@@ -121,5 +135,138 @@ describe("ExportHistoryDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Schließen" }));
     expect(dialog).not.toHaveAttribute("open");
+  });
+
+  describe("Zvoove export history", () => {
+    beforeEach(() => {
+      getExportHistoryActionMock.mockResolvedValue({ success: true, entries: [] });
+    });
+
+    test("shows a clear empty state when no Zvoove attempt has ever been made", async () => {
+      const user = userEvent.setup();
+      getZvooveExportHistoryActionMock.mockResolvedValue({ success: true, entries: [] });
+
+      render(<ExportHistoryDialog applicantId={APPLICANT_ID} />);
+      await user.click(screen.getByRole("button", { name: "Exportverlauf" }));
+
+      expect(await screen.findByText("Für diesen Bewerber wurde noch keine zvoove-Übertragung versucht.")).toBeInTheDocument();
+    });
+
+    test("renders a successful attempt with its document route and status, never a raw JSON dump", async () => {
+      const user = userEvent.setup();
+      const attempts: ZvooveExportAttemptEntry[] = [
+        {
+          attemptId: "aaaaaaaa-1111-1111-1111-111111111111",
+          createdAt: "2026-09-22T07:26:47Z",
+          status: "success",
+          personalnummer: "100007136",
+          errorCode: null,
+          documents: [
+            {
+              documentExportId: "dddddddd-1111-1111-1111-111111111111",
+              documentTypeLabel: "Infektionsschutzbelehrung",
+              route: "GB",
+              status: "success",
+              errorCode: null,
+              errorHttpStatus: null,
+              createdAt: "2026-09-22T07:26:31Z",
+            },
+          ],
+        },
+      ];
+      getZvooveExportHistoryActionMock.mockResolvedValue({ success: true, entries: attempts });
+
+      render(<ExportHistoryDialog applicantId={APPLICANT_ID} />);
+      await user.click(screen.getByRole("button", { name: "Exportverlauf" }));
+
+      expect(await screen.findByText("Erfolgreich")).toBeInTheDocument();
+      expect(screen.getByText("Personalnummer: 100007136")).toBeInTheDocument();
+      expect(screen.getByText(/Infektionsschutzbelehrung/)).toBeInTheDocument();
+      expect(screen.getByText(/GB/)).toBeInTheDocument();
+      expect(screen.queryByText(/^\{/)).not.toBeInTheDocument();
+    });
+
+    test("a failed attempt shows its error code, and a failed document export shows its HTTP status and error code", async () => {
+      const user = userEvent.setup();
+      const attempts: ZvooveExportAttemptEntry[] = [
+        {
+          attemptId: "aaaaaaaa-2222-2222-2222-222222222222",
+          createdAt: "2026-09-22T10:57:05Z",
+          status: "failed",
+          personalnummer: "100007136",
+          errorCode: "unexpected_status",
+          documents: [
+            {
+              documentExportId: "dddddddd-2222-2222-2222-222222222222",
+              documentTypeLabel: "Ausweisdokument",
+              route: "PA",
+              status: "reconciliation_required",
+              errorCode: "unexpected_status",
+              errorHttpStatus: 400,
+              createdAt: "2026-09-22T10:57:05Z",
+            },
+          ],
+        },
+      ];
+      getZvooveExportHistoryActionMock.mockResolvedValue({ success: true, entries: attempts });
+
+      render(<ExportHistoryDialog applicantId={APPLICANT_ID} />);
+      await user.click(screen.getByRole("button", { name: "Exportverlauf" }));
+
+      expect(await screen.findByText("Fehlgeschlagen")).toBeInTheDocument();
+      expect(screen.getByText("Fehlercode: unexpected_status")).toBeInTheDocument();
+      const documentItem = screen.getByText("Ausweisdokument").closest("li");
+      expect(documentItem).toHaveTextContent("Abstimmung erforderlich");
+      expect(documentItem).toHaveTextContent("HTTP-Status: 400");
+      expect(documentItem).toHaveTextContent("Fehlercode: unexpected_status");
+    });
+
+    test("'already_current' is presented as a normal outcome, never labeled or worded as a failure", async () => {
+      const user = userEvent.setup();
+      const attempts: ZvooveExportAttemptEntry[] = [
+        {
+          attemptId: "aaaaaaaa-3333-3333-3333-333333333333",
+          createdAt: "2026-09-23T00:00:00Z",
+          status: "already_current",
+          personalnummer: "100007136",
+          errorCode: null,
+          documents: [
+            {
+              documentExportId: "dddddddd-3333-3333-3333-333333333333",
+              documentTypeLabel: "Ausweisdokument",
+              route: "AE",
+              status: "success",
+              errorCode: null,
+              errorHttpStatus: null,
+              createdAt: "2026-09-23T00:00:00Z",
+            },
+          ],
+        },
+      ];
+      getZvooveExportHistoryActionMock.mockResolvedValue({ success: true, entries: attempts });
+
+      render(<ExportHistoryDialog applicantId={APPLICANT_ID} />);
+      await user.click(screen.getByRole("button", { name: "Exportverlauf" }));
+
+      expect(await screen.findByText("Bereits aktuell")).toBeInTheDocument();
+      expect(screen.queryByText(/Fehlgeschlagen/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText(/AE/)).toBeInTheDocument();
+    });
+
+    test("a Zvoove-history load failure shows an inline error only in that section, without hiding the Dokumentenexport section", async () => {
+      const user = userEvent.setup();
+      getExportHistoryActionMock.mockResolvedValue({ success: true, entries: ENTRIES });
+      getZvooveExportHistoryActionMock.mockResolvedValue({
+        success: false,
+        error: "Der zvoove-Übertragungsverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.",
+      });
+
+      render(<ExportHistoryDialog applicantId={APPLICANT_ID} />);
+      await user.click(screen.getByRole("button", { name: "Exportverlauf" }));
+
+      expect(await screen.findByText("Anna_Muster_2026-08-16_Export.zip")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("zvoove-Übertragungsverlauf konnte nicht geladen werden");
+    });
   });
 });
