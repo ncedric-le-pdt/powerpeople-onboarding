@@ -59,6 +59,16 @@ systemctl status powerpeople-document-reminders.service
 journalctl -u powerpeople-document-reminders.service -n 50 --no-pager
 ```
 
+**Operational invariant:** after enabling or restarting this timer,
+`systemctl list-timers` must show a real `NEXT` execution time. A `NEXT`
+of `-`, a `Trigger` of `n/a`, or an infinite next-elapse means the
+activation failed and must be investigated before considering the
+automation live — do not assume it will start working on its own.
+
+This job uses `OnCalendar=` rather than a boot- or last-run-relative
+schedule specifically so that enabling or restarting it on a
+long-running host never depends on the machine's boot age.
+
 A successful run's log shows the JSON summary
 (`{"candidateCount":...,"sentCount":...,"skippedNoMissingDocumentsCount":...,"failedCount":...}`)
 from `runAutomaticReminders()`. A non-zero exit / failed unit status
