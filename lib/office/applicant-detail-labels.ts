@@ -12,6 +12,10 @@ import {
 import { INSURANCE_STATUS_OPTIONS, INSURANCE_TYPE_OPTIONS } from "@/lib/onboarding/additional-info-options";
 import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
 import type { OfficeApplicantDocumentStatus } from "@/lib/office/applicant-detail-service";
+import type {
+  ZvooveDocumentExportStatus,
+  ZvooveExportAttemptStatus,
+} from "@/lib/office/zvoove-export-history-service";
 
 export const NOT_SPECIFIED_LABEL = "Nicht angegeben";
 
@@ -127,4 +131,29 @@ const DOCUMENT_STATUS_LABELS: Record<OfficeApplicantDocumentStatus, string> = {
 /** null means no active document exists for the requirement yet. */
 export function formatDocumentStatusLabel(status: OfficeApplicantDocumentStatus | null): string {
   return status === null ? "Nicht hochgeladen" : DOCUMENT_STATUS_LABELS[status];
+}
+
+const ZVOOVE_ATTEMPT_STATUS_LABELS: Record<ZvooveExportAttemptStatus, string> = {
+  pending: "Ausstehend",
+  success: "Erfolgreich",
+  already_current: "Bereits aktuell",
+  verification_failed: "Prüfung fehlgeschlagen",
+  failed: "Fehlgeschlagen",
+  partial_success: "Teilweise erfolgreich",
+};
+
+/** already_current is a normal, non-error outcome (nothing changed because Zvoove was already up to date) — never rendered as a failure. */
+export function formatZvooveAttemptStatusLabel(status: ZvooveExportAttemptStatus): string {
+  return ZVOOVE_ATTEMPT_STATUS_LABELS[status] ?? status;
+}
+
+const ZVOOVE_DOCUMENT_EXPORT_STATUS_LABELS: Record<ZvooveDocumentExportStatus, string> = {
+  pending: "Ausstehend",
+  success: "Erfolgreich",
+  failed: "Fehlgeschlagen",
+  reconciliation_required: "Abstimmung erforderlich",
+};
+
+export function formatZvooveDocumentExportStatusLabel(status: ZvooveDocumentExportStatus): string {
+  return ZVOOVE_DOCUMENT_EXPORT_STATUS_LABELS[status] ?? status;
 }

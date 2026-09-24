@@ -15,6 +15,10 @@ import {
 } from "@/lib/office/applicant-workflow-service";
 import { getOfficeApplicantExportHistory, type OfficeExportHistoryEntry } from "@/lib/office/export-history-service";
 import {
+  getOfficeApplicantZvooveExportHistory,
+  type ZvooveExportAttemptEntry,
+} from "@/lib/office/zvoove-export-history-service";
+import {
   getOfficeApplicantDocumentReminders,
   previewOfficeMissingDocumentsRequest,
   sendOfficeDocumentReminderRequest,
@@ -26,6 +30,8 @@ import { requestZvooveExport, type OfficeZvooveExportResult } from "@/lib/office
 
 const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
 const EXPORT_HISTORY_ERROR_MESSAGE = "Der Exportverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
+const ZVOOVE_EXPORT_HISTORY_ERROR_MESSAGE =
+  "Der zvoove-Übertragungsverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
 
 // Every action here re-verifies the Office session itself — the
 // protected (dashboard) layout gate is what stops an unauthenticated
@@ -110,6 +116,25 @@ export async function getExportHistoryAction(applicantId: string): Promise<Offic
     return { success: true, entries };
   } catch {
     return { success: false, error: EXPORT_HISTORY_ERROR_MESSAGE };
+  }
+}
+
+export type OfficeZvooveExportHistoryActionResult =
+  | { success: true; entries: ZvooveExportAttemptEntry[] }
+  | { success: false; error: string };
+
+/** Loaded on demand alongside getExportHistoryAction, same posture (Exportverlauf dialog opening). */
+export async function getZvooveExportHistoryAction(applicantId: string): Promise<OfficeZvooveExportHistoryActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  try {
+    const entries = await getOfficeApplicantZvooveExportHistory(applicantId, session.branch);
+    return { success: true, entries };
+  } catch {
+    return { success: false, error: ZVOOVE_EXPORT_HISTORY_ERROR_MESSAGE };
   }
 }
 

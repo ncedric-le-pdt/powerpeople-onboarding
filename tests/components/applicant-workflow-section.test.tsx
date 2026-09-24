@@ -102,6 +102,35 @@ describe("ApplicantWorkflowSection", () => {
     expect(items[2]).toHaveTextContent("In Nachreichung → Nachgereicht");
   });
 
+  // Launch-critical Office UI ticket: office_transition_applicant_workflow
+  // (the only product path that ever writes applicant_workflow_events)
+  // sets a non-null reason exclusively for the missing_info_requested
+  // transition — any other transition carrying one can only be an
+  // out-of-band administrative write (e.g. a one-time controlled-test
+  // reset), never normal Office usage. The transition itself must still
+  // be visible; only the free-text reason is withheld, and only for
+  // transitions other than missing_info_requested — no applicant id or
+  // note text is ever matched.
+  test("a non-null reason on a transition other than missing_info_requested is never shown, but the transition itself still is", () => {
+    const history: OfficeWorkflowEvent[] = [
+      {
+        eventId: "dddddddd-dddd-dddd-dddd-dddddddddddd",
+        fromStatus: "exported",
+        toStatus: "export_ready",
+        changedBy: null,
+        reason: "Controlled T11 unified Zvoove export validation reset — administrative, one-time, this applicant only.",
+        createdAt: "2026-09-22T09:17:00Z",
+      },
+    ];
+    render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={MISSING_INFO_WORKFLOW} history={history} />);
+
+    const item = screen.getByRole("listitem");
+    expect(item).toHaveTextContent("Exportiert → Exportbereit");
+    expect(item).not.toHaveTextContent("Controlled T11");
+    expect(item).not.toHaveTextContent("administrative");
+    expect(screen.queryByText(/Controlled T11/)).not.toBeInTheDocument();
+  });
+
   test("the terminal export_ready state renders no workflow-transition buttons, only An zvoove übertragen, Dokumente herunterladen, and Exportverlauf", () => {
     const workflow: OfficeApplicantWorkflow = { ...MISSING_INFO_WORKFLOW, status: "export_ready" };
     render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={workflow} history={[]} />);
