@@ -43,8 +43,10 @@ import { z } from "zod";
 //               `id`; the two remain independent integers that may
 //               coincide or differ.
 //   address   — $ref CandidateAddressV3Response, NOT in `required`
-//               (key may be absent; if present, must be a non-null
-//               object).
+//               (key may be absent, or present as explicit null, or a
+//               non-null object) — live API evidence (candidate 1303)
+//               confirmed the API sends explicit JSON null here, not
+//               just an absent key.
 //     .phone1 — ["string","null"] on CandidateAddressV3Response, not
 //               required there either.
 const zvooveCandidateAddressSchema = z.object({
@@ -58,7 +60,7 @@ export const zvooveCandidateSchema = z.object({
   lastName: z.string().min(1),
   email: z.string().nullable().optional(),
   externalPayrollEmployeeNumber: z.number().int().nullable().optional(),
-  address: zvooveCandidateAddressSchema.optional(),
+  address: zvooveCandidateAddressSchema.nullish(),
 });
 
 export type ZvooveCandidate = z.infer<typeof zvooveCandidateSchema>;
