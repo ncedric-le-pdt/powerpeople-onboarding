@@ -185,6 +185,22 @@ describe("zvooveCandidateSchema", () => {
     }
   });
 
+  test("accepts address as explicit JSON null — live API evidence (candidate 1303) showed this", () => {
+    const result = zvooveCandidateSchema.safeParse({ ...FULL_CANDIDATE_RESPONSE, address: null });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.address).toBeNull();
+    }
+  });
+
+  test("accepts address as a valid object", () => {
+    const result = zvooveCandidateSchema.safeParse(FULL_CANDIDATE_RESPONSE);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.address).toEqual({ phone1: FULL_CANDIDATE_RESPONSE.address.phone1 });
+    }
+  });
+
   test("accepts address.phone1 absent or null", () => {
     const withNullPhone = { ...FULL_CANDIDATE_RESPONSE, address: { ...FULL_CANDIDATE_RESPONSE.address, phone1: null } };
     expect(zvooveCandidateSchema.safeParse(withNullPhone).success).toBe(true);
