@@ -142,11 +142,11 @@ describe("getProgressPercentage", () => {
   });
 });
 
-// Not tested here: the recovery magic-link redirect target computation.
-// It lives inline in app/onboarding/recover/[token]/route.ts (a Route
-// Handler, not an exported pure module in lib/) — there is no separate
-// importable pure function to unit test. It reuses getStepById and
-// TOTAL_ONBOARDING_STEPS from this file directly, both fully covered
-// above; the route's own redirect wiring belongs to Ticket 5.12.5's E2E
-// coverage (already exercised manually during Ticket 5.10.5's browser
-// verification: G. Magic-link round trip).
+// Not tested here: the recovery magic-link redirect target computation
+// (resolveRecoveryRedirectStepNumber, exported from
+// lib/applicants/recovery-redirect.ts and covered by its own
+// tests/unit/onboarding/recovery-redirect.test.ts). It reuses
+// getStepById and TOTAL_ONBOARDING_STEPS from this file directly, both
+// fully covered above; the action's own cookie/redirect wiring belongs
+// to Ticket 5.12.5's E2E coverage (already exercised manually during
+// Ticket 5.10.5's browser verification: G. Magic-link round trip).

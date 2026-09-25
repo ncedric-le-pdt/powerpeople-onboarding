@@ -59,7 +59,45 @@ test.describe("Recovery request (real UI)", () => {
 });
 
 test.describe("Magic-link consumption", () => {
-  test("consuming a valid token redirects to the applicant's correct current step and sets a fresh session cookie", async ({
+  test("opening a valid token link renders the confirmation page without consuming the token or creating a session", async ({
+    page,
+    context,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const applicant = await createSyntheticApplicant(serviceClient);
+    tracker.track(applicant.applicantId);
+
+    const minted = await mintRecoveryToken(serviceClient, applicant.email);
+    expect(minted.eligible).toBe(true);
+
+    await page.goto(recoveryUrlPath(minted.rawToken));
+    await expect(page.getByRole("heading", { name: "Onboarding fortsetzen" })).toBeVisible();
+    await expect(page).not.toHaveURL(/\/recover\/invalid$/);
+
+    const { rows } = await dbPool.query(
+      "select consumed_at from public.applicant_recovery_tokens where id = $1",
+      [minted.recoveryTokenId],
+    );
+    expect(rows[0].consumed_at).toBeNull();
+
+    const cookies = await context.cookies();
+    expect(cookies.find((cookie) => cookie.name === RESUME_TOKEN_COOKIE_NAME)).toBeUndefined();
+
+    // Opening the same link again is still side-effect-free — repeated
+    // GETs (an email-security scanner, a link preview, a duplicate
+    // click) can never consume the token.
+    await page.goto(recoveryUrlPath(minted.rawToken));
+    await expect(page.getByRole("heading", { name: "Onboarding fortsetzen" })).toBeVisible();
+    const { rows: rowsAfterSecondGet } = await dbPool.query(
+      "select consumed_at from public.applicant_recovery_tokens where id = $1",
+      [minted.recoveryTokenId],
+    );
+    expect(rowsAfterSecondGet[0].consumed_at).toBeNull();
+  });
+
+  test("clicking through the confirmation page consumes the token, redirects to the applicant's correct current step, and sets a fresh session cookie", async ({
     page,
     context,
     serviceClient,
@@ -73,6 +111,8 @@ test.describe("Magic-link consumption", () => {
     expect(minted.eligible).toBe(true);
 
     await page.goto(recoveryUrlPath(minted.rawToken));
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
+
     // current_step is 2 after a successful personal-data save, so
     // consumption should land one step further, on Address.
     await expect(page).toHaveURL(/\/address$/);
@@ -104,6 +144,7 @@ test.describe("Magic-link consumption", () => {
     expect(minted.eligible).toBe(true);
 
     await page.goto(recoveryUrlPath(minted.rawToken));
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
 
     // Root onboarding route (no step suffix) — the welcome step's own
     // route per lib/onboarding/steps.ts's getStepRoutePath.
@@ -133,22 +174,67 @@ test.describe("Magic-link consumption", () => {
 
     const minted = await mintRecoveryToken(serviceClient, applicant.email);
     await page.goto(recoveryUrlPath(minted.rawToken));
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
 
     await expect(page).toHaveURL(/\/review$/);
   });
 
-  test("reusing an already-consumed token fails", async ({ page, serviceClient, tracker }) => {
+  test("submitting an already-consumed token fails safely, without a second session mutation", async ({
+    page,
+    context,
+    serviceClient,
+    tracker,
+  }) => {
     const applicant = await createSyntheticApplicant(serviceClient);
     tracker.track(applicant.applicantId);
     const minted = await mintRecoveryToken(serviceClient, applicant.email);
 
     await page.goto(recoveryUrlPath(minted.rawToken));
-    await expect(page).not.toHaveURL(/\/recover\/invalid$/);
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
+    // A never-started applicant (current_step === 1) lands on Welcome —
+    // wait for that concrete destination, not a weak negative URL
+    // assertion that could pass before the navigation actually settles.
+    await expect(page.getByRole("heading", { name: "Willkommen bei PowerPeople!" })).toBeVisible();
 
-    // Second visit — the token was consumed by the first.
+    const cookiesAfterFirst = await context.cookies();
+    const sessionCookieAfterFirst = cookiesAfterFirst.find((cookie) => cookie.name === RESUME_TOKEN_COOKIE_NAME);
+    expect(sessionCookieAfterFirst).toBeDefined();
+
+    // Opening the same link again still renders the confirmation page —
+    // GET never reveals that the token is already dead.
     await page.goto(recoveryUrlPath(minted.rawToken));
+    await expect(page.getByRole("heading", { name: "Onboarding fortsetzen" })).toBeVisible();
+
+    // Only the explicit second submission actually fails.
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).toHaveURL(/\/onboarding\/recover\/invalid$/);
     await expect(page.getByRole("heading", { name: "Sitzung nicht verfügbar" })).toBeVisible();
+
+    // The session established by the first, legitimate submission was
+    // never touched by the second, failed one.
+    const cookiesAfterSecond = await context.cookies();
+    const sessionCookieAfterSecond = cookiesAfterSecond.find((cookie) => cookie.name === RESUME_TOKEN_COOKIE_NAME);
+    expect(sessionCookieAfterSecond?.value).toBe(sessionCookieAfterFirst!.value);
+  });
+
+  test("a prefetch/duplicate GET before the user acts cannot invalidate the token — the legitimate submission still succeeds", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createSyntheticApplicant(serviceClient);
+    tracker.track(applicant.applicantId);
+    const minted = await mintRecoveryToken(serviceClient, applicant.email);
+
+    // Simulates an email-security scanner or link-preview fetch: visits
+    // the link (and even re-visits it) before any real user action.
+    await page.goto(recoveryUrlPath(minted.rawToken));
+    await page.goto(recoveryUrlPath(minted.rawToken));
+    await page.goto(recoveryUrlPath(minted.rawToken));
+
+    // The genuine, later, explicit action still succeeds.
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
+    await expect(page).not.toHaveURL(/\/recover\/invalid$/);
   });
 
   test("issuing a second token invalidates the first", async ({ page, serviceClient, tracker }) => {
@@ -160,24 +246,41 @@ test.describe("Magic-link consumption", () => {
     expect(second.recoveryTokenId).not.toBe(first.recoveryTokenId);
 
     await page.goto(recoveryUrlPath(first.rawToken));
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).toHaveURL(/\/onboarding\/recover\/invalid$/);
 
     await page.goto(recoveryUrlPath(second.rawToken));
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).not.toHaveURL(/\/recover\/invalid$/);
   });
 
-  test("an expired token fails", async ({ page, serviceClient, dbPool, tracker }) => {
+  test("an expired token fails, but only after the confirmation page is submitted", async ({
+    page,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
     const applicant = await createSyntheticApplicant(serviceClient);
     tracker.track(applicant.applicantId);
     const minted = await mintRecoveryToken(serviceClient, applicant.email);
     await expireRecoveryToken(dbPool, minted.recoveryTokenId!);
 
     await page.goto(recoveryUrlPath(minted.rawToken));
+    // The confirmation page itself never validates the token — it looks
+    // identical to a valid one.
+    await expect(page.getByRole("heading", { name: "Onboarding fortsetzen" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).toHaveURL(/\/onboarding\/recover\/invalid$/);
   });
 
-  test("a malformed/unknown token fails the same way, without leaking which reason", async ({ page }) => {
+  test("a malformed/unknown token renders the same confirmation page, and fails the same way on submission, without leaking which reason", async ({
+    page,
+  }) => {
     await page.goto("/onboarding/recover/not-a-real-token-at-all");
+    await expect(page.getByRole("heading", { name: "Onboarding fortsetzen" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).toHaveURL(/\/onboarding\/recover\/invalid$/);
     await expect(page.getByRole("heading", { name: "Sitzung nicht verfügbar" })).toBeVisible();
   });
