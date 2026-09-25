@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { runZvooveCandidateListDiscoverySweep } from "@/lib/zvoove/inbound/discovery-sweep-service";
+import { runZvooveDiscoveryCycle } from "@/lib/zvoove/discovery-cycle";
 
 // Node APIs (crypto.timingSafeEqual) — this route can never run on the
 // Edge runtime, same reasoning as the other internal cron routes.
@@ -10,10 +10,12 @@ function jsonError(message: string, status: number): Response {
 }
 
 /**
- * Trigger for the fast Zvoove candidate-list discovery sweep (Tickets
- * 2-5) — runs ONLY runZvooveCandidateListDiscoverySweep(), never the
- * changelog's own ingestion/processing/invitation cycle
- * (runZvooveOnboardingCycle, triggered by the separate
+ * Trigger for the fast Zvoove candidate-list discovery cycle (Tickets
+ * 2-5, invitation handoff added afterward) — runs
+ * runZvooveDiscoveryCycle() (candidate-list discovery/import, then
+ * invitation processing), never the changelog's own
+ * ingestion/processing/invitation cycle (runZvooveOnboardingCycle,
+ * triggered by the separate, now-disabled
  * powerpeople-zvoove-onboarding.timer). A dedicated secret
  * (ZVOOVE_DISCOVERY_CRON_SECRET) keeps the two internal routes
  * independently authenticated, matching this codebase's own
@@ -59,10 +61,10 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const summary = await runZvooveCandidateListDiscoverySweep();
+    const summary = await runZvooveDiscoveryCycle();
     return Response.json(summary, { status: 200 });
   } catch {
-    console.error("zvoove_discovery_sweep_unexpected_error");
+    console.error("zvoove_discovery_cycle_unexpected_error");
     return jsonError("Internal error.", 500);
   }
 }
