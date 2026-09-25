@@ -76,6 +76,7 @@ test.describe("Reminder resume link", () => {
 
     const minted = await mintReminderRecoveryToken(serviceClient, applicant.applicantId);
     await page.goto(recoveryUrlPath(minted.rawToken));
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
 
     await expect(page).toHaveURL(/\/onboarding\/[^/]+\/documents$/);
     await expect(page.getByRole("heading", { name: "Dokumente", exact: true })).toBeVisible();
@@ -98,6 +99,7 @@ test.describe("Reminder resume link", () => {
     // instead — done by re-requesting through the real UI would also
     // work, but this directly isolates the redirect-branch behavior.
     await page.goto(recoveryUrlPath(minted.rawToken));
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).toHaveURL(/\/onboarding\/[^/]+\/documents$/);
   });
 });

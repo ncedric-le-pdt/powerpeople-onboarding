@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { resolveRecoveryRedirectStepNumber } from "@/app/onboarding/recover/[token]/route";
+import { resolveRecoveryRedirectStepNumber } from "@/lib/applicants/recovery-redirect";
 
 vi.mock("server-only", () => ({}));
 
