@@ -16,6 +16,7 @@ import { describe, expect, test } from "vitest";
 const ROOT = join(__dirname, "../../..");
 const REMINDER_TIMER_PATH = join(ROOT, "deploy/systemd/powerpeople-document-reminders.timer");
 const ZVOOVE_TIMER_PATH = join(ROOT, "deploy/systemd/powerpeople-zvoove-onboarding.timer");
+const ZVOOVE_DISCOVERY_TIMER_PATH = join(ROOT, "deploy/systemd/powerpeople-zvoove-discovery.timer");
 
 function read(path: string): string {
   return readFileSync(path, "utf-8");
@@ -55,6 +56,27 @@ describe("zvoove onboarding timer schedule", () => {
   });
 
   test("still carries its explicit do-not-install activation gate", () => {
+    expect(timer).toMatch(/DO NOT INSTALL\/ENABLE\/START/);
+  });
+});
+
+describe("zvoove candidate-list discovery timer schedule (Tickets 2-5)", () => {
+  const timer = read(ZVOOVE_DISCOVERY_TIMER_PATH);
+
+  test("uses a wall-clock OnCalendar schedule of every 10 seconds", () => {
+    expect(timer).toMatch(/OnCalendar=\*-\*-\* \*:\*:0\/10/);
+  });
+
+  test("Persistent=true is set", () => {
+    expect(timer).toMatch(/Persistent=true/);
+  });
+
+  test("no monotonic scheduling directive is present", () => {
+    expect(timer).not.toMatch(/OnBootSec=/);
+    expect(timer).not.toMatch(/OnUnitActiveSec=/);
+  });
+
+  test("carries its own do-not-install activation gate, independent of the changelog timer's", () => {
     expect(timer).toMatch(/DO NOT INSTALL\/ENABLE\/START/);
   });
 });

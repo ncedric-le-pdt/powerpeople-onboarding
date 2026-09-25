@@ -1,0 +1,33 @@
+# Triggers the fast Zvoove candidate-list discovery sweep by calling the
+# app's own internal Route Handler
+# (app/api/internal/zvoove-discovery/run/route.ts) over the loopback
+# interface only — never a public URL. Authenticated with a dedicated
+# ZVOOVE_DISCOVERY_CRON_SECRET, never the changelog job's own secret
+# (ZVOOVE_ONBOARDING_CRON_SECRET) — the two sweeps are independent.
+#
+# Type=oneshot: this unit runs to completion and exits — it is not a
+# long-lived daemon. Triggered on a schedule by the companion
+# powerpeople-zvoove-discovery.timer (see that file), never enabled to
+# start on its own.
+#
+# --fail makes curl exit non-zero on an HTTP error status, so a bad
+# response shows up as a failed systemd unit instead of silently
+# succeeding. --max-time is deliberately generous (60s) and decoupled
+# from the timer's own 10-second cadence: a tick that discovers several
+# new candidates at once processes them sequentially (candidate detail
+# GET, DB import, invitation send per candidate), which can legitimately
+# take longer than a single 10-second slot — see the timer's own comment
+# for why a slow run simply absorbs the next tick or two rather than
+# running twice concurrently.
+[Unit]
+Description=PowerPeople Zvoove candidate-list discovery sweep trigger
+After=powerpeople-onboarding.service
+Requires=powerpeople-onboarding.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/home/cedric/powerpeople-onboarding/.env.local
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 60 \
+  --request POST \
+  --header "Authorization: Bearer ${ZVOOVE_DISCOVERY_CRON_SECRET}" \
+  http://127.0.0.1:3000/api/internal/zvoove-discovery/run

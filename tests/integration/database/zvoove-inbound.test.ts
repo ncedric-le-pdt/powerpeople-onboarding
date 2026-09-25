@@ -911,6 +911,40 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     });
   });
 
+  describe("zvoove_inbound_import_candidate — optional phone (Tickets 2-5)", () => {
+    test("p_phone: null imports successfully — a genuine NULL, not a placeholder", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_import_candidate", {
+          ...importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken }),
+          p_phone: null,
+        }),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(rows[0].applicant_id);
+
+      const { data } = await client.from("applicants").select("phone").eq("id", rows[0].applicant_id).single();
+      expect(data!.phone).toBeNull();
+    });
+
+    test("a blank p_phone ('   ') is normalized to NULL, never stored as an empty/blank string", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_import_candidate", {
+          ...importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken }),
+          p_phone: "   ",
+        }),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(rows[0].applicant_id);
+
+      const { data } = await client.from("applicants").select("phone").eq("id", rows[0].applicant_id).single();
+      expect(data!.phone).toBeNull();
+    });
+  });
+
   describe("zvoove_inbound_import_candidate — personalnummer_source provenance (Ticket 1)", () => {
     test("omitting p_personalnummer_source defaults the link to external_payroll_employee_number — every existing caller is unaffected", async () => {
       await activate(new Date().toISOString());
@@ -964,6 +998,109 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
 
       const { data: applicants } = await client.from("applicants").select("id").eq("email", applicantEmail);
       expect(applicants).toHaveLength(0);
+    });
+  });
+
+  describe("zvoove_inbound_discover_candidate_unleased (Tickets 2-5 — fast discovery, no ingestion lease)", () => {
+    test("works without acquiring the changelog's ingestion lease at all", async () => {
+      const resourceId = `fast-discovery-${randomUUID()}`;
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }),
+      ) as Array<{ zvoove_resource_id: string; status: string }>;
+      expect(rows[0]).toMatchObject({ zvoove_resource_id: resourceId, status: "discovered" });
+    });
+
+    test("calling it twice for the same resource id is idempotent — exactly one row, no error", async () => {
+      const resourceId = `fast-discovery-${randomUUID()}`;
+      const first = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }),
+      ) as Array<{ id: string }>;
+      const second = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }),
+      ) as Array<{ id: string }>;
+
+      expect(second[0].id).toBe(first[0].id);
+      const { data } = await client.from("zvoove_inbound_candidates").select("id").eq("zvoove_resource_id", resourceId);
+      expect(data).toHaveLength(1);
+    });
+
+    test("two genuinely concurrent calls for the same new resource id: idempotent, exactly one row created", async () => {
+      const resourceId = `fast-discovery-conc-${randomUUID()}`;
+      const [a, b] = await Promise.all([
+        client.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }),
+        client.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }),
+      ]);
+      expectRpcSuccess(a);
+      expectRpcSuccess(b);
+
+      const { data } = await client.from("zvoove_inbound_candidates").select("id").eq("zvoove_resource_id", resourceId);
+      expect(data).toHaveLength(1);
+    });
+
+    test("a blank resource id is rejected with P0004", async () => {
+      expectRpcError(
+        await client.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: "   " }),
+        "P0004",
+      );
+    });
+  });
+
+  describe("email_missing — retryable status round trip (Tickets 2-5)", () => {
+    test("finalizing as email_missing succeeds, and the row is immediately claimable again — no requeue needed", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const finalizeRows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_finalize_candidate", {
+          p_id: inboundId,
+          p_claim_token: claimToken,
+          p_status: "email_missing",
+          p_zvoove_office_id: 100,
+          p_error_code: "email_missing",
+        }),
+      ) as Array<{ status: string; claim_token: string | null }>;
+      expect(finalizeRows[0]).toMatchObject({ status: "email_missing", claim_token: null });
+
+      const reclaimRows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+      ) as Array<{ status: string; claim_token: string | null }>;
+      expect(reclaimRows).toHaveLength(1);
+      expect(reclaimRows[0].status).toBe("email_missing");
+      expect(reclaimRows[0].claim_token).toBeTruthy();
+    });
+
+    test("a later successful import from email_missing transitions straight to imported", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      expectRpcSuccess(
+        await client.rpc("zvoove_inbound_finalize_candidate", {
+          p_id: inboundId,
+          p_claim_token: claimToken,
+          p_status: "email_missing",
+          p_zvoove_office_id: 100,
+          p_error_code: "email_missing",
+        }),
+      );
+
+      const reclaimed = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId }),
+      ) as InboundCandidateRow[];
+      const newToken = reclaimed[0].claim_token!;
+
+      const importRows = expectRpcSuccess(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: newToken }),
+        ),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(importRows[0].applicant_id);
+
+      const { data: inbound } = await client
+        .from("zvoove_inbound_candidates")
+        .select("status, applicant_id")
+        .eq("id", inboundId)
+        .single();
+      expect(inbound).toMatchObject({ status: "imported", applicant_id: importRows[0].applicant_id });
     });
   });
 
@@ -3261,7 +3398,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         expect(pipelineResendSendMock).not.toHaveBeenCalled();
       });
 
-      test("D. missing/invalid email: status becomes candidate_data_incomplete, no applicant/invitation/email", async () => {
+      test("D. missing/invalid email: status becomes email_missing (Tickets 2-5 — retryable, not an admin-blocked data problem), no applicant/invitation/email", async () => {
         await activatePipelinePolling();
         const candidateId = nextSyntheticId();
         const resourceId = trackCandidateId(candidateId);
@@ -3272,7 +3409,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         await runZvooveOnboardingCycle();
 
         const inbound = await getInboundByResourceId(resourceId);
-        expect(inbound.status).toBe("candidate_data_incomplete");
+        expect(inbound.status).toBe("email_missing");
         expect(inbound.applicant_id).toBeNull();
         expect(pipelineResendSendMock).not.toHaveBeenCalled();
       });

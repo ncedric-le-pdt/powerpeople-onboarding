@@ -15,8 +15,10 @@ vi.mock("@/lib/zvoove/candidate-service", () => ({
 }));
 
 const resolvePersonalnummerMock = vi.fn();
+const resolvePersonalnummerFromCandidateIdMock = vi.fn();
 vi.mock("@/lib/zvoove/inbound/personalnummer-resolver", () => ({
   resolvePersonalnummer: (...args: unknown[]) => resolvePersonalnummerMock(...args),
+  resolvePersonalnummerFromCandidateId: (...args: unknown[]) => resolvePersonalnummerFromCandidateIdMock(...args),
 }));
 
 const generatePlaceholderHashMock = vi.fn(() => "placeholder-hash-value");
@@ -182,10 +184,6 @@ describe("processZvooveInboundCandidate", () => {
   });
 
   test.each([
-    ["missing email", { email: null }],
-    ["invalid email", { email: "not-an-email" }],
-    ["missing phone1", { address: { phone1: null } }],
-    ["missing address entirely", { address: undefined }],
     ["blank first name", { firstName: "" }],
     ["blank last name", { lastName: "" }],
   ])("%s finalizes as candidate_data_incomplete — no resolver call, no import attempt", async (_label, overrides) => {
@@ -205,6 +203,52 @@ describe("processZvooveInboundCandidate", () => {
     expect(resolvePersonalnummerMock).not.toHaveBeenCalled();
     const importCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_import_candidate");
     expect(importCall).toBeUndefined();
+  });
+
+  test.each([
+    ["missing email", { email: null }],
+    ["invalid email", { email: "not-an-email" }],
+  ])("%s finalizes as email_missing (Ticket 2-5) — retryable, no resolver call, no import attempt", async (_label, overrides) => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
+      .mockResolvedValueOnce({ data: [{}], error: null });
+    getZvooveCandidateMock.mockResolvedValueOnce({
+      success: true,
+      candidate: { ...VALID_CANDIDATE, ...overrides },
+    });
+    fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
+
+    const result = await processZvooveInboundCandidate("row-1");
+
+    expect(result).toEqual({ outcome: "email_missing", officeId: 100 });
+    expect(resolvePersonalnummerMock).not.toHaveBeenCalled();
+    const importCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_import_candidate");
+    expect(importCall).toBeUndefined();
+    const finalizeCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate");
+    expect(finalizeCall?.[1]).toMatchObject({ p_status: "email_missing", p_error_code: "email_missing" });
+  });
+
+  test.each([
+    ["missing phone1", { address: { phone1: null } }],
+    ["missing address entirely", { address: undefined }],
+  ])("%s (Ticket 2-5): phone no longer blocks import — proceeds to resolution/import with phone: null", async (_label, overrides) => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
+      .mockResolvedValueOnce({ data: [{ applicant_id: "applicant-nophone" }], error: null });
+    getZvooveCandidateMock.mockResolvedValueOnce({
+      success: true,
+      candidate: { ...VALID_CANDIDATE, ...overrides },
+    });
+    fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
+    resolvePersonalnummerMock.mockResolvedValueOnce({ resolved: true, personalnummer: "100007136" });
+
+    const result = await processZvooveInboundCandidate("row-1");
+
+    expect(result).toEqual({ outcome: "imported", applicantId: "applicant-nophone" });
+    const importCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_import_candidate");
+    expect(importCall?.[1]).toMatchObject({ p_phone: null });
   });
 
   test("valid candidate data, unresolved Personalnummer, finalizes as personalnummer_unresolved — never invents one", async () => {
@@ -249,6 +293,7 @@ describe("processZvooveInboundCandidate", () => {
       p_email: "jasin@example.invalid",
       p_phone: "0151-1234567",
       p_resume_token_hash: "placeholder-hash-value",
+      p_personalnummer_source: "external_payroll_employee_number",
     });
   });
 
@@ -280,8 +325,27 @@ describe("processZvooveInboundCandidate", () => {
     const caseAArgKeys = [
       "p_inbound_candidate_id", "p_claim_token", "p_personalnummer", "p_zvoove_resource_id",
       "p_zvoove_office_id", "p_first_name", "p_last_name", "p_email", "p_phone", "p_resume_token_hash",
+      "p_personalnummer_source",
     ].sort();
     expect(Object.keys(caseBArgs).sort()).toEqual(caseAArgKeys);
+  });
+
+  test("personalnummerSource='candidate_id' calls resolvePersonalnummerFromCandidateId, never resolvePersonalnummer, and threads the source into the import call", async () => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce(resetStreakSuccess())
+      .mockResolvedValueOnce({ data: [{ applicant_id: "applicant-candidate-id" }], error: null });
+    getZvooveCandidateMock.mockResolvedValueOnce({ success: true, candidate: VALID_CANDIDATE });
+    fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
+    resolvePersonalnummerFromCandidateIdMock.mockResolvedValueOnce({ resolved: true, personalnummer: "100007136" });
+
+    const result = await processZvooveInboundCandidate("row-1", "candidate_id");
+
+    expect(result).toEqual({ outcome: "imported", applicantId: "applicant-candidate-id" });
+    expect(resolvePersonalnummerFromCandidateIdMock).toHaveBeenCalledWith(VALID_CANDIDATE);
+    expect(resolvePersonalnummerMock).not.toHaveBeenCalled();
+    const importCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_import_candidate");
+    expect(importCall?.[1]).toMatchObject({ p_personalnummer_source: "candidate_id" });
   });
 
   test("a recognized identity conflict (P0003) finalizes as identity_conflict", async () => {

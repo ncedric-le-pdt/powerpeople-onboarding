@@ -1,13 +1,20 @@
-# Zvoove onboarding cycle job — NOT YET SAFE TO INSTALL
+# Zvoove onboarding cycle job (changelog-based sweep)
+
+> **Current status note (Tickets 2–5):** this timer has since been
+> installed and enabled in production — the prerequisites below were
+> satisfied and it is the currently-active discovery mechanism. It is
+> being superseded by the candidate-list-based
+> `powerpeople-zvoove-discovery.timer` (see
+> `README-zvoove-discovery.md`), which is deliberately never run enabled
+> at the same time as this one — see that README's "Cutover sequence"
+> for the exact disable/enable order and rollback. This unit's own
+> implementation is kept fully intact as the rollback path; nothing
+> below is deleted or changed by that ticket.
 
 `powerpeople-zvoove-onboarding.service` and `powerpeople-zvoove-onboarding.timer`
-in this directory are INERT repository artifacts (Ticket T8A). They exist
-for review only.
-
-**DO NOT install, enable, or start them yet.**
-
-Before this timer may ever be enabled in production, ALL of the following
-must be true:
+in this directory were originally INERT repository artifacts (Ticket
+T8A), gated on the prerequisites below before first production
+installation:
 
 1. Ticket T8B (candidate-detail 404 bounded-retry policy) is complete and
    reviewed. Without it, a candidate that becomes permanently unretrievable
