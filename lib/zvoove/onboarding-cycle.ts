@@ -30,8 +30,13 @@ export type ZvooveOnboardingCycleSummary = {
  * T5's and T6's) own unexpected-error branches
  * (`err instanceof Error ? err.name : "UNKNOWN"`) — never the message
  * or stack, which could in principle interpolate request-derived data.
+ *
+ * Exported so other Zvoove multi-stage orchestrators (see
+ * discovery-cycle.ts) reuse this exact wrapper rather than duplicating
+ * it — the failure-isolation contract it provides must stay identical
+ * across every cycle that relies on it.
  */
-async function runStage<T>(fn: () => Promise<T>): Promise<StageOutcome<T>> {
+export async function runStage<T>(fn: () => Promise<T>): Promise<StageOutcome<T>> {
   try {
     return { status: "completed", result: await fn() };
   } catch (err) {

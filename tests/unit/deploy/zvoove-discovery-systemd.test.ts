@@ -41,9 +41,9 @@ describe("zvoove discovery systemd artifacts (Tickets 2-5)", () => {
     expect(route).not.toMatch(/console\.(log|error|warn)\([^)]*(providedSecret|expectedSecret|authHeader)/);
   });
 
-  test("the route calls only the candidate-list discovery sweep, never invoking the changelog cycle function", () => {
+  test("the route calls the discovery cycle (discovery + invitation handoff), never invoking the changelog cycle function", () => {
     const route = read(ROUTE_PATH);
-    expect(route).toMatch(/await runZvooveCandidateListDiscoverySweep\(\)/);
+    expect(route).toMatch(/await runZvooveDiscoveryCycle\(\)/);
     expect(route).not.toMatch(/runZvooveOnboardingCycle\(\)/);
   });
 });
