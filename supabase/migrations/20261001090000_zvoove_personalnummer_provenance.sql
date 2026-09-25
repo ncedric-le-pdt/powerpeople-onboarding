@@ -270,6 +270,15 @@ begin
       using errcode = 'P0003';
   end if;
 
+  -- Ticket T11: required-document gate — checked before any claim is
+  -- taken. A workflow already sitting in export_ready from before this
+  -- gate existed (or reached there through any future bypass) can never
+  -- acquire an export claim while a required document remains unverified.
+  if not public.applicant_required_documents_verified(p_applicant_id) then
+    raise exception 'required documents are not all verified for %', p_applicant_id
+      using errcode = 'P0006';
+  end if;
+
   select l.* into v_current
   from public.zvoove_links l
   where l.applicant_id = p_applicant_id
