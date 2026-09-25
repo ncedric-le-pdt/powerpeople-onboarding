@@ -132,6 +132,23 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove_links — linkage schema & 
       expect(rows[0].zvoove_resource_id).toBe("different-id-999");
     });
 
+    test("defaults personalnummer_source to external_payroll_employee_number for a link not created via inbound import (Ticket 1)", async () => {
+      // zvoove_create_link's own RETURNS TABLE predates this column and
+      // deliberately isn't extended by this ticket (it has no
+      // application caller and no resolution logic of its own — see the
+      // migration's header) — verified directly against the table
+      // instead of the RPC's return shape.
+      const applicantId = await applicantInBranch("Mannheim");
+      expectRpcSuccess(await createLink(applicantId));
+
+      const { data } = await client
+        .from("zvoove_links")
+        .select("personalnummer_source")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(data!.personalnummer_source).toBe("external_payroll_employee_number");
+    });
+
     test.each(["candidate", "employee"])("resource_type accepts %s", async (resourceType) => {
       const applicantId = await applicantInBranch("Mannheim");
       const rows = expectRpcSuccess(await createLink(applicantId, { resourceType })) as Array<

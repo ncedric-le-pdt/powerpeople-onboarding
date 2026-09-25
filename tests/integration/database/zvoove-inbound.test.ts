@@ -911,6 +911,62 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     });
   });
 
+  describe("zvoove_inbound_import_candidate — personalnummer_source provenance (Ticket 1)", () => {
+    test("omitting p_personalnummer_source defaults the link to external_payroll_employee_number — every existing caller is unaffected", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_import_candidate", importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken })),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(rows[0].applicant_id);
+
+      const { data: link } = await client
+        .from("zvoove_links")
+        .select("personalnummer_source")
+        .eq("applicant_id", rows[0].applicant_id)
+        .single();
+      expect(link!.personalnummer_source).toBe("external_payroll_employee_number");
+    });
+
+    test("explicitly passing p_personalnummer_source='candidate_id' persists that provenance on the link", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, resourceId: resId, claimToken } = await discoverAndClaim();
+
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_inbound_import_candidate", {
+          ...importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken, p_personalnummer: resId, p_zvoove_resource_id: resId }),
+          p_personalnummer_source: "candidate_id",
+        }),
+      ) as Array<{ applicant_id: string }>;
+      trackedApplicantIds.push(rows[0].applicant_id);
+
+      const { data: link } = await client
+        .from("zvoove_links")
+        .select("personalnummer, personalnummer_source")
+        .eq("applicant_id", rows[0].applicant_id)
+        .single();
+      expect(link).toEqual({ personalnummer: resId, personalnummer_source: "candidate_id" });
+    });
+
+    test("an invalid p_personalnummer_source is rejected with P0004 and creates no applicant", async () => {
+      await activate(new Date().toISOString());
+      const { inboundId, claimToken } = await discoverAndClaim();
+      const applicantEmail = email();
+
+      expectRpcError(
+        await client.rpc("zvoove_inbound_import_candidate", {
+          ...importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken, p_email: applicantEmail }),
+          p_personalnummer_source: "something_unexpected",
+        }),
+        "P0004",
+      );
+
+      const { data: applicants } = await client.from("applicants").select("id").eq("email", applicantEmail);
+      expect(applicants).toHaveLength(0);
+    });
+  });
+
   describe("zvoove_inbound_import_candidate (T5) — validation and office resolution", () => {
     test("blank personalnummer is rejected with P0004", async () => {
       await activate(new Date().toISOString());

@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { ExportErrorCode, ExportFieldName } from "./errors";
+import type { PersonalnummerSource } from "../personalnummer-source";
 
 // Thin TypeScript wrappers over the three T9.1 database RPCs (Ticket
 // T9.2). No business logic lives here — only the shape translation
@@ -16,6 +17,7 @@ export type AcquiredExportClaim = {
   zvooveResourceId: string | null;
   zvooveOfficeId: number;
   branch: string;
+  personalnummerSource: PersonalnummerSource;
 };
 
 export type AcquireExportClaimResult =
@@ -32,6 +34,7 @@ type AcquireClaimRow = {
   zvoove_resource_id: string | null;
   zvoove_office_id: number;
   branch: string;
+  personalnummer_source: string;
 };
 
 /**
@@ -84,6 +87,14 @@ export async function acquireExportClaim(
     return { outcome: "denied", errorCode: "unsupported_resource_type" };
   }
 
+  if (
+    row.personalnummer_source !== "external_payroll_employee_number" &&
+    row.personalnummer_source !== "candidate_id"
+  ) {
+    console.error("zvoove_export_acquire_claim_unexpected_personalnummer_source", {});
+    return { outcome: "denied", errorCode: "unexpected_error" };
+  }
+
   return {
     outcome: "acquired",
     claim: {
@@ -95,6 +106,7 @@ export async function acquireExportClaim(
       zvooveResourceId: row.zvoove_resource_id,
       zvooveOfficeId: row.zvoove_office_id,
       branch: row.branch,
+      personalnummerSource: row.personalnummer_source,
     },
   };
 }

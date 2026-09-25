@@ -70,6 +70,7 @@ describe("acquireExportClaim — P0002 neutralization", () => {
           zvoove_resource_id: "300006125",
           zvoove_office_id: 100,
           branch: "Mannheim",
+          personalnummer_source: "external_payroll_employee_number",
         },
       ],
       error: null,
@@ -88,7 +89,40 @@ describe("acquireExportClaim — P0002 neutralization", () => {
         zvooveResourceId: "300006125",
         zvooveOfficeId: 100,
         branch: "Mannheim",
+        personalnummerSource: "external_payroll_employee_number",
       },
     });
+  });
+});
+
+describe("acquireExportClaim — personalnummer_source provenance (Ticket 1)", () => {
+  function rowWith(personalnummerSource: string) {
+    return {
+      export_claim_token: "token-1",
+      export_attempt_id: "attempt-1",
+      applicant_id: APPLICANT_ID,
+      personalnummer: "100007158",
+      resource_type: "candidate",
+      zvoove_resource_id: "100007158",
+      zvoove_office_id: 100,
+      branch: "Mannheim",
+      personalnummer_source: personalnummerSource,
+    };
+  }
+
+  test("candidate_id provenance is passed through unchanged", async () => {
+    rpcMock.mockResolvedValue({ data: [rowWith("candidate_id")], error: null });
+
+    const result = await acquireExportClaim(APPLICANT_ID, "Mannheim", OFFICE_USER_ID);
+
+    expect(result).toMatchObject({ outcome: "acquired", claim: { personalnummerSource: "candidate_id" } });
+  });
+
+  test("an unrecognized personalnummer_source value fails closed rather than being trusted", async () => {
+    rpcMock.mockResolvedValue({ data: [rowWith("something_unexpected")], error: null });
+
+    const result = await acquireExportClaim(APPLICANT_ID, "Mannheim", OFFICE_USER_ID);
+
+    expect(result).toEqual({ outcome: "denied", errorCode: "unexpected_error" });
   });
 });

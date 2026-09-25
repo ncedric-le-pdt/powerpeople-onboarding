@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { resolvePersonalnummer } from "@/lib/zvoove/inbound/personalnummer-resolver";
+import { resolvePersonalnummer, resolvePersonalnummerFromCandidateId } from "@/lib/zvoove/inbound/personalnummer-resolver";
 import type { ZvooveCandidate } from "@/lib/zvoove/schemas/candidate";
 
 vi.mock("server-only", () => ({}));
@@ -52,5 +52,31 @@ describe("resolvePersonalnummer", () => {
     // the same code path.
     const result = await resolvePersonalnummer(CANDIDATE);
     expect(result).toEqual({ resolved: true, personalnummer: String(CANDIDATE.id) });
+  });
+});
+
+describe("resolvePersonalnummerFromCandidateId (Ticket 1 — Cockpit -> Transfer -> Applicant workflow)", () => {
+  test("resolves to the normalized (string) form of candidate.id", async () => {
+    const result = await resolvePersonalnummerFromCandidateId(CANDIDATE);
+    expect(result).toEqual({ resolved: true, personalnummer: String(CANDIDATE.id) });
+  });
+
+  test("resolves from candidate.id even when externalPayrollEmployeeNumber is null — the two candidates observed live (100007158/100007159) had this exact shape", async () => {
+    const candidate: ZvooveCandidate = { ...CANDIDATE, id: 100007159, externalPayrollEmployeeNumber: null };
+    const result = await resolvePersonalnummerFromCandidateId(candidate);
+    expect(result).toEqual({ resolved: true, personalnummer: "100007159" });
+  });
+
+  test("resolves from candidate.id even when externalPayrollEmployeeNumber is a different, unrelated value", async () => {
+    const candidate: ZvooveCandidate = { ...CANDIDATE, id: 100007158, externalPayrollEmployeeNumber: 999999 };
+    const result = await resolvePersonalnummerFromCandidateId(candidate);
+    expect(result).toEqual({ resolved: true, personalnummer: "100007158" });
+  });
+
+  test("never reads externalPayrollEmployeeNumber at all — resolves even when the field is absent (undefined)", async () => {
+    const candidate: ZvooveCandidate = { ...CANDIDATE, id: 100007158 };
+    delete (candidate as Partial<ZvooveCandidate>).externalPayrollEmployeeNumber;
+    const result = await resolvePersonalnummerFromCandidateId(candidate);
+    expect(result).toEqual({ resolved: true, personalnummer: "100007158" });
   });
 });
