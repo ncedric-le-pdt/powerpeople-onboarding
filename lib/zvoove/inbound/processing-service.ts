@@ -2,8 +2,9 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getZvooveCandidate } from "../candidate-service";
 import { validateZvooveImportFields } from "./import-validation";
-import { resolvePersonalnummer } from "./personalnummer-resolver";
+import { resolvePersonalnummer, resolvePersonalnummerFromCandidateId } from "./personalnummer-resolver";
 import { generateResumeTokenPlaceholderHash } from "./resume-token-placeholder";
+import type { PersonalnummerSource } from "../personalnummer-source";
 
 export type ProcessCandidateOutcome =
   | { outcome: "not_claimable" }
@@ -11,6 +12,7 @@ export type ProcessCandidateOutcome =
   | { outcome: "candidate_not_found" }
   | { outcome: "office_unmapped"; officeId: number }
   | { outcome: "candidate_data_incomplete"; officeId: number }
+  | { outcome: "email_missing"; officeId: number }
   | { outcome: "personalnummer_unresolved"; officeId: number }
   | { outcome: "identity_conflict"; officeId: number }
   | { outcome: "import_failed"; officeId: number; errorCode: string }
@@ -27,6 +29,7 @@ type FinalizeStatus =
   | "processing_failed"
   | "office_unmapped"
   | "candidate_data_incomplete"
+  | "email_missing"
   | "personalnummer_unresolved"
   | "identity_conflict"
   | "import_failed";
@@ -48,7 +51,10 @@ type FinalizeStatus =
  * discarded; the row remains correctly owned by whichever worker holds
  * the current token.
  */
-export async function processZvooveInboundCandidate(inboundCandidateId: string): Promise<ProcessCandidateOutcome> {
+export async function processZvooveInboundCandidate(
+  inboundCandidateId: string,
+  personalnummerSource: PersonalnummerSource = "external_payroll_employee_number",
+): Promise<ProcessCandidateOutcome> {
   const supabase = createAdminClient();
 
   const { data: claimRows, error: claimError } = await supabase.rpc("zvoove_inbound_claim_candidate", {
@@ -126,18 +132,28 @@ export async function processZvooveInboundCandidate(inboundCandidateId: string):
     return finalized ? { outcome: "office_unmapped", officeId } : { outcome: "claim_lost" };
   }
 
-  // Office is mapped. Validate the four approved import fields against
-  // this same already-fetched candidate — no second Zvoove call.
+  // Office is mapped. Validate the approved import fields against this
+  // same already-fetched candidate — no second Zvoove call. Phone no
+  // longer blocks (Ticket 2–5); a missing/invalid email is its own
+  // distinct, retryable outcome, never lumped in with a genuine data
+  // problem.
   const validation = validateZvooveImportFields(candidate);
   if (!validation.valid) {
+    if (validation.reason === "email_missing") {
+      const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "email_missing", officeId, "email_missing");
+      return finalized ? { outcome: "email_missing", officeId } : { outcome: "claim_lost" };
+    }
     const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "candidate_data_incomplete", officeId, "candidate_data_incomplete");
     return finalized ? { outcome: "candidate_data_incomplete", officeId } : { outcome: "claim_lost" };
   }
 
-  // Resolve the business Personalnummer — never derived from
-  // candidate.id. Still fails closed today (T3): no legitimate
-  // mechanism exists yet.
-  const resolution = await resolvePersonalnummer(candidate);
+  // Resolve the business Personalnummer. Which resolver runs is chosen
+  // explicitly by the caller via personalnummerSource — never inferred
+  // from the candidate data itself (see personalnummer-resolver.ts).
+  const resolution =
+    personalnummerSource === "candidate_id"
+      ? await resolvePersonalnummerFromCandidateId(candidate)
+      : await resolvePersonalnummer(candidate);
   if (!resolution.resolved) {
     const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "personalnummer_unresolved", officeId, null);
     return finalized ? { outcome: "personalnummer_unresolved", officeId } : { outcome: "claim_lost" };
@@ -157,6 +173,7 @@ export async function processZvooveInboundCandidate(inboundCandidateId: string):
     p_email: validation.fields.email,
     p_phone: validation.fields.phone,
     p_resume_token_hash: generateResumeTokenPlaceholderHash(),
+    p_personalnummer_source: personalnummerSource,
   });
 
   if (importError) {

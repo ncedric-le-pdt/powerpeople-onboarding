@@ -3,6 +3,7 @@ import { getZvooveCandidateFull, getZvooveEmployeeFull } from "./full-fetch";
 import type { ZvooveCandidateFull } from "./schemas/candidate-full";
 import type { ZvooveEmployeeFull } from "./schemas/employee-full";
 import type { ExportErrorCode } from "./errors";
+import type { PersonalnummerSource } from "../personalnummer-source";
 
 export type ResolvedExportIdentity =
   | { resolved: true; resourceType: "candidate"; resourceId: string; changed: boolean; candidate: ZvooveCandidateFull }
@@ -48,6 +49,29 @@ function toResolved(outcome: FetchOutcome & { success: true }, resourceId: strin
 }
 
 /**
+ * Provenance-aware Personalnummer match (Ticket 1). For
+ * "external_payroll_employee_number" (legacy/default), behavior is
+ * byte-for-byte identical to before this ticket. For "candidate_id" —
+ * the Cockpit -> Transfer -> Applicant workflow — the live resource's
+ * own `id` is the field that must match, never
+ * externalPayrollEmployeeNumber (which may still be null/unrelated at
+ * that stage). Both branches VERIFY an already-known resource id
+ * against a stored value; neither ever discovers or guesses one.
+ */
+function matchesPersonalnummer(
+  outcome: FetchOutcome & { success: true },
+  personalnummer: string,
+  personalnummerSource: PersonalnummerSource,
+): boolean {
+  if (personalnummerSource === "candidate_id") {
+    const liveId = outcome.resourceType === "candidate" ? outcome.candidate.id : outcome.employee.id;
+    return String(liveId) === personalnummer;
+  }
+  const epn = outcome.externalPayrollEmployeeNumber;
+  return epn !== null && epn !== undefined && String(epn) === personalnummer;
+}
+
+/**
  * Contract C (Ticket T9.2, final architecture gate) — the ONLY identity
  * resolution this export service performs. VERIFIES an already-known
  * resource id against the stored Personalnummer; it never DISCOVERS an
@@ -68,17 +92,22 @@ function toResolved(outcome: FetchOutcome & { success: true }, resourceId: strin
  * Any error other than a genuine 404 on the PRIMARY lookup aborts
  * immediately, with the fallback never attempted — mirrors
  * resolveZvooveResource's own "404-only" fallback discipline exactly.
+ *
+ * `personalnummerSource` defaults to "external_payroll_employee_number"
+ * so every existing caller (and every existing test) keeps today's
+ * exact behavior without passing it — see matchesPersonalnummer above
+ * for the one thing that changes when it's "candidate_id" instead.
  */
 export async function resolvePersonalnummerIdentity(
   personalnummer: string,
   storedResourceType: "candidate" | "employee",
   storedResourceId: string,
+  personalnummerSource: PersonalnummerSource = "external_payroll_employee_number",
 ): Promise<ResolvedExportIdentity> {
   const primary = await fetchByType(storedResourceType, storedResourceId);
 
   if (primary.success) {
-    const epn = primary.externalPayrollEmployeeNumber;
-    if (epn !== null && epn !== undefined && String(epn) === personalnummer) {
+    if (matchesPersonalnummer(primary, personalnummer, personalnummerSource)) {
       return toResolved(primary, storedResourceId, false);
     }
     return { resolved: false, errorCode: "personalnummer_mismatch" };
@@ -92,8 +121,7 @@ export async function resolvePersonalnummerIdentity(
   const fallback = await fetchByType(otherType, storedResourceId);
 
   if (fallback.success) {
-    const epn = fallback.externalPayrollEmployeeNumber;
-    if (epn !== null && epn !== undefined && String(epn) === personalnummer) {
+    if (matchesPersonalnummer(fallback, personalnummer, personalnummerSource)) {
       return toResolved(fallback, storedResourceId, true);
     }
     return { resolved: false, errorCode: "personalnummer_mismatch_after_fallback" };

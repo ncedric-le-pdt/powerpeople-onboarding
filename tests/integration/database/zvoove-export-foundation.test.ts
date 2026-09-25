@@ -123,6 +123,21 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
       expect(row.branch).toBe("Mannheim");
     });
 
+    test("1b. Ticket 1: the claim surfaces the link's personalnummer_source — default external_payroll_employee_number", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+
+      const rows = expectRpcSuccess(await acquireClaim(applicantId, "Mannheim")) as Array<Record<string, unknown>>;
+      expect(rows[0].personalnummer_source).toBe("external_payroll_employee_number");
+    });
+
+    test("1c. Ticket 1: a candidate_id-provenance link surfaces personalnummer_source='candidate_id' on the claim", async () => {
+      const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
+      await dbPool.query("update public.zvoove_links set personalnummer_source = 'candidate_id' where applicant_id = $1", [applicantId]);
+
+      const rows = expectRpcSuccess(await acquireClaim(applicantId, "Mannheim")) as Array<Record<string, unknown>>;
+      expect(rows[0].personalnummer_source).toBe("candidate_id");
+    });
+
     test("2. wrong branch cannot acquire a claim (P0002)", async () => {
       const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
       expectRpcError(await acquireClaim(applicantId, "Hannover"), "P0002");

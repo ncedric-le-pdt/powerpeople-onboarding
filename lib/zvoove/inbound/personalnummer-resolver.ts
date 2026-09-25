@@ -4,6 +4,26 @@ import type { ZvooveCandidate } from "../schemas/candidate";
 export type PersonalnummerResolution = { resolved: true; personalnummer: string } | { resolved: false };
 
 /**
+ * The Cockpit -> Transfer -> Applicant workflow's own identity
+ * boundary (Ticket 1) — a deliberate SIBLING to resolvePersonalnummer
+ * below, never a replacement of it. Callers must explicitly choose
+ * which resolver matches the workflow they're implementing; nothing
+ * here is auto-selected from candidate data.
+ *
+ * `candidate.id` is always present (the schema's own `required` list
+ * guarantees it), so — unlike resolvePersonalnummer — this can never
+ * fail to resolve for a candidate that itself resolved successfully via
+ * getZvooveCandidate. Kept async and shaped identically to
+ * resolvePersonalnummer purely so both are interchangeable at a call
+ * site that picks one based on the workflow, not the data.
+ */
+export async function resolvePersonalnummerFromCandidateId(
+  candidate: ZvooveCandidate,
+): Promise<PersonalnummerResolution> {
+  return { resolved: true, personalnummer: String(candidate.id) };
+}
+
+/**
  * The single, isolated boundary that decides a candidate's business
  * Personalnummer. Nothing outside this function may ever read
  * `candidate.id` (the Zvoove API resource id) and treat it as the

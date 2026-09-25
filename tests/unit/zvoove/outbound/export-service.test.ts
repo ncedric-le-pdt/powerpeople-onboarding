@@ -53,6 +53,7 @@ const CLAIM = {
   zvooveResourceId: "300006125",
   zvooveOfficeId: 100,
   branch: "Mannheim",
+  personalnummerSource: "external_payroll_employee_number" as const,
 };
 
 const PP_FIELDS = {
@@ -111,6 +112,18 @@ describe("exportApplicantToZvoove — claim acquisition gate", () => {
 });
 
 describe("exportApplicantToZvoove — identity resolution", () => {
+  test("the claim's personalnummerSource is forwarded to resolvePersonalnummerIdentity unchanged", async () => {
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: {} });
+    await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(mockResolve).toHaveBeenCalledWith(
+      CLAIM.personalnummer,
+      CLAIM.resourceType,
+      CLAIM.zvooveResourceId,
+      CLAIM.personalnummerSource,
+    );
+  });
+
   test("unchanged identity proceeds without calling reconcile", async () => {
     mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: {} });
     // targets empty (blank PP fields) + current empty -> already current

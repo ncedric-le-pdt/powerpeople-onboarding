@@ -64,6 +64,7 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
     claim.personalnummer,
     claim.resourceType,
     claim.zvooveResourceId ?? "",
+    claim.personalnummerSource,
   );
 
   if (!identity.resolved) {

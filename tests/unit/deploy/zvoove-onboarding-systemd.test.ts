@@ -40,11 +40,14 @@ describe("zvoove onboarding systemd artifacts (Ticket T8A — inert, not install
     }
   });
 
-  test("the required safety README exists and prominently warns against installing", () => {
+  test("the README still documents its T8B/T0 prerequisite history and now also its cutover relationship with the discovery timer (Tickets 2-5)", () => {
     const readme = read(README_PATH);
-    expect(readme).toMatch(/DO NOT install, enable, or start/i);
     expect(readme).toMatch(/T8B/);
     expect(readme.toLowerCase()).toContain("t0");
+    // Superseded-by-discovery-timer status note, not a blanket
+    // do-not-install warning — this unit is now live in production.
+    expect(readme).toMatch(/zvoove-discovery/);
+    expect(readme.toLowerCase()).toContain("cutover");
   });
 
   test("neither the onboarding-cycle module nor the route introduces activation/T0/historical-filtering logic", () => {
