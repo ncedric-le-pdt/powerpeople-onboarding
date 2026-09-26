@@ -220,6 +220,7 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   },
   { name: "requeue_blocked_zvoove_invitation", args: { p_invitation_id: ZERO_UUID } },
   { name: "zvoove_invitation_claim_staleness_threshold", args: {} },
+  { name: "zvoove_invitation_failed_backoff_threshold", args: {} },
 ];
 
 const BUSINESS_TABLES = [
