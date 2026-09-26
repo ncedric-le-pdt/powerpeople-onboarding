@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getZvooveCandidateList } from "../candidate-list-service";
 import { processZvooveInboundCandidate } from "./processing-service";
+import type { ZvooveErrorCode } from "../errors";
 
 // Statuses this sweep treats as "already settled, never touch again" —
 // either successfully imported, or blocked pending a manual,
@@ -24,12 +25,49 @@ const TERMINAL_OR_ADMIN_BLOCKED_STATUSES = new Set([
 // larger is treated as anomalous rather than trusted outright.
 const MAX_CANDIDATES_PER_SWEEP = 50;
 
-export type DiscoverySweepSummary = {
-  listedCount: number;
-  eligibleCount: number;
-  processedCount: number;
-  outcomes: Record<string, number>;
-};
+// Discriminated on `outcome` so a genuine "we successfully performed
+// discovery, and there happen to be zero relevant candidates today"
+// cycle (outcome: "completed", zero counts) is never indistinguishable
+// from a sweep that could not reliably perform discovery at all — the
+// two were previously conflated into the same zero-count shape, which
+// hid a real failure behind what looked like a healthy empty cycle.
+// Two distinct failure shapes exist, deliberately not merged into one:
+//
+//   - "list_failed": the Zvoove candidate-list call itself failed.
+//     `reason` carries the underlying ZvooveError code (e.g.
+//     "configuration_error" for a missing ZVOOVE_API_KEY, "unauthorized"/
+//     "server_error"/"timeout"/etc. for every other list-call failure)
+//     straight through, unchanged — the same "never invent a
+//     distinction the upstream contract doesn't already give you"
+//     discipline classifyOnboardingCycle's own doc comment describes
+//     for ingestion's `reason === "configuration_error"`.
+//
+//   - "prerequisite_failed": a DB read this sweep depends on before it
+//     can even attempt the Zvoove call (the office-mapping lookup) or
+//     before it can decide which candidates are worth attempting (the
+//     known-candidates lookup) failed. `reason` here is a raw Postgres/
+//     Supabase error code (or "UNKNOWN"), never a ZvooveErrorCode —
+//     this is never a Zvoove-side failure, so it must never be labeled
+//     as one. `stage` records which of the two lookups failed, purely
+//     for operational triage; the classifier treats both identically.
+//
+// A per-candidate failure (a discover-RPC error, or
+// processZvooveInboundCandidate throwing/returning a failure outcome
+// for one candidate) is deliberately NOT represented here — those stay
+// inside `outcomes` on the "completed" branch, exactly as before: the
+// list call and both prerequisite lookups succeeded, only one
+// candidate's own processing didn't, which is an ordinary per-candidate
+// business outcome, not a discovery-infrastructure failure.
+export type DiscoverySweepSummary =
+  | {
+      outcome: "completed";
+      listedCount: number;
+      eligibleCount: number;
+      processedCount: number;
+      outcomes: Record<string, number>;
+    }
+  | { outcome: "list_failed"; reason: ZvooveErrorCode }
+  | { outcome: "prerequisite_failed"; stage: "office_lookup" | "known_candidates_lookup"; reason: string };
 
 // en-CA is the one built-in Intl locale that formats as YYYY-MM-DD
 // directly — used purely as a formatting shortcut, not a locale choice
@@ -70,13 +108,24 @@ export function previousBerlinCalendarDay(now: Date = new Date()): string {
   return previous.toISOString().slice(0, 10);
 }
 
-async function getMappedOfficeIds(supabase: ReturnType<typeof createAdminClient>): Promise<number[] | null> {
+// A DB error looking up office mappings (ok: false) is a prerequisite
+// failure — distinct from a successful lookup that legitimately finds
+// zero mapped offices (ok: true, officeIds: []), which is a normal,
+// not-yet-onboarded-any-office state, same category as ingestion's own
+// "not_activated". Previously both collapsed into the same `null`
+// return, indistinguishable from each other by the caller.
+type OfficeIdsLookupResult = { ok: true; officeIds: number[] } | { ok: false; reason: string };
+
+async function getMappedOfficeIds(supabase: ReturnType<typeof createAdminClient>): Promise<OfficeIdsLookupResult> {
   const { data, error } = await supabase.from("zvoove_office_branches").select("zvoove_office_id");
   if (error) {
     console.error("zvoove_discovery_office_lookup_failed", { code: error.code ?? "UNKNOWN" });
-    return null;
+    return { ok: false, reason: error.code ?? "UNKNOWN" };
   }
-  return (data as { zvoove_office_id: number }[] | null)?.map((row) => row.zvoove_office_id) ?? [];
+  return {
+    ok: true,
+    officeIds: (data as { zvoove_office_id: number }[] | null)?.map((row) => row.zvoove_office_id) ?? [],
+  };
 }
 
 /**
@@ -100,9 +149,14 @@ async function getMappedOfficeIds(supabase: ReturnType<typeof createAdminClient>
 export async function runZvooveCandidateListDiscoverySweep(): Promise<DiscoverySweepSummary> {
   const supabase = createAdminClient();
 
-  const officeIds = await getMappedOfficeIds(supabase);
-  if (!officeIds || officeIds.length === 0) {
-    return { listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} };
+  const officeLookup = await getMappedOfficeIds(supabase);
+  if (!officeLookup.ok) {
+    return { outcome: "prerequisite_failed", stage: "office_lookup", reason: officeLookup.reason };
+  }
+
+  const officeIds = officeLookup.officeIds;
+  if (officeIds.length === 0) {
+    return { outcome: "completed", listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} };
   }
 
   const listResult = await getZvooveCandidateList({
@@ -113,12 +167,12 @@ export async function runZvooveCandidateListDiscoverySweep(): Promise<DiscoveryS
 
   if (!listResult.success) {
     console.error("zvoove_discovery_list_failed", { code: listResult.error.code });
-    return { listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} };
+    return { outcome: "list_failed", reason: listResult.error.code };
   }
 
   const candidateIds = listResult.candidates.map((c) => String(c.candidateId));
   if (candidateIds.length === 0) {
-    return { listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} };
+    return { outcome: "completed", listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} };
   }
 
   const { data: knownRows, error: knownError } = await supabase
@@ -128,7 +182,7 @@ export async function runZvooveCandidateListDiscoverySweep(): Promise<DiscoveryS
 
   if (knownError) {
     console.error("zvoove_discovery_known_lookup_failed", { code: knownError.code ?? "UNKNOWN" });
-    return { listedCount: candidateIds.length, eligibleCount: 0, processedCount: 0, outcomes: {} };
+    return { outcome: "prerequisite_failed", stage: "known_candidates_lookup", reason: knownError.code ?? "UNKNOWN" };
   }
 
   const knownStatusByResourceId = new Map<string, string>(
@@ -179,5 +233,5 @@ export async function runZvooveCandidateListDiscoverySweep(): Promise<DiscoveryS
     outcomes[outcomeKey] = (outcomes[outcomeKey] ?? 0) + 1;
   }
 
-  return { listedCount: candidateIds.length, eligibleCount: eligibleIds.length, processedCount, outcomes };
+  return { outcome: "completed", listedCount: candidateIds.length, eligibleCount: eligibleIds.length, processedCount, outcomes };
 }

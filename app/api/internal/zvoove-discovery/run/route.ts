@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { runZvooveDiscoveryCycle } from "@/lib/zvoove/discovery-cycle";
+import { runZvooveDiscoveryCycle, classifyDiscoveryCycle } from "@/lib/zvoove/discovery-cycle";
 
 // Node APIs (crypto.timingSafeEqual) — this route can never run on the
 // Edge runtime, same reasoning as the other internal cron routes.
@@ -60,11 +60,25 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError("Unauthorized.", 401);
   }
 
+  let summary;
   try {
-    const summary = await runZvooveDiscoveryCycle();
-    return Response.json(summary, { status: 200 });
+    summary = await runZvooveDiscoveryCycle();
   } catch {
+    // Should never happen — runZvooveDiscoveryCycle's own runStage
+    // helper already catches every stage's own exception. This is the
+    // final defensive net for a bug in the orchestrator's own glue
+    // code, not an expected path. No summary exists to return.
     console.error("zvoove_discovery_cycle_unexpected_error");
     return jsonError("Internal error.", 500);
   }
+
+  const classification = classifyDiscoveryCycle(summary);
+  const status =
+    classification === "unexpected_error"
+      ? 500
+      : classification === "configuration_missing" || classification === "discovery_unavailable"
+        ? 503
+        : 200;
+
+  return Response.json(summary, { status });
 }
