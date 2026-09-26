@@ -1817,6 +1817,31 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     await dbPool.query("update public.applicant_invitations set claimed_at = now() - interval '1 hour' where id = $1", [invitationId]);
   }
 
+  async function ageInvitationFailure(invitationId: string) {
+    await dbPool.query("update public.applicant_invitations set last_attempted_at = now() - interval '1 hour' where id = $1", [invitationId]);
+  }
+
+  /** Claims, creates an attempt, and finalizes it as 'failed' — the exact precondition every failed-reclaim-backoff test starts from. */
+  async function claimAndFailInvitation(invitationId: string, errorCode = "provider_error"): Promise<void> {
+    const claimed = expectRpcSuccess(await claimInvitation(invitationId)) as InvitationRow[];
+    const attempt = expectRpcSuccess(
+      await client.rpc("create_zvoove_invitation_attempt", {
+        p_invitation_id: invitationId,
+        p_claim_token: claimed[0].claim_token,
+        p_token_hash: placeholderHash(),
+        p_expires_at: threeDaysFromNow(),
+      }),
+    ) as { attempt_id: string }[];
+    expectRpcSuccess(
+      await client.rpc("finalize_zvoove_invitation_attempt", {
+        p_attempt_id: attempt[0].attempt_id,
+        p_claim_token: claimed[0].claim_token,
+        p_status: "failed",
+        p_error_code: errorCode,
+      }),
+    );
+  }
+
   const INVITATION_LIFECYCLE_TEST_DECLARATIONS = {
     p_information_correct: true,
     p_privacy_notice_acknowledged: true,
@@ -2184,6 +2209,44 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
       });
     });
 
+    describe("failed reclaim backoff (zvoove-invitation-failed-reclaim-backoff ticket)", () => {
+      test("a freshly-failed invitation cannot be reclaimed immediately", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        await claimAndFailInvitation(invitation.id);
+
+        const immediateRetry = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+        expect(immediateRetry).toEqual([]);
+
+        const { data } = await client.from("applicant_invitations").select("status, claim_token").eq("id", invitation.id).single();
+        expect(data).toMatchObject({ status: "failed", claim_token: null }); // untouched — never moved to 'claimed'
+      });
+
+      test("a failed invitation past the backoff threshold can be reclaimed with a new, different fencing token", async () => {
+        const { inboundId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        await claimAndFailInvitation(invitation.id);
+        await ageInvitationFailure(invitation.id);
+
+        const retry = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        expect(retry[0].status).toBe("claimed");
+        expect(retry[0].claim_token).toBeTruthy();
+      });
+
+      test("a failed invitation past the backoff threshold whose applicant is no longer in_progress still cannot be reclaimed (eligibility gate is independent of backoff)", async () => {
+        const { inboundId, applicantId } = await importAndGetApplicant();
+        const invitation = await reconcileAndGetInvitation(inboundId);
+        await claimAndFailInvitation(invitation.id);
+        await ageInvitationFailure(invitation.id);
+        await submitApplicant(applicantId);
+
+        const retry = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
+
+        expect(retry).toEqual([]);
+      });
+    });
+
     describe("claim/reclaim lifecycle eligibility (invitation-lifecycle-eligibility ticket)", () => {
       test("a pending invitation whose applicant submits before claim cannot be claimed", async () => {
         const { inboundId, applicantId } = await importAndGetApplicant();
@@ -2202,27 +2265,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
       test("a failed invitation whose applicant submits before retry cannot be reclaimed", async () => {
         const { inboundId, applicantId } = await importAndGetApplicant();
         const invitation = await reconcileAndGetInvitation(inboundId);
-        const claimed = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
-        const attempt = expectRpcSuccess(
-          await client.rpc("create_zvoove_invitation_attempt", {
-            p_invitation_id: invitation.id,
-            p_claim_token: claimed[0].claim_token,
-            p_token_hash: placeholderHash(),
-            p_expires_at: threeDaysFromNow(),
-          }),
-        ) as { attempt_id: string }[];
-        expectRpcSuccess(
-          await client.rpc("finalize_zvoove_invitation_attempt", {
-            p_attempt_id: attempt[0].attempt_id,
-            p_claim_token: claimed[0].claim_token,
-            p_status: "failed",
-            p_error_code: "provider_error",
-          }),
-        );
+        await claimAndFailInvitation(invitation.id);
 
         const { data: statusBefore } = await client.from("applicant_invitations").select("status").eq("id", invitation.id).single();
         expect(statusBefore!.status).toBe("failed");
 
+        // Aged past the failed-reclaim backoff so this test isolates the
+        // eligibility gate: the retry below must fail on applicant status
+        // alone, not merely because the backoff hasn't elapsed yet (see
+        // the "failed reclaim backoff" describe block for that case).
+        await ageInvitationFailure(invitation.id);
         await submitApplicant(applicantId);
 
         const retryAttempt = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
@@ -2547,7 +2599,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
           .single();
         expect(invitationAfter).toMatchObject({ status: "failed", claim_token: null, last_error_code: "MISSING_SENDER_CONFIG" });
 
-        // Retryable: a fresh claim succeeds.
+        // Retryable once the failed-reclaim backoff has elapsed (see the
+        // "failed reclaim backoff" describe block below for the immediate
+        // case) — a fresh claim then succeeds.
+        await ageInvitationFailure(invitation.id);
         const retryClaim = expectRpcSuccess(await claimInvitation(invitation.id)) as InvitationRow[];
         expect(retryClaim[0].status).toBe("claimed");
       });
@@ -2882,6 +2937,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
           p_error_code: "provider_error",
         }),
       );
+      // Past the failed-reclaim backoff (see "failed reclaim backoff"
+      // above) — otherwise this worker's own retry would immediately be
+      // rejected as not-yet-claimable, not exercising retry semantics.
+      await ageInvitationFailure(invitation.id);
 
       pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-targeted-retry" }, error: null });
       const result = await processInvitationForApplicant(applicantId);
@@ -3444,6 +3503,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
         expect(attemptsAfterFailure).toHaveLength(1);
         const failedAttempt = attemptsAfterFailure![0];
         expect(failedAttempt.status).toBe("failed");
+
+        // Past the failed-reclaim backoff (zvoove_invitation_failed_
+        // backoff_threshold) — otherwise this retry pass would find the
+        // row not-yet-claimable and this test would prove nothing about
+        // retry semantics.
+        await dbPool.query("update public.applicant_invitations set last_attempted_at = now() - interval '1 hour' where id = $1", [
+          invitationAfterFailure!.id,
+        ]);
 
         fetchStub.setChangelogPage(0, emptyChangelogPage());
         pipelineResendSendMock.mockResolvedValueOnce({ data: { id: "msg-e-retry" }, error: null });
