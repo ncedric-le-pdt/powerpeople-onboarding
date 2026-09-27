@@ -72,7 +72,7 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
     const summary = await runZvooveCandidateListDiscoverySweep();
 
-    expect(summary).toEqual({ listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} });
+    expect(summary).toEqual({ outcome: "completed", listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} });
     expect(fromMock).toHaveBeenCalledTimes(1); // office lookup only — no known-candidates SELECT
     expect(processZvooveInboundCandidateMock).not.toHaveBeenCalled();
   });
@@ -88,7 +88,7 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
     const summary = await runZvooveCandidateListDiscoverySweep();
 
-    expect(summary).toEqual({ listedCount: 1, eligibleCount: 0, processedCount: 0, outcomes: {} });
+    expect(summary).toEqual({ outcome: "completed", listedCount: 1, eligibleCount: 0, processedCount: 0, outcomes: {} });
     expect(rpcMock).not.toHaveBeenCalled();
     expect(processZvooveInboundCandidateMock).not.toHaveBeenCalled();
   });
@@ -106,7 +106,7 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
       const summary = await runZvooveCandidateListDiscoverySweep();
 
-      expect(summary).toEqual({ listedCount: 1, eligibleCount: 0, processedCount: 0, outcomes: {} });
+      expect(summary).toEqual({ outcome: "completed", listedCount: 1, eligibleCount: 0, processedCount: 0, outcomes: {} });
       expect(processZvooveInboundCandidateMock).not.toHaveBeenCalled();
     },
   );
@@ -124,7 +124,7 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
     const summary = await runZvooveCandidateListDiscoverySweep();
 
-    expect(summary).toEqual({ listedCount: 1, eligibleCount: 1, processedCount: 1, outcomes: { imported: 1 } });
+    expect(summary).toEqual({ outcome: "completed", listedCount: 1, eligibleCount: 1, processedCount: 1, outcomes: { imported: 1 } });
     expect(rpcMock).toHaveBeenCalledWith("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: "100007158" });
     expect(processZvooveInboundCandidateMock).toHaveBeenCalledWith("inbound-row-1", "candidate_id");
     expect(processZvooveInboundCandidateMock).toHaveBeenCalledTimes(1);
@@ -145,6 +145,7 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
       const summary = await runZvooveCandidateListDiscoverySweep();
 
+      if (summary.outcome !== "completed") throw new Error("expected a completed summary");
       expect(summary.processedCount).toBe(1);
       expect(processZvooveInboundCandidateMock).toHaveBeenCalledWith("inbound-row-1", "candidate_id");
     },
@@ -173,7 +174,7 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
     });
     const summary2 = await runZvooveCandidateListDiscoverySweep();
 
-    expect(summary2).toEqual({ listedCount: 1, eligibleCount: 0, processedCount: 0, outcomes: {} });
+    expect(summary2).toEqual({ outcome: "completed", listedCount: 1, eligibleCount: 0, processedCount: 0, outcomes: {} });
     expect(processZvooveInboundCandidateMock).toHaveBeenCalledTimes(1); // still just the one call from sweep 1
   });
 
@@ -197,31 +198,55 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
     const summary = await runZvooveCandidateListDiscoverySweep();
 
+    if (summary.outcome !== "completed") throw new Error("expected a completed summary");
     expect(summary.processedCount).toBe(2);
     expect(summary.outcomes).toEqual({ imported: 1, email_missing: 1 });
   });
 
   describe("error handling", () => {
-    test("a list-call failure (timeout/network/5xx/401/403/429/malformed) makes no state change and returns an empty summary", async () => {
-      fromMock.mockReturnValueOnce(officeBranchesLookup([100]));
-      getZvooveCandidateListMock.mockResolvedValueOnce({ success: false, error: { code: "server_error" } });
+    test.each([
+      ["configuration_error", "ZVOOVE_API_KEY missing"],
+      ["unauthorized", "candidate-list 401"],
+      ["forbidden", "candidate-list 403"],
+      ["rate_limited", "candidate-list 429"],
+      ["server_error", "candidate-list 5xx"],
+      ["timeout", "candidate-list network timeout"],
+      ["network_error", "candidate-list fetch/network exception"],
+      ["invalid_response", "candidate-list malformed/unparseable body"],
+      ["unexpected_status", "candidate-list undocumented status code"],
+    ])(
+      "a candidate-list call failure (%s: %s) is surfaced as outcome='list_failed' with its reason, makes no state change, and never masquerades as a healthy empty cycle",
+      async (code) => {
+        fromMock.mockReturnValueOnce(officeBranchesLookup([100]));
+        getZvooveCandidateListMock.mockResolvedValueOnce({ success: false, error: { code } });
 
-      const summary = await runZvooveCandidateListDiscoverySweep();
+        const summary = await runZvooveCandidateListDiscoverySweep();
 
-      expect(summary).toEqual({ listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} });
-      expect(rpcMock).not.toHaveBeenCalled();
-    });
+        expect(summary).toEqual({ outcome: "list_failed", reason: code });
+        expect(rpcMock).not.toHaveBeenCalled();
+        expect(processZvooveInboundCandidateMock).not.toHaveBeenCalled();
+      },
+    );
 
-    test("an office-mapping lookup failure aborts safely before any Zvoove call", async () => {
+    test("an office-mapping lookup failure is surfaced as a prerequisite_failed outcome, never a healthy empty cycle, and aborts before any Zvoove call", async () => {
       fromMock.mockReturnValueOnce({ select: () => Promise.resolve({ data: null, error: { code: "UNKNOWN" } }) });
 
       const summary = await runZvooveCandidateListDiscoverySweep();
 
-      expect(summary).toEqual({ listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} });
+      expect(summary).toEqual({ outcome: "prerequisite_failed", stage: "office_lookup", reason: "UNKNOWN" });
       expect(getZvooveCandidateListMock).not.toHaveBeenCalled();
     });
 
-    test("a known-candidates lookup failure aborts safely without processing anything", async () => {
+    test("a legitimately empty office-mapping table (no error, zero rows) is still a healthy completed cycle, distinct from a lookup failure", async () => {
+      fromMock.mockReturnValueOnce(officeBranchesLookup([]));
+
+      const summary = await runZvooveCandidateListDiscoverySweep();
+
+      expect(summary).toEqual({ outcome: "completed", listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} });
+      expect(getZvooveCandidateListMock).not.toHaveBeenCalled();
+    });
+
+    test("a known-candidates lookup failure is surfaced as a prerequisite_failed outcome, never a healthy empty cycle, and aborts without processing anything", async () => {
       fromMock
         .mockReturnValueOnce(officeBranchesLookup([100]))
         .mockReturnValueOnce({ select: () => ({ in: () => Promise.resolve({ data: null, error: { code: "UNKNOWN" } }) }) });
@@ -232,11 +257,11 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
       const summary = await runZvooveCandidateListDiscoverySweep();
 
-      expect(summary).toEqual({ listedCount: 1, eligibleCount: 0, processedCount: 0, outcomes: {} });
+      expect(summary).toEqual({ outcome: "prerequisite_failed", stage: "known_candidates_lookup", reason: "UNKNOWN" });
       expect(processZvooveInboundCandidateMock).not.toHaveBeenCalled();
     });
 
-    test("a candidate that throws during processing is tallied as unexpected_error and does not stop the sweep", async () => {
+    test("a candidate that throws during processing is tallied as unexpected_error and does not stop the sweep, without becoming a list_failed outcome (the list call itself succeeded)", async () => {
       fromMock
         .mockReturnValueOnce(officeBranchesLookup([100]))
         .mockReturnValueOnce(knownCandidatesLookup([]));
@@ -249,10 +274,12 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
       const summary = await runZvooveCandidateListDiscoverySweep();
 
+      expect(summary.outcome).toBe("completed");
+      if (summary.outcome !== "completed") throw new Error("expected a completed summary");
       expect(summary.outcomes).toEqual({ unexpected_error: 1 });
     });
 
-    test("a discover-RPC failure for one candidate is skipped, never thrown, never blocks other candidates in the same sweep", async () => {
+    test("a discover-RPC failure for one candidate is skipped, never thrown, never blocks other candidates in the same sweep, and never becomes a list_failed outcome", async () => {
       fromMock
         .mockReturnValueOnce(officeBranchesLookup([100]))
         .mockReturnValueOnce(knownCandidatesLookup([]));
@@ -270,6 +297,8 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
 
       const summary = await runZvooveCandidateListDiscoverySweep();
 
+      expect(summary.outcome).toBe("completed");
+      if (summary.outcome !== "completed") throw new Error("expected a completed summary");
       expect(summary.processedCount).toBe(1);
       expect(processZvooveInboundCandidateMock).toHaveBeenCalledTimes(1);
     });
