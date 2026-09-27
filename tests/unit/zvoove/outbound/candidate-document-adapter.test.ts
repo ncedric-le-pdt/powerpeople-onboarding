@@ -1,4 +1,4 @@
-import { describe, test, expect, vi, beforeEach } from "vitest";
+import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -404,5 +404,147 @@ describe("exportDocumentToCandidate — Ticket T11.4 shared-AE orchestration (id
 
     expect(mockPostJson).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ contactTypeId: "AE" }));
     expect(mockPostJson).not.toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ contactTypeId: "PA" }));
+  });
+});
+
+describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnostic log (CREATE vs FILE UPLOAD 400 investigation)", () => {
+  const ALLOWED_LOG_KEYS = ["stage", "route", "httpStatus", "errorCode", "problem"];
+  const PROBLEM = {
+    status: 400,
+    title: "One or more validation errors occurred.",
+    validationFields: ["ContactTypeId"],
+    traceId: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    detailPresent: true,
+    detailLength: 42,
+  };
+  const AE_FILE = { ...FILE, kontaktType: "AE" as const, filename: "Personalausweis-Max-Mustermann.pdf" };
+
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    consoleErrorSpy.mockRestore();
+    vi.useRealTimers();
+  });
+
+  function rejectionLogs(): unknown[][] {
+    return (consoleErrorSpy.mock.calls as unknown[][]).filter((call) => call[0] === "zvoove_document_write_rejected");
+  }
+
+  function expectOnlyWhitelistedContent(payload: Record<string, unknown>) {
+    for (const key of Object.keys(payload)) {
+      expect(ALLOWED_LOG_KEYS).toContain(key);
+    }
+    const serialized = JSON.stringify(payload);
+    expect(serialized).not.toContain(CANDIDATE_ID);
+    expect(serialized).not.toContain(AE_FILE.filename);
+    expect(serialized).not.toContain(AE_FILE.mimeType);
+    expect(serialized).not.toContain(CHECKSUM);
+  }
+
+  test("CREATE 400 emits exactly one log with stage candidate_contact_create, and the outcome stays reconciliation_required / unexpected_status / 400", async () => {
+    vi.useFakeTimers();
+    mockGet.mockResolvedValueOnce(contactsResponse([])).mockResolvedValue(contactsResponse([]));
+    mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400, problem: PROBLEM } });
+
+    const pending = exportDocumentToCandidate(AE_FILE);
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 400 });
+    expect(mockPostMultipart).not.toHaveBeenCalled();
+    const logs = rejectionLogs();
+    expect(logs).toHaveLength(1);
+    expect(logs[0][1]).toEqual({ stage: "candidate_contact_create", route: "AE", httpStatus: 400, errorCode: "unexpected_status", problem: PROBLEM });
+    expectOnlyWhitelistedContent(logs[0][1] as Record<string, unknown>);
+  });
+
+  test("FILE UPLOAD 400 (existing Kontakt reused) emits exactly one log with stage candidate_contact_file_upload, outcome unchanged", async () => {
+    vi.useFakeTimers();
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([{ id: 3, contactTypeId: "AE" }]))
+      .mockResolvedValueOnce(filesResponse([]))
+      .mockResolvedValue(filesResponse([]));
+    mockPostMultipart.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400, problem: PROBLEM } });
+
+    const pending = exportDocumentToCandidate(AE_FILE);
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 400 });
+    expect(mockPostJson).not.toHaveBeenCalled();
+    const logs = rejectionLogs();
+    expect(logs).toHaveLength(1);
+    expect(logs[0][1]).toEqual({ stage: "candidate_contact_file_upload", route: "AE", httpStatus: 400, errorCode: "unexpected_status", problem: PROBLEM });
+    expectOnlyWhitelistedContent(logs[0][1] as Record<string, unknown>);
+  });
+
+  test("a 400 without a problem summary still logs, simply without a problem key", async () => {
+    vi.useFakeTimers();
+    mockGet.mockResolvedValueOnce(contactsResponse([])).mockResolvedValue(contactsResponse([]));
+    mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400 } });
+
+    const pending = exportDocumentToCandidate(AE_FILE);
+    await vi.runAllTimersAsync();
+    await pending;
+
+    const logs = rejectionLogs();
+    expect(logs).toHaveLength(1);
+    expect(logs[0][1]).toStrictEqual({ stage: "candidate_contact_create", route: "AE", httpStatus: 400, errorCode: "unexpected_status" });
+  });
+
+  test("reusing an existing Kontakt with a successful upload emits no rejection log (and no CREATE)", async () => {
+    mockGet.mockResolvedValueOnce(contactsResponse([{ id: 3, contactTypeId: "AE" }])).mockResolvedValueOnce(filesResponse([]));
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 3, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+
+    const result = await exportDocumentToCandidate(AE_FILE);
+
+    expect(result).toEqual({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 3, zvooveContactDbId: 0 });
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(rejectionLogs()).toHaveLength(0);
+  });
+
+  // 400 only: every other HTTP status and every transport failure must stay
+  // exactly as silent as before this diagnostic patch.
+  const NON_400_ERRORS = [
+    ["404", { code: "not_found" as const, status: 404 }],
+    ["422", { code: "unexpected_status" as const, status: 422 }],
+    ["429", { code: "rate_limited" as const, status: 429 }],
+    ["500", { code: "server_error" as const, status: 500 }],
+    ["network_error", { code: "network_error" as const }],
+    ["timeout", { code: "timeout" as const }],
+  ] as const;
+
+  test.each(NON_400_ERRORS)("CREATE %s does NOT emit the diagnostic log", async (_label, error) => {
+    vi.useFakeTimers();
+    mockGet.mockResolvedValueOnce(contactsResponse([])).mockResolvedValue(contactsResponse([]));
+    mockPostJson.mockResolvedValue({ success: false, error });
+
+    const pending = exportDocumentToCandidate(AE_FILE);
+    await vi.runAllTimersAsync();
+    await pending;
+
+    expect(mockPostJson).toHaveBeenCalledTimes(1);
+    expect(rejectionLogs()).toHaveLength(0);
+  });
+
+  test.each(NON_400_ERRORS)("FILE UPLOAD %s does NOT emit the diagnostic log", async (_label, error) => {
+    vi.useFakeTimers();
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([{ id: 3, contactTypeId: "AE" }]))
+      .mockResolvedValueOnce(filesResponse([]))
+      .mockResolvedValue(filesResponse([]));
+    mockPostMultipart.mockResolvedValue({ success: false, error });
+
+    const pending = exportDocumentToCandidate(AE_FILE);
+    await vi.runAllTimersAsync();
+    await pending;
+
+    expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+    expect(rejectionLogs()).toHaveLength(0);
   });
 });

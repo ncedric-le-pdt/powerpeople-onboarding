@@ -1,6 +1,11 @@
+import type { ZvooveProblemSummary } from "./problem-details";
+
 // Closed error model for every Zvoove call. Deliberately carries only a
-// code and (where applicable) the HTTP status — never a response body,
-// header value, or API key, so it's always safe to log or return as-is.
+// code, (where applicable) the HTTP status, and — for a write rejected
+// with HTTP 400 only — an optional, explicitly whitelisted and sanitized
+// diagnostic summary of the documented ProblemDetails body (see
+// problem-details.ts). Never a RAW response body, header value, or API
+// key, so it's always safe to log or return as-is.
 //
 // Callers (the future resource resolver in particular) must be able to
 // tell a genuine "this resource doesn't exist" (not_found) apart from
@@ -23,6 +28,7 @@ export type ZvooveErrorCode =
 export type ZvooveError = {
   code: ZvooveErrorCode;
   status?: number;
+  problem?: ZvooveProblemSummary;
 };
 
 const SAFE_MESSAGES: Record<ZvooveErrorCode, string> = {
