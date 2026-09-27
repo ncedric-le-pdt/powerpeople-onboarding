@@ -6,6 +6,24 @@ over the loopback interface. See `powerpeople-zvoove-discovery.service`
 and `powerpeople-zvoove-discovery.timer` for what each unit actually
 does.
 
+## Current production status
+
+`powerpeople-zvoove-discovery.timer` is the production discovery
+architecture — cutover from the legacy `powerpeople-zvoove-onboarding.timer`
+is complete (see "Cutover sequence" below). The legacy onboarding timer
+must remain disabled, kept only as the rollback path (see "Rollback"
+below).
+
+This timer may itself be intentionally stopped/disabled for controlled
+maintenance or UAT (e.g. to pause automatic candidate import) and
+re-enabled afterward — that is expected operational use, not a
+regression. Check `systemctl is-enabled`/`is-active` for its current
+state rather than assuming from this document.
+
+The "Cutover sequence" and "One-time setup" sections below are kept as
+the runbook for re-provisioning this timer on a new host or for
+disaster recovery — they are no longer pending work.
+
 **This replaces `powerpeople-zvoove-onboarding.timer` (the changelog-
 based sweep) for new-candidate discovery — the two are deliberately
 never run enabled at the same time.** The changelog timer's own
@@ -26,6 +44,9 @@ applicant — claim fencing prevents that), but incorrectly blocked in
 of the two sweeps enabled at a time removes this race entirely.
 
 ## Cutover sequence (controlled production activation)
+
+**Completed in production** — retained as the runbook for a future
+re-provisioning or disaster-recovery rebuild, not as an open step.
 
 Do this in order, never skipping a step, and never enabling both timers
 at once:
@@ -83,6 +104,9 @@ The old implementation is never deleted specifically so this rollback
 is always available as a plain systemd command, not a code change.
 
 ## One-time setup
+
+**Completed in production** — retained as the runbook for a future
+re-provisioning or disaster-recovery rebuild, not as an open step.
 
 1. Add the shared secret (never the same value as
    `ZVOOVE_ONBOARDING_CRON_SECRET` or `DOCUMENT_REMINDER_CRON_SECRET`):
