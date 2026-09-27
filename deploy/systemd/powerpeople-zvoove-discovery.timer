@@ -1,8 +1,15 @@
 # Schedules powerpeople-zvoove-discovery.service (see that file).
 #
-# DO NOT INSTALL/ENABLE/START THIS UNIT YET — see
-# deploy/systemd/README-zvoove-discovery.md. It must be installed
-# disabled first and activated only after deployment verification.
+# PRODUCTION STATUS: this is the production discovery timer/schedule —
+# cutover from the legacy powerpeople-zvoove-onboarding.timer to this
+# one is complete (see deploy/systemd/README-zvoove-discovery.md). The
+# legacy onboarding timer must remain disabled. This timer itself may
+# be intentionally stopped/disabled for controlled maintenance or UAT
+# (and re-enabled afterward) without that being a regression — check
+# `systemctl is-enabled`/`is-active` for its current state rather than
+# assuming from this comment. The same README's "One-time setup" and
+# "Cutover sequence" steps remain the runbook for re-provisioning this
+# on a new host or for disaster recovery.
 #
 # OnCalendar: runs on a fixed wall-clock grid, every 10 seconds
 # (seconds field stepping 0/10). Unlike a boot- or last-activation-
@@ -11,6 +18,15 @@
 # timer never depends on the machine's boot age (see the sibling
 # document-reminder/zvoove-onboarding timers for the production
 # incident this design already avoids).
+#
+# AccuracySec: required for the "every 10 seconds, on the grid" claim
+# above to actually hold. systemd's default AccuracySec is 1 minute,
+# which lets it fire anywhere in a randomized window around each
+# nominal OnCalendar point (to coalesce wake-ups system-wide) instead
+# of precisely on the 0/10/20/30/40/50-second grid. Without a tight
+# AccuracySec here, real-world jitter can push a cycle close to a
+# minute later than intended, undermining the fast (~10s) discovery
+# turnaround this timer exists for.
 #
 # Overlap safety comes entirely from systemd's own single-instance-per-
 # unit-name behavior, never from this schedule's spacing: a start
@@ -31,6 +47,7 @@ Description=Run the PowerPeople Zvoove candidate-list discovery sweep every 10 s
 
 [Timer]
 OnCalendar=*-*-* *:*:0/10
+AccuracySec=1us
 Persistent=true
 
 [Install]

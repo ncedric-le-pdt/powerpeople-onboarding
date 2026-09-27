@@ -76,7 +76,24 @@ describe("zvoove candidate-list discovery timer schedule (Tickets 2-5)", () => {
     expect(timer).not.toMatch(/OnUnitActiveSec=/);
   });
 
-  test("carries its own do-not-install activation gate, independent of the changelog timer's", () => {
-    expect(timer).toMatch(/DO NOT INSTALL\/ENABLE\/START/);
+  test("no longer carries a pre-cutover do-not-install gate, now that it is the live production timer", () => {
+    expect(timer).not.toMatch(/DO NOT INSTALL\/ENABLE\/START/);
+  });
+
+  test("documents its production status and that the legacy onboarding timer must stay disabled", () => {
+    expect(timer).toMatch(/PRODUCTION STATUS/);
+    expect(timer).toMatch(/zvoove-onboarding\.timer/);
+  });
+
+  test("declares a tight AccuracySec so it actually fires on the 10-second grid", () => {
+    // systemd's default AccuracySec is 1 minute, which permits firing
+    // anywhere in a randomized window around each OnCalendar point
+    // instead of on the exact 0/10/20/30/40/50-second grid. Without an
+    // explicit tight value here, this regresses silently.
+    const match = timer.match(/^AccuracySec=(\S+)$/m);
+    expect(match).not.toBeNull();
+    const value = match![1];
+    expect(value).not.toMatch(/^1min$|^60s?$/);
+    expect(value).toMatch(/^(1us|[0-9]+(us|ms))$/);
   });
 });
