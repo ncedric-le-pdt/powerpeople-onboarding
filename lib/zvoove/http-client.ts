@@ -1,6 +1,7 @@
 import "server-only";
 import { getZvooveConfig } from "./config";
 import { type ZvooveError, zvooveError } from "./errors";
+import { summarizeProblemDetails, type ZvooveProblemSummary } from "./problem-details";
 
 // Conservative fixed timeout for a synchronous server-to-server GET.
 // No existing timeout/AbortController convention exists elsewhere in
@@ -192,7 +193,7 @@ export async function zvoovePostJson(path: string, body: unknown): Promise<Zvoov
 
   const statusError = mapPostStatusToError(response.status);
   if (statusError) {
-    return { success: false, error: statusError };
+    return { success: false, error: await withProblemSummary(statusError, response) };
   }
 
   if (response.status === 204) {
@@ -275,7 +276,7 @@ export async function zvoovePostMultipart(
 
   const statusError = mapPostStatusToError(response.status);
   if (statusError) {
-    return { success: false, error: statusError };
+    return { success: false, error: await withProblemSummary(statusError, response) };
   }
 
   if (response.status === 204) {
@@ -290,6 +291,79 @@ export async function zvoovePostMultipart(
   }
 
   return { success: true, data };
+}
+
+// Diagnostic-only bounds for reading a rejected write's ProblemDetails
+// body. The request's own timeout is already cleared once fetch()
+// resolves, so the body read needs a timer of its own.
+const PROBLEM_BODY_MAX_BYTES = 16 * 1024;
+const PROBLEM_BODY_READ_TIMEOUT_MS = 2_000;
+
+/**
+ * Best-effort diagnostic enrichment for a rejected POST (candidate
+ * Kontakt create / file upload investigation): only for HTTP 400 with a
+ * JSON/problem+json Content-Type, attaches a sanitized, whitelisted
+ * summary (problem-details.ts) of the documented ProblemDetails body.
+ *
+ * Never changes the error's code or status, never throws, never logs,
+ * and never returns any part of the raw body — any read/parse failure,
+ * timeout, oversized body, or non-JSON response simply yields the
+ * original error unchanged (i.e. `problem` absent).
+ */
+async function withProblemSummary(error: ZvooveError, response: Response): Promise<ZvooveError> {
+  if (response.status !== 400) {
+    return error;
+  }
+  const problem = await readProblemSummary(response);
+  return problem ? { ...error, problem } : error;
+}
+
+async function readProblemSummary(response: Response): Promise<ZvooveProblemSummary | undefined> {
+  try {
+    const contentType = response.headers?.get("content-type") ?? "";
+    if (!/json/i.test(contentType)) {
+      return undefined;
+    }
+    const text = await readBoundedText(response);
+    return text === null ? undefined : summarizeProblemDetails(JSON.parse(text));
+  } catch {
+    return undefined;
+  }
+}
+
+async function readBoundedText(response: Response): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return null;
+  }
+
+  const read = (async (): Promise<string | null> => {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > PROBLEM_BODY_MAX_BYTES) return null;
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  })();
+  // If the timeout wins, the abandoned read may still reject once the
+  // reader is cancelled — never let that surface as an unhandled rejection.
+  read.catch(() => {});
+
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timeoutHandle = setTimeout(() => resolve(null), PROBLEM_BODY_READ_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([read, timeout]);
+  } finally {
+    clearTimeout(timeoutHandle);
+    reader.cancel().catch(() => {});
+  }
 }
 
 /**

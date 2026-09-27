@@ -1,6 +1,6 @@
 import "server-only";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart } from "../http-client";
-import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
+import { isAmbiguousZvooveError, type ZvooveError, type ZvooveErrorCode } from "../errors";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { sha256Hex } from "./document-bytes";
 import type { CandidateKontaktType } from "./document-routing";
@@ -39,6 +39,35 @@ async function listContactFiles(candidateResourceId: string): Promise<ZvooveCand
   }
   const parsed = candidateContactFileListSchema.safeParse(result.data);
   return parsed.success ? parsed.data : null;
+}
+
+type CandidateDocumentWriteStage = "candidate_contact_create" | "candidate_contact_file_upload";
+
+/**
+ * Diagnostic-only: one structured line whenever Zvoove rejects a
+ * candidate Kontakt create / file upload with HTTP 400 specifically (the
+ * documented ProblemDetails response under investigation) — every other
+ * status, and every transport-level failure, stays exactly as silent as
+ * before. Distinguishes the two write stages, which are otherwise
+ * indistinguishable in the persisted applicant_zvoove_document_exports
+ * row. Changes no outcome.
+ *
+ * Exactly these fields, never more: no candidate/applicant id,
+ * Personalnummer, filename, MIME type, bytes, checksum, headers, request
+ * body, or raw response body. `problem` is http-client.ts's already
+ * sanitized, whitelisted ProblemDetails summary (HTTP 400 only).
+ */
+function logRejectedWrite(stage: CandidateDocumentWriteStage, route: CandidateKontaktType, error: ZvooveError): void {
+  if (error.status !== 400) {
+    return;
+  }
+  console.error("zvoove_document_write_rejected", {
+    stage,
+    route,
+    httpStatus: error.status,
+    errorCode: error.code,
+    ...(error.problem ? { problem: error.problem } : {}),
+  });
 }
 
 async function downloadAndMatches(contactId: number, contactDbId: number, expectedSha256: string): Promise<boolean | null> {
@@ -119,6 +148,7 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
   };
 
   if (!createResult.success) {
+    logRejectedWrite("candidate_contact_create", kontaktType, createResult.error);
     if (isAmbiguousZvooveError(createResult.error)) {
       return reconcileCreate(createResult.error.code, createResult.error.status);
     }
@@ -190,6 +220,7 @@ export async function exportDocumentToCandidate(params: {
   };
 
   if (!uploadResult.success) {
+    logRejectedWrite("candidate_contact_file_upload", params.kontaktType, uploadResult.error);
     if (isAmbiguousZvooveError(uploadResult.error)) {
       return reconcileUpload(uploadResult.error.code, uploadResult.error.status);
     }

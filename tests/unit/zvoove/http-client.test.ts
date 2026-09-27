@@ -512,3 +512,210 @@ describe("zvooveGetBinary — Ticket T11 document content read-back for checksum
     expect(result).toEqual({ success: false, error: { code: "timeout" } });
   });
 });
+
+describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMultipart only", () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+
+  const API_KEY = "test-only-fake-key-value";
+
+  const PROBLEM = {
+    type: "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+    title: "One or more validation errors occurred.",
+    status: 400,
+    detail: "Contact type 'AE' is not valid for candidate 100007164",
+    instance: "/temp-staffing-de/v2/candidates/100007164/contacts",
+    errors: { ContactTypeId: ["The value 'AE' is not valid for Max Mustermann."] },
+    traceId: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  };
+
+  const EXPECTED_SUMMARY = {
+    type: PROBLEM.type,
+    title: PROBLEM.title,
+    status: 400,
+    validationFields: ["ContactTypeId"],
+    traceId: PROBLEM.traceId,
+    detailPresent: true,
+    detailLength: PROBLEM.detail.length,
+  };
+
+  function problemResponse(body: string, contentType: string | null, status = 400): Response {
+    return new Response(body, { status, headers: contentType ? { "content-type": contentType } : {} });
+  }
+
+  // Both write functions share one diagnostics path — every case below
+  // runs against each of them.
+  const callers: [string, () => ReturnType<typeof zvoovePostJson>][] = [
+    ["zvoovePostJson", () => zvoovePostJson("/temp-staffing-de/v2/candidates/100007164/contacts", { contactTypeId: "AE", completed: true })],
+    [
+      "zvoovePostMultipart",
+      () =>
+        zvoovePostMultipart(
+          "/temp-staffing-de/v2/candidates/100007164/contacts/files",
+          { ContactId: "1", FileType: "File" },
+          { buffer: Buffer.from("x"), filename: "f.pdf", mimeType: "application/pdf" },
+          "File",
+        ),
+    ],
+  ];
+
+  beforeEach(() => {
+    envSnapshot = { ...process.env };
+    process.env.ZVOOVE_API_KEY = API_KEY;
+    consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    process.env = envSnapshot;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    consoleErrorSpy.mockRestore();
+  });
+
+  describe.each(callers)("%s", (_name, call) => {
+    test("400 application/json ProblemDetails attaches the sanitized summary, code/status unchanged", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(PROBLEM), "application/json; charset=utf-8")));
+
+      const result = await call();
+
+      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400, problem: EXPECTED_SUMMARY } });
+    });
+
+    test("400 application/problem+json attaches the sanitized summary likewise", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(PROBLEM), "application/problem+json")));
+
+      const result = await call();
+
+      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400, problem: EXPECTED_SUMMARY } });
+    });
+
+    test("the raw body, detail content, instance, validation messages and the API key never appear in the returned result", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(PROBLEM), "application/problem+json")));
+
+      const serialized = JSON.stringify(await call());
+
+      expect(serialized).not.toContain("not valid for candidate");
+      expect(serialized).not.toContain("100007164");
+      expect(serialized).not.toContain("Max Mustermann");
+      expect(serialized).not.toContain(API_KEY);
+      expect(serialized).not.toContain("Bearer");
+      expect(serialized).not.toContain("authorization");
+    });
+
+    test("invalid JSON -> the same existing error, no problem", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse("{not json", "application/problem+json")));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    });
+
+    test("non-JSON Content-Type -> the same existing error, no problem, body never parsed", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(PROBLEM), "text/plain")));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    });
+
+    test("missing Content-Type -> the same existing error, no problem", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(PROBLEM), null)));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    });
+
+    test("a JSON body that is not an object (array) -> the same existing error, no problem", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify([PROBLEM]), "application/json")));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    });
+
+    test("an oversized body (> 16 KB) -> the same existing error, no problem", async () => {
+      const oversized = JSON.stringify({ ...PROBLEM, padding: "x".repeat(20 * 1024) });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(oversized, "application/problem+json")));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    });
+
+    test("a stalled body -> gives up after the diagnostic read timeout with the same existing error, no problem", async () => {
+      vi.useFakeTimers();
+      const stalled = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"status":400,'));
+          // never closes
+        },
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response(stalled, { status: 400, headers: { "content-type": "application/problem+json" } })),
+      );
+
+      const pending = call();
+      await vi.advanceTimersByTimeAsync(2_001);
+      const result = await pending;
+
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    });
+
+    test("a response object without headers/body (legacy mock shape) -> the same existing error, no problem", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(400, PROBLEM)));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    });
+
+    test.each([
+      [401, "unauthorized"],
+      [403, "forbidden"],
+      [404, "not_found"],
+      [422, "unexpected_status"],
+      [429, "rate_limited"],
+      [500, "server_error"],
+    ])("status %i with a ProblemDetails body is unchanged — %s, no problem attached (400 only)", async (status, code) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify({ ...PROBLEM, status }), "application/problem+json", status)));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({ success: false, error: { code, status } });
+    });
+
+    test("success is unchanged", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(7), "application/json", 201)));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({ success: true, data: 7 });
+    });
+
+    test("the HTTP client itself never logs, even while summarizing a ProblemDetails", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(PROBLEM), "application/problem+json")));
+
+      await call();
+
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  test("zvooveGet: a 400 ProblemDetails is unchanged — unexpected_status/400, never a problem summary", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(PROBLEM), "application/problem+json")));
+
+    const result = await zvooveGet("/temp-staffing-de/v1/candidates/100007164/contacts");
+
+    expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+  });
+
+  test("zvoovePut: a 400 ProblemDetails is unchanged — unexpected_status/400, never a problem summary", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify(PROBLEM), "application/problem+json")));
+
+    const result = await zvoovePut("/temp-staffing-de/v5/candidates/100007164", {});
+
+    expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+  });
+});
