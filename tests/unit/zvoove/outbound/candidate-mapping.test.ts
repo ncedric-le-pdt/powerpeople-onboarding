@@ -7,7 +7,7 @@ vi.mock("server-only", () => ({}));
 
 import { mapCandidateToUpdateRequest } from "@/lib/zvoove/outbound/candidate-mapping";
 import type { ZvooveCandidateFull } from "@/lib/zvoove/outbound/schemas/candidate-full";
-import type { CanonicalTargets } from "@/lib/zvoove/outbound/canonicalize";
+import { buildCanonicalTargets, type CanonicalTargets, type PpExportFields } from "@/lib/zvoove/outbound/canonicalize";
 
 function candidate(overrides: Partial<ZvooveCandidateFull> = {}): ZvooveCandidateFull {
   return {
@@ -243,5 +243,112 @@ describe("mapCandidateToUpdateRequest — PP overlays", () => {
     const result = mapCandidateToUpdateRequest(candidate({ workPermitDate: null }), { workPermitDate: "2031-06-01" });
     expect(result.success).toBe(true);
     if (result.success) expect(result.request.workPermitDate).toBe("2031-06-01");
+  });
+});
+
+describe("mapCandidateToUpdateRequest — personal field overlays", () => {
+  test("PP targets overlay birthCountryCode/citizenshipCountryCode/gender/maritalStatus", () => {
+    const result = mapCandidateToUpdateRequest(
+      candidate({ birthCountryCode: "AT", citizenshipCountryCode: "AT", gender: "Indefinite", maritalStatus: "Married" }),
+      { birthCountryCode: "DE", citizenshipCountryCode: "DE", gender: "Female", maritalStatus: "NotMarried" },
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.request).toMatchObject({
+        birthCountryCode: "DE",
+        citizenshipCountryCode: "DE",
+        gender: "Female",
+        maritalStatus: "NotMarried",
+      });
+    }
+  });
+
+  test("without a PP target the existing Zvoove values are preserved", () => {
+    const result = mapCandidateToUpdateRequest(
+      candidate({ birthCountryCode: "AT", citizenshipCountryCode: "PL", gender: "Female", maritalStatus: "Married" }),
+      noTargets,
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.request).toMatchObject({
+        birthCountryCode: "AT",
+        citizenshipCountryCode: "PL",
+        gender: "Female",
+        maritalStatus: "Married",
+      });
+    }
+  });
+
+  test("null Zvoove values without a PP target are omitted, never sent as null", () => {
+    const result = mapCandidateToUpdateRequest(
+      candidate({ birthCountryCode: null, citizenshipCountryCode: null, maritalStatus: null }),
+      noTargets,
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.request).not.toHaveProperty("birthCountryCode");
+      expect(result.request).not.toHaveProperty("citizenshipCountryCode");
+      expect(result.request).not.toHaveProperty("maritalStatus");
+    }
+  });
+
+  test("current values include the four personal fields for the no-op comparison", () => {
+    const result = mapCandidateToUpdateRequest(candidate({ maritalStatus: "Married" }), noTargets);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.current).toMatchObject({ birthCountryCode: "DE", citizenshipCountryCode: "DE", gender: "Male", maritalStatus: "Married" });
+    }
+  });
+});
+
+describe("mapCandidateToUpdateRequest — production-shaped regression (candidate 100007164)", () => {
+  const ppProfile: PpExportFields = {
+    dateOfBirth: "2000-08-05",
+    placeOfBirth: null,
+    email: "",
+    contactPhone: null,
+    street: null,
+    houseNumber: null,
+    addressAddition: null,
+    postalCode: null,
+    city: null,
+    country: null,
+    iban: null,
+    workPermitValidUntil: null,
+    countryOfBirth: "Deutschland",
+    nationality: "Deutschland",
+    gender: "Männlich",
+    maritalStatus: "Ledig",
+  };
+
+  test("stale/default Zvoove values are replaced; birthDate stays as it already was", () => {
+    const targets = buildCanonicalTargets(ppProfile);
+    if (!targets.success) throw new Error("expected targets");
+
+    const result = mapCandidateToUpdateRequest(
+      candidate({
+        birthDate: "2000-08-05",
+        birthCountryCode: null,
+        citizenshipCountryCode: null,
+        gender: "Indefinite",
+        maritalStatus: null,
+      }),
+      targets.targets,
+    );
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.request).toMatchObject({
+        birthDate: "2000-08-05",
+        birthCountryCode: "DE",
+        citizenshipCountryCode: "DE",
+        gender: "Male",
+        maritalStatus: "NotMarried",
+      });
+      expect(result.current).toMatchObject({ birthDate: "2000-08-05", gender: "Indefinite" });
+      expect(result.current).not.toHaveProperty("birthCountryCode");
+      expect(result.current).not.toHaveProperty("citizenshipCountryCode");
+      expect(result.current).not.toHaveProperty("maritalStatus");
+    }
   });
 });

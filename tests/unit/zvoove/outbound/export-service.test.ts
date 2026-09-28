@@ -72,6 +72,10 @@ const PP_FIELDS = {
   country: null,
   iban: null,
   workPermitValidUntil: null,
+  countryOfBirth: null,
+  nationality: null,
+  gender: null,
+  maritalStatus: null,
 };
 
 const CANDIDATE_FIXTURE = { id: 300006125, officeId: 100, firstName: "Jasin", lastName: "Beispiel", externalPayrollEmployeeNumber: 300006125 };
@@ -417,5 +421,210 @@ describe("exportApplicantToZvoove — Ticket T11 document phase integration", ()
 
     expect(result.status).toBe("already_current");
     expect(mockDocumentPhase).toHaveBeenCalledWith(expect.objectContaining({ resolvedResourceType: "employee", resolvedResourceId: "400000009" }));
+  });
+});
+
+describe("exportApplicantToZvoove — personal fields (P0-A1)", () => {
+  const PP_PERSONAL = {
+    ...PP_FIELDS,
+    countryOfBirth: "Deutschland",
+    nationality: "Deutschland",
+    gender: "Männlich",
+    maritalStatus: "Ledig",
+  };
+  const VERIFIED_PERSONAL = { birthCountryCode: "DE", citizenshipCountryCode: "DE", gender: "Male", maritalStatus: "NotMarried" };
+
+  test("post-write read-back verifies all four fields and reports them as attempted", async () => {
+    mockFetchPp.mockResolvedValue(PP_PERSONAL);
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: { gender: "Indefinite" } });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetCandidate.mockResolvedValue({ success: true, candidate: { ...CANDIDATE_FIXTURE, ...VERIFIED_PERSONAL } as never });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(mockPut).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("success");
+    if (result.status === "success") {
+      expect(result.attemptedFields).toEqual(["birthCountryCode", "citizenshipCountryCode", "gender", "maritalStatus"]);
+    }
+  });
+
+  test.each([
+    ["birthCountryCode", { birthCountryCode: null }],
+    ["citizenshipCountryCode", { citizenshipCountryCode: "AT" }],
+    ["gender", { gender: "Indefinite" }],
+    ["maritalStatus", { maritalStatus: null }],
+  ])("a read-back mismatch on %s finalizes verification_failed", async (_field, override) => {
+    mockFetchPp.mockResolvedValue(PP_PERSONAL);
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: {} });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetCandidate.mockResolvedValue({ success: true, candidate: { ...CANDIDATE_FIXTURE, ...VERIFIED_PERSONAL, ...override } as never });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("verification_failed");
+  });
+
+  test("equal current values are already_current — no PUT", async () => {
+    mockFetchPp.mockResolvedValue(PP_PERSONAL);
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: VERIFIED_PERSONAL });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("already_current");
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+
+  test("Keine Angabe / Geschieden are never attempted and never force a PUT", async () => {
+    mockFetchPp.mockResolvedValue({ ...PP_FIELDS, gender: "Keine Angabe", maritalStatus: "Geschieden", email: "new@example.invalid" });
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: { gender: "Indefinite", maritalStatus: "Married" } });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetCandidate.mockResolvedValue({
+      success: true,
+      candidate: { ...CANDIDATE_FIXTURE, email: "new@example.invalid", gender: "Indefinite", maritalStatus: "Married" } as never,
+    });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("success");
+    if (result.status === "success") expect(result.attemptedFields).toEqual(["email"]);
+  });
+
+  const UNREPRESENTABLE = ["Åland", "Cookinseln", "Sudan", "Südsudan", "São Tomé und Príncipe", "Taiwan", "Kosovo"];
+  const UNSUPPORTED_CASES = (["countryOfBirth", "nationality"] as const).flatMap((field) =>
+    UNREPRESENTABLE.map((country) => [field, country] as const),
+  );
+
+  test.each(UNSUPPORTED_CASES)(
+    "%s = %s fails the whole export closed before any Zvoove call, write or document phase",
+    async (field, country) => {
+      mockFetchPp.mockResolvedValue({ ...PP_PERSONAL, [field]: country });
+
+      const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+      expect(result).toEqual({ status: "failed", errorCode: "invalid_country_mapping", finalizeFailed: false });
+      expect(mockResolve).not.toHaveBeenCalled();
+      expect(mockMapCandidate).not.toHaveBeenCalled();
+      expect(mockPut).not.toHaveBeenCalled();
+      expect(mockDocumentPhase).not.toHaveBeenCalled();
+      // 'failed' never reaches zvoove_export_finalize_attempt's exported transition.
+      expect(mockFinalize).toHaveBeenCalledTimes(1);
+      expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "invalid_country_mapping" }));
+    },
+  );
+
+  test("employee export overlays and verifies the four fields too", async () => {
+    mockResolve.mockResolvedValue({
+      resolved: true,
+      resourceType: "employee",
+      resourceId: "400000009",
+      changed: false,
+      employee: { id: 400000009, officeId: 100, firstName: "Jasin", lastName: "Beispiel" } as never,
+    });
+    mockFetchPp.mockResolvedValue(PP_PERSONAL);
+    mockMapEmployee.mockReturnValue({ success: true, request: {} as never, current: {} });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetEmployee.mockResolvedValue({
+      success: true,
+      employee: { id: 400000009, officeId: 100, firstName: "Jasin", lastName: "Beispiel", ...VERIFIED_PERSONAL } as never,
+    });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("success");
+    if (result.status === "success") {
+      expect(result.attemptedFields).toEqual(["birthCountryCode", "citizenshipCountryCode", "gender", "maritalStatus"]);
+    }
+  });
+
+  test("employee read-back mismatch on a personal field finalizes verification_failed", async () => {
+    mockResolve.mockResolvedValue({
+      resolved: true,
+      resourceType: "employee",
+      resourceId: "400000009",
+      changed: false,
+      employee: { id: 400000009, officeId: 100, firstName: "Jasin", lastName: "Beispiel" } as never,
+    });
+    mockFetchPp.mockResolvedValue(PP_PERSONAL);
+    mockMapEmployee.mockReturnValue({ success: true, request: {} as never, current: {} });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetEmployee.mockResolvedValue({
+      success: true,
+      employee: { id: 400000009, officeId: 100, firstName: "Jasin", lastName: "Beispiel", ...VERIFIED_PERSONAL, gender: "Indefinite" } as never,
+    });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("verification_failed");
+  });
+});
+
+describe("exportApplicantToZvoove — birthDate verification (unchanged behavior)", () => {
+  test("a written birthDate that reads back equal finalizes success", async () => {
+    mockFetchPp.mockResolvedValue({ ...PP_FIELDS, dateOfBirth: "2000-08-05" });
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: {} });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetCandidate.mockResolvedValue({ success: true, candidate: { ...CANDIDATE_FIXTURE, birthDate: "2000-08-05" } as never });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("success");
+    if (result.status === "success") expect(result.attemptedFields).toEqual(["birthDate"]);
+  });
+
+  test("a birthDate read-back mismatch finalizes verification_failed", async () => {
+    mockFetchPp.mockResolvedValue({ ...PP_FIELDS, dateOfBirth: "2000-08-05" });
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: {} });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetCandidate.mockResolvedValue({ success: true, candidate: { ...CANDIDATE_FIXTURE, birthDate: "2000-05-08" } as never });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(result.status).toBe("verification_failed");
+  });
+});
+
+describe("exportApplicantToZvoove — production-shaped regression (candidate 100007164)", () => {
+  test("stale Zvoove personal fields force one PUT; the read-back confirms DE/DE/Male/NotMarried", async () => {
+    mockFetchPp.mockResolvedValue({
+      ...PP_FIELDS,
+      dateOfBirth: "2000-08-05",
+      countryOfBirth: "Deutschland",
+      nationality: "Deutschland",
+      gender: "Männlich",
+      maritalStatus: "Ledig",
+    });
+    // Zvoove before the fix: birthDate already correct, the rest unset/default.
+    mockMapCandidate.mockReturnValue({ success: true, request: {} as never, current: { birthDate: "2000-08-05", gender: "Indefinite" } });
+    mockPut.mockResolvedValue({ success: true, data: {} });
+    mockGetCandidate.mockResolvedValue({
+      success: true,
+      candidate: {
+        ...CANDIDATE_FIXTURE,
+        birthDate: "2000-08-05",
+        birthCountryCode: "DE",
+        citizenshipCountryCode: "DE",
+        gender: "Male",
+        maritalStatus: "NotMarried",
+      } as never,
+    });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(mockPut).toHaveBeenCalledTimes(1);
+    expect(mockMapCandidate).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        birthDate: "2000-08-05",
+        birthCountryCode: "DE",
+        citizenshipCountryCode: "DE",
+        gender: "Male",
+        maritalStatus: "NotMarried",
+      },
+    );
+    expect(result.status).toBe("success");
+    if (result.status === "success") {
+      expect(result.attemptedFields).toEqual(["birthDate", "birthCountryCode", "citizenshipCountryCode", "gender", "maritalStatus"]);
+    }
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { zvooveCandidateFullSchema } from "@/lib/zvoove/outbound/schemas/candidate-full";
 import { updateCandidateV5RequestSchema } from "@/lib/zvoove/outbound/schemas/candidate-update-request";
 import { updateEmployeeV3RequestSchema } from "@/lib/zvoove/outbound/schemas/employee-update-request";
+import { zvooveEmployeeFullSchema } from "@/lib/zvoove/outbound/schemas/employee-full";
 
 // Regression tests for the T9.2 code-review fix round: candidate
 // gender's real required/non-nullable contract, the Zvoove Iso2Code
@@ -185,5 +186,48 @@ describe("updateEmployeeV3RequestSchema — Iso2Code country fields", () => {
   test("address.countryCode rejects an arbitrary two-character value that isn't a real Iso2Code", () => {
     const result = updateEmployeeV3RequestSchema.safeParse({ ...MINIMAL_EMPLOYEE, address: { countryCode: "ZZ" } });
     expect(result.success).toBe(false);
+  });
+});
+
+// P0-A1: MaritalStatus is the contract's closed enum
+// (NotMarried/Married/Unknown), not arbitrary text. Requests never carry
+// null (PP omits the property to preserve); responses may be null (live
+// candidates with no Familienstand set).
+describe("maritalStatus — official MaritalStatus enum", () => {
+  const OFFICIAL = ["NotMarried", "Married", "Unknown"] as const;
+  const INVALID = ["Ledig", "ledig", "single", "Single", "Divorced", ""];
+  const MINIMAL_EMPLOYEE_REQUEST = { officeId: 100, firstName: "Jasin", lastName: "Beispiel", gender: "Male" as const, unlimitedResidencePermit: true };
+  const MINIMAL_EMPLOYEE_RESPONSE = { id: 400000009, officeId: 100, firstName: "Jasin", lastName: "Beispiel" };
+
+  test.each(OFFICIAL)("candidate request accepts %s", (value) => {
+    expect(updateCandidateV5RequestSchema.safeParse({ maritalStatus: value }).success).toBe(true);
+  });
+
+  test.each([...INVALID, null])("candidate request rejects %s", (value) => {
+    expect(updateCandidateV5RequestSchema.safeParse({ maritalStatus: value }).success).toBe(false);
+  });
+
+  test.each(OFFICIAL)("employee request accepts %s", (value) => {
+    expect(updateEmployeeV3RequestSchema.safeParse({ ...MINIMAL_EMPLOYEE_REQUEST, maritalStatus: value }).success).toBe(true);
+  });
+
+  test.each([...INVALID, null])("employee request rejects %s", (value) => {
+    expect(updateEmployeeV3RequestSchema.safeParse({ ...MINIMAL_EMPLOYEE_REQUEST, maritalStatus: value }).success).toBe(false);
+  });
+
+  test.each([...OFFICIAL, null, undefined])("candidate response accepts %s", (value) => {
+    expect(zvooveCandidateFullSchema.safeParse({ ...MINIMAL_CANDIDATE, maritalStatus: value }).success).toBe(true);
+  });
+
+  test.each(INVALID)("candidate response rejects %s", (value) => {
+    expect(zvooveCandidateFullSchema.safeParse({ ...MINIMAL_CANDIDATE, maritalStatus: value }).success).toBe(false);
+  });
+
+  test.each([...OFFICIAL, null, undefined])("employee response accepts %s", (value) => {
+    expect(zvooveEmployeeFullSchema.safeParse({ ...MINIMAL_EMPLOYEE_RESPONSE, maritalStatus: value }).success).toBe(true);
+  });
+
+  test.each(INVALID)("employee response rejects %s", (value) => {
+    expect(zvooveEmployeeFullSchema.safeParse({ ...MINIMAL_EMPLOYEE_RESPONSE, maritalStatus: value }).success).toBe(false);
   });
 });

@@ -1,7 +1,13 @@
 import "server-only";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt, type AcquiredExportClaim } from "./export-claim-rpc";
 import { fetchPpExportFields } from "./pp-fields";
-import { buildCanonicalTargets, canonicalizeCurrent, targetsAlreadyCurrent, type CanonicalTargets } from "./canonicalize";
+import {
+  buildCanonicalTargets,
+  candidateCurrentValues,
+  employeeCurrentValues,
+  targetsAlreadyCurrent,
+  type CanonicalTargets,
+} from "./canonicalize";
 import { resolvePersonalnummerIdentity } from "./personalnummer-identity-resolver";
 import { getZvooveCandidateFull, getZvooveEmployeeFull } from "./full-fetch";
 import { mapCandidateToUpdateRequest } from "./candidate-mapping";
@@ -132,23 +138,7 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
         resolvedResourceId,
       );
     }
-    const verified = verifyResult.candidate;
-    verifiedCurrent = canonicalizeCurrent({
-      birthDate: verified.birthDate,
-      birthPlace: verified.birthPlace,
-      email: verified.email,
-      iban: verified.iban,
-      workPermitDate: verified.workPermitDate,
-      address: verified.address
-        ? {
-            phone1: verified.address.phone1,
-            zipCode: verified.address.zipCode,
-            cityName: verified.address.cityName,
-            countryCode: verified.address.countryCode,
-            streetAddress: verified.address.streetAddress,
-          }
-        : null,
-    });
+    verifiedCurrent = candidateCurrentValues(verifyResult.candidate);
   } else {
     const verifyResult = await getZvooveEmployeeFull(resolvedResourceId);
     if (!verifyResult.success) {
@@ -160,22 +150,7 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
         resolvedResourceId,
       );
     }
-    const verified = verifyResult.employee;
-    verifiedCurrent = canonicalizeCurrent({
-      birthDate: verified.birthDate,
-      birthPlace: verified.birthPlace,
-      email: verified.email,
-      iban: verified.iban,
-      address: verified.address
-        ? {
-            phone1: verified.address.phone1,
-            zipCode: verified.address.zipCode,
-            cityName: verified.address.cityName,
-            countryCode: verified.address.countryCode,
-            streetAddress: verified.address.streetAddress,
-          }
-        : null,
-    });
+    verifiedCurrent = employeeCurrentValues(verifyResult.employee);
   }
 
   const verifiedMatches = targetsAlreadyCurrent(targets, verifiedCurrent);
@@ -206,6 +181,10 @@ function scopeTargetsToResourceType(
     birthPlace: targets.birthPlace,
     email: targets.email,
     iban: targets.iban,
+    birthCountryCode: targets.birthCountryCode,
+    citizenshipCountryCode: targets.citizenshipCountryCode,
+    gender: targets.gender,
+    maritalStatus: targets.maritalStatus,
     address: targets.address,
   };
   return {

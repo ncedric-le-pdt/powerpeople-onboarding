@@ -1,7 +1,7 @@
 import "server-only";
 import type { ZvooveCandidateFull } from "./schemas/candidate-full";
 import { updateCandidateV5RequestSchema, type UpdateCandidateV5Request } from "./schemas/candidate-update-request";
-import { buildAddressRequest, canonicalizeCurrent, type CanonicalCurrentValues, type CanonicalTargets } from "./canonicalize";
+import { buildAddressRequest, candidateCurrentValues, type CanonicalCurrentValues, type CanonicalTargets } from "./canonicalize";
 import type { ExportErrorCode } from "./errors";
 
 export type MapCandidateResult =
@@ -44,13 +44,9 @@ export function mapCandidateToUpdateRequest(fresh: ZvooveCandidateFull, targets:
   };
 
   assignIfPresent(request, "middleName", fresh.middleName);
-  assignIfPresent(request, "gender", fresh.gender);
   assignIfPresent(request, "candidateGuid", fresh.candidateGuid);
   assignIfPresent(request, "dispatcherId", fresh.dispatcherId);
-  assignIfPresent(request, "citizenshipCountryCode", fresh.citizenshipCountryCode);
-  assignIfPresent(request, "birthCountryCode", fresh.birthCountryCode);
   assignIfPresent(request, "jobName", fresh.jobName);
-  assignIfPresent(request, "maritalStatus", fresh.maritalStatus);
   assignIfPresent(request, "birthName", fresh.birthName);
   assignIfPresent(request, "title", fresh.title);
   assignIfPresent(request, "letterSalutation", fresh.letterSalutation);
@@ -137,6 +133,10 @@ export function mapCandidateToUpdateRequest(fresh: ZvooveCandidateFull, targets:
   assignIfPresent(request, "email", targets.email ?? fresh.email);
   assignIfPresent(request, "iban", targets.iban ?? fresh.iban);
   assignIfPresent(request, "workPermitDate", targets.workPermitDate ?? fresh.workPermitDate);
+  assignIfPresent(request, "gender", targets.gender ?? fresh.gender);
+  assignIfPresent(request, "birthCountryCode", targets.birthCountryCode ?? fresh.birthCountryCode);
+  assignIfPresent(request, "citizenshipCountryCode", targets.citizenshipCountryCode ?? fresh.citizenshipCountryCode);
+  assignIfPresent(request, "maritalStatus", targets.maritalStatus ?? fresh.maritalStatus);
 
   const address = buildAddressRequest(fresh.address, targets.address);
   if (address) {
@@ -148,22 +148,5 @@ export function mapCandidateToUpdateRequest(fresh: ZvooveCandidateFull, targets:
     return { success: false, errorCode: "zvoove_validation_failed" };
   }
 
-  const current = canonicalizeCurrent({
-    birthDate: fresh.birthDate,
-    birthPlace: fresh.birthPlace,
-    email: fresh.email,
-    iban: fresh.iban,
-    workPermitDate: fresh.workPermitDate,
-    address: fresh.address
-      ? {
-          phone1: fresh.address.phone1,
-          zipCode: fresh.address.zipCode,
-          cityName: fresh.address.cityName,
-          countryCode: fresh.address.countryCode,
-          streetAddress: fresh.address.streetAddress,
-        }
-      : null,
-  });
-
-  return { success: true, request: parsed.data, current };
+  return { success: true, request: parsed.data, current: candidateCurrentValues(fresh) };
 }

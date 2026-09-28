@@ -3,8 +3,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { PpExportFields } from "./canonicalize";
 
 /**
- * Reads the exact 10 approved PowerPeople-owned export fields for one
- * applicant (Ticket T9.2) — nothing else. Branch/eligibility
+ * Reads exactly the approved PowerPeople-owned export fields for one
+ * applicant (Ticket T9.2, extended with country of birth, nationality,
+ * gender and marital status) — nothing else. Branch/eligibility
  * authorization already happened one layer up, inside
  * zvoove_export_acquire_claim, before this is ever called; this is a
  * plain service_role read, not a new authorization boundary.
@@ -28,7 +29,9 @@ export async function fetchPpExportFields(applicantId: string): Promise<PpExport
 
   const { data: profile, error: profileError } = await supabase
     .from("applicant_profiles")
-    .select("date_of_birth, place_of_birth, contact_phone, street, house_number, address_addition, postal_code, city, country, iban, work_permit_valid_until")
+    .select(
+      "date_of_birth, place_of_birth, contact_phone, street, house_number, address_addition, postal_code, city, country, iban, work_permit_valid_until, country_of_birth, nationality, gender, marital_status",
+    )
     .eq("applicant_id", applicantId)
     .maybeSingle();
 
@@ -49,5 +52,9 @@ export async function fetchPpExportFields(applicantId: string): Promise<PpExport
     country: profile.country,
     iban: profile.iban,
     workPermitValidUntil: profile.work_permit_valid_until,
+    countryOfBirth: profile.country_of_birth,
+    nationality: profile.nationality,
+    gender: profile.gender,
+    maritalStatus: profile.marital_status,
   };
 }

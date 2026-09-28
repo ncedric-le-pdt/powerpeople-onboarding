@@ -4,9 +4,16 @@ import {
   buildAddressRequest,
   buildStreetAddress,
   canonicalizeCurrent,
+  candidateCurrentValues,
+  employeeCurrentValues,
+  mapGenderToZvoove,
+  mapMaritalStatusToZvoove,
+  resolveZvooveCountryCode,
   targetsAlreadyCurrent,
   type PpExportFields,
 } from "@/lib/zvoove/outbound/canonicalize";
+import type { ZvooveCandidateFull } from "@/lib/zvoove/outbound/schemas/candidate-full";
+import type { ZvooveEmployeeFull } from "@/lib/zvoove/outbound/schemas/employee-full";
 
 function pp(overrides: Partial<PpExportFields> = {}): PpExportFields {
   return {
@@ -22,6 +29,10 @@ function pp(overrides: Partial<PpExportFields> = {}): PpExportFields {
     country: null,
     iban: null,
     workPermitValidUntil: null,
+    countryOfBirth: null,
+    nationality: null,
+    gender: null,
+    maritalStatus: null,
     ...overrides,
   };
 }
@@ -229,5 +240,265 @@ describe("targetsAlreadyCurrent / canonicalizeCurrent — no-op comparison", () 
     const targets = { address: { phone1: "030 1234567" } };
     const current = canonicalizeCurrent({ address: { phone1: "030 1234567", cityName: "Berlin" } });
     expect(targetsAlreadyCurrent(targets, current)).toBe(true);
+  });
+});
+
+// PowerPeople catalog countries whose ISO code is not a member of
+// Zvoove's Iso2Code enum — none may ever produce a (substitute) code.
+const UNREPRESENTABLE_COUNTRIES = [
+  ["Åland", "AX"],
+  ["Cookinseln", "CK"],
+  ["Sudan", "SD"],
+  ["Südsudan", "SS"],
+  ["São Tomé und Príncipe", "ST"],
+  ["Taiwan", "TW"],
+  ["Kosovo", "XK"],
+] as const;
+
+describe("resolveZvooveCountryCode", () => {
+  test("Deutschland resolves to DE", () => {
+    expect(resolveZvooveCountryCode("Deutschland")).toBe("DE");
+  });
+
+  test.each(UNREPRESENTABLE_COUNTRIES)("%s (%s) resolves to null — no substitute code", (name) => {
+    expect(resolveZvooveCountryCode(name)).toBeNull();
+  });
+
+  test("a name outside PP's catalog resolves to null", () => {
+    expect(resolveZvooveCountryCode("Nichtland")).toBeNull();
+  });
+});
+
+describe("mapGenderToZvoove", () => {
+  test.each([
+    ["Männlich", "Male"],
+    ["Weiblich", "Female"],
+    ["Divers", "Diverse"],
+  ])("%s -> %s", (value, expected) => {
+    expect(mapGenderToZvoove(value)).toBe(expected);
+  });
+
+  test.each([
+    ["male", "Male"],
+    ["female", "Female"],
+    ["diverse", "Diverse"],
+  ])("legacy %s normalizes to %s", (value, expected) => {
+    expect(mapGenderToZvoove(value)).toBe(expected);
+  });
+
+  test.each(["Keine Angabe", "not_specified"])("%s is not mapped (preserve Zvoove) — never Indefinite", (value) => {
+    expect(mapGenderToZvoove(value)).toBeUndefined();
+  });
+
+  test.each([null, undefined, "", "   ", "Unbekannt", "Indefinite", "Male", "constructor", "toString"])(
+    "empty/unrecognized value %s is not mapped",
+    (value) => {
+      expect(mapGenderToZvoove(value)).toBeUndefined();
+    },
+  );
+});
+
+describe("mapMaritalStatusToZvoove", () => {
+  test.each([
+    ["Ledig", "NotMarried"],
+    ["Verheiratet", "Married"],
+    ["single", "NotMarried"],
+    ["married", "Married"],
+  ])("%s -> %s", (value, expected) => {
+    expect(mapMaritalStatusToZvoove(value)).toBe(expected);
+  });
+
+  test.each(["Geschieden", "divorced"])("%s is not mapped yet (preserve Zvoove)", (value) => {
+    expect(mapMaritalStatusToZvoove(value)).toBeUndefined();
+  });
+
+  test.each([
+    null,
+    undefined,
+    "",
+    "  ",
+    "Verwitwet",
+    "Eingetragene Lebenspartnerschaft",
+    "Getrennt lebend",
+    "Keine Angabe",
+    "widowed",
+    "not_specified",
+    "Unknown",
+    "NotMarried",
+    "constructor",
+  ])("unproven/unrecognized value %s is not mapped", (value) => {
+    expect(mapMaritalStatusToZvoove(value)).toBeUndefined();
+  });
+
+  test("never produces Unknown for any PP or legacy value", () => {
+    const inputs = ["Ledig", "Verheiratet", "Geschieden", "Verwitwet", "Keine Angabe", "single", "married", "divorced", "widowed", "not_specified"];
+    for (const value of inputs) {
+      expect(mapMaritalStatusToZvoove(value)).not.toBe("Unknown");
+    }
+  });
+});
+
+describe("buildCanonicalTargets — personal fields", () => {
+  test("country of birth and nationality Deutschland become DE targets", () => {
+    const result = buildCanonicalTargets(pp({ countryOfBirth: "Deutschland", nationality: "Deutschland" }));
+    expect(result).toMatchObject({ success: true, targets: { birthCountryCode: "DE", citizenshipCountryCode: "DE" } });
+    if (result.success) {
+      expect(result.fieldNames).toEqual(expect.arrayContaining(["birthCountryCode", "citizenshipCountryCode"]));
+    }
+  });
+
+  test("proven gender and marital status become targets and are reported", () => {
+    const result = buildCanonicalTargets(pp({ gender: "Weiblich", maritalStatus: "Verheiratet" }));
+    expect(result).toMatchObject({ success: true, targets: { gender: "Female", maritalStatus: "Married" } });
+    if (result.success) {
+      expect(result.fieldNames).toEqual(expect.arrayContaining(["gender", "maritalStatus"]));
+    }
+  });
+
+  test("empty personal fields produce no target and are not reported", () => {
+    const result = buildCanonicalTargets(pp({ countryOfBirth: "  ", nationality: "", gender: "", maritalStatus: null }));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.targets).not.toHaveProperty("birthCountryCode");
+      expect(result.targets).not.toHaveProperty("citizenshipCountryCode");
+      expect(result.targets).not.toHaveProperty("gender");
+      expect(result.targets).not.toHaveProperty("maritalStatus");
+      // Only the fixture's default email remains a reported field.
+      expect(result.fieldNames).toEqual(["email"]);
+    }
+  });
+
+  test("Keine Angabe and Geschieden are neither targets nor reported as transferred", () => {
+    const result = buildCanonicalTargets(pp({ gender: "Keine Angabe", maritalStatus: "Geschieden" }));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.targets.gender).toBeUndefined();
+      expect(result.targets.maritalStatus).toBeUndefined();
+      expect(result.fieldNames).not.toContain("gender");
+      expect(result.fieldNames).not.toContain("maritalStatus");
+    }
+  });
+
+  test.each(UNREPRESENTABLE_COUNTRIES)("country of birth %s fails the export closed", (name) => {
+    expect(buildCanonicalTargets(pp({ countryOfBirth: name, nationality: "Deutschland" }))).toEqual({
+      success: false,
+      errorCode: "invalid_country_mapping",
+    });
+  });
+
+  test.each(UNREPRESENTABLE_COUNTRIES)("nationality %s fails the export closed", (name) => {
+    expect(buildCanonicalTargets(pp({ countryOfBirth: "Deutschland", nationality: name }))).toEqual({
+      success: false,
+      errorCode: "invalid_country_mapping",
+    });
+  });
+
+  test("a nationality outside PP's catalog fails closed", () => {
+    expect(buildCanonicalTargets(pp({ nationality: "Nichtland" }))).toEqual({ success: false, errorCode: "invalid_country_mapping" });
+  });
+});
+
+describe("canonicalizeCurrent / targetsAlreadyCurrent — personal fields", () => {
+  test("null or blank current values are absent, present values are kept", () => {
+    expect(
+      canonicalizeCurrent({ birthCountryCode: null, citizenshipCountryCode: " ", gender: "Indefinite", maritalStatus: "Married" }),
+    ).toEqual({ gender: "Indefinite", maritalStatus: "Married" });
+  });
+
+  test("equal values are already current", () => {
+    const targets = { birthCountryCode: "DE", citizenshipCountryCode: "DE", gender: "Male", maritalStatus: "NotMarried" } as const;
+    expect(targetsAlreadyCurrent(targets, { ...targets })).toBe(true);
+  });
+
+  test.each([
+    ["birthCountryCode", { birthCountryCode: "DE" }, {}],
+    ["citizenshipCountryCode", { citizenshipCountryCode: "DE" }, { citizenshipCountryCode: "AT" }],
+    ["gender", { gender: "Male" }, { gender: "Indefinite" }],
+    ["maritalStatus", { maritalStatus: "NotMarried" }, { maritalStatus: "Married" }],
+  ] as const)("a differing or missing %s is not current", (_field, targets, current) => {
+    expect(targetsAlreadyCurrent(targets, current)).toBe(false);
+  });
+
+  test("an absent personal target never forces an update, whatever Zvoove holds", () => {
+    expect(targetsAlreadyCurrent({}, { gender: "Indefinite", maritalStatus: "Married", citizenshipCountryCode: "AT" })).toBe(true);
+  });
+});
+
+describe("candidateCurrentValues / employeeCurrentValues", () => {
+  test("candidate read-back includes the four personal fields", () => {
+    const candidate = {
+      birthDate: "2000-08-05",
+      birthCountryCode: "DE",
+      citizenshipCountryCode: "DE",
+      gender: "Male",
+      maritalStatus: "NotMarried",
+      address: null,
+    } as unknown as ZvooveCandidateFull;
+    expect(candidateCurrentValues(candidate)).toEqual({
+      birthDate: "2000-08-05",
+      birthCountryCode: "DE",
+      citizenshipCountryCode: "DE",
+      gender: "Male",
+      maritalStatus: "NotMarried",
+    });
+  });
+
+  test("employee read-back includes the four personal fields", () => {
+    const employee = {
+      birthCountryCode: "DE",
+      citizenshipCountryCode: "AT",
+      gender: "Female",
+      maritalStatus: "Married",
+      address: null,
+    } as unknown as ZvooveEmployeeFull;
+    expect(employeeCurrentValues(employee)).toEqual({
+      birthCountryCode: "DE",
+      citizenshipCountryCode: "AT",
+      gender: "Female",
+      maritalStatus: "Married",
+    });
+  });
+});
+
+describe("production-shaped regression (candidate 100007164)", () => {
+  // PowerPeople profile and the live Zvoove candidate as observed before
+  // this fix: birthDate already correct; birth country/citizenship/marital
+  // status unset; gender left at Zvoove's Indefinite.
+  const ppProfile = pp({
+    email: "",
+    dateOfBirth: "2000-08-05",
+    countryOfBirth: "Deutschland",
+    nationality: "Deutschland",
+    gender: "Männlich",
+    maritalStatus: "Ledig",
+  });
+  const zvooveBefore = canonicalizeCurrent({
+    birthDate: "2000-08-05",
+    birthCountryCode: null,
+    citizenshipCountryCode: null,
+    gender: "Indefinite",
+    maritalStatus: null,
+  });
+
+  test("targets overlay DE/DE/Male/NotMarried and keep the unchanged birthDate", () => {
+    const result = buildCanonicalTargets(ppProfile);
+    expect(result).toEqual({
+      success: true,
+      targets: {
+        birthDate: "2000-08-05",
+        birthCountryCode: "DE",
+        citizenshipCountryCode: "DE",
+        gender: "Male",
+        maritalStatus: "NotMarried",
+      },
+      fieldNames: ["birthDate", "birthCountryCode", "citizenshipCountryCode", "gender", "maritalStatus"],
+    });
+  });
+
+  test("birthDate alone is already current; the personal fields are not", () => {
+    const result = buildCanonicalTargets(ppProfile);
+    if (!result.success) throw new Error("expected success");
+    expect(targetsAlreadyCurrent({ birthDate: result.targets.birthDate }, zvooveBefore)).toBe(true);
+    expect(targetsAlreadyCurrent(result.targets, zvooveBefore)).toBe(false);
   });
 });
