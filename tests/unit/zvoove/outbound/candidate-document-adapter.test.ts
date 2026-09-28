@@ -34,8 +34,23 @@ function filesResponse(files: { contactId: number; contactDbId: number }[]) {
   return { success: true as const, data: files };
 }
 
+const OPERATOR_ENV = "ZVOOVE_CONTACT_OPERATOR_ID";
+let operatorEnvSnapshot: string | undefined;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  // Production-like default for every test; the configuration tests
+  // below override/unset it explicitly.
+  operatorEnvSnapshot = process.env[OPERATOR_ENV];
+  process.env[OPERATOR_ENV] = "SYS";
+});
+
+afterEach(() => {
+  if (operatorEnvSnapshot === undefined) {
+    delete process.env[OPERATOR_ENV];
+  } else {
+    process.env[OPERATOR_ENV] = operatorEnvSnapshot;
+  }
 });
 
 describe("exportDocumentToCandidate — Kontakt reuse policy", () => {
@@ -65,7 +80,7 @@ describe("exportDocumentToCandidate — Kontakt reuse policy", () => {
     // deprecated v1 batch contract this replaced sent `[{...}]`.
     expect(mockPostJson).toHaveBeenCalledWith(
       expect.stringMatching(/\/v2\/candidates\/.*\/contacts$/),
-      { contactTypeId: "PA", completed: true },
+      { contactTypeId: "PA", completed: true, contactOperatorId: "SYS" },
     );
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 7, zvooveContactId: 7, zvooveContactDbId: 0 });
   });
@@ -547,4 +562,114 @@ describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnosti
     expect(mockPostMultipart).toHaveBeenCalledTimes(1);
     expect(rejectionLogs()).toHaveLength(0);
   });
+});
+
+describe("exportDocumentToCandidate — ContactOperatorId on Kontakt CREATE (ZVOOVE_CONTACT_OPERATOR_ID)", () => {
+  const CREATE_PATH = /\/temp-staffing-de\/v2\/candidates\/100007136\/contacts$/;
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    consoleErrorSpy.mockRestore();
+  });
+
+  function mockSuccessfulCreateAndUpload(newKontaktId: number) {
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([])) // list Kontakte: none of the target type
+      .mockResolvedValueOnce(filesResponse([])); // list files before upload
+    mockPostJson.mockResolvedValue({ success: true, data: newKontaktId });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 900, contactDbId: 1 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+  }
+
+  // A — the create body carries the configured operator, for every route.
+  test.each([["GB" as const], ["AE" as const], ["IS" as const]])(
+    "a new %s Kontakt is created with { contactTypeId, completed: true, contactOperatorId }",
+    async (route) => {
+      mockSuccessfulCreateAndUpload(41);
+
+      await exportDocumentToCandidate({ ...FILE, kontaktType: route });
+
+      expect(mockPostJson).toHaveBeenCalledTimes(1);
+      expect(mockPostJson).toHaveBeenCalledWith(expect.stringMatching(CREATE_PATH), {
+        contactTypeId: route,
+        completed: true,
+        contactOperatorId: "SYS",
+      });
+    },
+  );
+
+  test("the operator comes from configuration, not a hard-coded value", async () => {
+    process.env.ZVOOVE_CONTACT_OPERATOR_ID = "OPX-1";
+    mockSuccessfulCreateAndUpload(41);
+
+    await exportDocumentToCandidate({ ...FILE, kontaktType: "GB" });
+
+    expect(mockPostJson).toHaveBeenCalledWith(expect.stringMatching(CREATE_PATH), {
+      contactTypeId: "GB",
+      completed: true,
+      contactOperatorId: "OPX-1",
+    });
+  });
+
+  // E — the upload after a successful create is unchanged and targets the new Kontakt.
+  test("after a successful create, the file is uploaded to the new Kontakt and the export succeeds", async () => {
+    mockSuccessfulCreateAndUpload(41);
+
+    const result = await exportDocumentToCandidate({ ...FILE, kontaktType: "GB" });
+
+    expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+    expect(mockPostMultipart).toHaveBeenCalledWith(
+      "/temp-staffing-de/v2/candidates/100007136/contacts/files",
+      { ContactId: "41", FileType: "File" },
+      { buffer: FILE_BYTES, filename: FILE.filename, mimeType: FILE.mimeType },
+      "File",
+    );
+    expect(result).toEqual({ outcome: "success", zvooveKontaktId: 41, zvooveContactId: 900, zvooveContactDbId: 1 });
+  });
+
+  // B — reuse is unchanged and never needs the operator configuration.
+  test.each([["SYS"], [undefined]])(
+    "an existing Kontakt of the target type is reused without any CREATE (operator config: %s)",
+    async (operator) => {
+      if (operator === undefined) delete process.env.ZVOOVE_CONTACT_OPERATOR_ID;
+      mockGet.mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "GB" }])).mockResolvedValueOnce(filesResponse([]));
+      mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 900, contactDbId: 1 } });
+      mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+
+      const result = await exportDocumentToCandidate({ ...FILE, kontaktType: "GB" });
+
+      expect(mockPostJson).not.toHaveBeenCalled();
+      expect(result).toEqual({ outcome: "success", zvooveKontaktId: 5, zvooveContactId: 900, zvooveContactDbId: 1 });
+    },
+  );
+
+  // C — missing/invalid configuration: no POST at all, clean configuration failure.
+  test.each([
+    ["unset", undefined],
+    ["empty", ""],
+    ["whitespace only", "   "],
+    ["contains a space", "S YS"],
+    ["contains punctuation", "SYS;DROP"],
+    ["longer than 32 characters", "A".repeat(33)],
+  ])("operator config %s → no CREATE is sent, result is failed / configuration_error", async (_label, value) => {
+    if (value === undefined) delete process.env.ZVOOVE_CONTACT_OPERATOR_ID;
+    else process.env.ZVOOVE_CONTACT_OPERATOR_ID = value;
+    mockGet.mockResolvedValueOnce(contactsResponse([]));
+
+    const result = await exportDocumentToCandidate({ ...FILE, kontaktType: "GB" });
+
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(mockPostMultipart).not.toHaveBeenCalled();
+    expect(result).toEqual({ outcome: "failed", errorCode: "configuration_error" });
+    const configLogs = (consoleErrorSpy.mock.calls as unknown[][]).filter((c) => c[0] === "zvoove_contact_operator_id_not_configured");
+    expect(configLogs).toEqual([["zvoove_contact_operator_id_not_configured", { route: "GB" }]]);
+  });
+
+  // HTTP 400 on CREATE (still ambiguous → reconciliation_required) is covered
+  // unchanged by the existing "Ticket T11.2 … unexpected_status 400" tests
+  // above, which now run with the operator configured.
 });
