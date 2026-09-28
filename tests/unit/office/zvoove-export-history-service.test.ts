@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { getOfficeApplicantZvooveExportHistory } from "@/lib/office/zvoove-export-history-service";
+import {
+  getOfficeApplicantZvooveExportHistory,
+  getOfficeZvooveExportAttemptDetails,
+} from "@/lib/office/zvoove-export-history-service";
 
 // Pure unit test — every Supabase call is mocked. "server-only" is
 // neutralized the same way every other server-only unit test in this
 // project already does (see tests/unit/office/applicant-detail-service.test.ts).
 vi.mock("server-only", () => ({}));
 
-const { fromMock } = vi.hoisted(() => ({ fromMock: vi.fn() }));
+const { fromMock, rpcMock } = vi.hoisted(() => ({ fromMock: vi.fn(), rpcMock: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: fromMock }),
+  createAdminClient: () => ({ from: fromMock, rpc: rpcMock }),
 }));
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
@@ -38,6 +41,7 @@ type Tables = {
   applicant_zvoove_export_attempts: { data: unknown; error: { code?: string } | null };
   applicant_zvoove_document_exports: { data: unknown; error: { code?: string } | null };
   applicant_documents: { data: unknown; error: { code?: string } | null };
+  office_users: { data: unknown; error: { code?: string } | null };
 };
 
 function mockTables(tables: Partial<Tables>) {
@@ -54,6 +58,7 @@ const IN_BRANCH = { data: { branch: "Mannheim" }, error: null };
 
 beforeEach(() => {
   fromMock.mockReset();
+  rpcMock.mockReset();
 });
 
 describe("getOfficeApplicantZvooveExportHistory", () => {
@@ -94,14 +99,19 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
         data: [
           {
             id: "att-1",
+            applicant_id: APPLICANT_ID,
             created_at: "2026-09-22T07:26:47Z",
+            resolved_at: "2026-09-22T07:26:49Z",
             status: "success",
             personalnummer: "100007136",
             error_code: null,
+            attempted_fields: ["birthDate", "gender"],
+            initiated_by: "user-1",
           },
         ],
         error: null,
       },
+      office_users: { data: [{ id: "user-1", full_name: "Sabine Büro" }], error: null },
       applicant_zvoove_document_exports: {
         data: [
           {
@@ -129,9 +139,12 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
       {
         attemptId: "att-1",
         createdAt: "2026-09-22T07:26:47Z",
+        resolvedAt: "2026-09-22T07:26:49Z",
         status: "success",
         personalnummer: "100007136",
         errorCode: null,
+        attemptedFields: ["birthDate", "gender"],
+        actorName: "Sabine Büro",
         documents: [
           {
             documentExportId: "doc-exp-1",
@@ -149,6 +162,41 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
     // ids, or any Zvoove contact/kontakt id — only what this function's
     // own return type declares.
     expect(result[0]).not.toHaveProperty("applicant_document_id");
+    // The actor's user id is only used to resolve the name — never returned.
+    expect(JSON.stringify(result)).not.toContain("user-1");
+  });
+
+  test("an actor that no longer resolves to an Office user yields a null name, never the raw id", async () => {
+    mockTables({
+      applicant_profiles: IN_BRANCH,
+      applicant_zvoove_export_attempts: {
+        data: [{ id: "att-1", applicant_id: APPLICANT_ID, created_at: "2026-09-22T00:00:00Z", resolved_at: null, status: "pending", personalnummer: "100007136", error_code: null, attempted_fields: [], initiated_by: "user-gone" }],
+        error: null,
+      },
+      office_users: { data: [], error: null },
+      applicant_zvoove_document_exports: { data: [], error: null },
+    });
+
+    const result = await getOfficeApplicantZvooveExportHistory(APPLICANT_ID, "Mannheim");
+    expect(result[0].actorName).toBeNull();
+    expect(result[0].resolvedAt).toBeNull();
+    expect(JSON.stringify(result)).not.toContain("user-gone");
+  });
+
+  test("an office_users lookup failure throws the generic error, never a partial entry", async () => {
+    mockTables({
+      applicant_profiles: IN_BRANCH,
+      applicant_zvoove_export_attempts: {
+        data: [{ id: "att-1", applicant_id: APPLICANT_ID, created_at: "2026-09-22T00:00:00Z", resolved_at: null, status: "success", personalnummer: "1", error_code: null, attempted_fields: [], initiated_by: "user-1" }],
+        error: null,
+      },
+      applicant_zvoove_document_exports: { data: [], error: null },
+      office_users: { data: null, error: { code: "UNKNOWN" } },
+    });
+
+    await expect(getOfficeApplicantZvooveExportHistory(APPLICANT_ID, "Mannheim")).rejects.toThrow(
+      "Failed to load office Zvoove export history",
+    );
   });
 
   test("an attempt with no matching document exports still returns an empty documents array", async () => {
@@ -158,10 +206,14 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
         data: [
           {
             id: "att-1",
+            applicant_id: APPLICANT_ID,
             created_at: "2026-09-23T00:00:00Z",
+            resolved_at: null,
             status: "already_current",
             personalnummer: "100007136",
             error_code: null,
+            attempted_fields: null,
+            initiated_by: null,
           },
         ],
         error: null,
@@ -210,6 +262,100 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
     });
 
     await expect(getOfficeApplicantZvooveExportHistory(APPLICANT_ID, "Mannheim")).rejects.toThrow(
+      "Failed to load office Zvoove export history",
+    );
+  });
+});
+
+describe("getOfficeZvooveExportAttemptDetails", () => {
+  const ATTEMPT_ID = "aaaaaaaa-1111-1111-1111-111111111111";
+  const RPC_ATTEMPT = {
+    attempt_id: ATTEMPT_ID,
+    created_at: "2026-09-28T08:00:00Z",
+    resolved_at: "2026-09-28T08:00:05Z",
+    status: "partial_success",
+    personalnummer: "100007164",
+    error_code: null,
+    attempted_fields: ["gender"],
+    actor_name: "Sabine Büro",
+    documents: [
+      {
+        document_export_id: "dddddddd-1111-1111-1111-111111111111",
+        document_type: "infection_protection_instruction",
+        document_route: "GB",
+        status: "reconciliation_required",
+        error_code: "unexpected_status",
+        error_http_status: 400,
+        created_at: "2026-09-28T08:00:03Z",
+      },
+    ],
+  };
+
+  test("reads through the branch-scoped RPC and maps to the shared entry shape", async () => {
+    rpcMock.mockResolvedValue({ data: [{ attempt: RPC_ATTEMPT }], error: null });
+
+    const entry = await getOfficeZvooveExportAttemptDetails(ATTEMPT_ID, "Mannheim");
+
+    expect(rpcMock).toHaveBeenCalledWith("office_get_zvoove_export_attempt", {
+      p_attempt_id: ATTEMPT_ID,
+      p_office_branch: "Mannheim",
+    });
+    // No direct table reads — branch isolation lives in the RPC.
+    expect(fromMock).not.toHaveBeenCalled();
+    expect(entry).toEqual({
+      attemptId: ATTEMPT_ID,
+      createdAt: "2026-09-28T08:00:00Z",
+      resolvedAt: "2026-09-28T08:00:05Z",
+      status: "partial_success",
+      personalnummer: "100007164",
+      errorCode: null,
+      attemptedFields: ["gender"],
+      actorName: "Sabine Büro",
+      documents: [
+        {
+          documentExportId: "dddddddd-1111-1111-1111-111111111111",
+          documentTypeLabel: "Infektionsschutzbelehrung",
+          route: "GB",
+          status: "reconciliation_required",
+          errorCode: "unexpected_status",
+          errorHttpStatus: 400,
+          createdAt: "2026-09-28T08:00:03Z",
+        },
+      ],
+    });
+  });
+
+  test("null attempted_fields maps to an empty list", async () => {
+    rpcMock.mockResolvedValue({ data: [{ attempt: { ...RPC_ATTEMPT, attempted_fields: null, documents: [] } }], error: null });
+
+    const entry = await getOfficeZvooveExportAttemptDetails(ATTEMPT_ID, "Mannheim");
+    expect(entry.attemptedFields).toEqual([]);
+    expect(entry.documents).toEqual([]);
+  });
+
+  test("zero rows (nonexistent or another branch's attempt) throws the generic error", async () => {
+    rpcMock.mockResolvedValue({ data: [], error: null });
+
+    await expect(getOfficeZvooveExportAttemptDetails(ATTEMPT_ID, "Mannheim")).rejects.toThrow(
+      "Failed to load office Zvoove export history",
+    );
+  });
+
+  test("an RPC error throws the generic error, never raw backend detail", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "UNKNOWN", message: "internal detail" } });
+
+    await expect(getOfficeZvooveExportAttemptDetails(ATTEMPT_ID, "Mannheim")).rejects.toThrow(
+      "Failed to load office Zvoove export history",
+    );
+  });
+
+  test.each([
+    ["an unknown status", { ...RPC_ATTEMPT, status: "exploded" }],
+    ["missing documents", { ...RPC_ATTEMPT, documents: null }],
+  ])("an unexpected attempt shape (%s) throws the generic error", async (_label, attempt) => {
+    rpcMock.mockResolvedValue({ data: [{ attempt }], error: null });
+
+    await expect(getOfficeZvooveExportAttemptDetails(ATTEMPT_ID, "Mannheim")).rejects.toThrow(
       "Failed to load office Zvoove export history",
     );
   });

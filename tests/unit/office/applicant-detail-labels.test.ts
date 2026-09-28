@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { EXPORT_FIELD_NAMES } from "@/lib/zvoove/outbound/errors";
 import {
   NOT_SPECIFIED_LABEL,
   displayBoolean,
@@ -14,7 +15,10 @@ import {
   formatMaritalStatusLabel,
   formatSecondaryEmploymentTypeLabel,
   formatZvooveAttemptStatusLabel,
+  formatZvooveDocumentErrorExplanation,
   formatZvooveDocumentExportStatusLabel,
+  formatZvooveExportErrorExplanation,
+  formatZvooveExportFieldLabel,
 } from "@/lib/office/applicant-detail-labels";
 
 describe("displayValue", () => {
@@ -161,5 +165,54 @@ describe("formatZvooveDocumentExportStatusLabel", () => {
     ["reconciliation_required", "Abstimmung erforderlich"],
   ] as const)("%s → %s", (status, label) => {
     expect(formatZvooveDocumentExportStatusLabel(status)).toBe(label);
+  });
+});
+
+describe("formatZvooveExportFieldLabel", () => {
+  test("every field in the export vocabulary has a German label, never the raw name", () => {
+    for (const field of EXPORT_FIELD_NAMES) {
+      const label = formatZvooveExportFieldLabel(field);
+      expect(label).not.toBe(field);
+      expect(label.trim()).not.toBe("");
+    }
+  });
+
+  test.each([
+    ["birthDate", "Geburtsdatum"],
+    ["birthCountryCode", "Geburtsland"],
+    ["citizenshipCountryCode", "Staatsangehörigkeit"],
+    ["gender", "Geschlecht"],
+    ["maritalStatus", "Familienstand"],
+    ["address.streetAddress", "Straße und Hausnummer"],
+  ])("%s → %s", (field, label) => {
+    expect(formatZvooveExportFieldLabel(field)).toBe(label);
+  });
+
+  test("an unknown or inherited name falls back to the raw value", () => {
+    expect(formatZvooveExportFieldLabel("someFutureField")).toBe("someFutureField");
+    expect(formatZvooveExportFieldLabel("constructor")).toBe("constructor");
+  });
+});
+
+describe("formatZvooveExportErrorExplanation", () => {
+  test("invalid_country_mapping explains which fields and that nothing was transferred", () => {
+    expect(formatZvooveExportErrorExplanation("invalid_country_mapping")).toBe(
+      "Ein Land (Adresse, Geburtsland oder Staatsangehörigkeit) kann in zvoove nicht abgebildet werden. Es wurde nichts übertragen.",
+    );
+  });
+
+  test("an unknown or inherited code falls back to a generic explanation", () => {
+    expect(formatZvooveExportErrorExplanation("something_new")).toBe("Unbekannter Fehler.");
+    expect(formatZvooveExportErrorExplanation("constructor")).toBe("Unbekannter Fehler.");
+  });
+});
+
+describe("formatZvooveDocumentErrorExplanation", () => {
+  test("a known HTTP-client code has a German explanation", () => {
+    expect(formatZvooveDocumentErrorExplanation("timeout")).toBe("zvoove hat nicht rechtzeitig geantwortet.");
+  });
+
+  test("an unknown code falls back to a generic explanation", () => {
+    expect(formatZvooveDocumentErrorExplanation("something_new")).toBe("Unbekannter Fehler.");
   });
 });

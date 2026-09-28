@@ -50,13 +50,16 @@ async function isApplicantInOfficeBranch(
   return data?.branch === officeBranch;
 }
 
-export type ZvooveExportAttemptStatus =
-  | "pending"
-  | "success"
-  | "already_current"
-  | "verification_failed"
-  | "failed"
-  | "partial_success";
+export const ZVOOVE_EXPORT_ATTEMPT_STATUSES = [
+  "pending",
+  "success",
+  "already_current",
+  "verification_failed",
+  "failed",
+  "partial_success",
+] as const;
+
+export type ZvooveExportAttemptStatus = (typeof ZVOOVE_EXPORT_ATTEMPT_STATUSES)[number];
 
 export type ZvooveDocumentExportStatus = "pending" | "success" | "failed" | "reconciliation_required";
 
@@ -73,20 +76,33 @@ export type ZvooveDocumentExportEntry = {
 export type ZvooveExportAttemptEntry = {
   attemptId: string;
   createdAt: string;
+  /** null while the attempt is still pending (or was abandoned before finalize). */
+  resolvedAt: string | null;
   status: ZvooveExportAttemptStatus;
   /** Already the safe, non-secret Personalnummer column — never the raw Zvoove resource id/type or claim token. */
   personalnummer: string;
   errorCode: string | null;
+  /** Logical field names only (never values), exactly as recorded on the attempt. */
+  attemptedFields: string[];
+  /** office_users.full_name of whoever triggered the attempt — null when it no longer resolves, never a raw user id. */
+  actorName: string | null;
   documents: ZvooveDocumentExportEntry[];
 };
 
 type ExportAttemptRow = {
   id: string;
   created_at: string;
+  resolved_at: string | null;
   status: ZvooveExportAttemptStatus;
   personalnummer: string;
   error_code: string | null;
+  attempted_fields: string[] | null;
+  initiated_by: string | null;
 };
+
+// initiated_by is read only to resolve the actor's name server-side; it
+// is never copied into any returned entry.
+const ATTEMPT_COLUMNS = "id, created_at, resolved_at, status, personalnummer, error_code, attempted_fields, initiated_by";
 
 type DocumentExportRow = {
   id: string;
@@ -133,7 +149,7 @@ export async function getOfficeApplicantZvooveExportHistory(
 
   const { data: attempts, error: attemptsError } = await supabase
     .from("applicant_zvoove_export_attempts")
-    .select("id, created_at, status, personalnummer, error_code")
+    .select(ATTEMPT_COLUMNS)
     .eq("applicant_id", applicantId)
     .order("created_at", { ascending: false });
 
@@ -142,7 +158,96 @@ export async function getOfficeApplicantZvooveExportHistory(
     throw new Error(GENERIC_ERROR_MESSAGE);
   }
 
-  const attemptRows = (attempts ?? []) as ExportAttemptRow[];
+  return buildAttemptEntries(supabase, (attempts ?? []) as ExportAttemptRow[]);
+}
+
+/**
+ * One Zvoove export attempt, for the global Exportverlauf's inline
+ * details row — the same entry shape (and therefore the same
+ * ZvooveAttemptDetails presentation) as the per-applicant history above.
+ * Reads through office_get_zvoove_export_attempt, which enforces the
+ * branch inside the database: a nonexistent attempt and another branch's
+ * attempt both come back as zero rows and are deliberately
+ * indistinguishable here (same generic error), so an attempt id can
+ * never be used to probe another branch.
+ */
+export async function getOfficeZvooveExportAttemptDetails(
+  attemptId: string,
+  officeBranch: Branch,
+): Promise<ZvooveExportAttemptEntry> {
+  const supabase = createAdminClient();
+
+  const { data, error } = await supabase.rpc("office_get_zvoove_export_attempt", {
+    p_attempt_id: attemptId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    console.error("Failed to load office Zvoove export attempt", { code: error.code ?? "UNKNOWN" });
+    throw new Error(GENERIC_ERROR_MESSAGE);
+  }
+
+  const rows = data as { attempt: AttemptDetailsRpcAttempt }[] | null;
+  const attempt = rows?.length === 1 ? rows[0].attempt : undefined;
+  if (!attempt) {
+    console.error("Failed to load office Zvoove export attempt", { code: "NOT_FOUND_OR_BRANCH_MISMATCH" });
+    throw new Error(GENERIC_ERROR_MESSAGE);
+  }
+  if (!ZVOOVE_EXPORT_ATTEMPT_STATUS_SET.has(attempt.status) || !Array.isArray(attempt.documents)) {
+    console.error("Failed to load office Zvoove export attempt", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error(GENERIC_ERROR_MESSAGE);
+  }
+
+  return {
+    attemptId: attempt.attempt_id,
+    createdAt: attempt.created_at,
+    resolvedAt: attempt.resolved_at,
+    status: attempt.status as ZvooveExportAttemptStatus,
+    personalnummer: attempt.personalnummer,
+    errorCode: attempt.error_code,
+    attemptedFields: attempt.attempted_fields ?? [],
+    actorName: attempt.actor_name,
+    documents: attempt.documents.map((doc) => ({
+      documentExportId: doc.document_export_id,
+      documentTypeLabel: formatDocumentTypeLabel(doc.document_type),
+      route: doc.document_route,
+      status: doc.status,
+      errorCode: doc.error_code,
+      errorHttpStatus: doc.error_http_status,
+      createdAt: doc.created_at,
+    })),
+  };
+}
+
+type AttemptDetailsRpcAttempt = {
+  attempt_id: string;
+  created_at: string;
+  resolved_at: string | null;
+  status: string;
+  personalnummer: string;
+  error_code: string | null;
+  attempted_fields: string[] | null;
+  actor_name: string | null;
+  documents: {
+    document_export_id: string;
+    document_type: string | null;
+    document_route: string;
+    status: ZvooveDocumentExportStatus;
+    error_code: string | null;
+    error_http_status: number | null;
+    created_at: string;
+  }[];
+};
+
+const ZVOOVE_EXPORT_ATTEMPT_STATUS_SET = new Set<string>(ZVOOVE_EXPORT_ATTEMPT_STATUSES);
+
+/**
+ * Used by the per-applicant history above: attaches each attempt's
+ * per-document rows (with German document-type labels) and resolves the
+ * actor's name, keeping the input order. Every lookup failure throws the same generic
+ * error — never a partially-populated entry.
+ */
+async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: ExportAttemptRow[]): Promise<ZvooveExportAttemptEntry[]> {
   if (attemptRows.length === 0) {
     return [];
   }
@@ -178,6 +283,22 @@ export async function getOfficeApplicantZvooveExportHistory(
     documentTypeById = new Map((documents ?? []).map((doc) => [doc.id as string, doc.document_type as string]));
   }
 
+  const actorIds = [...new Set(attemptRows.map((row) => row.initiated_by).filter((id): id is string => Boolean(id)))];
+  let actorNameById = new Map<string, string>();
+  if (actorIds.length > 0) {
+    const { data: officeUsers, error: officeUsersError } = await supabase
+      .from("office_users")
+      .select("id, full_name")
+      .in("id", actorIds);
+
+    if (officeUsersError) {
+      console.error("Failed to load office Zvoove export history", { code: officeUsersError.code ?? "UNKNOWN" });
+      throw new Error(GENERIC_ERROR_MESSAGE);
+    }
+
+    actorNameById = new Map((officeUsers ?? []).map((user) => [user.id as string, user.full_name as string]));
+  }
+
   const documentsByAttempt = new Map<string, ZvooveDocumentExportEntry[]>();
   for (const row of documentExportRows) {
     const list = documentsByAttempt.get(row.export_attempt_id) ?? [];
@@ -196,9 +317,12 @@ export async function getOfficeApplicantZvooveExportHistory(
   return attemptRows.map((row) => ({
     attemptId: row.id,
     createdAt: row.created_at,
+    resolvedAt: row.resolved_at,
     status: row.status,
     personalnummer: row.personalnummer,
     errorCode: row.error_code,
+    attemptedFields: row.attempted_fields ?? [],
+    actorName: row.initiated_by ? (actorNameById.get(row.initiated_by) ?? null) : null,
     documents: documentsByAttempt.get(row.id) ?? [],
   }));
 }
