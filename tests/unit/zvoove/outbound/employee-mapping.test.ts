@@ -151,3 +151,48 @@ describe("mapEmployeeToUpdateRequest — PP overlays", () => {
     }
   });
 });
+
+describe("mapEmployeeToUpdateRequest — personal field overlays", () => {
+  test("PP targets overlay birthCountryCode/citizenshipCountryCode/gender/maritalStatus", () => {
+    const result = mapEmployeeToUpdateRequest(
+      employee({ birthCountryCode: "AT", citizenshipCountryCode: "AT", gender: "Indefinite", maritalStatus: null }),
+      { birthCountryCode: "DE", citizenshipCountryCode: "DE", gender: "Male", maritalStatus: "Married" },
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.request).toMatchObject({
+        birthCountryCode: "DE",
+        citizenshipCountryCode: "DE",
+        gender: "Male",
+        maritalStatus: "Married",
+      });
+    }
+  });
+
+  test("without a PP target the existing Zvoove values are preserved", () => {
+    const result = mapEmployeeToUpdateRequest(employee({ gender: "Diverse", maritalStatus: "NotMarried" }), noTargets);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.request).toMatchObject({ gender: "Diverse", maritalStatus: "NotMarried", birthCountryCode: "DE", citizenshipCountryCode: "DE" });
+    }
+  });
+
+  test("a PP gender target satisfies the required gender even when the fresh GET has none", () => {
+    const result = mapEmployeeToUpdateRequest(employee({ gender: null }), { gender: "Female" });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.request.gender).toBe("Female");
+  });
+
+  test("a preserved non-enum Zvoove gender still fails closed at request validation", () => {
+    const result = mapEmployeeToUpdateRequest(employee({ gender: "Unbekannt" }), noTargets);
+    expect(result).toEqual({ success: false, errorCode: "zvoove_validation_failed" });
+  });
+
+  test("current values include the four personal fields for the no-op comparison", () => {
+    const result = mapEmployeeToUpdateRequest(employee({ maritalStatus: "Married" }), noTargets);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.current).toMatchObject({ birthCountryCode: "DE", citizenshipCountryCode: "DE", gender: "Male", maritalStatus: "Married" });
+    }
+  });
+});

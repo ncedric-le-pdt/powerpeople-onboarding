@@ -1,6 +1,10 @@
 import { normalizeIban, isValidIban } from "@/lib/utils/iban";
 import { getCountryCodeByName } from "@/lib/data/country-utils";
-import { ZVOOVE_ISO2_CODES } from "./schemas/iso2-code";
+import { resolveLegacyGenderValue, resolveLegacyMaritalStatusValue } from "@/lib/onboarding/personal-data-options";
+import { ZVOOVE_ISO2_CODES, type ZvooveIso2Code } from "./schemas/iso2-code";
+import type { ZvooveGender, ZvooveMaritalStatus } from "./schemas/person-enums";
+import type { ZvooveCandidateFull } from "./schemas/candidate-full";
+import type { ZvooveEmployeeFull } from "./schemas/employee-full";
 import type { ExportFieldName } from "./errors";
 
 // PowerPeople's own country catalog and Zvoove's Iso2Code enum are
@@ -11,6 +15,63 @@ import type { ExportFieldName } from "./errors";
 // therefore still be checked against Zvoove's enum before being treated
 // as a usable target — a hit in PP's catalog alone is not sufficient.
 const ZVOOVE_ISO2_CODE_SET = new Set<string>(ZVOOVE_ISO2_CODES);
+
+/**
+ * The single PP country-name -> Zvoove Iso2Code resolution, shared by
+ * address.countryCode, birthCountryCode and citizenshipCountryCode — all
+ * three store the same German country NAME from the same catalog. Returns
+ * null identically whether the name is absent from PP's own catalog OR
+ * present but resolves to a code Zvoove's Iso2Code enum doesn't accept
+ * (e.g. Kosovo -> XK) — both are "cannot represent this country in
+ * Zvoove," and the caller fails the export closed rather than ever
+ * sending a substitute code.
+ */
+export function resolveZvooveCountryCode(countryName: string): ZvooveIso2Code | null {
+  const code = getCountryCodeByName(countryName);
+  return code && ZVOOVE_ISO2_CODE_SET.has(code) ? (code as ZvooveIso2Code) : null;
+}
+
+// Only mappings whose meaning is unambiguous against Zvoove's closed
+// Gender enum. "Keine Angabe" is deliberately absent: the contract does
+// not establish that `Indefinite` means "declined to answer", so an
+// unmapped value preserves the existing Zvoove gender instead.
+const ZVOOVE_GENDER_BY_PP_VALUE: Record<string, ZvooveGender> = {
+  Männlich: "Male",
+  Weiblich: "Female",
+  Divers: "Diverse",
+};
+
+// Only mappings whose meaning is unambiguous against Zvoove's closed
+// MaritalStatus enum. "Geschieden" is deliberately absent until it is
+// established whether Zvoove's `NotMarried` means "ledig" specifically or
+// "not married" generally; `Unknown` is never a PP-produced target.
+const ZVOOVE_MARITAL_STATUS_BY_PP_VALUE: Record<string, ZvooveMaritalStatus> = {
+  Ledig: "NotMarried",
+  Verheiratet: "Married",
+};
+
+// Own-property lookup only, so an inherited key (e.g. "constructor") can
+// never resolve to a mapping.
+function lookupOwn<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+/**
+ * PP gender -> Zvoove Gender, or undefined ("PP has nothing proven to say
+ * — preserve Zvoove's value"). Legacy English values are normalized
+ * through the same resolver the personal-data form uses on load, so e.g.
+ * "female" maps exactly like "Weiblich".
+ */
+export function mapGenderToZvoove(value: string | null | undefined): ZvooveGender | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? lookupOwn(ZVOOVE_GENDER_BY_PP_VALUE, resolveLegacyGenderValue(trimmed)) : undefined;
+}
+
+/** PP marital status -> Zvoove MaritalStatus, or undefined (preserve Zvoove's value). */
+export function mapMaritalStatusToZvoove(value: string | null | undefined): ZvooveMaritalStatus | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? lookupOwn(ZVOOVE_MARITAL_STATUS_BY_PP_VALUE, resolveLegacyMaritalStatusValue(trimmed)) : undefined;
+}
 
 // PowerPeople source fields the export ever reads (Ticket T9.2) — a
 // plain read model, not tied to any one RPC/query shape. `email` is
@@ -29,6 +90,10 @@ export type PpExportFields = {
   country: string | null;
   iban: string | null;
   workPermitValidUntil: string | null;
+  countryOfBirth: string | null;
+  nationality: string | null;
+  gender: string | null;
+  maritalStatus: string | null;
 };
 
 export type CanonicalAddressTargets = {
@@ -48,6 +113,10 @@ export type CanonicalTargets = {
   email?: string;
   iban?: string;
   workPermitDate?: string;
+  birthCountryCode?: ZvooveIso2Code;
+  citizenshipCountryCode?: ZvooveIso2Code;
+  gender?: ZvooveGender;
+  maritalStatus?: ZvooveMaritalStatus;
   address?: CanonicalAddressTargets;
 };
 
@@ -67,10 +136,14 @@ export function buildStreetAddress(street: string, houseNumber: string, addressA
 
 /**
  * Computes the canonical, PP-owned target values actually intended for
- * this export — fails closed (never invents/guesses) on the two fields
- * with real validation: a non-empty country that doesn't map to a known
- * Iso2Code, or a non-empty IBAN that doesn't pass the repository's own
- * checksum validation. Every other field is a plain trim-if-present;
+ * this export — fails closed (never invents/guesses) on a non-empty
+ * country (address country, country of birth or nationality) that
+ * doesn't map to a known Iso2Code, or a non-empty IBAN that doesn't pass
+ * the repository's own checksum validation. gender/maritalStatus become
+ * targets only for a proven mapping — anything else (empty, "Keine
+ * Angabe", "Geschieden", unrecognized) is simply not a target, so the
+ * existing Zvoove value is preserved and the field is never reported in
+ * attempted_fields. Every other field is a plain trim-if-present;
  * street/houseNumber contribute a streetAddress target only when BOTH
  * are non-empty, per the locked compound-address rule — never partially.
  */
@@ -112,6 +185,38 @@ export function buildCanonicalTargets(pp: PpExportFields): BuildCanonicalTargets
     fieldNames.push("workPermitDate");
   }
 
+  const countryOfBirth = nonEmpty(pp.countryOfBirth);
+  if (countryOfBirth) {
+    const code = resolveZvooveCountryCode(countryOfBirth);
+    if (!code) {
+      return { success: false, errorCode: "invalid_country_mapping" };
+    }
+    targets.birthCountryCode = code;
+    fieldNames.push("birthCountryCode");
+  }
+
+  const nationality = nonEmpty(pp.nationality);
+  if (nationality) {
+    const code = resolveZvooveCountryCode(nationality);
+    if (!code) {
+      return { success: false, errorCode: "invalid_country_mapping" };
+    }
+    targets.citizenshipCountryCode = code;
+    fieldNames.push("citizenshipCountryCode");
+  }
+
+  const gender = mapGenderToZvoove(pp.gender);
+  if (gender) {
+    targets.gender = gender;
+    fieldNames.push("gender");
+  }
+
+  const maritalStatus = mapMaritalStatusToZvoove(pp.maritalStatus);
+  if (maritalStatus) {
+    targets.maritalStatus = maritalStatus;
+    fieldNames.push("maritalStatus");
+  }
+
   const address: CanonicalAddressTargets = {};
 
   const phone1 = nonEmpty(pp.contactPhone);
@@ -134,13 +239,10 @@ export function buildCanonicalTargets(pp: PpExportFields): BuildCanonicalTargets
 
   const countryName = nonEmpty(pp.country);
   if (countryName) {
-    const code = getCountryCodeByName(countryName);
-    // Fails closed identically whether the name is absent from PP's own
-    // catalog OR present but resolves to a code Zvoove's Iso2Code enum
-    // doesn't accept — both are "cannot represent this country in
-    // Zvoove," never distinguished, and never a generic downstream
+    // Fails closed rather than surfacing as a generic downstream
     // request-validation failure caught only at PUT time.
-    if (!code || !ZVOOVE_ISO2_CODE_SET.has(code)) {
+    const code = resolveZvooveCountryCode(countryName);
+    if (!code) {
       return { success: false, errorCode: "invalid_country_mapping" };
     }
     address.countryCode = code;
@@ -172,6 +274,10 @@ export type CanonicalCurrentValues = {
   email?: string;
   iban?: string;
   workPermitDate?: string;
+  birthCountryCode?: string;
+  citizenshipCountryCode?: string;
+  gender?: string;
+  maritalStatus?: string;
   address?: CanonicalAddressTargets;
 };
 
@@ -181,6 +287,10 @@ export function canonicalizeCurrent(current: {
   email?: string | null;
   iban?: string | null;
   workPermitDate?: string | null;
+  birthCountryCode?: string | null;
+  citizenshipCountryCode?: string | null;
+  gender?: string | null;
+  maritalStatus?: string | null;
   address?: {
     phone1?: string | null;
     zipCode?: string | null;
@@ -200,6 +310,14 @@ export function canonicalizeCurrent(current: {
   if (iban) result.iban = normalizeIban(iban);
   const workPermitDate = nonEmpty(current.workPermitDate);
   if (workPermitDate) result.workPermitDate = workPermitDate;
+  const birthCountryCode = nonEmpty(current.birthCountryCode);
+  if (birthCountryCode) result.birthCountryCode = birthCountryCode;
+  const citizenshipCountryCode = nonEmpty(current.citizenshipCountryCode);
+  if (citizenshipCountryCode) result.citizenshipCountryCode = citizenshipCountryCode;
+  const gender = nonEmpty(current.gender);
+  if (gender) result.gender = gender;
+  const maritalStatus = nonEmpty(current.maritalStatus);
+  if (maritalStatus) result.maritalStatus = maritalStatus;
 
   if (current.address) {
     const address: CanonicalAddressTargets = {};
@@ -217,6 +335,64 @@ export function canonicalizeCurrent(current: {
   }
 
   return result;
+}
+
+/**
+ * Canonicalized current values of every PP-owned candidate field — the
+ * single definition shared by the pre-write no-op comparison (above) and
+ * export-service.ts's post-write verification read-back, so the two can
+ * never silently compare different field sets. Lives here (pure, never
+ * mocked) rather than in candidate-mapping.ts.
+ */
+export function candidateCurrentValues(candidate: ZvooveCandidateFull): CanonicalCurrentValues {
+  return canonicalizeCurrent({
+    birthDate: candidate.birthDate,
+    birthPlace: candidate.birthPlace,
+    email: candidate.email,
+    iban: candidate.iban,
+    workPermitDate: candidate.workPermitDate,
+    birthCountryCode: candidate.birthCountryCode,
+    citizenshipCountryCode: candidate.citizenshipCountryCode,
+    gender: candidate.gender,
+    maritalStatus: candidate.maritalStatus,
+    address: candidate.address
+      ? {
+          phone1: candidate.address.phone1,
+          zipCode: candidate.address.zipCode,
+          cityName: candidate.address.cityName,
+          countryCode: candidate.address.countryCode,
+          streetAddress: candidate.address.streetAddress,
+        }
+      : null,
+  });
+}
+
+/**
+ * Canonicalized current values of every PP-owned employee field — shared
+ * by the pre-write no-op comparison (above) and export-service.ts's
+ * post-write verification read-back. No workPermitDate (not part of the
+ * employee contract).
+ */
+export function employeeCurrentValues(employee: ZvooveEmployeeFull): CanonicalCurrentValues {
+  return canonicalizeCurrent({
+    birthDate: employee.birthDate,
+    birthPlace: employee.birthPlace,
+    email: employee.email,
+    iban: employee.iban,
+    birthCountryCode: employee.birthCountryCode,
+    citizenshipCountryCode: employee.citizenshipCountryCode,
+    gender: employee.gender,
+    maritalStatus: employee.maritalStatus,
+    address: employee.address
+      ? {
+          phone1: employee.address.phone1,
+          zipCode: employee.address.zipCode,
+          cityName: employee.address.cityName,
+          countryCode: employee.address.countryCode,
+          streetAddress: employee.address.streetAddress,
+        }
+      : null,
+  });
 }
 
 export type AddressRequestFields = {
@@ -291,6 +467,11 @@ export function targetsAlreadyCurrent(targets: CanonicalTargets, current: Canoni
   if (targets.email !== undefined && targets.email !== current.email) return false;
   if (targets.iban !== undefined && targets.iban !== current.iban) return false;
   if (targets.workPermitDate !== undefined && targets.workPermitDate !== current.workPermitDate) return false;
+  if (targets.birthCountryCode !== undefined && targets.birthCountryCode !== current.birthCountryCode) return false;
+  if (targets.citizenshipCountryCode !== undefined && targets.citizenshipCountryCode !== current.citizenshipCountryCode)
+    return false;
+  if (targets.gender !== undefined && targets.gender !== current.gender) return false;
+  if (targets.maritalStatus !== undefined && targets.maritalStatus !== current.maritalStatus) return false;
 
   if (targets.address) {
     const currentAddress = current.address ?? {};

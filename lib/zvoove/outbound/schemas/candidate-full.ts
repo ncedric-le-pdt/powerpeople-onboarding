@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zvooveMaritalStatusSchema } from "./person-enums";
 
 // Broad, preservation-capable read schema for CandidateDetailsV3Response
 // (Ticket T9.2). Deliberately separate from lib/zvoove/schemas/candidate.ts,
@@ -95,7 +96,9 @@ export const zvooveCandidateFullSchema = z.object({
   citizenshipCountryCode: z.string().nullable().optional(),
   birthCountryCode: z.string().nullable().optional(),
   jobName: z.string().nullable().optional(),
-  maritalStatus: z.string().nullable().optional(),
+  // Closed MaritalStatus enum per the contract; null is observed live
+  // (a candidate with no Familienstand set returns maritalStatus: null).
+  maritalStatus: zvooveMaritalStatusSchema.nullable().optional(),
   birthName: z.string().nullable().optional(),
   title: z.string().nullable().optional(),
   letterSalutation: z.string().nullable().optional(),

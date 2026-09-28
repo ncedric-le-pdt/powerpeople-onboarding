@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { zvooveIso2CodeSchema } from "./iso2-code";
+import { zvooveMaritalStatusSchema } from "./person-enums";
 
 // Strict request schema for UpdateEmployeeV3Request (PUT
 // /temp-staffing-de/v3/employees/{id}), verified exhaustively against
@@ -38,7 +39,7 @@ export const updateEmployeeV3RequestSchema = z
     citizenshipCountryCode: zvooveIso2CodeSchema.optional(),
     birthCountryCode: zvooveIso2CodeSchema.optional(),
     jobName: z.string().nullable().optional(),
-    maritalStatus: z.string().nullable().optional(),
+    maritalStatus: zvooveMaritalStatusSchema.optional(),
     birthName: z.string().nullable().optional(),
     title: z.string().nullable().optional(),
     letterSalutation: z.string().nullable().optional(),
