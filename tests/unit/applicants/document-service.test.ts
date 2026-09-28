@@ -73,6 +73,19 @@ describe("createDocumentDownloadUrl", () => {
     });
   });
 
+  test("Ticket P1: a retired identity_document is treated as nonexistent — never reaches Storage", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://bewerberbogen.power-people.eu";
+    tableSelectChain.maybeSingle.mockResolvedValue({
+      data: { ...OWNED_ROW, document_type: "identity_document", status: "verified" },
+      error: null,
+    });
+
+    const result = await createDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID);
+
+    expect(result.success).toBe(false);
+    expect(createSignedUrlMock).not.toHaveBeenCalled();
+  });
+
   test("a non-downloadable status (pending_upload) never reaches Storage", async () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://bewerberbogen.power-people.eu";
     tableSelectChain.maybeSingle.mockResolvedValue({

@@ -112,8 +112,9 @@ test.describe("Responsive coverage", () => {
 
         await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
         await expectNoHorizontalOverflow(page);
-        await expect(page.getByRole("heading", { name: "Ausweisdokument" })).toBeVisible();
-        const uploadInput = page.getByLabel("Ausweisdokument auswählen", { exact: false });
+        await expect(page.getByRole("heading", { name: "Infektionsschutzbelehrung" })).toBeVisible();
+        await page.getByRole("button", { name: "Jetzt hochladen" }).click();
+        const uploadInput = page.getByLabel("Infektionsschutzbelehrung auswählen", { exact: false });
         await expect(uploadInput).toBeAttached();
         await uploadInput.setInputFiles({
           name: "e2e-responsive.png",

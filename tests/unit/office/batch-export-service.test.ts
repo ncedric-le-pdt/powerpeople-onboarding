@@ -173,11 +173,11 @@ describe("generateBatchApplicantExport", () => {
             ? [
                 {
                   requirementId: "r1",
-                  documentType: "identity_document",
+                  documentType: "infection_protection_instruction",
                   isRequired: true,
                   documentId: "d1",
                   status: "verified",
-                  originalFilename: "Reisepass.pdf",
+                  originalFilename: "Belehrung.pdf",
                   uploadedAt: "2026-08-01T00:00:00Z",
                   rejectionReason: null,
                 },
@@ -186,7 +186,7 @@ describe("generateBatchApplicantExport", () => {
       }),
     }));
     inMock.mockResolvedValue({
-      data: [{ id: "d1", storage_path: "applicants/1/d1.pdf", original_filename: "Reisepass.pdf" }],
+      data: [{ id: "d1", storage_path: "applicants/1/d1.pdf", original_filename: "Belehrung.pdf" }],
       error: null,
     });
     downloadMock.mockResolvedValue({ data: fakeBlob("pdf-bytes"), error: null });
@@ -200,7 +200,7 @@ describe("generateBatchApplicantExport", () => {
     const zip = await JSZip.loadAsync(result.zipBuffer);
     const fileNames = Object.keys(zip.files);
 
-    expect(fileNames).toContain("Anna_Muster/Dokumente/Reisepass.pdf");
+    expect(fileNames).toContain("Anna_Muster/Dokumente/Belehrung.pdf");
     // Bernd has no documents — no meaningless empty Dokumente/ folder for him.
     expect(fileNames.some((name) => name.startsWith("Bernd_Zwei/"))).toBe(false);
     expect(fileNames).toContain("Mitarbeiterdaten.xlsx");
@@ -296,11 +296,11 @@ describe("generateBatchApplicantExport", () => {
         documents: [
           {
             requirementId: "r1",
-            documentType: "identity_document",
+            documentType: "infection_protection_instruction",
             isRequired: true,
             documentId: "d1",
             status: "verified",
-            originalFilename: "Reisepass.pdf",
+            originalFilename: "Belehrung.pdf",
             uploadedAt: "2026-08-01T00:00:00Z",
             rejectionReason: null,
           },
@@ -308,7 +308,7 @@ describe("generateBatchApplicantExport", () => {
       }),
     });
     inMock.mockResolvedValue({
-      data: [{ id: "d1", storage_path: "p1", original_filename: "Reisepass.pdf" }],
+      data: [{ id: "d1", storage_path: "p1", original_filename: "Belehrung.pdf" }],
       error: null,
     });
     downloadMock.mockRejectedValueOnce(new Error("SECRET_INTERNAL_STORAGE_DETAIL_do_not_leak"));

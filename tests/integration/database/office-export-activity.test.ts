@@ -174,7 +174,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
       .from("applicant_documents")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document")
+      .eq("document_type", "infection_protection_instruction")
       .single();
     expectRpcSuccess(
       await client.rpc("zvoove_export_record_document_result", {
@@ -238,7 +238,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
   test("a finalized Zvoove attempt appears as kind 'zvoove' with status, fields, document counts and actor — never ids, tokens or checksums", async () => {
     const { applicantId, pnr } = await exportReadyLinkedApplicant();
     const claimToken = await acquireClaim(applicantId);
-    await recordDocument(claimToken, applicantId, "reconciliation_required", "AE");
+    await recordDocument(claimToken, applicantId, "reconciliation_required", "GB");
     await finalize(claimToken, "partial_success", ["birthDate", "gender"]);
 
     const [item] = await itemsFor(applicantId);
@@ -485,7 +485,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
     async function finalizedAttemptWithDocument(): Promise<{ attemptId: string; applicantId: string; pnr: string; claimToken: string }> {
       const { applicantId, pnr } = await exportReadyLinkedApplicant();
       const claimToken = await acquireClaim(applicantId);
-      await recordDocument(claimToken, applicantId, "success", "AE");
+      await recordDocument(claimToken, applicantId, "success", "GB");
       await finalize(claimToken, "partial_success", ["birthDate", "gender"]);
       const [item] = await itemsFor(applicantId);
       return { attemptId: item.entry_id, applicantId, pnr, claimToken };
@@ -509,7 +509,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
       expect(attempt.resolved_at).not.toBeNull();
       const documents = attempt.documents as Record<string, unknown>[];
       expect(documents).toHaveLength(1);
-      expect(documents[0]).toMatchObject({ document_type: "identity_document", document_route: "AE", status: "success", error_code: null, error_http_status: null });
+      expect(documents[0]).toMatchObject({ document_type: "infection_protection_instruction", document_route: "GB", status: "success", error_code: null, error_http_status: null });
     });
 
     test("only the whitelisted keys are returned — no claim token, checksum, Kontakt/contact ids, resource ids or user ids", async () => {

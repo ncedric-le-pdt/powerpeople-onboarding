@@ -137,7 +137,7 @@ describe("mapExportOutcome — primary business outcomes", () => {
     const outcome: ExportOutcome = {
       status: "partial_success",
       attemptedFields: [],
-      documentIssues: [{ documentType: "identity_document", outcome: "reconciliation_required" }],
+      documentIssues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }],
     };
     expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "document_transfer_incomplete", nextAction: "manual_review" });
   });

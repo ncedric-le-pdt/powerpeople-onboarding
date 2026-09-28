@@ -15,7 +15,6 @@ import {
 const ACTIVE_TYPES = [
   "school_certificate",
   "university_enrollment_certificate",
-  "identity_document",
   "residence_permit",
   "work_permit",
   "infection_protection_instruction",
@@ -27,6 +26,7 @@ const OBSOLETE_TYPES = [
   "driver_license",
   "certificates",
   "other_document",
+  "identity_document",
 ];
 
 function profile(overrides: Partial<DocumentRequirementProfile>): DocumentRequirementProfile {
@@ -38,7 +38,7 @@ function profile(overrides: Partial<DocumentRequirementProfile>): DocumentRequir
 }
 
 describe("active document types", () => {
-  test("DOCUMENT_REQUIREMENT_DEFINITIONS contains exactly the six active types", () => {
+  test("DOCUMENT_REQUIREMENT_DEFINITIONS contains exactly the five active types", () => {
     const types = DOCUMENT_REQUIREMENT_DEFINITIONS.map((d) => d.documentType).sort();
     expect(types).toEqual([...ACTIVE_TYPES].sort());
   });
@@ -54,8 +54,8 @@ describe("active document types", () => {
 });
 
 describe("obsolete document types", () => {
-  test("OBSOLETE_DOCUMENT_TYPES contains exactly five unique entries", () => {
-    expect(OBSOLETE_DOCUMENT_TYPES.size).toBe(5);
+  test("OBSOLETE_DOCUMENT_TYPES contains exactly six unique entries (Ticket 5.11.8's five + identity_document)", () => {
+    expect(OBSOLETE_DOCUMENT_TYPES.size).toBe(6);
     expect(Array.from(OBSOLETE_DOCUMENT_TYPES).sort()).toEqual([...OBSOLETE_TYPES].sort());
   });
 
@@ -68,6 +68,18 @@ describe("obsolete document types", () => {
     for (const obsolete of Object.values(OBSOLETE_DOCUMENT_TYPE)) {
       expect(activeTypes.has(obsolete)).toBe(false);
     }
+  });
+});
+
+describe("Ticket P1 — identity_document is retired", () => {
+  test("is retired, never applicable, and has no catalog definition or label", () => {
+    expect(isActiveDocumentType("identity_document")).toBe(false);
+    for (const isEuCitizen of [true, false, null]) {
+      const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen }));
+      expect(applicable.map((d) => d.documentType)).not.toContain("identity_document");
+    }
+    expect(DOCUMENT_REQUIREMENT_DEFINITIONS.some((d) => d.documentType === "identity_document")).toBe(false);
+    expect(DOCUMENT_REQUIREMENT_DEFINITIONS.some((d) => /Ausweis|Reisepass/.test(`${d.label} ${d.description}`))).toBe(false);
   });
 });
 
@@ -84,9 +96,9 @@ describe("isActiveDocumentType — unrecognized value", () => {
 });
 
 describe("applicability — EU applicant", () => {
-  test("identity_document applies", () => {
+  test("only infection_protection_instruction applies without a certificate status", () => {
     const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: true }));
-    expect(applicable.map((d) => d.documentType)).toContain(DOCUMENT_TYPE.IDENTITY_DOCUMENT);
+    expect(applicable.map((d) => d.documentType)).toEqual([DOCUMENT_TYPE.INFECTION_PROTECTION_INSTRUCTION]);
   });
 
   test("residence_permit does not apply", () => {
@@ -101,11 +113,6 @@ describe("applicability — EU applicant", () => {
 });
 
 describe("applicability — non-EU applicant", () => {
-  test("identity_document does not apply", () => {
-    const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: false }));
-    expect(applicable.map((d) => d.documentType)).not.toContain(DOCUMENT_TYPE.IDENTITY_DOCUMENT);
-  });
-
   // UX refinement ticket: residence_permit/work_permit no longer depend
   // on a prior yes/no answer — every non-EU applicant sees both,
   // unconditionally, non-blocking (is_required=false).
@@ -132,10 +139,9 @@ describe("applicability — non-EU applicant", () => {
 });
 
 describe("applicability — null EU status", () => {
-  test("identity_document, residence_permit, and work_permit all do not apply", () => {
+  test("residence_permit and work_permit do not apply", () => {
     const applicable = deriveApplicableDocumentRequirements(profile({ isEuCitizen: null }));
     const types = applicable.map((d) => d.documentType);
-    expect(types).not.toContain(DOCUMENT_TYPE.IDENTITY_DOCUMENT);
     expect(types).not.toContain(DOCUMENT_TYPE.RESIDENCE_PERMIT);
     expect(types).not.toContain(DOCUMENT_TYPE.WORK_PERMIT);
   });
@@ -228,7 +234,6 @@ describe("certificateDocumentTypeForStatus", () => {
 
 describe("maxFiles values", () => {
   test.each([
-    [DOCUMENT_TYPE.IDENTITY_DOCUMENT, 2],
     [DOCUMENT_TYPE.RESIDENCE_PERMIT, 2],
     [DOCUMENT_TYPE.WORK_PERMIT, 2],
     [DOCUMENT_TYPE.SCHOOL_CERTIFICATE, 1],
@@ -268,7 +273,7 @@ describe("showsSkipUploadChoice", () => {
 
   test("is false for a required document type other than infection_protection_instruction", () => {
     expect(
-      showsSkipUploadChoice({ documentType: DOCUMENT_TYPE.IDENTITY_DOCUMENT, isRequired: true }),
+      showsSkipUploadChoice({ documentType: "some_required_type", isRequired: true }),
     ).toBe(false);
   });
 });

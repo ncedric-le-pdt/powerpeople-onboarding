@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
 import { createAndLoginApplicant } from "../helpers/e2e/applicant";
 import { uploadInputFor, replaceInputFor } from "../helpers/e2e/documents";
@@ -21,15 +22,45 @@ function tinyPng(name: string) {
 // Supabase Storage. Every applicant is seeded up through Additional
 // Information via the real RPCs (never a direct INSERT), then the
 // Documents page itself is driven entirely through the real browser.
-async function seedToDocuments(serviceClient: Parameters<typeof saveValidPersonalData>[0], applicantId: string) {
+async function seedToDocuments(
+  serviceClient: Parameters<typeof saveValidPersonalData>[0],
+  applicantId: string,
+  currentStatus?: "university_student",
+) {
   expectRpcSuccess(await saveValidPersonalData(serviceClient, applicantId, { nationality: "Deutschland" }));
   expectRpcSuccess(await saveValidAddress(serviceClient, applicantId));
-  expectRpcSuccess(await saveValidEmployment(serviceClient, applicantId, { desiredStartDate: "2027-01-01" }));
+  expectRpcSuccess(
+    await saveValidEmployment(serviceClient, applicantId, {
+      desiredStartDate: "2027-01-01",
+      ...(currentStatus ? { currentStatus } : {}),
+    }),
+  );
   expectRpcSuccess(await saveValidBankDetails(serviceClient, applicantId));
   expectRpcSuccess(await saveValidAdditionalInfo(serviceClient, applicantId));
 }
 
+// Since Ticket P1 retired identity_document, an EU applicant's Documents
+// page holds exactly one document: Infektionsschutzbelehrung, behind its
+// "Jetzt hochladen / Überspringen" choice. It is the document these
+// lifecycle tests drive.
+const INFECTION = "Infektionsschutzbelehrung";
+
+async function uploadInfection(page: Page, file: ReturnType<typeof tinyPng>) {
+  await page.getByRole("button", { name: "Jetzt hochladen" }).click();
+  await uploadInputFor(page, INFECTION).setInputFiles(file);
+}
+
 test.describe("Document upload lifecycle", () => {
+  test("an EU applicant is never asked for an Ausweis/Pass (Ticket P1)", async ({ page, context, baseURL, serviceClient, tracker }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToDocuments(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
+    await expect(page.getByRole("heading", { name: INFECTION })).toBeVisible();
+    await expect(page.getByText(/Ausweis|Reisepass|Personalausweis/)).toHaveCount(0);
+  });
+
   test("uploads a required document and it appears with status Hochgeladen", async ({
     page,
     context,
@@ -42,9 +73,9 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-identity.png"));
+    await uploadInfection(page, tinyPng("e2e-document.png"));
 
-    await expect(page.getByText("e2e-identity.png")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("e2e-document.png")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("Hochgeladen", { exact: true })).toBeVisible();
   });
 
@@ -54,8 +85,8 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-identity.png"));
-    await expect(page.getByText("e2e-identity.png")).toBeVisible({ timeout: 15_000 });
+    await uploadInfection(page, tinyPng("e2e-document.png"));
+    await expect(page.getByText("e2e-document.png")).toBeVisible({ timeout: 15_000 });
 
     // createSignedUrl(..., { download: true }) sets Content-Disposition:
     // attachment, so the new tab performs a real file download rather
@@ -84,10 +115,10 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-original.png"));
+    await uploadInfection(page, tinyPng("e2e-original.png"));
     await expect(page.getByText("e2e-original.png")).toBeVisible({ timeout: 15_000 });
 
-    await replaceInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-replacement.png"));
+    await replaceInputFor(page, INFECTION).setInputFiles(tinyPng("e2e-replacement.png"));
     await expect(page.getByText("e2e-replacement.png")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("e2e-original.png")).toHaveCount(0);
   });
@@ -104,7 +135,7 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-to-remove.png"));
+    await uploadInfection(page, tinyPng("e2e-to-remove.png"));
     await expect(page.getByText("e2e-to-remove.png")).toBeVisible({ timeout: 15_000 });
 
     page.once("dialog", (dialog) => dialog.accept());
@@ -112,7 +143,7 @@ test.describe("Document upload lifecycle", () => {
 
     await expect(page.getByText("e2e-to-remove.png")).toHaveCount(0, { timeout: 15_000 });
     // A fresh upload control is available again for the same requirement.
-    await expect(uploadInputFor(page, "Ausweisdokument")).toBeVisible();
+    await expect(uploadInputFor(page, INFECTION)).toBeVisible();
   });
 
   test("cancelling the removal confirmation performs no action", async ({
@@ -127,7 +158,7 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-keep.png"));
+    await uploadInfection(page, tinyPng("e2e-keep.png"));
     await expect(page.getByText("e2e-keep.png")).toBeVisible({ timeout: 15_000 });
 
     page.once("dialog", (dialog) => dialog.dismiss());
@@ -151,7 +182,7 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-rejected.png"));
+    await uploadInfection(page, tinyPng("e2e-rejected.png"));
     await expect(page.getByText("e2e-rejected.png")).toBeVisible({ timeout: 15_000 });
 
     // No applicant-facing RPC exists to reject a document — that is an
@@ -183,7 +214,7 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-locked.png"));
+    await uploadInfection(page, tinyPng("e2e-locked.png"));
     await expect(page.getByText("e2e-locked.png")).toBeVisible({ timeout: 15_000 });
 
     await dbPool.query("update public.applicants set status = 'submitted' where id = $1", [
@@ -212,16 +243,14 @@ test.describe("Document upload lifecycle", () => {
     tracker.track(applicant.applicantId);
     await seedToDocuments(serviceClient, applicant.applicantId);
 
-    // Ausweisdokument allows up to 2 files.
+    // Infektionsschutzbelehrung allows exactly 1 file.
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-first.png"));
+    await uploadInfection(page, tinyPng("e2e-first.png"));
     await expect(page.getByText("e2e-first.png")).toBeVisible({ timeout: 15_000 });
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-second.png"));
-    await expect(page.getByText("e2e-second.png")).toBeVisible({ timeout: 15_000 });
 
-    await expect(uploadInputFor(page, "Ausweisdokument")).toHaveCount(0);
+    await expect(uploadInputFor(page, INFECTION)).toHaveCount(0);
     // Replace remains available even at the limit.
-    await expect(replaceInputFor(page, "Ausweisdokument").first()).toBeVisible();
+    await expect(replaceInputFor(page, INFECTION).first()).toBeVisible();
   });
 
   test("a superseded document does not render as current", async ({
@@ -236,7 +265,7 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-superseded.png"));
+    await uploadInfection(page, tinyPng("e2e-superseded.png"));
     await expect(page.getByText("e2e-superseded.png")).toBeVisible({ timeout: 15_000 });
 
     page.once("dialog", (dialog) => dialog.accept());
@@ -259,7 +288,7 @@ test.describe("Document upload lifecycle", () => {
     await seedToDocuments(serviceClient, applicant.applicantId);
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-security.png"));
+    await uploadInfection(page, tinyPng("e2e-security.png"));
     await expect(page.getByText("e2e-security.png")).toBeVisible({ timeout: 15_000 });
 
     const bodyText = await page.locator("body").innerText();
@@ -379,13 +408,14 @@ test.describe("Review — Dokumente jetzt hochladen", () => {
   }) => {
     const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
     tracker.track(applicant.applicantId);
-    await seedToDocuments(serviceClient, applicant.applicantId);
+    await seedToDocuments(serviceClient, applicant.applicantId, "university_student");
 
-    // Identity document uploaded on the real Documents page first, so
-    // Review has one satisfied and one still-missing requirement.
+    // Infektionsschutzbelehrung uploaded on the real Documents page first,
+    // so Review has one satisfied and one still-missing requirement (the
+    // Employment-managed Immatrikulationsbescheinigung).
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-review-identity.png"));
-    await expect(page.getByText("e2e-review-identity.png")).toBeVisible({ timeout: 15_000 });
+    await uploadInfection(page, tinyPng("e2e-review-infection.png"));
+    await expect(page.getByText("e2e-review-infection.png")).toBeVisible({ timeout: 15_000 });
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
 
@@ -397,14 +427,18 @@ test.describe("Review — Dokumente jetzt hochladen", () => {
 
     await documentsSection.getByRole("button", { name: "Dokumente jetzt hochladen" }).click();
 
-    // identity_document already has an active document — no redundant
-    // upload control for it here.
-    await expect(uploadInputFor(page, "Ausweisdokument")).toHaveCount(0);
-    // infection_protection_instruction is still missing — its gated
-    // upload opportunity appears.
+    // infection_protection_instruction already has an active document —
+    // no redundant upload opportunity for it here.
     await expect(
       page.getByText("Möchten Sie Infektionsschutzbelehrung jetzt hochladen oder später nachreichen?"),
+    ).toHaveCount(0);
+    await expect(uploadInputFor(page, INFECTION)).toHaveCount(0);
+    // The enrollment certificate is still missing — its gated upload
+    // opportunity appears.
+    await expect(
+      page.getByText("Möchten Sie Immatrikulationsbescheinigung jetzt hochladen oder später nachreichen?"),
     ).toBeVisible();
+    await expect(page.getByText(/Ausweis|Reisepass/)).toHaveCount(0);
 
     // Existing Bearbeiten link is untouched — still navigates to the
     // full Documents page.
@@ -421,20 +455,24 @@ test.describe("Review — Dokumente jetzt hochladen", () => {
   }) => {
     const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
     tracker.track(applicant.applicantId);
-    await seedToDocuments(serviceClient, applicant.applicantId);
+    await seedToDocuments(serviceClient, applicant.applicantId, "university_student");
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
 
     const documentsSection = page.locator("section", { hasText: "Dokumente" }).first();
     await documentsSection.getByRole("button", { name: "Dokumente jetzt hochladen" }).click();
 
-    // Upload the identity document inline from Review.
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles(tinyPng("e2e-review-inline.png"));
+    // Upload the Infektionsschutzbelehrung inline from Review.
+    const infectionPrompt = page
+      .getByText("Möchten Sie Infektionsschutzbelehrung jetzt hochladen oder später nachreichen?")
+      .locator("xpath=..");
+    await infectionPrompt.getByRole("button", { name: "Jetzt hochladen" }).click();
+    await uploadInputFor(page, INFECTION).setInputFiles(tinyPng("e2e-review-inline.png"));
     await expect(page.getByText("e2e-review-inline.png")).toBeVisible({ timeout: 15_000 });
     // Once uploaded it no longer offers a redundant upload control.
-    await expect(uploadInputFor(page, "Ausweisdokument")).toHaveCount(0);
+    await expect(uploadInputFor(page, INFECTION)).toHaveCount(0);
 
-    // Deliberately leave Infektionsschutzbelehrung unaddressed and
+    // Deliberately leave the Immatrikulationsbescheinigung unaddressed and
     // submit anyway — the new Review upload opportunity must never
     // newly block submission.
     await page

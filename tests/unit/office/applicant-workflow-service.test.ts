@@ -97,7 +97,7 @@ describe("getOfficeApplicantWorkflowHistory", () => {
           from_status: "new",
           to_status: "missing_info_requested",
           changed_by: OFFICE_USER_ID,
-          reason: "Bitte Ausweis nachreichen",
+          reason: "Bitte Steuer-ID nachreichen",
           created_at: "2026-08-02T00:00:00Z",
         },
       ],
@@ -120,7 +120,7 @@ describe("getOfficeApplicantWorkflowHistory", () => {
         fromStatus: "new",
         toStatus: "missing_info_requested",
         changedBy: OFFICE_USER_ID,
-        reason: "Bitte Ausweis nachreichen",
+        reason: "Bitte Steuer-ID nachreichen",
         createdAt: "2026-08-02T00:00:00Z",
       },
     ]);
@@ -169,7 +169,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
       OFFICE_USER_ID,
       "missing_info_requested",
       "Mannheim",
-      "  Bitte Ausweis nachreichen  ",
+      "  Bitte Steuer-ID nachreichen  ",
     );
 
     expect(result).toEqual({ success: true });
@@ -177,7 +177,7 @@ describe("transitionOfficeApplicantWorkflow", () => {
       p_applicant_id: APPLICANT_ID,
       p_target_status: "missing_info_requested",
       p_office_user_id: OFFICE_USER_ID,
-      p_clarification_reason: "Bitte Ausweis nachreichen",
+      p_clarification_reason: "Bitte Steuer-ID nachreichen",
       p_office_branch: "Mannheim",
     });
   });

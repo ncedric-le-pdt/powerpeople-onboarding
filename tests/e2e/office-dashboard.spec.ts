@@ -102,7 +102,7 @@ test.describe("Office dashboard overview", () => {
     // Distinct scenarios, created in a deliberate order so
     // recently_submitted's ordering can be checked meaningfully.
     const missingInfoId = await submittedApplicant("MissingInfo");
-    await transition(missingInfoId, "missing_info_requested", "Bitte aktuellen Ausweis nachreichen");
+    await transition(missingInfoId, "missing_info_requested", "Bitte aktuelle Steuer-ID nachreichen");
 
     const suppliedId = await submittedApplicant("Supplied");
     await transition(suppliedId, "missing_info_requested", "x");

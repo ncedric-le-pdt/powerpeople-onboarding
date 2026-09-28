@@ -23,7 +23,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document upload lifecycle", () => 
     await tracker.cleanup(client, dbPool);
   });
 
-  async function euApplicantWithRequirement(documentType = "identity_document") {
+  async function euApplicantWithRequirement(documentType = "infection_protection_instruction") {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
@@ -189,8 +189,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document upload lifecycle", () => 
   });
 
   test("maxFiles is enforced — the (maxFiles+1)th prepare is rejected", async () => {
-    const { applicantId, requirementId, maxFiles } = await euApplicantWithRequirement("identity_document");
-    expect(maxFiles).toBe(2);
+    const { applicantId, requirementId, maxFiles } = await euApplicantWithRequirement("infection_protection_instruction");
+    expect(maxFiles).toBe(1);
 
     for (let i = 0; i < maxFiles; i++) {
       const result = await client.rpc("prepare_document_upload", {

@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
+import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
 import {
   previewMissingDocumentsForRequest,
   sendOfficeMissingDocumentsRequest,
@@ -51,7 +52,9 @@ type OfficeGetApplicantDocumentRemindersRpcRow = {
  * formatDocumentTypeLabel — the exact same lookup every other part of
  * the Office UI already uses for this, so a reminder sent for a
  * document type whose label later changes still displays consistently
- * with everything else on the page.
+ * with everything else on the page. Retired document types (Ticket P1:
+ * identity_document) are left out of the displayed labels — the stored
+ * reminder row itself is never changed.
  */
 export async function getOfficeApplicantDocumentReminders(
   applicantId: string,
@@ -75,7 +78,7 @@ export async function getOfficeApplicantDocumentReminders(
     status: row.status,
     sentByName: row.sent_by_name,
     recipientEmail: row.recipient_email,
-    missingDocumentLabels: row.missing_document_types.map(formatDocumentTypeLabel),
+    missingDocumentLabels: row.missing_document_types.filter(isActiveDocumentType).map(formatDocumentTypeLabel),
     createdAt: row.created_at,
     sentAt: row.sent_at,
   }));
@@ -198,7 +201,7 @@ export async function listOfficeDocumentReminderHistory(
       reminderType: item.reminder_type,
       status: item.status,
       recipientEmail: item.recipient_email,
-      missingDocumentLabels: item.missing_document_types.map(formatDocumentTypeLabel),
+      missingDocumentLabels: item.missing_document_types.filter(isActiveDocumentType).map(formatDocumentTypeLabel),
       sentByName: item.sent_by_name,
       createdAt: item.created_at,
       sentAt: item.sent_at,

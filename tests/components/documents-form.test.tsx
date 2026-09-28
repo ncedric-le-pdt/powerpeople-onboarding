@@ -47,8 +47,8 @@ const RESUME_TOKEN_ID = "77777777-7777-4777-8777-777777777777";
 
 function req(overrides: Partial<DocumentRequirementRecord> = {}): DocumentRequirementRecord {
   return {
-    id: `req-${overrides.documentType ?? "identity_document"}`,
-    documentType: "identity_document",
+    id: `req-${overrides.documentType ?? "future_required_document"}`,
+    documentType: "future_required_document",
     isRequired: true,
     reason: null,
     dueAt: null,
@@ -84,7 +84,7 @@ function renderForm(
       applicantStatus={overrides.applicantStatus ?? "in_progress"}
       initialRequirements={
         overrides.requirements ?? [
-          req({ documentType: "identity_document", isRequired: true }),
+          req({ documentType: "future_required_document", isRequired: true }),
           req({
             documentType: "infection_protection_instruction",
             id: "req-ipi",
@@ -111,7 +111,7 @@ describe("DocumentsForm — grouping", () => {
   test("renders only the requirements it was given (page-level filtering is upstream, out of this component's own logic)", () => {
     renderForm();
 
-    expect(screen.getByTestId("upload-row-identity_document")).toBeInTheDocument();
+    expect(screen.getByTestId("upload-row-future_required_document")).toBeInTheDocument();
     expect(screen.getByTestId("upload-row-infection_protection_instruction")).toBeInTheDocument();
     // No fabricated/extra rows for requirement types never passed in.
     expect(screen.queryByTestId("upload-row-work_permit")).not.toBeInTheDocument();
@@ -123,7 +123,7 @@ describe("DocumentsForm — grouping", () => {
     const requiredSection = screen.getByRole("heading", { name: "Erforderliche Dokumente" })
       .closest("section")!;
 
-    expect(requiredSection).toContainElement(screen.getByTestId("upload-row-identity_document"));
+    expect(requiredSection).toContainElement(screen.getByTestId("upload-row-future_required_document"));
     expect(requiredSection).toContainElement(
       screen.getByTestId("upload-row-infection_protection_instruction"),
     );
@@ -133,12 +133,12 @@ describe("DocumentsForm — grouping", () => {
   test("an isRequired=false requirement passed in is not rendered anywhere, and never surfaces an empty optional wrapper", () => {
     renderForm({
       requirements: [
-        req({ documentType: "identity_document", isRequired: true }),
+        req({ documentType: "future_required_document", isRequired: true }),
         req({ documentType: "school_certificate", id: "req-school", isRequired: false, maxFiles: 1 }),
       ],
     });
 
-    expect(screen.getByTestId("upload-row-identity_document")).toBeInTheDocument();
+    expect(screen.getByTestId("upload-row-future_required_document")).toBeInTheDocument();
     expect(screen.queryByTestId("upload-row-school_certificate")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Optionale Dokumente" })).not.toBeInTheDocument();
     expect(document.querySelectorAll("section")).toHaveLength(1);
@@ -163,14 +163,14 @@ describe("DocumentsForm — grouping", () => {
   test("each requirement's active documents are scoped to it, not shared across rows", () => {
     renderForm({
       requirements: [
-        req({ documentType: "identity_document", id: "req-a", isRequired: true }),
+        req({ documentType: "future_required_document", id: "req-a", isRequired: true }),
         req({ documentType: "infection_protection_instruction", id: "req-b", isRequired: true }),
       ],
       documents: [
         {
           id: "doc-1",
           requirementId: "req-a",
-          documentType: "identity_document",
+          documentType: "future_required_document",
           originalFilename: "id.pdf",
           mimeType: "application/pdf",
           fileSize: 100,
@@ -183,7 +183,7 @@ describe("DocumentsForm — grouping", () => {
       ],
     });
 
-    expect(screen.getByTestId("upload-row-identity_document")).toHaveAttribute("data-document-count", "1");
+    expect(screen.getByTestId("upload-row-future_required_document")).toHaveAttribute("data-document-count", "1");
     expect(screen.getByTestId("upload-row-infection_protection_instruction")).toHaveAttribute(
       "data-document-count",
       "0",
@@ -221,7 +221,7 @@ describe("DocumentsForm — read-only/submitted behavior", () => {
   test("read-only state passes readOnly=true through to every DocumentUploadRow", () => {
     renderForm({ applicantStatus: "submitted" });
 
-    expect(screen.getByTestId("upload-row-identity_document")).toHaveAttribute("data-read-only", "true");
+    expect(screen.getByTestId("upload-row-future_required_document")).toHaveAttribute("data-read-only", "true");
     expect(screen.getByTestId("upload-row-infection_protection_instruction")).toHaveAttribute(
       "data-read-only",
       "true",
@@ -231,7 +231,7 @@ describe("DocumentsForm — read-only/submitted behavior", () => {
   test("in-progress state passes readOnly=false through to every DocumentUploadRow", () => {
     renderForm({ applicantStatus: "in_progress" });
 
-    expect(screen.getByTestId("upload-row-identity_document")).toHaveAttribute("data-read-only", "false");
+    expect(screen.getByTestId("upload-row-future_required_document")).toHaveAttribute("data-read-only", "false");
   });
 });
 

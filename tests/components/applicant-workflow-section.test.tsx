@@ -39,11 +39,11 @@ describe("ApplicantWorkflowSection", () => {
   });
 
   test("shows the clarification reason when present", () => {
-    const workflow: OfficeApplicantWorkflow = { ...MISSING_INFO_WORKFLOW, clarificationReason: "Bitte Ausweis nachreichen" };
+    const workflow: OfficeApplicantWorkflow = { ...MISSING_INFO_WORKFLOW, clarificationReason: "Bitte Steuer-ID nachreichen" };
     render(<ApplicantWorkflowSection applicantId={APPLICANT_ID} workflow={workflow} history={[]} />);
 
     expect(screen.getByText("Rückfragegrund:")).toBeInTheDocument();
-    expect(screen.getByText("Bitte Ausweis nachreichen")).toBeInTheDocument();
+    expect(screen.getByText("Bitte Steuer-ID nachreichen")).toBeInTheDocument();
   });
 
   test("does not show a clarification reason block when there is none", () => {
@@ -79,7 +79,7 @@ describe("ApplicantWorkflowSection", () => {
         fromStatus: "new",
         toStatus: "missing_info_requested",
         changedBy: "88888888-8888-8888-8888-888888888888",
-        reason: "Bitte Ausweis nachreichen",
+        reason: "Bitte Steuer-ID nachreichen",
         createdAt: "2026-08-02T12:00:00Z",
       },
       {
@@ -98,7 +98,7 @@ describe("ApplicantWorkflowSection", () => {
     expect(items).toHaveLength(3);
     expect(items[0]).toHaveTextContent("Neu");
     expect(items[1]).toHaveTextContent("Neu → In Nachreichung");
-    expect(items[1]).toHaveTextContent("Bitte Ausweis nachreichen");
+    expect(items[1]).toHaveTextContent("Bitte Steuer-ID nachreichen");
     expect(items[2]).toHaveTextContent("In Nachreichung → Nachgereicht");
   });
 

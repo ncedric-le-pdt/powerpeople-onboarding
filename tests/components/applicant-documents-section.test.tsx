@@ -18,7 +18,7 @@ const APPLICANT_ID = "77777777-7777-7777-7777-777777777777";
 
 const NOT_UPLOADED: OfficeApplicantDocumentItem = {
   requirementId: "22222222-2222-2222-2222-222222222222",
-  documentType: "identity_document",
+  documentType: "infection_protection_instruction",
   isRequired: true,
   documentId: null,
   status: null,
@@ -29,8 +29,8 @@ const NOT_UPLOADED: OfficeApplicantDocumentItem = {
 
 const UPLOADED: OfficeApplicantDocumentItem = {
   requirementId: "33333333-3333-3333-3333-333333333333",
-  documentType: "infection_protection_instruction",
-  isRequired: true,
+  documentType: "university_enrollment_certificate",
+  isRequired: false,
   documentId: "44444444-4444-4444-4444-444444444444",
   status: "uploaded",
   originalFilename: "belehrung.pdf",
@@ -95,12 +95,12 @@ describe("ApplicantDocumentsSection", () => {
   test("a required, not-yet-uploaded document shows the type label, 'Nicht hochgeladen', and no row actions", () => {
     render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[NOT_UPLOADED]} history={[]} />);
 
-    expect(screen.getByText("Ausweisdokument")).toBeInTheDocument();
+    expect(screen.getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
     expect(screen.getByText("Nicht hochgeladen")).toBeInTheDocument();
     // Scoped to the document row itself — the section as a whole now
     // also renders the "Nachreichung anfordern"/"Kommunikationsverlauf"
     // buttons, which are unrelated to this specific row's own actions.
-    const row = screen.getByText("Ausweisdokument").closest("tr")!;
+    const row = screen.getByText("Infektionsschutzbelehrung").closest("tr")!;
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -167,8 +167,8 @@ describe("ApplicantDocumentsSection", () => {
     );
 
     const rows = screen.getAllByRole("row");
-    expect(within(rows[1]).getByText("Ausweisdokument")).toBeInTheDocument();
-    expect(within(rows[2]).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("Immatrikulationsbescheinigung")).toBeInTheDocument();
   });
 });
 

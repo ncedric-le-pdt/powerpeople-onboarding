@@ -184,7 +184,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
 
     test("Ticket T11: an export_ready applicant with an unverified required document cannot acquire a claim (P0006), even if export_ready was reached by some means other than the (also-gated) transition RPC", async () => {
       const { applicantId } = await exportReadyApplicant("Mannheim");
-      // Reject the already-verified identity_document post-hoc — no RPC
+      // Reject the already-verified infection_protection_instruction post-hoc — no RPC
       // can ever produce this exact combination (export_ready +
       // unverified required doc) anymore, since office_transition_
       // applicant_workflow's own gate would refuse it; this directly
@@ -194,7 +194,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
         .from("applicant_documents")
         .select("id")
         .eq("applicant_id", applicantId)
-        .eq("document_type", "identity_document")
+        .eq("document_type", "infection_protection_instruction")
         .single();
       await dbPool.query("update public.applicant_documents set status = 'rejected' where id = $1", [doc!.id]);
       expectRpcSuccess(

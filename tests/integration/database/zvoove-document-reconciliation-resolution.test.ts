@@ -97,7 +97,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove_resolve_document_export_rec
       .from("applicant_documents")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document")
+      .eq("document_type", "infection_protection_instruction")
       .single();
     return { applicantId, documentId: doc!.id };
   }

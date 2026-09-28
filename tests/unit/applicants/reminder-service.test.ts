@@ -69,9 +69,9 @@ const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 
 function requirement(overrides: Partial<{ id: string; documentType: string; isRequired: boolean; maxFiles: number }> = {}) {
   return {
-    id: overrides.id ?? "req-identity",
-    documentType: overrides.documentType ?? "identity_document",
-    isRequired: overrides.isRequired ?? true,
+    id: overrides.id ?? "req-residence",
+    documentType: overrides.documentType ?? "residence_permit",
+    isRequired: overrides.isRequired ?? (overrides.documentType === "infection_protection_instruction"),
     reason: null,
     dueAt: null,
     satisfiedAt: null,
@@ -83,8 +83,8 @@ function requirement(overrides: Partial<{ id: string; documentType: string; isRe
 function document(overrides: Partial<{ requirementId: string; status: string }> = {}) {
   return {
     id: "doc-1",
-    requirementId: overrides.requirementId ?? "req-identity",
-    documentType: "identity_document",
+    requirementId: overrides.requirementId ?? "req-residence",
+    documentType: "residence_permit",
     storagePath: "irrelevant",
     originalFilename: "file.pdf",
     mimeType: "application/pdf",
@@ -118,7 +118,7 @@ describe("computeMissingOrRejectedDocuments", () => {
     const result = await computeMissingOrRejectedDocuments(APPLICANT_ID);
 
     expect(result).toEqual([
-      { requirementId: "req-identity", documentType: "identity_document", label: "Ausweisdokument" },
+      { requirementId: "req-residence", documentType: "residence_permit", label: "Aufenthaltstitel" },
     ]);
   });
 
@@ -132,7 +132,7 @@ describe("computeMissingOrRejectedDocuments", () => {
     const result = await computeMissingOrRejectedDocuments(APPLICANT_ID);
 
     expect(result).toHaveLength(1);
-    expect(result![0].documentType).toBe("identity_document");
+    expect(result![0].documentType).toBe("residence_permit");
   });
 
   test("a requirement with an uploaded document is not missing", async () => {
@@ -312,13 +312,13 @@ describe("runAutomaticReminders", () => {
         p_applicant_id: APPLICANT_ID,
         p_category: "standard",
         p_recipient_email: "a@example.invalid",
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
       }),
     );
     expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
       expect.objectContaining({
         recipientEmail: "a@example.invalid",
-        missingDocumentLabels: ["Ausweisdokument"],
+        missingDocumentLabels: ["Aufenthaltstitel"],
         idempotencyKey: `automatic-document-reminder:standard:${APPLICANT_ID}`,
       }),
     );
@@ -391,7 +391,7 @@ describe("runAutomaticReminders", () => {
 
     expect(sendDocumentReminderEmailMock).toHaveBeenCalledTimes(1);
     const call = sendDocumentReminderEmailMock.mock.calls[0][0];
-    expect(call.missingDocumentLabels).toEqual(["Ausweisdokument"]);
+    expect(call.missingDocumentLabels).toEqual(["Aufenthaltstitel"]);
     expect(call.missingDocumentLabels).not.toContain("Infektionsschutzbelehrung");
     expect(rpcMock).not.toHaveBeenCalledWith(
       "claim_automatic_document_reminder",
@@ -522,7 +522,7 @@ describe("runAutomaticReminders", () => {
       expect(sendDocumentReminderEmailMock).toHaveBeenCalledTimes(1);
       expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          missingDocumentLabels: ["Ausweisdokument", "Infektionsschutzbelehrung"],
+          missingDocumentLabels: ["Aufenthaltstitel", "Infektionsschutzbelehrung"],
           idempotencyKey: `automatic-document-reminder:combined:${APPLICANT_ID}`,
         }),
       );
@@ -567,7 +567,7 @@ describe("runAutomaticReminders", () => {
       expect(createReminderRecoveryTokenMock).toHaveBeenCalledTimes(1);
       expect(sendDocumentReminderEmailMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          missingDocumentLabels: ["Ausweisdokument"],
+          missingDocumentLabels: ["Aufenthaltstitel"],
           idempotencyKey: `automatic-document-reminder:standard:${APPLICANT_ID}`,
         }),
       );
@@ -746,7 +746,7 @@ describe("previewMissingDocumentsForRequest", () => {
 
     expect(result).toEqual({
       success: true,
-      missingDocuments: [{ requirementId: "req-identity", documentType: "identity_document", label: "Ausweisdokument" }],
+      missingDocuments: [{ requirementId: "req-residence", documentType: "residence_permit", label: "Aufenthaltstitel" }],
     });
   });
 

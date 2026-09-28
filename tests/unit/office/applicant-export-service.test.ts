@@ -171,11 +171,11 @@ describe("generateApplicantExport", () => {
       documents: [
         {
           requirementId: "r1",
-          documentType: "identity_document",
+          documentType: "infection_protection_instruction",
           isRequired: true,
           documentId: "d1",
           status: "verified",
-          originalFilename: "Reisepass.pdf",
+          originalFilename: "Belehrung.pdf",
           uploadedAt: "2026-08-01T00:00:00Z",
           rejectionReason: null,
         },
@@ -183,7 +183,7 @@ describe("generateApplicantExport", () => {
     });
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
     inMock.mockResolvedValue({
-      data: [{ id: "d1", storage_path: "applicants/1/d1.pdf", original_filename: "Reisepass.pdf" }],
+      data: [{ id: "d1", storage_path: "applicants/1/d1.pdf", original_filename: "Belehrung.pdf" }],
       error: null,
     });
     downloadMock.mockResolvedValue({ data: fakeBlob("pdf-bytes"), error: null });
@@ -193,7 +193,7 @@ describe("generateApplicantExport", () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     const zip = await JSZip.loadAsync(result.zipBuffer);
-    expect(Object.keys(zip.files)).toContain("Dokumente/Reisepass.pdf");
+    expect(Object.keys(zip.files)).toContain("Dokumente/Belehrung.pdf");
     expect(storageFromMock).toHaveBeenCalledWith("applicant-documents");
     expect(downloadMock).toHaveBeenCalledWith("applicants/1/d1.pdf");
   });
@@ -204,7 +204,7 @@ describe("generateApplicantExport", () => {
       documents: [
         {
           requirementId: "r1",
-          documentType: "identity_document",
+          documentType: "infection_protection_instruction",
           isRequired: true,
           documentId: null,
           status: null,
@@ -223,13 +223,58 @@ describe("generateApplicantExport", () => {
     expect(downloadMock).not.toHaveBeenCalled();
   });
 
-  test("skips a pending_upload document — its Storage object isn't guaranteed to exist", async () => {
+  test("Ticket P1: a historical identity_document is excluded from the package — never read from Storage, never deleted", async () => {
     const detail = buildOfficeApplicantDetail({
       applicantId: APPLICANT_ID,
       documents: [
         {
           requirementId: "r1",
           documentType: "identity_document",
+          isRequired: false,
+          documentId: "d-id",
+          status: "verified",
+          originalFilename: "Reisepass.pdf",
+          uploadedAt: "2026-08-01T00:00:00Z",
+          rejectionReason: null,
+        },
+        {
+          requirementId: "r2",
+          documentType: "infection_protection_instruction",
+          isRequired: true,
+          documentId: "d-gb",
+          status: "verified",
+          originalFilename: "Belehrung.pdf",
+          uploadedAt: "2026-08-01T00:00:00Z",
+          rejectionReason: null,
+        },
+      ],
+    });
+    getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
+    inMock.mockResolvedValue({
+      data: [{ id: "d-gb", storage_path: "applicants/1/d-gb.pdf", original_filename: "Belehrung.pdf" }],
+      error: null,
+    });
+    downloadMock.mockResolvedValue({ data: fakeBlob("pdf-bytes"), error: null });
+
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const zip = await JSZip.loadAsync(result.zipBuffer);
+    expect(Object.keys(zip.files)).toEqual(expect.arrayContaining(["Dokumente/Belehrung.pdf"]));
+    expect(Object.keys(zip.files)).not.toContain("Dokumente/Reisepass.pdf");
+    expect(inMock).toHaveBeenCalledWith("id", ["d-gb"]);
+    expect(downloadMock).toHaveBeenCalledTimes(1);
+    expect(downloadMock).toHaveBeenCalledWith("applicants/1/d-gb.pdf");
+  });
+
+  test("skips a pending_upload document — its Storage object isn't guaranteed to exist", async () => {
+    const detail = buildOfficeApplicantDetail({
+      applicantId: APPLICANT_ID,
+      documents: [
+        {
+          requirementId: "r1",
+          documentType: "infection_protection_instruction",
           isRequired: true,
           documentId: "d1",
           status: "pending_upload",
@@ -253,7 +298,7 @@ describe("generateApplicantExport", () => {
       documents: [
         {
           requirementId: "r1",
-          documentType: "identity_document",
+          documentType: "infection_protection_instruction",
           isRequired: true,
           documentId: "d1",
           status: "verified",
@@ -299,11 +344,11 @@ describe("generateApplicantExport", () => {
       documents: [
         {
           requirementId: "r1",
-          documentType: "identity_document",
+          documentType: "infection_protection_instruction",
           isRequired: true,
           documentId: "d1",
           status: "verified",
-          originalFilename: "Reisepass.pdf",
+          originalFilename: "Belehrung.pdf",
           uploadedAt: "x",
           rejectionReason: null,
         },
@@ -311,7 +356,7 @@ describe("generateApplicantExport", () => {
     });
     getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
     inMock.mockResolvedValue({
-      data: [{ id: "d1", storage_path: "p1", original_filename: "Reisepass.pdf" }],
+      data: [{ id: "d1", storage_path: "p1", original_filename: "Belehrung.pdf" }],
       error: null,
     });
     downloadMock.mockResolvedValue({ data: null, error: { name: "StorageError" } });
@@ -321,7 +366,7 @@ describe("generateApplicantExport", () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     const zip = await JSZip.loadAsync(result.zipBuffer);
-    expect(Object.keys(zip.files)).not.toContain("Dokumente/Reisepass.pdf");
+    expect(Object.keys(zip.files)).not.toContain("Dokumente/Belehrung.pdf");
   });
 
   test("calls office_record_applicant_export with the generated ZIP filename only after the ZIP is built", async () => {
@@ -384,11 +429,11 @@ describe("generateApplicantExport", () => {
         documents: [
           {
             requirementId: "r1",
-            documentType: "identity_document",
+            documentType: "infection_protection_instruction",
             isRequired: true,
             documentId: "d1",
             status: "verified",
-            originalFilename: "Reisepass.pdf",
+            originalFilename: "Belehrung.pdf",
             uploadedAt: "2026-08-01T00:00:00Z",
             rejectionReason: null,
           },
@@ -396,7 +441,7 @@ describe("generateApplicantExport", () => {
       });
       getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
       inMock.mockResolvedValue({
-        data: [{ id: "d1", storage_path: "p1", original_filename: "Reisepass.pdf" }],
+        data: [{ id: "d1", storage_path: "p1", original_filename: "Belehrung.pdf" }],
         error: null,
       });
       downloadMock.mockRejectedValueOnce(new Error("SECRET_INTERNAL_STORAGE_DETAIL_do_not_leak"));

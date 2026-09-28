@@ -163,7 +163,7 @@ describe("getOfficeApplicantDocumentHistory", () => {
         {
           document_id: DOCUMENT_ID,
           requirement_id: "44444444-4444-4444-4444-444444444444",
-          document_type: "identity_document",
+          document_type: "infection_protection_instruction",
           status: "superseded",
           original_filename: "old.png",
           uploaded_at: "2026-07-01T00:00:00Z",
@@ -181,7 +181,7 @@ describe("getOfficeApplicantDocumentHistory", () => {
       {
         documentId: DOCUMENT_ID,
         requirementId: "44444444-4444-4444-4444-444444444444",
-        documentType: "identity_document",
+        documentType: "infection_protection_instruction",
         status: "superseded",
         originalFilename: "old.png",
         uploadedAt: "2026-07-01T00:00:00Z",
@@ -190,6 +190,27 @@ describe("getOfficeApplicantDocumentHistory", () => {
         rejectionReason: "Falsches Dokument",
       },
     ]);
+  });
+
+  test("Ticket P1: a historical identity_document version is never returned to Office", async () => {
+    rpcMock.mockResolvedValue({
+      data: [
+        {
+          document_id: DOCUMENT_ID,
+          requirement_id: "55555555-5555-5555-5555-555555555555",
+          document_type: "identity_document",
+          status: "superseded",
+          original_filename: "ausweis-alt.png",
+          uploaded_at: "2026-07-01T00:00:00Z",
+          verified_at: null,
+          rejected_at: null,
+          rejection_reason: null,
+        },
+      ],
+      error: null,
+    });
+
+    expect(await getOfficeApplicantDocumentHistory(APPLICANT_ID, "Mannheim")).toEqual([]);
   });
 
   test("an empty result maps to an empty array", async () => {
@@ -278,6 +299,19 @@ describe("getOfficeDocumentDownloadUrl", () => {
   test("a missing document (wrong applicant or unknown id) returns a generic failure", async () => {
     tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: { branch: "Mannheim" }, error: null });
     tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+
+    const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
+
+    expect(result.success).toBe(false);
+    expect(createSignedUrlMock).not.toHaveBeenCalled();
+  });
+
+  test("Ticket P1: a retired identity_document can never be opened — generic failure, no signed URL", async () => {
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({ data: { branch: "Mannheim" }, error: null });
+    tableSelectChain.maybeSingle.mockResolvedValueOnce({
+      data: { storage_path: "applicant-documents/some/ausweis.png", status: "verified", document_type: "identity_document" },
+      error: null,
+    });
 
     const result = await getOfficeDocumentDownloadUrl(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
 

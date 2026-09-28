@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { toPublicStorageUrl } from "@/lib/supabase/urls";
 import type { Branch } from "@/lib/data/branches";
+import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
 
 const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
 const STALE_STATE_ERROR_MESSAGE =
@@ -167,7 +168,9 @@ export async function getOfficeApplicantDocumentHistory(
   }
 
   const rows = (data ?? []) as OfficeGetApplicantDocumentHistoryRpcRow[];
-  return rows.map((row) => ({
+  // Retired document types (Ticket P1) never appear in Office, history
+  // included.
+  return rows.filter((row) => isActiveDocumentType(row.document_type)).map((row) => ({
     documentId: row.document_id,
     requirementId: row.requirement_id,
     documentType: row.document_type,
@@ -233,7 +236,7 @@ async function loadOwnedOfficeDocumentRow(
 
   const { data, error } = await supabase
     .from("applicant_documents")
-    .select("storage_path, status")
+    .select("storage_path, status, document_type")
     .eq("id", documentId)
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -243,7 +246,10 @@ async function loadOwnedOfficeDocumentRow(
     return null;
   }
 
-  if (!data) {
+  // A retired document type (Ticket P1) is treated exactly like a
+  // nonexistent document: Office can never open it, even via a stale or
+  // hand-crafted document id.
+  if (!data || !isActiveDocumentType(data.document_type)) {
     return null;
   }
 

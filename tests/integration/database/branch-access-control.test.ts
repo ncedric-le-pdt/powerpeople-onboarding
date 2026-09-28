@@ -98,7 +98,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
       p_applicant_id: applicantId,
       p_target_status: targetStatus,
       p_office_user_id: officeUserId,
-      p_clarification_reason: targetStatus === "missing_info_requested" ? "Bitte Ausweis nachreichen" : null,
+      p_clarification_reason: targetStatus === "missing_info_requested" ? "Bitte Steuer-ID nachreichen" : null,
       p_office_branch: officeBranch,
     });
   }
@@ -110,7 +110,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
     return applicantId;
   }
 
-  /** An EU applicant (not necessarily submitted) with one uploaded, reviewable identity_document, in a specific branch. */
+  /** An EU applicant (not necessarily submitted) with one uploaded, reviewable infection_protection_instruction, in a specific branch. */
   async function applicantWithUploadedDocumentInBranch(
     branch: string,
   ): Promise<{ applicantId: string; documentId: string }> {
@@ -125,7 +125,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id as string;
 
     const fixture = tinyPngFixture();
@@ -346,7 +346,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
           p_sent_by: officeUserId,
           p_reminder_type: "office_missing_documents_request",
           p_recipient_email: "applicant@example.invalid",
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["infection_protection_instruction"],
           p_recovery_token_id: null,
           p_office_branch: "Mannheim",
         }),
@@ -369,7 +369,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
           p_sent_by: officeUserId,
           p_reminder_type: "office_missing_documents_request",
           p_recipient_email: "mannheim-applicant@example.invalid",
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["infection_protection_instruction"],
           p_recovery_token_id: null,
           p_office_branch: "Mannheim",
         }),
@@ -380,7 +380,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
           p_sent_by: officeUserId,
           p_reminder_type: "office_missing_documents_request",
           p_recipient_email: "hannover-applicant@example.invalid",
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["infection_protection_instruction"],
           p_recovery_token_id: null,
           p_office_branch: "Hannover",
         }),

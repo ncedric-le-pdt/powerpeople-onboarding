@@ -75,7 +75,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("concurrency", () => {
       .eq("applicant_id", applicantId);
     const types = (allRows ?? []).map((r) => r.document_type);
     expect(new Set(types).size).toBe(types.length);
-    expect(types.sort()).toEqual(["identity_document", "infection_protection_instruction"]);
+    expect(types.sort()).toEqual(["infection_protection_instruction"]);
   });
 
   test("applicant + profile creation is atomic even under concurrent creation of different applicants", async () => {

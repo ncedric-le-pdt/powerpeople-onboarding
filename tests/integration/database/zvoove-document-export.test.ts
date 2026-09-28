@@ -55,7 +55,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
     await deleteTestOfficeUser(client, officeEmail);
   });
 
-  async function exportReadyLinkedApplicant(branch: Branch = "Mannheim"): Promise<{ applicantId: string; identityDocumentId: string }> {
+  async function exportReadyLinkedApplicant(branch: Branch = "Mannheim"): Promise<{ applicantId: string; requiredDocumentId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await completeEuApplicantProfile(client, applicantId);
@@ -90,9 +90,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
       .from("applicant_documents")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document")
+      .eq("document_type", "infection_protection_instruction")
       .single();
-    return { applicantId, identityDocumentId: doc!.id };
+    return { applicantId, requiredDocumentId: doc!.id };
   }
 
   function acquireClaim(applicantId: string, branch: Branch = "Mannheim") {
@@ -148,19 +148,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
 
   describe("zvoove_export_record_document_result", () => {
     test("records a settled success row under an active claim", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
       const rows = expectRpcSuccess(
-        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success", contactId: 5, contactDbId: 0, kontaktId: 9 }),
+        await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "success", contactId: 5, contactDbId: 0, kontaktId: 9 }),
       ) as Array<Record<string, unknown>>;
       expect(rows[0].status).toBe("success");
 
       const { data: row } = await client
         .from("applicant_zvoove_document_exports")
         .select("status, zvoove_kontakt_id, zvoove_contact_id, zvoove_contact_db_id, resolved_resource_type, document_route")
-        .eq("applicant_document_id", identityDocumentId)
+        .eq("applicant_document_id", requiredDocumentId)
         .single();
       expect(row).toMatchObject({
         status: "success",
@@ -173,29 +173,29 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
     });
 
     test("a stale/foreign claim token is rejected with P0002, never inserting a row", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
 
       expectRpcError(
-        await recordDocumentResult({ claimToken: randomUUID(), applicantId, documentId: identityDocumentId, status: "success" }),
+        await recordDocumentResult({ claimToken: randomUUID(), applicantId, documentId: requiredDocumentId, status: "success" }),
         "P0002",
       );
 
-      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", identityDocumentId);
+      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", requiredDocumentId);
       expect(rows).toEqual([]);
     });
 
     test("a claim already finalized is rejected with P0002 â€” cannot record a document result after finalize", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
       expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: claimToken, p_status: "success" }));
 
-      expectRpcError(await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success" }), "P0002");
+      expectRpcError(await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "success" }), "P0002");
     });
 
     test("a document belonging to a different applicant is rejected with P0002", async () => {
       const { applicantId } = await exportReadyLinkedApplicant();
-      const { identityDocumentId: otherApplicantsDocumentId } = await exportReadyLinkedApplicant();
+      const { requiredDocumentId: otherApplicantsDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
@@ -206,40 +206,40 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
     });
 
     test("an invalid status is rejected with P0004", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
       expectRpcError(
-        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "pending" as never }),
+        await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "pending" as never }),
         "P0004",
       );
     });
 
     test("a malformed checksum is rejected with P0004", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
       expectRpcError(
-        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success", checksum: "not-a-checksum" }),
+        await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "success", checksum: "not-a-checksum" }),
         "P0004",
       );
     });
 
     test("a Kontakt id on an employee-resolved row is rejected by the table's own check constraint", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
       const { error } = await client.rpc("zvoove_export_record_document_result", {
         p_claim_token: claimToken,
         p_applicant_id: applicantId,
-        p_applicant_document_id: identityDocumentId,
+        p_applicant_document_id: requiredDocumentId,
         p_sha256_checksum: VALID_SHA256,
         p_resolved_resource_type: "employee",
         p_resolved_resource_id: "400000009",
-        p_document_route: "identity_document",
+        p_document_route: "infection_protection_instruction",
         p_status: "success",
         p_zvoove_kontakt_id: 9,
         p_zvoove_contact_id: 5,
@@ -251,7 +251,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
 
   describe("zvoove_export_record_document_result â€” Ticket T11.2 error_http_status", () => {
     test("records a failed row with a valid error_code and error_http_status together", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
@@ -259,7 +259,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
         await recordDocumentResult({
           claimToken,
           applicantId,
-          documentId: identityDocumentId,
+          documentId: requiredDocumentId,
           status: "reconciliation_required",
           errorCode: "unexpected_status",
           errorHttpStatus: 400,
@@ -269,67 +269,67 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
       const { data: row } = await client
         .from("applicant_zvoove_document_exports")
         .select("status, error_code, error_http_status")
-        .eq("applicant_document_id", identityDocumentId)
+        .eq("applicant_document_id", requiredDocumentId)
         .single();
       expect(row).toMatchObject({ status: "reconciliation_required", error_code: "unexpected_status", error_http_status: 400 });
     });
 
     test("a failed/reconciliation_required row with no error_http_status supplied persists NULL, exactly like historical rows", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
-      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "failed" }));
+      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "failed" }));
 
       const { data: row } = await client
         .from("applicant_zvoove_document_exports")
         .select("error_code, error_http_status")
-        .eq("applicant_document_id", identityDocumentId)
+        .eq("applicant_document_id", requiredDocumentId)
         .single();
       expect(row).toMatchObject({ error_code: null, error_http_status: null });
     });
 
     test("a success row carrying error_code is rejected with P0004, never inserted", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
       expectRpcError(
-        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success", errorCode: "timeout" }),
+        await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "success", errorCode: "timeout" }),
         "P0004",
       );
-      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", identityDocumentId);
+      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", requiredDocumentId);
       expect(rows).toEqual([]);
     });
 
     test("a success row carrying error_http_status is rejected with P0004, never inserted", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
       expectRpcError(
-        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success", errorHttpStatus: 500 }),
+        await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "success", errorHttpStatus: 500 }),
         "P0004",
       );
-      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", identityDocumentId);
+      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", requiredDocumentId);
       expect(rows).toEqual([]);
     });
 
     test.each([50, 99, 600, 1000, -1])("an out-of-range error_http_status (%i) is rejected with P0004, never inserted", async (badStatus) => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
       expectRpcError(
-        await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "failed", errorHttpStatus: badStatus }),
+        await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "failed", errorHttpStatus: badStatus }),
         "P0004",
       );
-      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", identityDocumentId);
+      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("id").eq("applicant_document_id", requiredDocumentId);
       expect(rows).toEqual([]);
     });
 
     test.each([100, 400, 422, 599])("a boundary-valid error_http_status (%i) is accepted", async (goodStatus) => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
@@ -337,7 +337,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
         await recordDocumentResult({
           claimToken,
           applicantId,
-          documentId: identityDocumentId,
+          documentId: requiredDocumentId,
           status: "failed",
           errorCode: "unexpected_status",
           errorHttpStatus: goodStatus,
@@ -346,7 +346,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
       const { data: row } = await client
         .from("applicant_zvoove_document_exports")
         .select("error_http_status")
-        .eq("applicant_document_id", identityDocumentId)
+        .eq("applicant_document_id", requiredDocumentId)
         .single();
       expect(row!.error_http_status).toBe(goodStatus);
     });
@@ -354,10 +354,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
 
   describe("applicant_zvoove_document_exports â€” settled-identity idempotency constraint", () => {
     test("a second success row for the exact same (document, checksum, resource, route) violates the unique index â€” the DB-level idempotency backstop", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
-      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success" }));
+      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "success" }));
 
       const { data: attempt } = await client
         .from("applicant_zvoove_export_attempts")
@@ -374,38 +374,38 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
           `insert into public.applicant_zvoove_document_exports
              (export_attempt_id, applicant_document_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route, status)
            values ($1, $2, $3, 'candidate', '300000001', 'PA', 'success')`,
-          [attempt!.id, identityDocumentId, VALID_SHA256],
+          [attempt!.id, requiredDocumentId, VALID_SHA256],
         ),
       ).rejects.toThrow(/duplicate key|unique constraint/i);
     });
 
     test("a clean failed row does not block a fresh retry row for the same key", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
-      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "failed" }));
+      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "failed" }));
       // A second 'failed' row for the identical key is NOT blocked by
       // the settled-identity index (only success/reconciliation_required
       // are) â€” this directly exercises that the partial index's WHERE
       // clause is scoped correctly.
-      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "failed" }));
+      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "failed" }));
 
-      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("status").eq("applicant_document_id", identityDocumentId);
+      const { data: rows } = await client.from("applicant_zvoove_document_exports").select("status").eq("applicant_document_id", requiredDocumentId);
       expect(rows).toHaveLength(2);
       expect(rows!.every((r) => r.status === "failed")).toBe(true);
     });
 
     test("a settled reconciliation_required row blocks a further insert for the identical key at the database level", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
 
-      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "reconciliation_required" }));
+      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "reconciliation_required" }));
       const { error } = await client.rpc("zvoove_export_record_document_result", {
         p_claim_token: claimToken,
         p_applicant_id: applicantId,
-        p_applicant_document_id: identityDocumentId,
+        p_applicant_document_id: requiredDocumentId,
         p_sha256_checksum: VALID_SHA256,
         p_resolved_resource_type: "candidate",
         p_resolved_resource_id: "300000001",
@@ -418,7 +418,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
 
   describe("applicant_zvoove_document_exports â€” Ticket T11.4: PA and AE rows for the same source document coexist", () => {
     test("a settled reconciliation_required PA row and a settled success AE row for the exact same document/checksum can both exist, because document_route differentiates their settled identity", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed1 = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken1 = claimed1[0].export_claim_token as string;
 
@@ -428,7 +428,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
         await recordDocumentResult({
           claimToken: claimToken1,
           applicantId,
-          documentId: identityDocumentId,
+          documentId: requiredDocumentId,
           status: "reconciliation_required",
           route: "PA",
           errorCode: "unexpected_status",
@@ -446,7 +446,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
         await recordDocumentResult({
           claimToken: claimToken2,
           applicantId,
-          documentId: identityDocumentId,
+          documentId: requiredDocumentId,
           status: "success",
           route: "AE",
           kontaktId: 3,
@@ -458,7 +458,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
       const { data: rows } = await client
         .from("applicant_zvoove_document_exports")
         .select("document_route, status, error_code, error_http_status, zvoove_kontakt_id")
-        .eq("applicant_document_id", identityDocumentId)
+        .eq("applicant_document_id", requiredDocumentId)
         .order("created_at");
 
       expect(rows).toHaveLength(2);
@@ -469,10 +469,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
 
   describe("retention â€” Ticket T11 pre-commit review correction", () => {
     test("deleting an applicant with document-export evidence is blocked, not silently cascaded", async () => {
-      const { applicantId, identityDocumentId } = await exportReadyLinkedApplicant();
+      const { applicantId, requiredDocumentId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
-      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: identityDocumentId, status: "success" }));
+      expectRpcSuccess(await recordDocumentResult({ claimToken, applicantId, documentId: requiredDocumentId, status: "success" }));
 
       await expect(dbPool.query("delete from public.applicants where id = $1", [applicantId])).rejects.toThrow(/violates foreign key constraint/i);
 
@@ -484,13 +484,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
       const { data: exportRow } = await client
         .from("applicant_zvoove_document_exports")
         .select("status")
-        .eq("applicant_document_id", identityDocumentId)
+        .eq("applicant_document_id", requiredDocumentId)
         .maybeSingle();
       expect(exportRow?.status).toBe("success");
 
       // Cleanup for this test only: explicitly clear the evidence row
       // before letting the outer afterEach delete the applicant.
-      await dbPool.query("delete from public.applicant_zvoove_document_exports where applicant_document_id = $1", [identityDocumentId]);
+      await dbPool.query("delete from public.applicant_zvoove_document_exports where applicant_document_id = $1", [requiredDocumentId]);
     });
 
     test("an applicant with only a structured export attempt and no document-export evidence still deletes cleanly (unaffected by this ticket)", async () => {

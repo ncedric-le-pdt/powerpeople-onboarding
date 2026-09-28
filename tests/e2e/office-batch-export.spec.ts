@@ -82,7 +82,7 @@ test.describe("Batch Export + Export History", () => {
    * export_ready unless every is_required=true document is current +
    * verified. Idempotent with respect to a document a test already
    * uploaded itself (e.g. the batch-ZIP-contents test below, which
-   * attaches identity_document manually to assert real folder contents)
+   * attaches infection_protection_instruction manually to assert real folder contents)
    * — verifies an existing uploaded-but-unverified document in place
    * rather than creating a second one, and uploads+confirms+verifies a
    * fresh tiny fixture only for a requirement with no document at all.
@@ -202,13 +202,13 @@ test.describe("Batch Export + Export History", () => {
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", first.applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id as string;
     const prep = expectRpcSuccess(
       await serviceClient.rpc("prepare_document_upload", {
         p_applicant_id: first.applicantId,
         p_requirement_id: requirementId,
-        p_original_filename: "e2e-batch-identity.png",
+        p_original_filename: "e2e-batch-belehrung.png",
         p_mime_type: fixture.mimeType,
         p_file_size: fixture.fileSize,
         p_replaced_document_id: null,
@@ -259,7 +259,7 @@ test.describe("Batch Export + Export History", () => {
     const zip = await JSZip.loadAsync(zipBytes);
     const fileNames = Object.keys(zip.files);
 
-    expect(fileNames).toContain(`${first.firstName}_${first.lastName}/Dokumente/e2e-batch-identity.png`);
+    expect(fileNames).toContain(`${first.firstName}_${first.lastName}/Dokumente/e2e-batch-belehrung.png`);
     expect(fileNames).toContain("Mitarbeiterdaten.xlsx");
     expect(fileNames.some((name) => name.endsWith(".pdf"))).toBe(false);
 

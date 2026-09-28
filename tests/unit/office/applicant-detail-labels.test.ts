@@ -116,7 +116,7 @@ describe("formatGermanDateOnly", () => {
 
 describe("formatDocumentTypeLabel", () => {
   test("a known document type maps to its German label", () => {
-    expect(formatDocumentTypeLabel("identity_document")).toBe("Ausweisdokument");
+    expect(formatDocumentTypeLabel("infection_protection_instruction")).toBe("Infektionsschutzbelehrung");
   });
 
   test("an unknown document type falls back to the raw value, never hidden", () => {

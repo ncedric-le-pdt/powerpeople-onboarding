@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getOfficeApplicantDetail, type OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
 import { getOfficeApplicantWorkflow } from "@/lib/office/applicant-workflow-service";
 import { buildExportZipFilename } from "@/lib/office/export-filename";
+import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
 import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.";
@@ -117,10 +118,15 @@ export async function collectApplicantDocuments(
   // guaranteed to exist/match, same DOWNLOADABLE_STATUSES boundary as
   // document-review-service.ts). Every other active status (uploaded,
   // verified, rejected) is included — office_get_applicant_documents
-  // never returns a superseded document in the first place.
+  // never returns a superseded document in the first place. Retired
+  // document types (Ticket P1: identity_document) are never packaged
+  // again; their stored files are left in place, only excluded here.
   const includedDocuments = documents.filter(
     (item): item is typeof item & { documentId: string } =>
-      item.documentId !== null && item.status !== null && item.status !== "pending_upload",
+      item.documentId !== null &&
+      item.status !== null &&
+      item.status !== "pending_upload" &&
+      isActiveDocumentType(item.documentType),
   );
 
   const storageRows = await loadOwnedDocumentStorageRows(
