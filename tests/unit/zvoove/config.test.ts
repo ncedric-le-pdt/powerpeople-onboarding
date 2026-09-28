@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { getZvooveConfig } from "@/lib/zvoove/config";
+import { getZvooveConfig, getZvooveContactOperatorId } from "@/lib/zvoove/config";
 
 // "server-only" throws unconditionally on import outside a Next.js
 // server-bundle context — same neutralization every other server-only
@@ -53,5 +53,52 @@ describe("source-level guard: no client-side secret usage", () => {
     const source = await fs.readFile(new URL("../../../lib/zvoove/config.ts", import.meta.url), "utf-8");
     expect(source).toContain('import "server-only"');
     expect(source).not.toMatch(/NEXT_PUBLIC_/);
+  });
+});
+
+describe("getZvooveContactOperatorId", () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    envSnapshot = { ...process.env };
+    delete process.env.ZVOOVE_CONTACT_OPERATOR_ID;
+  });
+
+  afterEach(() => {
+    process.env = envSnapshot;
+  });
+
+  test("returns the configured operator id", () => {
+    process.env.ZVOOVE_CONTACT_OPERATOR_ID = "SYS";
+    expect(getZvooveContactOperatorId()).toBe("SYS");
+  });
+
+  test("trims surrounding whitespace", () => {
+    process.env.ZVOOVE_CONTACT_OPERATOR_ID = "  SYS\n";
+    expect(getZvooveContactOperatorId()).toBe("SYS");
+  });
+
+  test.each([
+    ["unset", undefined],
+    ["empty", ""],
+    ["whitespace only", "   "],
+    ["inner space", "S YS"],
+    ["punctuation", "SYS;DROP"],
+    ["quotes", '"SYS"'],
+    ["longer than 32 characters", "A".repeat(33)],
+  ])("returns null when %s", (_label, value) => {
+    if (value !== undefined) process.env.ZVOOVE_CONTACT_OPERATOR_ID = value;
+    expect(getZvooveContactOperatorId()).toBeNull();
+  });
+
+  test("accepts letters, digits, '_' and '-' up to 32 characters", () => {
+    process.env.ZVOOVE_CONTACT_OPERATOR_ID = "Op_1-" + "x".repeat(27);
+    expect(getZvooveContactOperatorId()).toBe("Op_1-" + "x".repeat(27));
+  });
+
+  test("never throws, and a missing operator id does not affect getZvooveConfig", () => {
+    process.env.ZVOOVE_API_KEY = "test-only-fake-key-value";
+    expect(() => getZvooveContactOperatorId()).not.toThrow();
+    expect(getZvooveConfig().apiKey).toBe("test-only-fake-key-value");
   });
 });

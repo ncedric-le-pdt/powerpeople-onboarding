@@ -1,4 +1,5 @@
 import "server-only";
+import { getZvooveContactOperatorId } from "../config";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveError, type ZvooveErrorCode } from "../errors";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
@@ -91,11 +92,15 @@ type ResolveKontaktResult =
  * `deprecated: true` (removal date 2026-11-21) in favor of this v2
  * single-contact endpoint, confirmed against the live Zvoove OpenAPI spec.
  * Body is a single object, not array-wrapped; the response is a bare
- * created id (int), not an array of ids. Deliberately minimal — only
- * contactTypeId/completed are sent; every other v2 request field
- * (contactOperatorId, subject, description, dispatcher, direction, card,
- * articleId, reminderDate, reminderOperators) is optional/nullable per
- * the spec and current product behavior needs none of them.
+ * created id (int), not an array of ids. Deliberately minimal —
+ * contactTypeId/completed/contactOperatorId only. contactOperatorId is
+ * optional per the published spec, but the live API rejects a create
+ * without it (HTTP 400 "Validation error" on ContactOperatorId, confirmed
+ * in production); it comes from ZVOOVE_CONTACT_OPERATOR_ID and, when that
+ * is missing/invalid, no create is sent at all (clean `failed` /
+ * configuration_error). Every other v2 request field (subject,
+ * description, dispatcher, direction, card, articleId, reminderDate,
+ * reminderOperators) stays unsent — current product behavior needs none.
  *
  * An ambiguous create (transport timeout/network error/5xx/unexpected
  * status) — or a definitive 2xx response whose body could not be parsed
@@ -128,9 +133,18 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     return { outcome: "resolved", kontaktId: existing.id };
   }
 
+  const contactOperatorId = getZvooveContactOperatorId();
+  if (contactOperatorId === null) {
+    // Fail closed before any write: nothing was sent, so this is a clean,
+    // safely-retryable failure once the configuration is fixed.
+    console.error("zvoove_contact_operator_id_not_configured", { route: kontaktType });
+    return { outcome: "failed", errorCode: "configuration_error" };
+  }
+
   const createResult = await zvoovePostJson(`/temp-staffing-de/v2/candidates/${encodeURIComponent(candidateResourceId)}/contacts`, {
     contactTypeId: kontaktType,
     completed: true,
+    contactOperatorId,
   });
 
   const reconcileCreate = async (triggerErrorCode: ZvooveErrorCode, triggerHttpStatus?: number): Promise<ResolveKontaktResult> => {
