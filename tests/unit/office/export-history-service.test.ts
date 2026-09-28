@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   getOfficeApplicantExportHistory,
+  listOfficeExportActivity,
   listOfficeExportHistory,
   parseExportHistoryPage,
 } from "@/lib/office/export-history-service";
@@ -215,5 +216,137 @@ describe("parseExportHistoryPage", () => {
 
   test("a negative value falls back to page 1", () => {
     expect(parseExportHistoryPage("-3")).toBe(1);
+  });
+});
+
+describe("listOfficeExportActivity", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+  });
+
+  const ZIP_RPC_ITEM = {
+    kind: "zip",
+    entry_id: "eeeeeeee-1111-1111-1111-111111111111",
+    applicant_id: APPLICANT_ID,
+    first_name: "Anna",
+    last_name: "Muster",
+    occurred_at: "2026-08-16T10:00:00Z",
+    actor_name: "Sabine Büro",
+    generated_filename: "Anna_Muster_2026-08-16_Export.zip",
+    export_version: 1,
+    status: null,
+    error_code: null,
+    personalnummer: null,
+    attempted_fields: null,
+    documents_total: null,
+    documents_succeeded: null,
+    documents_failed: null,
+    documents_reconciliation_required: null,
+  };
+
+  const ZVOOVE_RPC_ITEM = {
+    kind: "zvoove",
+    entry_id: "aaaaaaaa-1111-1111-1111-111111111111",
+    applicant_id: APPLICANT_ID,
+    first_name: "Anna",
+    last_name: "Muster",
+    occurred_at: "2026-09-28T08:00:00Z",
+    actor_name: null,
+    generated_filename: null,
+    export_version: null,
+    status: "partial_success",
+    error_code: null,
+    personalnummer: "100007164",
+    attempted_fields: ["birthDate", "gender"],
+    documents_total: 3,
+    documents_succeeded: "1",
+    documents_failed: 0,
+    documents_reconciliation_required: 2,
+  };
+
+  test("maps ZIP and zvoove items into a discriminated union, preserving RPC order", async () => {
+    rpcMock.mockResolvedValue({ data: [{ items: [ZVOOVE_RPC_ITEM, ZIP_RPC_ITEM], total_count: "2" }], error: null });
+
+    const result = await listOfficeExportActivity("Mannheim", 1, 25);
+
+    expect(result).toEqual({
+      items: [
+        {
+          kind: "zvoove",
+          entryId: "aaaaaaaa-1111-1111-1111-111111111111",
+          applicantId: APPLICANT_ID,
+          firstName: "Anna",
+          lastName: "Muster",
+          occurredAt: "2026-09-28T08:00:00Z",
+          actorName: null,
+          status: "partial_success",
+          errorCode: null,
+          personalnummer: "100007164",
+          attemptedFields: ["birthDate", "gender"],
+          documents: { total: 3, succeeded: 1, failed: 0, reconciliationRequired: 2 },
+        },
+        {
+          kind: "zip",
+          entryId: "eeeeeeee-1111-1111-1111-111111111111",
+          applicantId: APPLICANT_ID,
+          firstName: "Anna",
+          lastName: "Muster",
+          occurredAt: "2026-08-16T10:00:00Z",
+          actorName: "Sabine Büro",
+          generatedFilename: "Anna_Muster_2026-08-16_Export.zip",
+          exportVersion: 1,
+        },
+      ],
+      totalCount: 2,
+      page: 1,
+      pageSize: 25,
+    });
+    expect(rpcMock).toHaveBeenCalledWith("office_list_export_activity", {
+      p_page: 1,
+      p_page_size: 25,
+      p_office_branch: "Mannheim",
+    });
+  });
+
+  test("a zvoove item with null attempted_fields maps to an empty list", async () => {
+    rpcMock.mockResolvedValue({ data: [{ items: [{ ...ZVOOVE_RPC_ITEM, attempted_fields: null }], total_count: 1 }], error: null });
+
+    const result = await listOfficeExportActivity("Mannheim");
+    expect(result.items[0]).toMatchObject({ kind: "zvoove", attemptedFields: [] });
+  });
+
+  test("defaults to page 1 / page size 25", async () => {
+    rpcMock.mockResolvedValue({ data: [{ items: [], total_count: 0 }], error: null });
+
+    await listOfficeExportActivity("Mannheim");
+
+    expect(rpcMock).toHaveBeenCalledWith("office_list_export_activity", { p_page: 1, p_page_size: 25, p_office_branch: "Mannheim" });
+  });
+
+  test("an RPC error throws a generic error, never the raw backend detail", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "UNKNOWN", message: "internal detail, must never leak" } });
+
+    await expect(listOfficeExportActivity("Mannheim", 1, 25)).rejects.toThrow("Failed to list office export activity");
+  });
+
+  test.each([
+    ["no row", []],
+    ["missing items", [{ total_count: 1 }]],
+    ["missing total_count", [{ items: [] }]],
+  ])("an unexpected response shape (%s) throws", async (_label, data) => {
+    rpcMock.mockResolvedValue({ data, error: null });
+
+    await expect(listOfficeExportActivity("Mannheim", 1, 25)).rejects.toThrow("Failed to list office export activity");
+  });
+
+  test.each([
+    ["an unknown kind", { ...ZIP_RPC_ITEM, kind: "pdf" }],
+    ["a zip item without filename", { ...ZIP_RPC_ITEM, generated_filename: null }],
+    ["a zvoove item with an unknown status", { ...ZVOOVE_RPC_ITEM, status: "exploded" }],
+    ["a zvoove item without personalnummer", { ...ZVOOVE_RPC_ITEM, personalnummer: null }],
+  ])("an unexpected item (%s) throws rather than rendering a half-populated row", async (_label, item) => {
+    rpcMock.mockResolvedValue({ data: [{ items: [item], total_count: 1 }], error: null });
+
+    await expect(listOfficeExportActivity("Mannheim", 1, 25)).rejects.toThrow("Failed to list office export activity");
   });
 });

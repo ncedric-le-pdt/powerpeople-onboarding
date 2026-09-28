@@ -8,7 +8,8 @@ import {
   getZvooveExportHistoryAction,
 } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import type { OfficeExportHistoryEntry } from "@/lib/office/export-history-service";
-import { formatZvooveAttemptStatusLabel, formatZvooveDocumentExportStatusLabel } from "@/lib/office/applicant-detail-labels";
+import { formatZvooveAttemptStatusLabel } from "@/lib/office/applicant-detail-labels";
+import { ZvooveAttemptDetails } from "@/components/office/zvoove-attempt-details";
 import type { ZvooveExportAttemptEntry } from "@/lib/office/zvoove-export-history-service";
 
 type ExportHistoryDialogProps = {
@@ -153,25 +154,9 @@ export function ExportHistoryDialog({ applicantId }: ExportHistoryDialogProps) {
                             {formatZvooveAttemptStatusLabel(attempt.status)}
                           </span>
                         </div>
-                        <p className="mt-1 text-xs text-brand-muted">Personalnummer: {attempt.personalnummer}</p>
-                        {attempt.errorCode && (
-                          <p className="mt-1 text-xs text-red-600">Fehlercode: {attempt.errorCode}</p>
-                        )}
-                        {attempt.documents.length > 0 && (
-                          <ul className="mt-2 flex flex-col gap-1.5 border-t border-brand-border pt-2">
-                            {attempt.documents.map((doc) => (
-                              <li key={doc.documentExportId} className="text-xs text-brand-muted">
-                                <span className="font-medium text-brand-charcoal">{doc.documentTypeLabel}</span>
-                                {" · "}
-                                {doc.route}
-                                {" · "}
-                                {formatZvooveDocumentExportStatusLabel(doc.status)}
-                                {doc.errorHttpStatus !== null && ` · HTTP-Status: ${doc.errorHttpStatus}`}
-                                {doc.errorCode && ` · Fehlercode: ${doc.errorCode}`}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
+                        <div className="mt-1">
+                          <ZvooveAttemptDetails attempt={attempt} />
+                        </div>
                       </li>
                     ))}
                   </ul>

@@ -16,6 +16,8 @@ import type {
   ZvooveDocumentExportStatus,
   ZvooveExportAttemptStatus,
 } from "@/lib/office/zvoove-export-history-service";
+import type { ExportErrorCode, ExportFieldName } from "@/lib/zvoove/outbound/errors";
+import type { ZvooveErrorCode } from "@/lib/zvoove/errors";
 
 export const NOT_SPECIFIED_LABEL = "Nicht angegeben";
 
@@ -156,4 +158,86 @@ const ZVOOVE_DOCUMENT_EXPORT_STATUS_LABELS: Record<ZvooveDocumentExportStatus, s
 
 export function formatZvooveDocumentExportStatusLabel(status: ZvooveDocumentExportStatus): string {
   return ZVOOVE_DOCUMENT_EXPORT_STATUS_LABELS[status] ?? status;
+}
+
+// German labels for applicant_zvoove_export_attempts.attempted_fields —
+// Record<ExportFieldName, …> so a new export field can't be added
+// without a label (tsc fails).
+const ZVOOVE_EXPORT_FIELD_LABELS: Record<ExportFieldName, string> = {
+  birthDate: "Geburtsdatum",
+  birthPlace: "Geburtsort",
+  email: "E-Mail",
+  iban: "IBAN",
+  workPermitDate: "Arbeitserlaubnis gültig bis",
+  birthCountryCode: "Geburtsland",
+  citizenshipCountryCode: "Staatsangehörigkeit",
+  gender: "Geschlecht",
+  maritalStatus: "Familienstand",
+  "address.phone1": "Telefon",
+  "address.zipCode": "PLZ",
+  "address.cityName": "Ort",
+  "address.countryCode": "Land (Adresse)",
+  "address.streetAddress": "Straße und Hausnummer",
+};
+
+/** Falls back to the raw stored name for anything outside the current vocabulary (never hidden). */
+export function formatZvooveExportFieldLabel(fieldName: string): string {
+  return Object.hasOwn(ZVOOVE_EXPORT_FIELD_LABELS, fieldName)
+    ? ZVOOVE_EXPORT_FIELD_LABELS[fieldName as ExportFieldName]
+    : fieldName;
+}
+
+// Readable German explanation for a stored attempt-level error code —
+// shown above the raw code, which stays visible as secondary diagnostic
+// text. Deliberately more specific than the export button's own result
+// messages (lib/office/zvoove-export-service.ts collapses several codes
+// into one Office code for the live banner); this is an after-the-fact
+// record, not a "what to do now" prompt.
+const ZVOOVE_EXPORT_ERROR_EXPLANATIONS: Record<ExportErrorCode, string> = {
+  export_not_available: "Für diesen Bewerber war keine zvoove-Übertragung möglich (z. B. keine zvoove-Verknüpfung).",
+  applicant_not_exportable: "Der Bewerber war zu diesem Zeitpunkt nicht exportbereit.",
+  required_documents_not_verified: "Nicht alle erforderlichen Dokumente waren geprüft.",
+  personalnummer_mismatch: "Die Personalnummer passte nicht zum zvoove-Datensatz.",
+  personalnummer_mismatch_after_fallback: "Die Personalnummer passte auch nach erneuter Suche nicht zum zvoove-Datensatz.",
+  zvoove_identity_reconciliation_required: "Der zvoove-Datensatz konnte nicht eindeutig zugeordnet werden.",
+  zvoove_read_failed: "Die Daten konnten nicht aus zvoove gelesen werden (z. B. zvoove nicht erreichbar).",
+  zvoove_link_reconciliation_failed: "Die zvoove-Verknüpfung konnte nicht aktualisiert werden.",
+  unsupported_resource_type: "Dieser zvoove-Datensatztyp wird nicht unterstützt.",
+  invalid_country_mapping:
+    "Ein Land (Adresse, Geburtsland oder Staatsangehörigkeit) kann in zvoove nicht abgebildet werden. Es wurde nichts übertragen.",
+  invalid_iban: "Die IBAN ist ungültig. Es wurde nichts übertragen.",
+  zvoove_mapping_failed: "Die Daten konnten nicht in das zvoove-Format übernommen werden. Es wurde nichts übertragen.",
+  zvoove_validation_failed: "Die Daten entsprachen nicht den Vorgaben von zvoove. Es wurde nichts übertragen.",
+  zvoove_write_failed: "Das Schreiben nach zvoove ist fehlgeschlagen. Ob zvoove die Daten übernommen hat, ist unklar.",
+  zvoove_verification_failed: "Nach dem Schreiben konnte das Ergebnis nicht aus zvoove zurückgelesen werden.",
+  unexpected_error: "Es ist ein unerwarteter Fehler aufgetreten.",
+};
+
+const UNKNOWN_ERROR_EXPLANATION = "Unbekannter Fehler.";
+
+export function formatZvooveExportErrorExplanation(errorCode: string): string {
+  return Object.hasOwn(ZVOOVE_EXPORT_ERROR_EXPLANATIONS, errorCode)
+    ? ZVOOVE_EXPORT_ERROR_EXPLANATIONS[errorCode as ExportErrorCode]
+    : UNKNOWN_ERROR_EXPLANATION;
+}
+
+// Readable German explanation for a per-document error code (the Zvoove
+// HTTP client's own closed vocabulary), shown next to the raw code.
+const ZVOOVE_DOCUMENT_ERROR_EXPLANATIONS: Record<ZvooveErrorCode, string> = {
+  configuration_error: "Die zvoove-Anbindung ist unvollständig konfiguriert.",
+  unauthorized: "zvoove hat die Anfrage nicht autorisiert.",
+  forbidden: "zvoove hat den Zugriff verweigert.",
+  not_found: "Der zvoove-Datensatz wurde nicht gefunden.",
+  rate_limited: "Zu viele Anfragen an zvoove.",
+  timeout: "zvoove hat nicht rechtzeitig geantwortet.",
+  network_error: "zvoove war nicht erreichbar.",
+  invalid_response: "zvoove hat eine unerwartete Antwort geliefert.",
+  server_error: "Serverfehler bei zvoove.",
+  unexpected_status: "zvoove hat die Anfrage mit einem unerwarteten Status beantwortet.",
+};
+
+export function formatZvooveDocumentErrorExplanation(errorCode: string): string {
+  return Object.hasOwn(ZVOOVE_DOCUMENT_ERROR_EXPLANATIONS, errorCode)
+    ? ZVOOVE_DOCUMENT_ERROR_EXPLANATIONS[errorCode as ZvooveErrorCode]
+    : UNKNOWN_ERROR_EXPLANATION;
 }

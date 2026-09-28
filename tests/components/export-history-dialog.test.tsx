@@ -161,6 +161,9 @@ describe("ExportHistoryDialog", () => {
           status: "success",
           personalnummer: "100007136",
           errorCode: null,
+          resolvedAt: null,
+          attemptedFields: [],
+          actorName: null,
           documents: [
             {
               documentExportId: "dddddddd-1111-1111-1111-111111111111",
@@ -195,6 +198,9 @@ describe("ExportHistoryDialog", () => {
           status: "failed",
           personalnummer: "100007136",
           errorCode: "unexpected_status",
+          resolvedAt: null,
+          attemptedFields: [],
+          actorName: null,
           documents: [
             {
               documentExportId: "dddddddd-2222-2222-2222-222222222222",
@@ -230,6 +236,9 @@ describe("ExportHistoryDialog", () => {
           status: "already_current",
           personalnummer: "100007136",
           errorCode: null,
+          resolvedAt: null,
+          attemptedFields: [],
+          actorName: null,
           documents: [
             {
               documentExportId: "dddddddd-3333-3333-3333-333333333333",
@@ -268,5 +277,35 @@ describe("ExportHistoryDialog", () => {
       expect(await screen.findByText("Anna_Muster_2026-08-16_Export.zip")).toBeInTheDocument();
       expect(screen.getByRole("alert")).toHaveTextContent("zvoove-Übertragungsverlauf konnte nicht geladen werden");
     });
+  });
+});
+
+describe("ExportHistoryDialog — shared zvoove attempt details (P0-B)", () => {
+  test("shows the actor, the German field labels and the readable error explanation for each attempt", async () => {
+    const user = userEvent.setup();
+    getExportHistoryActionMock.mockResolvedValue({ success: true, entries: [] });
+    getZvooveExportHistoryActionMock.mockResolvedValue({
+      success: true,
+      entries: [
+        {
+          attemptId: "aaaaaaaa-4444-4444-4444-444444444444",
+          createdAt: "2026-09-28T08:00:00Z",
+          resolvedAt: "2026-09-28T08:00:02Z",
+          status: "failed",
+          personalnummer: "100007164",
+          errorCode: "invalid_country_mapping",
+          attemptedFields: [],
+          actorName: "Sabine Büro",
+          documents: [],
+        },
+      ] satisfies ZvooveExportAttemptEntry[],
+    });
+
+    render(<ExportHistoryDialog applicantId={APPLICANT_ID} />);
+    await user.click(screen.getByRole("button", { name: "Exportverlauf" }));
+
+    expect(await screen.findByText("Ausgelöst von: Sabine Büro")).toBeInTheDocument();
+    expect(screen.getByText(/Ein Land \(Adresse, Geburtsland oder Staatsangehörigkeit\) kann in zvoove nicht abgebildet werden/)).toBeInTheDocument();
+    expect(screen.getByText("Fehlercode: invalid_country_mapping")).toBeInTheDocument();
   });
 });

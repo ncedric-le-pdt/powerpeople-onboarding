@@ -235,8 +235,13 @@ test.describe("Global Export History", () => {
     // empty (other tests in this suite may leave rows visible if run
     // interleaved), matching this project's own "assert relative to
     // this test's own evidence" convention elsewhere in the E2E suite.
-    const { rows } = await dbPool.query("select count(*)::int as count from public.applicant_export_history");
-    const totalBefore = rows[0].count as number;
+    // The page lists ZIP exports and Zvoove export attempts together, so
+    // it is only empty when both sources are.
+    const { rows } = await dbPool.query(
+      `select (select count(*) from public.applicant_export_history)
+            + (select count(*) from public.applicant_zvoove_export_attempts) as count`,
+    );
+    const totalBefore = Number(rows[0].count);
 
     await loginOffice(page);
     await page.goto("/office/export-history");
@@ -267,5 +272,58 @@ test.describe("Global Export History", () => {
     await expect(page.getByText(/Seite \d+ von \d+/)).toBeVisible();
     await expect(page.getByRole("link", { name: "Zurück" }).or(page.getByRole("button", { name: "Zurück" }))).toBeVisible();
     await expect(page.getByRole("link", { name: "Weiter" }).or(page.getByRole("button", { name: "Weiter" }))).toBeVisible();
+  });
+
+  test("a Zvoove export attempt appears as a zvoove row whose details expand inline with German field labels", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const marker = `e2ghistzv${randomUUID().slice(0, 6)}`;
+    const applicant = await exportReadyApplicant(serviceClient, marker, "a", tracker);
+    tracker.track(applicant.applicantId);
+    const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
+
+    expectRpcSuccess(
+      await serviceClient.rpc("zvoove_create_link", {
+        p_applicant_id: applicant.applicantId,
+        p_personalnummer: `${marker}-pnr`,
+        p_resource_type: "candidate",
+        p_zvoove_resource_id: "300000001",
+        p_zvoove_office_id: 100,
+      }),
+    );
+    const claimed = expectRpcSuccess(
+      await serviceClient.rpc("zvoove_export_acquire_claim", {
+        p_applicant_id: applicant.applicantId,
+        p_office_branch: "Mannheim",
+        p_office_user_id: officeUserId,
+      }),
+    ) as Array<Record<string, unknown>>;
+    expectRpcSuccess(
+      await serviceClient.rpc("zvoove_export_finalize_attempt", {
+        p_claim_token: claimed[0].export_claim_token as string,
+        p_status: "success",
+        p_error_code: null,
+        p_attempted_fields: ["birthDate", "gender"],
+        p_resolved_resource_type: "candidate",
+        p_resolved_resource_id: "300000001",
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto("/office/export-history");
+
+    const row = page.getByRole("row", { name: new RegExp(`${applicant.firstName} ${applicant.lastName}`) });
+    await expect(row).toContainText("zvoove");
+    await expect(row).toContainText("Erfolgreich");
+    await expect(row).toContainText(`Personalnr. ${marker}-pnr · 2 Felder · keine Dokumente`);
+
+    await row.getByRole("button", { name: "Details anzeigen" }).click();
+    await expect(page.getByText("Übertragene Felder: Geburtsdatum, Geschlecht")).toBeVisible();
+    await expect(row.getByRole("button", { name: "Details ausblenden" })).toHaveAttribute("aria-expanded", "true");
+
+    const tableText = await page.getByRole("table").textContent();
+    expect(tableText).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
   });
 });

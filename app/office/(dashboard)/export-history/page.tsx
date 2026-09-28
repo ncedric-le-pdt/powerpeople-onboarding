@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Card } from "@/components/ui/card";
 import { ExportHistoryTable } from "@/components/office/export-history-table";
 import { ExportHistoryPagination } from "@/components/office/export-history-pagination";
-import { listOfficeExportHistory, parseExportHistoryPage } from "@/lib/office/export-history-service";
+import { listOfficeExportActivity, parseExportHistoryPage } from "@/lib/office/export-history-service";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -14,14 +14,14 @@ type OfficeExportHistoryPageProps = {
 };
 
 /**
- * Global (cross-applicant) export history — the dashboard-level
- * counterpart to ExportHistoryDialog's own per-applicant view on the
- * applicant detail page (which stays exactly as it was; this is an
- * addition, not a replacement). Server Component only, same posture as
+ * Global (cross-applicant) export history — ZIP exports and Zvoove
+ * export attempts in one list (office_list_export_activity), the
+ * dashboard-level counterpart to ExportHistoryDialog's own per-applicant
+ * view on the applicant detail page. Server Component only, same posture as
  * every other Office list page: the raw `?page=` param is never
  * trusted directly — parseExportHistoryPage() normalizes it to a safe
  * default first, and a thrown infrastructure failure from
- * listOfficeExportHistory() is deliberately left uncaught so it
+ * listOfficeExportActivity() is deliberately left uncaught so it
  * propagates to the existing app/office/error.tsx boundary.
  */
 export default async function OfficeExportHistoryPage({ searchParams }: OfficeExportHistoryPageProps) {
@@ -37,13 +37,13 @@ export default async function OfficeExportHistoryPage({ searchParams }: OfficeEx
   const { page: rawPage } = await searchParams;
   const page = parseExportHistoryPage(rawPage);
 
-  const result = await listOfficeExportHistory(session.branch, page);
+  const result = await listOfficeExportActivity(session.branch, page);
 
   return (
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-xl font-semibold text-brand-charcoal">Exportverlauf</h1>
-        <p className="mt-1 text-sm text-brand-muted">Alle Exporte über sämtliche Bewerber:innen hinweg, neueste zuerst.</p>
+        <p className="mt-1 text-sm text-brand-muted">ZIP-Exporte und zvoove-Übertragungen über sämtliche Bewerber:innen hinweg, neueste zuerst.</p>
       </div>
 
       {/* result.totalCount, not result.items.length: an empty items page
