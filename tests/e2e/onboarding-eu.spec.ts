@@ -96,13 +96,14 @@ test.describe("EU applicant journey (Deutschland)", () => {
     await clickSaveAndContinue(page);
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/documents$`));
 
-    // --- Documents: identity document + infection-protection instruction
-    // are the two required documents for an EU applicant; missing
-    // documents must remain non-blocking. ------------------------------
-    await expect(page.getByRole("heading", { name: "Ausweisdokument" })).toBeVisible();
+    // --- Documents: the infection-protection instruction is the only
+    // required document for an EU applicant — no Ausweis/Pass since
+    // Ticket P1. ---------------------------------------------------------
     await expect(page.getByRole("heading", { name: "Infektionsschutzbelehrung" })).toBeVisible();
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles({
-      name: "e2e-identity.png",
+    await expect(page.getByText(/Ausweis|Reisepass|Personalausweis/)).toHaveCount(0);
+    await page.getByRole("button", { name: "Jetzt hochladen" }).click();
+    await uploadInputFor(page, "Infektionsschutzbelehrung").setInputFiles({
+      name: "e2e-infection.png",
       mimeType: "image/png",
       buffer: Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -114,9 +115,8 @@ test.describe("EU applicant journey (Deutschland)", () => {
     // props confirm the document — see DocumentUploadRow's
     // displayedUploadPhase comment) — the durable signal is the uploaded
     // file's own row appearing with status "Hochgeladen".
-    await expect(page.getByText("e2e-identity.png")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText("1 von 2 erforderlichen Dokumenten hochgeladen.")).toBeVisible();
-    // Missing infection-protection instruction must not block continuing.
+    await expect(page.getByText("e2e-infection.png")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Alle erforderlichen Dokumente wurden hochgeladen.")).toBeVisible();
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/review$`));
 
@@ -131,7 +131,8 @@ test.describe("EU applicant journey (Deutschland)", () => {
     await expect(page.getByText("Gültige Arbeitserlaubnis")).toHaveCount(0);
     // Masked IBAN, missing Tax ID placeholder.
     await expect(page.getByText(maskTrailing4("DE89370400440532013000"))).toBeVisible();
-    await expect(page.getByText("1 von 2 erforderlichen Dokumenten hochgeladen.")).toBeVisible();
+    await expect(page.getByText("1 von 1 erforderlichen Dokumenten hochgeladen.")).toBeVisible();
+    await expect(page.getByText(/Ausweis|Reisepass/)).toHaveCount(0);
 
     // Declarations block submission until accepted.
     const submitButton = page.getByRole("button", { name: "Angaben verbindlich absenden" });

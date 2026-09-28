@@ -18,6 +18,7 @@ const OBSOLETE_TYPES = [
   "driver_license",
   "certificates",
   "other_document",
+  "identity_document",
 ];
 
 describe.skipIf(!hasIsolatedTestEnvironment)("seed_applicant_document_requirements", () => {
@@ -42,13 +43,41 @@ describe.skipIf(!hasIsolatedTestEnvironment)("seed_applicant_document_requiremen
     return (data as { document_type: string }[]).map((r) => r.document_type).sort();
   }
 
-  test("EU applicant: identity_document + infection_protection_instruction, no permits", async () => {
+  test("EU applicant: infection_protection_instruction only — no identity_document (Ticket P1), no permits", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
 
     const types = await seededTypes(applicantId);
-    expect(types).toEqual(["identity_document", "infection_protection_instruction"]);
+    expect(types).toEqual(["infection_protection_instruction"]);
+
+    const { data: allRows } = await client
+      .from("applicant_document_requirements")
+      .select("document_type")
+      .eq("applicant_id", applicantId);
+    expect((allRows ?? []).map((r) => r.document_type)).not.toContain("identity_document");
+  });
+
+  test("Ticket P1: a historical identity_document requirement (seeded before retirement) is left exactly as-is and is never returned as applicable", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
+    // Simulates the pre-P1 seeding result directly — no RPC creates this row any more.
+    const { rows: inserted } = await dbPool.query(
+      `insert into public.applicant_document_requirements (applicant_id, document_type, is_required, max_files, reason)
+       values ($1, 'identity_document', true, 2, 'Personalausweis oder Reisepass.')
+       returning id, is_required, max_files, reason, created_at`,
+      [applicantId],
+    );
+
+    const types = await seededTypes(applicantId);
+    expect(types).toEqual(["infection_protection_instruction"]);
+
+    const { rows: after } = await dbPool.query(
+      "select id, is_required, max_files, reason, created_at from public.applicant_document_requirements where applicant_id = $1 and document_type = 'identity_document'",
+      [applicantId],
+    );
+    expect(after).toEqual(inserted);
   });
 
   // UX refinement ticket, Change 3: residence_permit/work_permit
@@ -84,7 +113,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("seed_applicant_document_requiremen
     );
   });
 
-  test("school_student: optional school_certificate seeded alongside identity_document (EU)", async () => {
+  test("school_student: optional school_certificate seeded (EU)", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
@@ -173,23 +202,23 @@ describe.skipIf(!hasIsolatedTestEnvironment)("seed_applicant_document_requiremen
     expect(new Set(types).size).toBe(types.length);
   });
 
-  test("history preserved when applicability changes (nationality switches EU -> non-EU)", async () => {
+  test("history preserved when applicability changes (nationality switches non-EU -> EU)", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
+    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
     await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
 
-    // Switch to non-EU — identity_document stops being applicable, but
-    // its historical row must remain.
-    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
+    // Switch to EU — residence_permit stops being applicable, but its
+    // historical row must remain.
+    await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
     const currentlyApplicable = await seededTypes(applicantId);
-    expect(currentlyApplicable).not.toContain("identity_document");
+    expect(currentlyApplicable).not.toContain("residence_permit");
 
     const { data: allRows } = await client
       .from("applicant_document_requirements")
       .select("document_type")
       .eq("applicant_id", applicantId);
-    expect((allRows ?? []).map((r) => r.document_type)).toContain("identity_document");
+    expect((allRows ?? []).map((r) => r.document_type)).toContain("residence_permit");
   });
 
   test("due_at/created_at remain stable across a reseed that doesn't change is_required/reason/max_files", async () => {

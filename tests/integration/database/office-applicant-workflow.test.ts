@@ -172,7 +172,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     test("new -> missing_info_requested records status, actor, and an event", async () => {
       const { applicantId } = await submittedApplicant();
 
-      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Steuer-ID nachreichen"));
 
       const { data: row } = await client
         .from("applicant_office_workflow")
@@ -197,7 +197,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     test("new -> missing_info_requested requires and stores a trimmed reason", async () => {
       const { applicantId } = await submittedApplicant();
 
-      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "  Bitte Ausweis nachreichen  "));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "  Bitte Steuer-ID nachreichen  "));
 
       const { data: row } = await client
         .from("applicant_office_workflow")
@@ -205,19 +205,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
         .eq("applicant_id", applicantId)
         .single();
       expect(row!.status).toBe("missing_info_requested");
-      expect(row!.clarification_reason).toBe("Bitte Ausweis nachreichen");
+      expect(row!.clarification_reason).toBe("Bitte Steuer-ID nachreichen");
 
       const { data: events } = await client
         .from("applicant_workflow_events")
         .select("reason")
         .eq("applicant_id", applicantId)
         .order("created_at", { ascending: true });
-      expect(events!.at(-1)!.reason).toBe("Bitte Ausweis nachreichen");
+      expect(events!.at(-1)!.reason).toBe("Bitte Steuer-ID nachreichen");
     });
 
     test("missing_info_requested -> supplied (manual Office confirmation) preserves the original clarification reason", async () => {
       const { applicantId } = await submittedApplicant();
-      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Steuer-ID nachreichen"));
 
       expectRpcSuccess(await transition(applicantId, "supplied"));
 
@@ -228,7 +228,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
         .single();
       expect(row!.status).toBe("supplied");
       // Deliberately not cleared — stays as context (see the migration's own comment).
-      expect(row!.clarification_reason).toBe("Bitte Ausweis nachreichen");
+      expect(row!.clarification_reason).toBe("Bitte Steuer-ID nachreichen");
     });
 
     test("supplied -> missing_info_requested (another correction required — loop back)", async () => {
@@ -340,12 +340,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       const { applicantId } = await submittedApplicant(async (id) => {
         uploaded = await uploadRequiredDocumentsForTest(client, id, tracker);
       });
-      // Verify every required document EXCEPT identity_document, which
+      // Verify every required document EXCEPT infection_protection_instruction, which
       // is rejected instead — the exact shape of the production bug
       // this ticket closes (Jasin reached export_ready with a rejected
-      // identity_document while every other required document was fine).
-      const identityDoc = uploaded.find((doc) => doc.documentType === "identity_document")!;
-      const otherRequiredDocIds = uploaded.filter((doc) => doc.documentType !== "identity_document").map((doc) => doc.documentId);
+      // infection_protection_instruction while every other required document was fine).
+      const identityDoc = uploaded.find((doc) => doc.documentType === "infection_protection_instruction")!;
+      const otherRequiredDocIds = uploaded.filter((doc) => doc.documentType !== "infection_protection_instruction").map((doc) => doc.documentId);
       await officeVerifyDocumentsForTest(client, applicantId, otherRequiredDocIds, officeUserId);
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
@@ -491,7 +491,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
       const { applicantId } = await submittedApplicant(async (id) => {
         uploaded = await uploadRequiredDocumentsForTest(client, id, tracker);
       });
-      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Ausweis nachreichen"));
+      expectRpcSuccess(await transition(applicantId, "missing_info_requested", "Bitte Steuer-ID nachreichen"));
       expectRpcSuccess(await transition(applicantId, "supplied"));
       await officeVerifyDocumentsForTest(client, applicantId, uploaded.map((d) => d.documentId), officeUserId);
       expectRpcSuccess(await transition(applicantId, "export_ready"));
@@ -511,7 +511,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
         "export_ready",
       ]);
       expect(history[0].from_status).toBeNull();
-      expect(history[1].reason).toBe("Bitte Ausweis nachreichen");
+      expect(history[1].reason).toBe("Bitte Steuer-ID nachreichen");
     });
 
     test("an unknown applicant id is rejected with P0002", async () => {

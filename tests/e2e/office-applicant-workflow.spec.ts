@@ -86,7 +86,7 @@ test.describe("Office applicant review workflow", () => {
     // 3. Request missing information with a reason.
     await workflowCard.getByRole("button", { name: "Informationen anfordern" }).click();
     await expect(page.getByRole("heading", { name: "Rückfrage stellen" })).toBeVisible();
-    await page.getByLabel(/Rückfragegrund/).fill("Bitte aktuellen Ausweis nachreichen");
+    await page.getByLabel(/Rückfragegrund/).fill("Bitte aktuelle Steuer-ID nachreichen");
     await page.getByRole("button", { name: "Rückfrage senden" }).click();
 
     await expect(page.getByRole("heading", { name: "Rückfrage stellen" })).toHaveCount(0);
@@ -95,7 +95,7 @@ test.describe("Office applicant review workflow", () => {
     // block ("Rückfragegrund: <reason>") — a regex anchored to that
     // exact phrasing is what distinguishes it from the Verlauf entry
     // that separately quotes the same reason text.
-    await expect(workflowCard.getByText(/Rückfragegrund:\s*Bitte aktuellen Ausweis nachreichen/)).toBeVisible();
+    await expect(workflowCard.getByText(/Rückfragegrund:\s*Bitte aktuelle Steuer-ID nachreichen/)).toBeVisible();
     // Forbidden from here: no direct path to "Exportbereit markieren".
     await expect(workflowCard.getByRole("button", { name: "Exportbereit markieren" })).toHaveCount(0);
 
@@ -108,7 +108,7 @@ test.describe("Office applicant review workflow", () => {
     await expect(page.getByRole("heading", { name: "Nachreichung erhalten bestätigen" })).toHaveCount(0);
     await expect(workflowCard.getByText("Nachgereicht", { exact: true })).toBeVisible();
     // The original clarification reason stays visible as context.
-    await expect(workflowCard.getByText(/Rückfragegrund:\s*Bitte aktuellen Ausweis nachreichen/)).toBeVisible();
+    await expect(workflowCard.getByText(/Rückfragegrund:\s*Bitte aktuelle Steuer-ID nachreichen/)).toBeVisible();
 
     // 5. Loop back: another correction is required.
     await workflowCard.getByRole("button", { name: "Erneut Informationen anfordern" }).click();

@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { toPublicStorageUrl } from "@/lib/supabase/urls";
-import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
+import { DOCUMENT_REQUIREMENT_DEFINITIONS, isActiveDocumentType } from "@/lib/onboarding/document-requirements";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -463,7 +463,7 @@ async function loadOwnedDocumentRow(
 
   const { data, error } = await supabase
     .from("applicant_documents")
-    .select("id, applicant_id, requirement_id, storage_path, mime_type, file_size, status")
+    .select("id, applicant_id, requirement_id, document_type, storage_path, mime_type, file_size, status")
     .eq("id", documentId)
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -475,7 +475,10 @@ async function loadOwnedDocumentRow(
     return null;
   }
 
-  if (!data) {
+  // A retired document type (Ticket P1) is treated exactly like a
+  // nonexistent document: never confirmed, replaced, or opened again,
+  // whatever stale document id a browser still holds.
+  if (!data || !isActiveDocumentType(data.document_type)) {
     return null;
   }
 

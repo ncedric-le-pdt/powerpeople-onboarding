@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
-import { createSyntheticApplicant, saveValidPersonalData } from "../helpers/applicant-fixtures";
+import { createSyntheticApplicant, saveValidEmployment, saveValidPersonalData } from "../helpers/applicant-fixtures";
 import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 
 // Ticket 5.13.3: document review actions on the Office applicant detail
@@ -46,14 +46,17 @@ test.describe("Office document review", () => {
       lastName: "Muster",
       nationality: "Deutschland",
     });
+    // A university student has two reviewable documents: the enrollment
+    // certificate and the Infektionsschutzbelehrung.
+    await saveValidEmployment(serviceClient, applicantId, { currentStatus: "university_student" });
     await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
 
     const { data: reqs } = await serviceClient
       .from("applicant_document_requirements")
       .select("id, document_type")
       .eq("applicant_id", applicantId)
-      .in("document_type", ["identity_document", "infection_protection_instruction"]);
-    const identityReq = reqs!.find((r) => r.document_type === "identity_document")!.id as string;
+      .in("document_type", ["university_enrollment_certificate", "infection_protection_instruction"]);
+    const enrollmentReq = reqs!.find((r) => r.document_type === "university_enrollment_certificate")!.id as string;
     const infectionReq = reqs!.find((r) => r.document_type === "infection_protection_instruction")!.id as string;
 
     const fixture = tinyPngFixture();
@@ -83,29 +86,29 @@ test.describe("Office document review", () => {
       return prep;
     }
 
-    const identityDoc = await uploadAndConfirm(identityReq, "ausweis.png", null);
+    const enrollmentDoc = await uploadAndConfirm(enrollmentReq, "immatrikulation.png", null);
     const infectionDoc = await uploadAndConfirm(infectionReq, "belehrung.png", null);
 
     await loginOffice(page);
     await page.goto(`/office/applicants/${applicantId}`);
 
     // 1-2. Office opens the applicant detail page and opens/downloads
-    // the current identity document via a real short-lived signed URL.
-    const identityRow = page.getByRole("row", { name: /Ausweisdokument/ });
+    // the current enrollment certificate via a real short-lived signed URL.
+    const enrollmentRow = page.getByRole("row", { name: /Immatrikulationsbescheinigung/ });
     const [popup] = await Promise.all([
       page.waitForEvent("popup"),
-      identityRow.getByRole("button", { name: "Öffnen" }).click(),
+      enrollmentRow.getByRole("button", { name: "Öffnen" }).click(),
     ]);
     await popup.waitForURL(/token=/, { timeout: 10_000 });
     expect(popup.url()).toContain("token=");
     await popup.close();
 
-    // 3-4. Verify the identity document; status becomes Geprüft and the
+    // 3-4. Verify the enrollment certificate; status becomes Geprüft and the
     // review actions disappear.
-    await identityRow.getByRole("button", { name: "Als geprüft markieren" }).click();
-    await expect(page.getByRole("row", { name: /Ausweisdokument/ })).toContainText("Geprüft");
+    await enrollmentRow.getByRole("button", { name: "Als geprüft markieren" }).click();
+    await expect(page.getByRole("row", { name: /Immatrikulationsbescheinigung/ })).toContainText("Geprüft");
     await expect(
-      page.getByRole("row", { name: /Ausweisdokument/ }).getByRole("button", { name: "Als geprüft markieren" }),
+      page.getByRole("row", { name: /Immatrikulationsbescheinigung/ }).getByRole("button", { name: "Als geprüft markieren" }),
     ).toHaveCount(0);
 
     // 5-6. Reject the infection-protection document with a reason.
@@ -114,7 +117,7 @@ test.describe("Office document review", () => {
     // the dialog's contents would match both rows' instances and hit
     // Playwright's strict mode, so every dialog interaction below is
     // scoped to infectionRow, same as the verify step already scopes
-    // to identityRow.
+    // to enrollmentRow.
     const infectionRow = page.getByRole("row", { name: /Infektionsschutzbelehrung/ });
     await infectionRow.getByRole("button", { name: "Ablehnen" }).click();
     await expect(infectionRow.getByRole("heading", { name: "Dokument ablehnen" })).toBeVisible();
@@ -157,7 +160,7 @@ test.describe("Office document review", () => {
     tracker.track(otherApplicantId);
     const crossResult = await serviceClient.rpc("office_verify_applicant_document", {
       p_applicant_id: otherApplicantId,
-      p_document_id: identityDoc.document_id,
+      p_document_id: enrollmentDoc.document_id,
       p_office_user_id: "00000000-0000-0000-0000-000000000000",
       p_office_branch: "Mannheim",
     });
@@ -165,7 +168,7 @@ test.describe("Office document review", () => {
     const { data: unaffectedRow } = await serviceClient
       .from("applicant_documents")
       .select("status")
-      .eq("id", identityDoc.document_id)
+      .eq("id", enrollmentDoc.document_id)
       .single();
     expect(unaffectedRow!.status).toBe("verified");
   });

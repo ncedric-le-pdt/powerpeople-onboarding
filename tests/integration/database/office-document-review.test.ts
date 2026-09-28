@@ -37,7 +37,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
     await deleteTestOfficeUser(client, officeEmail);
   });
 
-  /** Creates an EU applicant with one seeded, uploaded (reviewable) identity_document. */
+  /** Creates an EU applicant with one seeded, uploaded (reviewable) infection_protection_instruction. */
   async function applicantWithUploadedDocument(): Promise<{ applicantId: string; documentId: string; requirementId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
@@ -48,7 +48,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id as string;
 
     const fixture = tinyPngFixture();
@@ -458,21 +458,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document review", () => {
   describe("secure download (real Storage signing)", () => {
     test("a real signed URL can be created for an uploaded document's storage_path", async () => {
       const { storagePath } = await (async () => {
-        const { applicantId, requirementId } = await applicantWithUploadedDocument();
-        const fixture = tinyPngFixture();
-        const prep = expectRpcSuccess(
-          await client.rpc("prepare_document_upload", {
-            p_applicant_id: applicantId,
-            p_requirement_id: requirementId,
-            p_original_filename: fixture.filename,
-            p_mime_type: fixture.mimeType,
-            p_file_size: fixture.fileSize,
-            p_replaced_document_id: null,
-          }),
-        )[0] as { document_id: string; storage_path: string };
-        await uploadTinyFixture(client, prep.storage_path);
-        tracker.trackStoragePath(prep.storage_path);
-        return { storagePath: prep.storage_path };
+        const { documentId } = await applicantWithUploadedDocument();
+        const { data: row } = await client
+          .from("applicant_documents")
+          .select("storage_path")
+          .eq("id", documentId)
+          .single();
+        return { storagePath: row!.storage_path as string };
       })();
 
       const { data, error } = await client.storage.from(DOCUMENT_BUCKET).createSignedUrl(storagePath, 300, {

@@ -4,7 +4,7 @@ import { createAndLoginApplicant, loginAsApplicant } from "../helpers/e2e/applic
 import { createSyntheticApplicant, saveValidPersonalData, saveValidAddress, saveValidEmployment, saveValidBankDetails, saveValidAdditionalInfo } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
 import { mintReminderRecoveryToken, recoveryUrlPath } from "../helpers/e2e/recovery";
-import { uploadInputFor, replaceInputFor } from "../helpers/e2e/documents";
+import { replaceInputFor } from "../helpers/e2e/documents";
 import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 import { ensureTestOfficeUser } from "../helpers/office-fixtures";
 
@@ -110,6 +110,7 @@ test.describe("Restricted post-submission re-upload", () => {
     context,
     baseURL,
     serviceClient,
+    dbPool,
     tracker,
   }) => {
     const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
@@ -125,8 +126,7 @@ test.describe("Restricted post-submission re-upload", () => {
       .from("applicant_document_requirements")
       .select("id, document_type")
       .eq("applicant_id", applicant.applicantId)
-      .in("document_type", ["identity_document", "infection_protection_instruction"]);
-    const identityReq = reqs!.find((r) => r.document_type === "identity_document")!.id as string;
+      .in("document_type", ["infection_protection_instruction"]);
     const infectionReq = reqs!.find((r) => r.document_type === "infection_protection_instruction")!.id as string;
 
     const fixture = tinyPngFixture();
@@ -150,8 +150,7 @@ test.describe("Restricted post-submission re-upload", () => {
       return prep.document_id;
     }
 
-    const identityDocId = await uploadAndConfirm(identityReq, "ausweis.png");
-    await uploadAndConfirm(infectionReq, "belehrung.png");
+    const infectionDocId = await uploadAndConfirm(infectionReq, "belehrung.png");
 
     expectRpcSuccess(
       await serviceClient.rpc("submit_applicant_onboarding", {
@@ -163,8 +162,9 @@ test.describe("Restricted post-submission re-upload", () => {
       }),
     );
 
-    // Office finds the identity document unsatisfactory during review
-    // and requests it again — the scoped exception this test verifies.
+    // Office finds the Infektionsschutzbelehrung unsatisfactory during
+    // review and requests it again — the scoped exception this test
+    // verifies.
     const officeUser = await ensureTestOfficeUser(serviceClient, {
       email: OFFICE_EMAIL,
       password: OFFICE_PASSWORD,
@@ -173,11 +173,30 @@ test.describe("Restricted post-submission re-upload", () => {
     expectRpcSuccess(
       await serviceClient.rpc("office_reject_applicant_document", {
         p_applicant_id: applicant.applicantId,
-        p_document_id: identityDocId,
+        p_document_id: infectionDocId,
         p_office_user_id: officeUser.userId,
         p_rejection_reason: "Bild ist unscharf, bitte erneut hochladen.",
         p_office_branch: officeUser.branch,
       }),
+    );
+    expectRpcSuccess(
+      await serviceClient.rpc("office_record_document_reminder", {
+        p_applicant_id: applicant.applicantId,
+        p_sent_by: officeUser.userId,
+        p_reminder_type: "office_missing_documents_request",
+        p_recipient_email: applicant.email,
+        p_missing_document_types: ["infection_protection_instruction"],
+        p_recovery_token_id: null,
+        p_office_branch: officeUser.branch,
+      }),
+    );
+
+    // Ticket P1: an old request naming identity_document (with its
+    // historical requirement row) never makes an Ausweis uploadable again.
+    const { rows: historicalReq } = await dbPool.query(
+      `insert into public.applicant_document_requirements (applicant_id, document_type, is_required, max_files)
+       values ($1, 'identity_document', true, 2) returning id`,
+      [applicant.applicantId],
     );
     expectRpcSuccess(
       await serviceClient.rpc("office_record_document_reminder", {
@@ -190,6 +209,7 @@ test.describe("Restricted post-submission re-upload", () => {
         p_office_branch: officeUser.branch,
       }),
     );
+    expect(historicalReq).toHaveLength(1);
 
     // The applicant's original session cookie stays valid after
     // submission (documents.spec.ts's own "submitted/read-only mode"
@@ -203,20 +223,17 @@ test.describe("Restricted post-submission re-upload", () => {
       ),
     ).toBeVisible();
 
-    // The requested document (identity_document) is uploadable again.
-    await expect(uploadInputFor(page, "Ausweisdokument")).toBeVisible();
-    await uploadInputFor(page, "Ausweisdokument").setInputFiles({
-      name: "ausweis-neu.png",
+    // The requested (rejected) Infektionsschutzbelehrung can be replaced.
+    await expect(replaceInputFor(page, "Infektionsschutzbelehrung")).toBeVisible();
+    await replaceInputFor(page, "Infektionsschutzbelehrung").setInputFiles({
+      name: "belehrung-neu.png",
       mimeType: fixture.mimeType,
       buffer: Buffer.from(fixture.bytes),
     });
-    await expect(page.getByText("ausweis-neu.png")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("belehrung-neu.png")).toBeVisible({ timeout: 15_000 });
 
-    // Every other required document remains fully locked — no
-    // upload/replace controls for the untouched infection-protection
-    // requirement.
-    await expect(uploadInputFor(page, "Infektionsschutzbelehrung")).toHaveCount(0);
-    await expect(replaceInputFor(page, "Infektionsschutzbelehrung")).toHaveCount(0);
+    // The old identity_document request does not surface anything.
+    await expect(page.getByText(/Ausweis|Reisepass/)).toHaveCount(0);
   });
 });
 
@@ -236,25 +253,30 @@ test.describe("Office Nachreichung anfordern", () => {
     tracker.track(applicant.applicantId);
     expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Deutschland" }));
     expectRpcSuccess(await saveValidAddress(serviceClient, applicant.applicantId));
-    expectRpcSuccess(await saveValidEmployment(serviceClient, applicant.applicantId, { desiredStartDate: "2027-01-01" }));
+    expectRpcSuccess(
+      await saveValidEmployment(serviceClient, applicant.applicantId, {
+        currentStatus: "university_student",
+        desiredStartDate: "2027-01-01",
+      }),
+    );
     expectRpcSuccess(await saveValidBankDetails(serviceClient, applicant.applicantId));
     expectRpcSuccess(await saveValidAdditionalInfo(serviceClient, applicant.applicantId));
     expectRpcSuccess(await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: applicant.applicantId }));
 
-    // Only identity_document uploaded — infection_protection_instruction
-    // is left missing (Documents is non-blocking, so submission still
-    // succeeds).
+    // Only infection_protection_instruction uploaded — the enrollment
+    // certificate is left missing (Documents is non-blocking, so
+    // submission still succeeds).
     const { data: reqs } = await serviceClient
       .from("applicant_document_requirements")
       .select("id, document_type")
       .eq("applicant_id", applicant.applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const fixture = tinyPngFixture();
     const prep = (
       await serviceClient.rpc("prepare_document_upload", {
         p_applicant_id: applicant.applicantId,
         p_requirement_id: reqs![0].id,
-        p_original_filename: "ausweis.png",
+        p_original_filename: "belehrung.png",
         p_mime_type: fixture.mimeType,
         p_file_size: fixture.fileSize,
         p_replaced_document_id: null,
@@ -282,8 +304,9 @@ test.describe("Office Nachreichung anfordern", () => {
 
     await clickStably(page.getByRole("button", { name: "Nachreichung anfordern" }));
     const dialog = page.getByRole("heading", { name: "Nachreichung anfordern" }).locator("xpath=ancestor::dialog");
-    await expect(dialog.getByText("Infektionsschutzbelehrung")).toBeVisible();
-    await expect(dialog.getByText("Ausweisdokument")).toHaveCount(0);
+    await expect(dialog.getByText("Immatrikulationsbescheinigung")).toBeVisible();
+    await expect(dialog.getByText("Infektionsschutzbelehrung")).toHaveCount(0);
+    await expect(dialog.getByText(/Ausweis/)).toHaveCount(0);
 
     await dialog.getByRole("button", { name: "Nachreichung anfordern" }).click();
     // Resend is unconfigured in this environment — the send fails
@@ -328,7 +351,7 @@ test.describe("Office Nachreichung anfordern", () => {
         p_applicant_id: applicant.applicantId,
         p_category: "standard",
         p_recipient_email: applicant.email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["university_enrollment_certificate"],
       }),
     ) as { reminder_id: string }[];
     expectRpcSuccess(
@@ -364,9 +387,13 @@ test.describe("Office Nachreichung anfordern", () => {
       .locator("xpath=ancestor::li");
 
     await expect(automaticEntry).toContainText(applicant.email);
+    await expect(automaticEntry).toContainText("Immatrikulationsbescheinigung");
     await expect(manualEntry).toContainText(applicant.email);
-    await expect(manualEntry).toContainText("Ausweisdokument");
+    // A historical request that named identity_document keeps its row,
+    // but the retired type is never displayed (Ticket P1).
     await expect(manualEntry).toContainText("Infektionsschutzbelehrung");
+    await expect(manualEntry).not.toContainText("Ausweis");
+    await expect(manualEntry).not.toContainText("identity_document");
   });
 });
 
@@ -411,7 +438,7 @@ test.describe("Global Kommunikationsverlauf", () => {
         p_applicant_id: automaticApplicant.applicantId,
         p_category: "standard",
         p_recipient_email: automaticApplicant.email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["university_enrollment_certificate"],
       }),
     ) as { reminder_id: string }[];
     expectRpcSuccess(
@@ -452,14 +479,15 @@ test.describe("Global Kommunikationsverlauf", () => {
     const automaticRow = page.getByRole("row", { name: new RegExp(automaticApplicant.email) });
     await expect(automaticRow).toContainText("Automatische Erinnerung");
     await expect(automaticRow).toContainText("Gesendet");
-    await expect(automaticRow).toContainText("Ausweisdokument");
+    await expect(automaticRow).toContainText("Immatrikulationsbescheinigung");
     await expect(automaticRow).toContainText("Automatisch");
 
     const manualRow = page.getByRole("row", { name: new RegExp(manualApplicant.email) });
     await expect(manualRow).toContainText("Nachreichung");
     await expect(manualRow).toContainText("Gesendet");
-    await expect(manualRow).toContainText("Ausweisdokument");
     await expect(manualRow).toContainText("Infektionsschutzbelehrung");
+    await expect(manualRow).not.toContainText("Ausweis");
+    await expect(manualRow).not.toContainText("identity_document");
     await expect(manualRow).toContainText("E2E Test Office User");
 
     // The applicant name links to that applicant's own detail page.
@@ -504,7 +532,7 @@ test.describe("Global Kommunikationsverlauf", () => {
         p_sent_by: officeUser.userId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: applicant.email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["university_enrollment_certificate"],
         p_recovery_token_id: null,
         p_office_branch: officeUser.branch,
       }),

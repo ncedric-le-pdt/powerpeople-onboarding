@@ -372,14 +372,14 @@ describe("exportApplicantToZvoove — Ticket T11 document phase integration", ()
   test("document issues after a structured already_current finalize as partial_success, never already_current", async () => {
     mockDocumentPhase.mockResolvedValue({
       outcome: "issues",
-      issues: [{ documentType: "identity_document", outcome: "reconciliation_required" }],
+      issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }],
     });
 
     const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
 
     expect(result.status).toBe("partial_success");
     if (result.status === "partial_success") {
-      expect(result.documentIssues).toEqual([{ documentType: "identity_document", outcome: "reconciliation_required" }]);
+      expect(result.documentIssues).toEqual([{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }]);
     }
     expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ status: "partial_success" }));
   });

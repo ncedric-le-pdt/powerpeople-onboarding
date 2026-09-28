@@ -56,14 +56,13 @@ test.describe("Office Export v1", () => {
 
   /**
    * Drives an EU applicant all the way to export_ready with one
-   * uploaded, VERIFIED document (identity_document, kept as the
-   * filename this spec asserts on), via real RPCs.
+   * uploaded, VERIFIED document (infection_protection_instruction, kept
+   * as the filename this spec asserts on), via real RPCs.
    *
    * Ticket T11: office_transition_applicant_workflow now blocks
    * export_ready unless EVERY is_required=true document is current +
-   * verified — an EU applicant has two (identity_document AND
-   * infection_protection_instruction), and the original version of this
-   * helper only ever uploaded the first, never verified either one.
+   * verified — since Ticket P1 an EU applicant has exactly one
+   * (infection_protection_instruction).
    * Document upload/confirm requires applicants.status = 'in_progress',
    * so all of this runs before submit_applicant_onboarding.
    */
@@ -80,13 +79,13 @@ test.describe("Office Export v1", () => {
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id as string;
     const prep = expectRpcSuccess(
       await serviceClient.rpc("prepare_document_upload", {
         p_applicant_id: applicantId,
         p_requirement_id: requirementId,
-        p_original_filename: "e2e-export-identity.png",
+        p_original_filename: "e2e-export-belehrung.png",
         p_mime_type: fixture.mimeType,
         p_file_size: fixture.fileSize,
         p_replaced_document_id: null,
@@ -103,37 +102,6 @@ test.describe("Office Export v1", () => {
       await serviceClient.rpc("office_verify_applicant_document", {
         p_applicant_id: applicantId,
         p_document_id: prep.document_id,
-        p_office_user_id: officeUserId,
-        p_office_branch: "Mannheim",
-      }),
-    );
-
-    // The applicant's other required document (infection_protection_instruction)
-    // has no assertion of its own in this spec — a plain upload+confirm+verify
-    // is enough to satisfy the gate.
-    const { data: otherReqs } = await serviceClient
-      .from("applicant_document_requirements")
-      .select("id")
-      .eq("applicant_id", applicantId)
-      .eq("document_type", "infection_protection_instruction");
-    const otherPrep = expectRpcSuccess(
-      await serviceClient.rpc("prepare_document_upload", {
-        p_applicant_id: applicantId,
-        p_requirement_id: otherReqs![0].id,
-        p_original_filename: fixture.filename,
-        p_mime_type: fixture.mimeType,
-        p_file_size: fixture.fileSize,
-        p_replaced_document_id: null,
-      }),
-    )[0] as { document_id: string; storage_path: string };
-    await uploadTinyFixture(serviceClient, otherPrep.storage_path);
-    expectRpcSuccess(
-      await serviceClient.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: otherPrep.document_id }),
-    );
-    expectRpcSuccess(
-      await serviceClient.rpc("office_verify_applicant_document", {
-        p_applicant_id: applicantId,
-        p_document_id: otherPrep.document_id,
         p_office_user_id: officeUserId,
         p_office_branch: "Mannheim",
       }),
@@ -175,6 +143,23 @@ test.describe("Office Export v1", () => {
     const { applicantId, firstName, lastName } = await exportReadyApplicantWithDocument(serviceClient, marker);
     tracker.track(applicantId);
 
+    // Ticket P1: a historical Ausweis from before the retirement, with a
+    // real Storage object behind it, must never be packaged again (and is
+    // never deleted either).
+    const historicalPath = `applicants/${applicantId}/historical-identity/${randomUUID()}.png`;
+    await uploadTinyFixture(serviceClient, historicalPath);
+    tracker.trackStoragePath(historicalPath);
+    const { rows: historicalReq } = await dbPool.query(
+      `insert into public.applicant_document_requirements (applicant_id, document_type, is_required, max_files)
+       values ($1, 'identity_document', true, 2) returning id`,
+      [applicantId],
+    );
+    await dbPool.query(
+      `insert into public.applicant_documents (applicant_id, requirement_id, document_type, storage_path, original_filename, mime_type, file_size, status)
+       values ($1, $2, 'identity_document', $3, 'e2e-export-reisepass.png', 'image/png', 100, 'verified')`,
+      [applicantId, historicalReq[0].id, historicalPath],
+    );
+
     await loginOffice(page);
     await page.goto(`/office/applicants/${applicantId}`);
 
@@ -198,8 +183,11 @@ test.describe("Office Export v1", () => {
     const zip = await JSZip.loadAsync(zipBytes);
     const fileNames = Object.keys(zip.files);
 
-    expect(fileNames).toContain("Dokumente/e2e-export-identity.png");
+    expect(fileNames).toContain("Dokumente/e2e-export-belehrung.png");
     expect(fileNames.every((name) => name === "Dokumente/" || name.startsWith("Dokumente/"))).toBe(true);
+    expect(fileNames).not.toContain("Dokumente/e2e-export-reisepass.png");
+    const { data: stillStored } = await serviceClient.storage.from("applicant-documents").exists(historicalPath);
+    expect(stillStored).toBe(true);
     // Never a ZIP or a PDF inside the ZIP.
     expect(fileNames.some((name) => name.endsWith(".zip"))).toBe(false);
     expect(fileNames.some((name) => name.endsWith(".pdf"))).toBe(false);

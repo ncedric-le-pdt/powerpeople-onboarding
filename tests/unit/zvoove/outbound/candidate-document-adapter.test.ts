@@ -25,7 +25,7 @@ const mockPostMultipart = vi.mocked(zvoovePostMultipart);
 const CANDIDATE_ID = "100007136";
 const FILE_BYTES = Buffer.from("x");
 const CHECKSUM = sha256Hex(FILE_BYTES);
-const FILE = { candidateResourceId: CANDIDATE_ID, kontaktType: "PA" as const, fileBuffer: FILE_BYTES, filename: "id.pdf", mimeType: "application/pdf", expectedSha256: CHECKSUM };
+const FILE = { candidateResourceId: CANDIDATE_ID, kontaktType: "GB" as const, fileBuffer: FILE_BYTES, filename: "belehrung.pdf", mimeType: "application/pdf", expectedSha256: CHECKSUM };
 
 function contactsResponse(contacts: { id: number; contactTypeId: string }[]) {
   return { success: true as const, data: contacts };
@@ -56,7 +56,7 @@ afterEach(() => {
 describe("exportDocumentToCandidate — Kontakt reuse policy", () => {
   test("reuses an existing Kontakt of the target type — never creates a second one", async () => {
     mockGet
-      .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "PA" }])) // list contacts
+      .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "GB" }])) // list contacts
       .mockResolvedValueOnce(filesResponse([])); // list files (before upload)
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 5, contactDbId: 0 } });
     mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("x") });
@@ -80,7 +80,7 @@ describe("exportDocumentToCandidate — Kontakt reuse policy", () => {
     // deprecated v1 batch contract this replaced sent `[{...}]`.
     expect(mockPostJson).toHaveBeenCalledWith(
       expect.stringMatching(/\/v2\/candidates\/.*\/contacts$/),
-      { contactTypeId: "PA", completed: true, contactOperatorId: "SYS" },
+      { contactTypeId: "GB", completed: true, contactOperatorId: "SYS" },
     );
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 7, zvooveContactId: 7, zvooveContactDbId: 0 });
   });
@@ -98,7 +98,7 @@ describe("exportDocumentToCandidate — Kontakt reuse policy", () => {
 
 describe("exportDocumentToCandidate — checksum verification", () => {
   test("upload succeeds but downloaded content does not match checksum -> reconciliation_required, never success", async () => {
-    mockGet.mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "PA" }])).mockResolvedValueOnce(filesResponse([]));
+    mockGet.mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "GB" }])).mockResolvedValueOnce(filesResponse([]));
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 5, contactDbId: 0 } });
     mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("different content") });
 
@@ -108,7 +108,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
   });
 
   test("a definitive upload failure (e.g. 404, the Kontakt not found) is a clean, safely-retryable failed — never reconciliation_required", async () => {
-    mockGet.mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "PA" }])).mockResolvedValueOnce(filesResponse([]));
+    mockGet.mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "GB" }])).mockResolvedValueOnce(filesResponse([]));
     mockPostMultipart.mockResolvedValue({ success: false, error: { code: "not_found", status: 404 } });
 
     const result = await exportDocumentToCandidate(FILE);
@@ -118,7 +118,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
 
   test("Ticket T11 pre-commit review: a 500 during upload is NOT a clean failure — it reconciles via before/after diff like a timeout", async () => {
     mockGet
-      .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "PA" }]))
+      .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "GB" }]))
       .mockResolvedValueOnce(filesResponse([]))
       .mockResolvedValueOnce(filesResponse([{ contactId: 5, contactDbId: 1 }]));
     mockPostMultipart.mockResolvedValue({ success: false, error: { code: "server_error", status: 500 } });
@@ -133,7 +133,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
     vi.useFakeTimers();
     try {
       mockGet
-        .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "PA" }]))
+        .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "GB" }]))
         .mockResolvedValueOnce(filesResponse([]))
         .mockResolvedValue(filesResponse([]));
       mockPostMultipart.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 418 } });
@@ -152,7 +152,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
 describe("exportDocumentToCandidate — ambiguous upload write", () => {
   test("a timeout during upload reconciles via before/after diff: exactly one new file + checksum match -> success", async () => {
     mockGet
-      .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "PA" }]))
+      .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "GB" }]))
       .mockResolvedValueOnce(filesResponse([])) // before
       .mockResolvedValueOnce(filesResponse([{ contactId: 5, contactDbId: 1 }])); // after (reconcile re-list)
     mockPostMultipart.mockResolvedValue({ success: false, error: { code: "timeout" } });
@@ -167,7 +167,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
     vi.useFakeTimers();
     try {
       mockGet
-        .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "PA" }]))
+        .mockResolvedValueOnce(contactsResponse([{ id: 5, contactTypeId: "GB" }]))
         .mockResolvedValueOnce(filesResponse([]))
         .mockResolvedValue(filesResponse([])); // every recheck still shows zero new files
       mockPostMultipart.mockResolvedValue({ success: false, error: { code: "network_error" } });
@@ -185,7 +185,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
   test("an ambiguous Kontakt creation reconciles by re-listing Kontakte", async () => {
     mockGet
       .mockResolvedValueOnce(contactsResponse([])) // before create
-      .mockResolvedValueOnce(contactsResponse([{ id: 9, contactTypeId: "PA" }])) // reconcile re-list
+      .mockResolvedValueOnce(contactsResponse([{ id: 9, contactTypeId: "GB" }])) // reconcile re-list
       .mockResolvedValueOnce(filesResponse([]));
     mockPostJson.mockResolvedValue({ success: false, error: { code: "timeout" } });
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 9, contactDbId: 0 } });
@@ -223,8 +223,8 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
       .mockResolvedValueOnce(contactsResponse([])) // before create
       .mockResolvedValueOnce(
         contactsResponse([
-          { id: 10, contactTypeId: "PA" },
-          { id: 11, contactTypeId: "PA" },
+          { id: 10, contactTypeId: "GB" },
+          { id: 11, contactTypeId: "GB" },
         ]),
       ); // reconcile re-list: two new contacts, can't tell which (if any) is ours
     mockPostJson.mockResolvedValue({ success: false, error: { code: "network_error" } });
@@ -238,7 +238,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
   test("a 2xx create response whose body isn't a bare integer is treated as ambiguous, not a parse failure that guesses an id", async () => {
     mockGet
       .mockResolvedValueOnce(contactsResponse([])) // before create
-      .mockResolvedValueOnce(contactsResponse([{ id: 12, contactTypeId: "PA" }])) // reconcile re-list
+      .mockResolvedValueOnce(contactsResponse([{ id: 12, contactTypeId: "GB" }])) // reconcile re-list
       .mockResolvedValueOnce(filesResponse([]));
     mockPostJson.mockResolvedValue({ success: true, data: [12] }); // legacy v1 array shape — no longer valid for v2
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 12, contactDbId: 0 } });
@@ -320,7 +320,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
   test("Ticket T11.2 — an unexpected_status 400 create that reconciliation proves actually succeeded persists as a clean success, carrying no error diagnostic fields", async () => {
     mockGet
       .mockResolvedValueOnce(contactsResponse([])) // before create
-      .mockResolvedValueOnce(contactsResponse([{ id: 20, contactTypeId: "PA" }])) // reconcile re-list finds exactly one new match
+      .mockResolvedValueOnce(contactsResponse([{ id: 20, contactTypeId: "GB" }])) // reconcile re-list finds exactly one new match
       .mockResolvedValueOnce(filesResponse([]));
     mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400 } });
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 20, contactDbId: 0 } });
@@ -334,13 +334,13 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
   });
 });
 
-describe("exportDocumentToCandidate — Ticket T11.4 shared-AE orchestration (identity_document + residence_permit + work_permit, real adapter calls in sequence, only the HTTP layer mocked)", () => {
+describe("exportDocumentToCandidate — shared-AE orchestration (two residence_permit files + work_permit, real adapter calls in sequence, only the HTTP layer mocked)", () => {
   test("no existing AE Kontakt: the first of three AE-routed documents creates it, the second and third observe and reuse it — exactly one Kontakt-create POST, three uploads", async () => {
-    const docA = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("identity-bytes"), expectedSha256: sha256Hex(Buffer.from("identity-bytes")), filename: "identity.pdf" };
-    const docB = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("residence-bytes"), expectedSha256: sha256Hex(Buffer.from("residence-bytes")), filename: "residence.pdf" };
+    const docA = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("residence-front-bytes"), expectedSha256: sha256Hex(Buffer.from("residence-front-bytes")), filename: "residence-front.pdf" };
+    const docB = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("residence-back-bytes"), expectedSha256: sha256Hex(Buffer.from("residence-back-bytes")), filename: "residence-back.pdf" };
     const docC = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("work-permit-bytes"), expectedSha256: sha256Hex(Buffer.from("work-permit-bytes")), filename: "work-permit.pdf" };
 
-    // Call 1 (identity_document): no AE Kontakt exists yet.
+    // Call 1 (residence_permit, first file): no AE Kontakt exists yet.
     mockGet
       .mockResolvedValueOnce(contactsResponse([])) // listContacts (before create)
       .mockResolvedValueOnce(filesResponse([])); // listContactFiles (beforeFiles)
@@ -351,7 +351,7 @@ describe("exportDocumentToCandidate — Ticket T11.4 shared-AE orchestration (id
     const resultA = await exportDocumentToCandidate(docA);
     expect(resultA).toEqual({ outcome: "success", zvooveKontaktId: 50, zvooveContactId: 501, zvooveContactDbId: 9000 });
 
-    // Call 2 (residence_permit): Kontakt 50 now exists remotely (simulating
+    // Call 2 (residence_permit, second file): Kontakt 50 now exists remotely (simulating
     // real post-create state) — must be reused, not re-created.
     mockGet
       .mockResolvedValueOnce(contactsResponse([{ id: 50, contactTypeId: "AE" }])) // listContacts finds it
@@ -386,7 +386,7 @@ describe("exportDocumentToCandidate — Ticket T11.4 shared-AE orchestration (id
   });
 
   test("a pre-existing AE Kontakt is reused by all three documents — zero Kontakt-create POSTs", async () => {
-    const docA = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("identity-bytes-2"), expectedSha256: sha256Hex(Buffer.from("identity-bytes-2")), filename: "identity.pdf" };
+    const docA = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("work-permit-bytes-2"), expectedSha256: sha256Hex(Buffer.from("work-permit-bytes-2")), filename: "work-permit.pdf" };
     const docB = { ...FILE, kontaktType: "AE" as const, fileBuffer: Buffer.from("residence-bytes-2"), expectedSha256: sha256Hex(Buffer.from("residence-bytes-2")), filename: "residence.pdf" };
 
     mockGet
@@ -406,19 +406,6 @@ describe("exportDocumentToCandidate — Ticket T11.4 shared-AE orchestration (id
     expect(mockPostJson).not.toHaveBeenCalled();
     expect(resultA).toEqual({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 601, zvooveContactDbId: 9000 });
     expect(resultB).toEqual({ outcome: "success", zvooveKontaktId: 3, zvooveContactId: 602, zvooveContactDbId: 9000 });
-  });
-
-  test("no request with contactTypeId 'PA' is ever sent while identity_document routes to AE", async () => {
-    const docA = { ...FILE, kontaktType: "AE" as const };
-    mockGet.mockResolvedValueOnce(contactsResponse([])).mockResolvedValueOnce(filesResponse([]));
-    mockPostJson.mockResolvedValueOnce({ success: true, data: 60 });
-    mockPostMultipart.mockResolvedValueOnce({ success: true, data: { contactId: 701, contactDbId: 9000 } });
-    mockGetBinary.mockResolvedValueOnce({ success: true, data: docA.fileBuffer });
-
-    await exportDocumentToCandidate(docA);
-
-    expect(mockPostJson).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ contactTypeId: "AE" }));
-    expect(mockPostJson).not.toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ contactTypeId: "PA" }));
   });
 });
 

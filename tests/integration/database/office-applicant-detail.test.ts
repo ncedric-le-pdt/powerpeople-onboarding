@@ -194,7 +194,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_documents", (
     const applicantId = await euApplicantWithSeededRequirements();
 
     const rows = await getDocuments(applicantId);
-    const identity = rows.find((r) => r.document_type === "identity_document");
+    const identity = rows.find((r) => r.document_type === "infection_protection_instruction");
     expect(identity).toBeDefined();
     expect(identity!.is_required).toBe(true);
     expect(identity!.document_id).toBeNull();
@@ -221,7 +221,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_documents", (
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id as string;
     const fixture = tinyPngFixture();
 
@@ -240,7 +240,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_documents", (
     await client.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: prep.document_id });
 
     const rows = await getDocuments(applicantId);
-    const identity = rows.find((r) => r.document_type === "identity_document" && r.document_id === prep.document_id);
+    const identity = rows.find((r) => r.document_type === "infection_protection_instruction" && r.document_id === prep.document_id);
     expect(identity).toBeDefined();
     expect(identity!.status).toBe("uploaded");
     expect(identity!.original_filename).toBe(fixture.filename);
@@ -253,7 +253,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_documents", (
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id as string;
     const fixture = tinyPngFixture();
 
@@ -292,7 +292,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_documents", (
     );
 
     const rows = await getDocuments(applicantId);
-    const identityRows = rows.filter((r) => r.document_type === "identity_document");
+    const identityRows = rows.filter((r) => r.document_type === "infection_protection_instruction");
     expect(identityRows).toHaveLength(1);
     expect(identityRows[0].document_id).toBe(replacement.document_id);
     expect(identityRows[0].original_filename).toBe("replacement.png");

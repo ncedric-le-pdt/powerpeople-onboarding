@@ -123,10 +123,10 @@ describe("WorkflowActions", () => {
     render(<WorkflowActions applicantId={APPLICANT_ID} status="new" />);
 
     await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
-    await user.type(screen.getByLabelText(/Rückfragegrund/), "Bitte Ausweis nachreichen");
+    await user.type(screen.getByLabelText(/Rückfragegrund/), "Bitte Steuer-ID nachreichen");
     await user.click(screen.getByRole("button", { name: "Rückfrage senden" }));
 
-    expect(mockedTransition).toHaveBeenCalledWith(APPLICANT_ID, "missing_info_requested", "Bitte Ausweis nachreichen");
+    expect(mockedTransition).toHaveBeenCalledWith(APPLICANT_ID, "missing_info_requested", "Bitte Steuer-ID nachreichen");
     expect(refreshMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("heading", { name: "Rückfrage stellen" })).not.toBeInTheDocument();
   });

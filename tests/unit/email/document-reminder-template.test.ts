@@ -18,7 +18,7 @@ describe("buildDocumentReminderEmail", () => {
   test("subject matches the ticket's exact example", () => {
     const email = buildDocumentReminderEmail({
       resumeUrl: RESUME_URL,
-      missingDocumentLabels: ["Ausweisdokument"],
+      missingDocumentLabels: ["Aufenthaltstitel"],
     });
     expect(email.subject).toBe("Erinnerung zu Ihrem Bewerberbogen");
   });
@@ -26,13 +26,13 @@ describe("buildDocumentReminderEmail", () => {
   test("lists every missing document and includes the resume link, in both html and text", () => {
     const email = buildDocumentReminderEmail({
       resumeUrl: RESUME_URL,
-      missingDocumentLabels: ["Ausweisdokument", "Infektionsschutzbelehrung"],
+      missingDocumentLabels: ["Aufenthaltstitel", "Infektionsschutzbelehrung"],
     });
 
-    expect(email.html).toContain("Ausweisdokument");
+    expect(email.html).toContain("Aufenthaltstitel");
     expect(email.html).toContain("Infektionsschutzbelehrung");
     expect(email.html).toContain(RESUME_URL);
-    expect(email.text).toContain("Ausweisdokument");
+    expect(email.text).toContain("Aufenthaltstitel");
     expect(email.text).toContain("Infektionsschutzbelehrung");
     expect(email.text).toContain(RESUME_URL);
   });
@@ -40,10 +40,10 @@ describe("buildDocumentReminderEmail", () => {
   test("a single missing document still renders correctly", () => {
     const email = buildDocumentReminderEmail({
       resumeUrl: RESUME_URL,
-      missingDocumentLabels: ["Ausweisdokument"],
+      missingDocumentLabels: ["Aufenthaltstitel"],
     });
-    expect(email.html).toContain("Ausweisdokument");
-    expect(email.text).toContain("- Ausweisdokument");
+    expect(email.html).toContain("Aufenthaltstitel");
+    expect(email.text).toContain("- Aufenthaltstitel");
   });
 
   test("escapes an adversarial document label rather than injecting raw HTML", () => {
@@ -58,7 +58,7 @@ describe("buildDocumentReminderEmail", () => {
   test("never reveals an applicant id, email, or internal identifier — only the resume URL and labels it was given", () => {
     const email = buildDocumentReminderEmail({
       resumeUrl: RESUME_URL,
-      missingDocumentLabels: ["Ausweisdokument"],
+      missingDocumentLabels: ["Aufenthaltstitel"],
     });
     expect(email.html).not.toMatch(/applicant/i);
     expect(email.text).not.toMatch(/applicant/i);
@@ -69,7 +69,7 @@ describe("buildOfficeMissingDocumentsRequestEmail", () => {
   test("subject matches the ticket's exact example", () => {
     const email = buildOfficeMissingDocumentsRequestEmail({
       resumeUrl: RESUME_URL,
-      missingDocumentLabels: ["Ausweisdokument"],
+      missingDocumentLabels: ["Aufenthaltstitel"],
     });
     expect(email.subject).toBe("Nachreichung fehlender Unterlagen");
   });
@@ -91,7 +91,7 @@ describe("buildOfficeMissingDocumentsRequestEmail", () => {
   test("wording is distinct from the automatic reminder — reads as an office-reviewed request, not a generic nudge", () => {
     const officeEmail = buildOfficeMissingDocumentsRequestEmail({
       resumeUrl: RESUME_URL,
-      missingDocumentLabels: ["Ausweisdokument"],
+      missingDocumentLabels: ["Aufenthaltstitel"],
     });
     expect(officeEmail.html).toMatch(/geprüft/i);
     expect(officeEmail.subject).not.toBe("Erinnerung zu Ihrem Bewerberbogen");

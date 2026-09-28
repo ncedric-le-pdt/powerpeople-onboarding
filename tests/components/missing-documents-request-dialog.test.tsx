@@ -24,7 +24,7 @@ const mockedSend = vi.mocked(sendMissingDocumentsRequestAction);
 const APPLICANT_ID = "33333333-3333-4333-8333-333333333333";
 
 const MISSING_DOCUMENTS = [
-  { requirementId: "req-identity", documentType: "identity_document", label: "Ausweisdokument" },
+  { requirementId: "req-university", documentType: "university_enrollment_certificate", label: "Immatrikulationsbescheinigung" },
   { requirementId: "req-infection", documentType: "infection_protection_instruction", label: "Infektionsschutzbelehrung" },
 ];
 
@@ -47,7 +47,7 @@ describe("MissingDocumentsRequestDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Nachreichung anfordern" }));
 
-    await waitFor(() => expect(screen.getByText("Ausweisdokument")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Immatrikulationsbescheinigung")).toBeInTheDocument());
     expect(screen.getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
     expect(mockedPreview).toHaveBeenCalledWith(APPLICANT_ID);
     expect(mockedSend).not.toHaveBeenCalled();
@@ -80,7 +80,7 @@ describe("MissingDocumentsRequestDialog", () => {
     render(<MissingDocumentsRequestDialog applicantId={APPLICANT_ID} />);
 
     await user.click(screen.getByRole("button", { name: "Nachreichung anfordern" }));
-    await screen.findByText("Ausweisdokument");
+    await screen.findByText("Immatrikulationsbescheinigung");
 
     const dialog = document.querySelector("dialog")!;
     await user.click(within(dialog).getByRole("button", { name: "Nachreichung anfordern" }));
@@ -99,7 +99,7 @@ describe("MissingDocumentsRequestDialog", () => {
     render(<MissingDocumentsRequestDialog applicantId={APPLICANT_ID} />);
 
     await user.click(screen.getByRole("button", { name: "Nachreichung anfordern" }));
-    await screen.findByText("Ausweisdokument");
+    await screen.findByText("Immatrikulationsbescheinigung");
 
     const dialog = document.querySelector("dialog")!;
     await user.click(within(dialog).getByRole("button", { name: "Nachreichung anfordern" }));
@@ -114,7 +114,7 @@ describe("MissingDocumentsRequestDialog", () => {
     render(<MissingDocumentsRequestDialog applicantId={APPLICANT_ID} />);
 
     await user.click(screen.getByRole("button", { name: "Nachreichung anfordern" }));
-    await screen.findByText("Ausweisdokument");
+    await screen.findByText("Immatrikulationsbescheinigung");
 
     await user.click(screen.getByRole("button", { name: "Abbrechen" }));
 

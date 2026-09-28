@@ -9,8 +9,8 @@
 // display or tests) without a database round trip. The two are kept in
 // sync by hand; there is no shared runtime source because a PL/pgSQL
 // function cannot import a TypeScript module. This duplication is
-// acceptable only because the catalog is small (6 active documents,
-// Ticket 5.11.8) and currently fixed — see the migration's own header
+// acceptable only because the catalog is small (5 active documents,
+// Ticket P1) and currently fixed — see the migration's own header
 // comment for the office-editable-catalog alternative that was
 // considered and rejected for this ticket.
 //
@@ -46,7 +46,6 @@ export type DocumentRequirementProfile = {
 };
 
 export const DOCUMENT_TYPE = {
-  IDENTITY_DOCUMENT: "identity_document",
   RESIDENCE_PERMIT: "residence_permit",
   WORK_PERMIT: "work_permit",
   SCHOOL_CERTIFICATE: "school_certificate",
@@ -62,12 +61,20 @@ export const DOCUMENT_TYPE = {
 // be read/typed generically — "remove" means stop future seeding and
 // active display, never hard-delete existing data. Do not add a
 // definition for any of these to DOCUMENT_REQUIREMENT_DEFINITIONS.
+//
+// identity_document (Ausweis/Pass) was retired by Ticket P1, more strictly
+// still: never requested, required, uploaded, opened, or exported to
+// Zvoove again, and never shown anywhere in the applicant or Office UI —
+// historical rows stay in the database only for audit and later
+// retention work. This set mirrors the database's
+// public.is_retired_document_type exactly.
 export const OBSOLETE_DOCUMENT_TYPE = {
   APPRENTICESHIP_DOCUMENT: "apprenticeship_document",
   CURRICULUM_VITAE: "curriculum_vitae",
   DRIVER_LICENSE: "driver_license",
   CERTIFICATES: "certificates",
   OTHER_DOCUMENT: "other_document",
+  IDENTITY_DOCUMENT: "identity_document",
 } as const;
 
 export const OBSOLETE_DOCUMENT_TYPES = new Set<string>(
@@ -86,20 +93,6 @@ export function isActiveDocumentType(documentType: string): boolean {
 export const INFECTION_PROTECTION_INSTRUCTION_URL = "https://dadi.gotzg.de/";
 
 export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] = [
-  {
-    documentType: DOCUMENT_TYPE.IDENTITY_DOCUMENT,
-    label: "Ausweisdokument",
-    description: "Personalausweis oder Reisepass.",
-    isRequired: true,
-    maxFiles: 2,
-    // EU-only (Ticket 5.11.6B) — mirrors seed_applicant_document_
-    // requirements' identity_document row exactly ($2 = true, i.e.
-    // v_is_eu_citizen = true). A non-EU or not-yet-determined (null)
-    // applicant does not receive this requirement; non-EU applicants
-    // are never asked to upload a passport as a replacement for it.
-    condition: { kind: "eu_citizen" },
-    category: "required",
-  },
   {
     documentType: DOCUMENT_TYPE.RESIDENCE_PERMIT,
     label: "Aufenthaltstitel",
@@ -234,8 +227,8 @@ export const INLINE_MANAGED_DOCUMENT_TYPES = new Set<string>([
 // deliberately not a completion/blocking one, and the single shared
 // "Jetzt hochladen / Später hochladen" choice-gate pattern in
 // DocumentUploadRow is gated on this same non-required-but-inline-
-// managed condition. Real is_required=true documents (identity_document
-// etc.) still pass through unchanged via the `|| requirement.isRequired`
+// managed condition. Real is_required=true documents (infection_protection_
+// instruction) still pass through unchanged via the `|| requirement.isRequired`
 // fallback, so every other document type's badge/grouping is
 // unaffected. Do not add a document type here to make it functionally
 // required — that is exactly what is_required/get_document_completion
@@ -253,9 +246,8 @@ export function isVisuallyRequired(requirement: {
 // stays true — same reasoning as isVisuallyRequired's display-only
 // reclassification: this only widens *when the gate shows*, never
 // touches is_required/get_document_completion, so submission/completion
-// rules are unaffected. Every other required document type (e.g.
-// identity_document) keeps showing its upload control immediately, no
-// gate, exactly as before.
+// rules are unaffected. Any other required document type would keep
+// showing its upload control immediately, no gate.
 export function showsSkipUploadChoice(requirement: {
   documentType: string;
   isRequired: boolean;

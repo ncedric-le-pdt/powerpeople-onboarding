@@ -70,10 +70,15 @@ beforeEach(() => {
 
 const RESUME_TOKEN_ID = "88888888-8888-4888-8888-888888888888";
 
+// A generic required document type with no catalog definition and no
+// skip-choice gate (renders as "Dokument") — identity_document used to
+// play this role before it was retired (Ticket P1).
+const GENERIC_REQUIRED_TYPE = "future_required_document";
+
 function reviewRequirement(overrides: Partial<DocumentRequirementRecord> = {}): DocumentRequirementRecord {
   return {
-    id: "req-identity",
-    documentType: "identity_document",
+    id: "req-generic",
+    documentType: GENERIC_REQUIRED_TYPE,
     isRequired: true,
     reason: null,
     dueAt: null,
@@ -87,8 +92,8 @@ function reviewRequirement(overrides: Partial<DocumentRequirementRecord> = {}): 
 function reviewDocument(overrides: Partial<ReviewFormDocument> = {}): ReviewFormDocument {
   return {
     id: "doc-1",
-    requirementId: "req-identity",
-    documentType: "identity_document",
+    requirementId: "req-generic",
+    documentType: GENERIC_REQUIRED_TYPE,
     originalFilename: "passport.pdf",
     mimeType: "application/pdf",
     fileSize: 1024,
@@ -509,7 +514,7 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
     return buildDraft({
       documents: {
         requirements: [
-          reviewRequirement({ id: "req-identity", documentType: "identity_document" }),
+          reviewRequirement({ id: "req-generic", documentType: GENERIC_REQUIRED_TYPE }),
           reviewRequirement({
             id: "req-infection",
             documentType: "infection_protection_instruction",
@@ -560,9 +565,9 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
       draftWithTwoRequirements({
         documents: [
           reviewDocument({
-            id: "doc-identity",
-            requirementId: "req-identity",
-            documentType: "identity_document",
+            id: "doc-generic",
+            requirementId: "req-generic",
+            documentType: GENERIC_REQUIRED_TYPE,
             status: "uploaded",
           }),
         ],
@@ -571,9 +576,9 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
 
     await user.click(screen.getByRole("button", { name: "Dokumente jetzt hochladen" }));
 
-    // identity_document already has an active document — no redundant
+    // The generic required document already has an active document — no redundant
     // upload control for it.
-    expect(screen.queryByLabelText(/Ausweisdokument auswählen/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Dokument auswählen$/)).not.toBeInTheDocument();
     // infection_protection_instruction has none yet — its (gated) upload
     // opportunity appears.
     expect(
@@ -587,9 +592,9 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
       draftWithTwoRequirements({
         documents: [
           reviewDocument({
-            id: "doc-identity",
-            requirementId: "req-identity",
-            documentType: "identity_document",
+            id: "doc-generic",
+            requirementId: "req-generic",
+            documentType: GENERIC_REQUIRED_TYPE,
             status: "uploaded",
           }),
           reviewDocument({
@@ -666,7 +671,7 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
       .mockResolvedValueOnce({
         success: true,
         documentId: "doc-a",
-        path: "applicants/x/identity_document/doc-a.pdf",
+        path: "applicants/x/future_required_document/doc-a.pdf",
         token: "token-a",
       })
       .mockResolvedValueOnce({
@@ -680,7 +685,7 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
 
     await user.click(screen.getByRole("button", { name: "Dokumente jetzt hochladen" }));
 
-    await user.upload(screen.getByLabelText(/Ausweisdokument auswählen/), pdfFile("ausweis.pdf"));
+    await user.upload(screen.getByLabelText(/^Dokument auswählen$/), pdfFile("nachweis.pdf"));
     await waitFor(() => expect(mockedPrepareAction).toHaveBeenCalledTimes(1));
     await completeUploadSuccessfully();
     await waitFor(() => expect(mockedConfirmAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "doc-a" }));

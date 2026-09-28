@@ -88,7 +88,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
     expectRpcSuccess(await saveValidEmployment(client, applicantId, { desiredStartDate: "2027-01-01" }));
     expectRpcSuccess(await saveValidBankDetails(client, applicantId));
     expectRpcSuccess(await saveValidAdditionalInfo(client, applicantId));
-    await uploadAndConfirm(applicantId, await requirementIdFor(applicantId, "identity_document"));
     await uploadAndConfirm(applicantId, await requirementIdFor(applicantId, "infection_protection_instruction"));
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
@@ -209,7 +208,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_sent_by: officeUserId,
           p_reminder_type: "office_missing_documents_request",
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document", "infection_protection_instruction"],
+          p_missing_document_types: ["residence_permit", "infection_protection_instruction"],
           p_recovery_token_id: null,
         }),
       ) as { reminder_id: string; sent_at: string }[];
@@ -234,7 +233,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
             p_sent_by: officeUserId,
             p_reminder_type: "office_missing_documents_request",
             p_recipient_email: email,
-            p_missing_document_types: ["identity_document"],
+            p_missing_document_types: ["residence_permit"],
             p_recovery_token_id: null,
           }),
         );
@@ -255,7 +254,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: null,
         p_reminder_type: "automatic_reminder",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
         p_recovery_token_id: null,
       });
       expectRpcError(result, "P0004");
@@ -269,7 +268,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "not_a_real_type",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
         p_recovery_token_id: null,
       });
       expectRpcError(result, "P0004");
@@ -297,7 +296,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
         p_recovery_token_id: null,
       });
       expectPermissionDenied(result);
@@ -319,7 +318,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_category: category,
           p_recipient_email: email,
           p_missing_document_types: [
-            category === "infection_protection" ? "infection_protection_instruction" : "identity_document",
+            category === "infection_protection" ? "infection_protection_instruction" : "residence_permit",
           ],
         }),
       ) as { reminder_id: string }[];
@@ -509,7 +508,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_category: "standard",
         p_applicant_id: "00000000-0000-0000-0000-000000000000",
         p_recipient_email: "a@example.invalid",
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
       });
       expectRpcError(result, "P0002");
     });
@@ -533,7 +532,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_category: "standard",
           p_applicant_id: applicantId,
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
       );
       expectPermissionDenied(
@@ -558,7 +557,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_category: "standard",
           p_applicant_id: applicantId,
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
       ) as { reminder_id: string }[];
       await client.rpc("finalize_automatic_document_reminder", {
@@ -574,7 +573,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document", "infection_protection_instruction"],
+        p_missing_document_types: ["residence_permit", "infection_protection_instruction"],
         p_recovery_token_id: null,
       });
 
@@ -593,7 +592,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       expect(result[0].reminder_type).toBe("office_missing_documents_request");
       expect(result[0].status).toBe("sent");
       expect(result[0].sent_by_name).toBe("Test Office User");
-      expect(result[0].missing_document_types).toEqual(["identity_document", "infection_protection_instruction"]);
+      expect(result[0].missing_document_types).toEqual(["residence_permit", "infection_protection_instruction"]);
       expect(result[1].reminder_type).toBe("automatic_reminder");
       expect(result[1].status).toBe("sent");
       expect(result[1].sent_by_name).toBeNull();
@@ -606,7 +605,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_category: "standard",
         p_applicant_id: applicantId,
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
       });
 
       const result = expectRpcSuccess(
@@ -656,7 +655,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: first.email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
         p_recovery_token_id: null,
       });
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -691,7 +690,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_category: "standard",
           p_applicant_id: applicantId,
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
       ) as { reminder_id: string }[];
       await client.rpc("finalize_automatic_document_reminder", {
@@ -720,7 +719,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_sent_by: officeUserId,
           p_reminder_type: "office_missing_documents_request",
           p_recipient_email: applicant.email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
           p_recovery_token_id: null,
         });
       }
@@ -765,7 +764,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
   describe("scoped post-submission re-upload authorization", () => {
     test("applicant_has_open_document_request is false with no reminder ever sent", async () => {
       const { applicantId } = await freshEuApplicant();
-      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
 
       const result = expectRpcSuccess(
         await client.rpc("applicant_has_open_document_request", {
@@ -778,7 +777,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
 
     test("applicant_has_open_document_request is true once requested and unfulfilled, false again once verified", async () => {
       const { applicantId, email } = await freshEuApplicant();
-      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
 
       await client.rpc("office_record_document_reminder", {
         p_office_branch: "Mannheim",
@@ -786,7 +785,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["infection_protection_instruction"],
         p_recovery_token_id: null,
       });
 
@@ -817,8 +816,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
 
     test("applicant_open_document_request_requirement_ids returns exactly the requested, still-open requirement", async () => {
       const { applicantId, email } = await freshEuApplicant();
-      const identityRequirementId = await requirementIdFor(applicantId, "identity_document");
-      const infectionRequirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
+      // A second, never-requested requirement alongside the requested one.
+      expectRpcSuccess(await saveValidEmployment(client, applicantId, { currentStatus: "university_student" }));
+      expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
+      const requestedRequirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
+      const otherRequirementId = await requirementIdFor(applicantId, "university_enrollment_certificate");
 
       await client.rpc("office_record_document_reminder", {
         p_office_branch: "Mannheim",
@@ -826,22 +828,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["infection_protection_instruction"],
         p_recovery_token_id: null,
       });
 
       const result = expectRpcSuccess(
         await client.rpc("applicant_open_document_request_requirement_ids", { p_applicant_id: applicantId }),
       ) as { requirement_id: string }[];
-      expect(result.map((r) => r.requirement_id)).toEqual([identityRequirementId]);
-      expect(result.map((r) => r.requirement_id)).not.toContain(infectionRequirementId);
+      expect(result.map((r) => r.requirement_id)).toEqual([requestedRequirementId]);
+      expect(result.map((r) => r.requirement_id)).not.toContain(otherRequirementId);
     });
 
     test("a submitted applicant with an open request can upload for that exact requirement", async () => {
       const { applicantId, email } = await freshEuApplicant();
       await submitApplicant(applicantId);
 
-      // Office finds the uploaded identity_document unsatisfactory during
+      // Office finds the uploaded infection_protection_instruction unsatisfactory during
       // review and rejects it via the real review RPC (documents remain
       // in 'uploaded' status, not yet verified, right after submission —
       // see uploadAndConfirm, which never verifies).
@@ -849,7 +851,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         .from("applicant_documents")
         .select("id")
         .eq("applicant_id", applicantId)
-        .eq("document_type", "identity_document")
+        .eq("document_type", "infection_protection_instruction")
         .single();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
@@ -867,11 +869,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["infection_protection_instruction"],
         p_recovery_token_id: null,
       });
 
-      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
       const fixture = tinyPngFixture();
       const result = await client.rpc("prepare_document_upload", {
         p_applicant_id: applicantId,
@@ -910,12 +912,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["infection_protection_instruction"],
         p_recovery_token_id: null,
       });
       await dbPool.query("update public.applicants set status = 'completed' where id = $1", [applicantId]);
 
-      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
       const fixture = tinyPngFixture();
       const result = await client.rpc("prepare_document_upload", {
         p_applicant_id: applicantId,
@@ -930,7 +932,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
 
     test("an in_progress applicant is unaffected — full upload access exactly as before this migration", async () => {
       const { applicantId } = await freshEuApplicant();
-      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
       const fixture = tinyPngFixture();
       const result = await client.rpc("prepare_document_upload", {
         p_applicant_id: applicantId,
@@ -951,7 +953,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         .from("applicant_documents")
         .select("id")
         .eq("applicant_id", applicantId)
-        .eq("document_type", "identity_document")
+        .eq("document_type", "infection_protection_instruction")
         .single();
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
@@ -968,11 +970,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["infection_protection_instruction"],
         p_recovery_token_id: null,
       });
 
-      const requirementId = await requirementIdFor(applicantId, "identity_document");
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
       const fixture = tinyPngFixture();
 
       // prepare + confirm (new document)
@@ -1053,7 +1055,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_category: category,
           p_recipient_email: email,
           p_missing_document_types: [
-            category === "infection_protection" ? "infection_protection_instruction" : "identity_document",
+            category === "infection_protection" ? "infection_protection_instruction" : "residence_permit",
           ],
         }),
       ) as { reminder_id: string }[];
@@ -1156,7 +1158,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_category: "standard",
         p_applicant_id: applicantId,
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
       });
 
       const result = expectRpcSuccess(
@@ -1185,7 +1187,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_sent_by: officeUserId,
         p_reminder_type: "office_missing_documents_request",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
         p_recovery_token_id: null,
       });
 
@@ -1276,7 +1278,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_applicant_id: applicantId,
           p_category: "standard",
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
         client.rpc("claim_automatic_document_reminder", {
           p_applicant_id: applicantId,
@@ -1323,7 +1325,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_applicant_id: applicantId,
           p_category: "standard",
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
       ) as { reminder_id: string }[];
       const infectionClaim = expectRpcSuccess(
@@ -1345,7 +1347,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_applicant_id: applicantId,
           p_category: "standard",
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
       ) as { reminder_id: string }[];
       expect(standardSecond[0].reminder_id).toBeTruthy();
@@ -1364,7 +1366,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_applicant_id: applicantId,
           p_category: "standard",
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
       ) as { reminder_id: string }[];
 
@@ -1387,7 +1389,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
         p_applicant_id: applicantId,
         p_category: "not_a_real_category",
         p_recipient_email: email,
-        p_missing_document_types: ["identity_document"],
+        p_missing_document_types: ["residence_permit"],
       });
       expectRpcError(result, "P0004");
     });
@@ -1399,7 +1401,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_applicant_id: applicantId,
           p_category: "standard",
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
       ) as { reminder_id: string }[];
 
@@ -1421,7 +1423,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_sent_by: officeUserId,
           p_reminder_type: "office_missing_documents_request",
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
           p_recovery_token_id: null,
         }),
       ) as { reminder_id: string }[];
@@ -1444,7 +1446,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
           p_applicant_id: applicantId,
           p_category: "standard",
           p_recipient_email: email,
-          p_missing_document_types: ["identity_document"],
+          p_missing_document_types: ["residence_permit"],
         }),
       ) as { reminder_id: string }[];
       const infection = expectRpcSuccess(

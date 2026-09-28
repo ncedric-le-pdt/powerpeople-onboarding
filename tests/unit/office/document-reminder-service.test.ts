@@ -21,7 +21,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
     rpcMock.mockReset();
   });
 
-  test("maps rows to the camelCase DTO, resolving document_type strings to display labels", async () => {
+  test("maps rows to the camelCase DTO, resolving document_type strings to display labels and leaving out retired types (Ticket P1)", async () => {
     rpcMock.mockResolvedValue({
       data: [
         {
@@ -30,7 +30,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
           status: "sent",
           sent_by_name: null,
           recipient_email: "anna@example.invalid",
-          missing_document_types: ["identity_document"],
+          missing_document_types: ["identity_document", "infection_protection_instruction"],
           created_at: "2026-08-16T10:00:00Z",
           sent_at: "2026-08-16T10:00:00Z",
         },
@@ -47,7 +47,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
         status: "sent",
         sentByName: null,
         recipientEmail: "anna@example.invalid",
-        missingDocumentLabels: ["Ausweisdokument"],
+        missingDocumentLabels: ["Infektionsschutzbelehrung"],
         createdAt: "2026-08-16T10:00:00Z",
         sentAt: "2026-08-16T10:00:00Z",
       },
@@ -67,7 +67,7 @@ describe("getOfficeApplicantDocumentReminders", () => {
           status: "claimed",
           sent_by_name: null,
           recipient_email: "anna@example.invalid",
-          missing_document_types: ["identity_document"],
+          missing_document_types: ["identity_document", "infection_protection_instruction"],
           created_at: "2026-08-16T10:00:00Z",
           sent_at: null,
         },
@@ -119,7 +119,7 @@ describe("listOfficeDocumentReminderHistory", () => {
               reminder_type: "office_missing_documents_request",
               status: "sent",
               recipient_email: "anna@example.invalid",
-              missing_document_types: ["identity_document"],
+              missing_document_types: ["identity_document", "infection_protection_instruction"],
               sent_by_name: "Sabine Büro",
               created_at: "2026-08-16T10:00:00Z",
               sent_at: "2026-08-16T10:00:00Z",
@@ -143,7 +143,7 @@ describe("listOfficeDocumentReminderHistory", () => {
           reminderType: "office_missing_documents_request",
           status: "sent",
           recipientEmail: "anna@example.invalid",
-          missingDocumentLabels: ["Ausweisdokument"],
+          missingDocumentLabels: ["Infektionsschutzbelehrung"],
           sentByName: "Sabine Büro",
           createdAt: "2026-08-16T10:00:00Z",
           sentAt: "2026-08-16T10:00:00Z",

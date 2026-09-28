@@ -310,7 +310,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
         .from("applicant_document_requirements")
         .select("id")
         .eq("applicant_id", applicantId)
-        .eq("document_type", "identity_document");
+        .eq("document_type", "infection_protection_instruction");
       const requirementId = reqs![0].id;
       const fixture = tinyPngFixture();
       const prep = expectRpcSuccess(
@@ -435,7 +435,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
 
     expectRpcError(
       await client.rpc("prepare_document_upload", {

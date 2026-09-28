@@ -33,6 +33,7 @@ test.describe("Office applicant detail", () => {
   test("clicking Öffnen from the list lands on the detail page with the correct applicant identity, sections, masked sensitive fields, and documents", async ({
     page,
     serviceClient,
+    dbPool,
     tracker,
   }) => {
     const marker = `e2edetail${randomUUID().slice(0, 8)}`;
@@ -59,7 +60,7 @@ test.describe("Office applicant detail", () => {
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id as string;
     const fixture = tinyPngFixture();
     const prep = (
@@ -78,6 +79,20 @@ test.describe("Office applicant detail", () => {
       p_applicant_id: applicantId,
       p_document_id: prep.document_id,
     });
+
+    // Ticket P1: a historical, verified Ausweis from before the
+    // retirement (simulated directly — no RPC can create one any more)
+    // must never surface in Office.
+    const { rows: historical } = await dbPool.query(
+      `insert into public.applicant_document_requirements (applicant_id, document_type, is_required, max_files, reason)
+       values ($1, 'identity_document', true, 2, 'Personalausweis oder Reisepass.') returning id`,
+      [applicantId],
+    );
+    await dbPool.query(
+      `insert into public.applicant_documents (applicant_id, requirement_id, document_type, storage_path, original_filename, mime_type, file_size, status)
+       values ($1, $2, 'identity_document', $3, 'reisepass-historisch.png', 'image/png', 100, 'verified')`,
+      [applicantId, historical[0].id, `applicants/${applicantId}/${historical[0].id}/${randomUUID()}.png`],
+    );
 
     await loginOffice(page);
     await page.goto(`/office/applicants?search=${marker}`);
@@ -105,8 +120,14 @@ test.describe("Office applicant detail", () => {
     expect(bodyText).not.toContain("12345678901");
 
     // Document state is displayed, and no storage path leaks anywhere.
-    await expect(page.getByText("Ausweisdokument")).toBeVisible();
+    await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
     await expect(page.getByText("Hochgeladen", { exact: true })).toBeVisible();
+    // The historical Ausweis is completely absent: no row, label, file
+    // name, or action.
+    expect(bodyText).not.toMatch(/Ausweis|Reisepass|identity_document/);
+    expect(bodyText).not.toContain("reisepass-historisch.png");
+    const documentsSection = page.locator("section", { has: page.getByRole("heading", { name: "Dokumente" }) });
+    await expect(documentsSection.getByRole("button", { name: "Öffnen", exact: true })).toHaveCount(1);
     expect(bodyText).not.toContain("applicant-documents/");
     expect(bodyText).not.toContain(prep.storage_path);
 
@@ -178,9 +199,9 @@ test.describe("Office applicant detail", () => {
     // uploaded.
 
     // Now switch to an EU nationality. residence_permit/work_permit stop
-    // applying; identity_document newly applies. Re-seeding (as a real
-    // visit to /documents would trigger) never deletes the now-stale
-    // residence_permit/work_permit rows — it only adds identity_document.
+    // applying (no Ausweis newly applies since Ticket P1). Re-seeding (as
+    // a real visit to /documents would trigger) never deletes the
+    // now-stale residence_permit/work_permit rows.
     await saveValidPersonalData(serviceClient, applicantId, {
       firstName: `${marker}Jean`,
       lastName: "Muster",
@@ -191,8 +212,8 @@ test.describe("Office applicant detail", () => {
     await loginOffice(page);
     await page.goto(`/office/applicants/${applicantId}`);
 
-    // Newly applicable, required, still missing — visible.
-    await expect(page.getByText("Ausweisdokument")).toBeVisible();
+    // No Ausweis requirement appears for the now-EU applicant.
+    await expect(page.getByText(/Ausweis/)).toHaveCount(0);
     // Always applicable, required, still missing — visible.
     await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
 

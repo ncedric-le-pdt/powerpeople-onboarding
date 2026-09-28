@@ -5,6 +5,7 @@ import type { Branch } from "@/lib/data/branches";
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
   deriveApplicableDocumentRequirements,
+  isActiveDocumentType,
 } from "@/lib/onboarding/document-requirements";
 import type {
   OfficeApplicantCurrentStatus,
@@ -352,6 +353,11 @@ export async function getOfficeApplicantDetail(
     }).map((definition) => definition.documentType),
   );
 
+  // Retired document types (Ticket P1: identity_document) never appear
+  // in Office at all — not even a historical uploaded document. Their
+  // rows stay in the database untouched; this is presentation only, and
+  // every consumer of this DTO (document table, ZIP export, batch export)
+  // inherits it.
   return {
     status: "found",
     detail: {
@@ -360,7 +366,8 @@ export async function getOfficeApplicantDetail(
         .map(mapDocumentRow)
         .filter(
           (document) =>
-            applicableDocumentTypes.has(document.documentType) || document.documentId !== null,
+            isActiveDocumentType(document.documentType) &&
+            (applicableDocumentTypes.has(document.documentType) || document.documentId !== null),
         )
         .sort((a, b) => canonicalDocumentOrderIndex(a.documentType) - canonicalDocumentOrderIndex(b.documentType)),
     },

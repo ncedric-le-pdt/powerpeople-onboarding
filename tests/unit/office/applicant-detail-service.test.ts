@@ -236,11 +236,11 @@ describe("getOfficeApplicantDetail", () => {
           },
           {
             requirement_id: "33333333-3333-3333-3333-333333333333",
-            document_type: "identity_document",
-            is_required: true,
+            document_type: "university_enrollment_certificate",
+            is_required: false,
             document_id: "44444444-4444-4444-4444-444444444444",
             status: "uploaded",
-            original_filename: "ausweis.png",
+            original_filename: "immatrikulation.png",
             uploaded_at: "2026-08-01T00:00:00Z",
             rejection_reason: null,
           },
@@ -252,20 +252,20 @@ describe("getOfficeApplicantDetail", () => {
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
-    // identity_document sorts before infection_protection_instruction in
-    // DOCUMENT_REQUIREMENT_DEFINITIONS' canonical order, even though the
-    // mocked RPC returned it second.
+    // university_enrollment_certificate sorts before
+    // infection_protection_instruction in DOCUMENT_REQUIREMENT_DEFINITIONS'
+    // canonical order, even though the mocked RPC returned it second.
     expect(result.detail.documents.map((d) => d.documentType)).toEqual([
-      "identity_document",
+      "university_enrollment_certificate",
       "infection_protection_instruction",
     ]);
     expect(result.detail.documents[0]).toEqual({
       requirementId: "33333333-3333-3333-3333-333333333333",
-      documentType: "identity_document",
-      isRequired: true,
+      documentType: "university_enrollment_certificate",
+      isRequired: false,
       documentId: "44444444-4444-4444-4444-444444444444",
       status: "uploaded",
-      originalFilename: "ausweis.png",
+      originalFilename: "immatrikulation.png",
       uploadedAt: "2026-08-01T00:00:00Z",
       rejectionReason: null,
     });
@@ -283,8 +283,8 @@ describe("getOfficeApplicantDetail", () => {
 });
 
 // Mannheim pilot ticket: Office document visibility cleanup. FULL_DETAIL_ROW
-// is current_status="employed", is_eu_citizen=true — so identity_document
-// and infection_protection_instruction are currently applicable, while
+// is current_status="employed", is_eu_citizen=true — so only
+// infection_protection_instruction is currently applicable, while
 // residence_permit/work_permit (non-EU only) and school_certificate/
 // university_enrollment_certificate (student statuses only) are not. This
 // never touches office_get_applicant_documents or seed_applicant_document_
@@ -293,7 +293,7 @@ describe("getOfficeApplicantDetail", () => {
 function documentRow(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     requirement_id: "10000000-0000-0000-0000-000000000000",
-    document_type: "identity_document",
+    document_type: "infection_protection_instruction",
     is_required: true,
     document_id: null,
     status: null,
@@ -312,14 +312,14 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
   test("a required, currently-applicable document stays visible even when missing", async () => {
     mockRpcResponses({
       detail: { data: [FULL_DETAIL_ROW] },
-      documents: { data: [documentRow({ document_type: "identity_document", is_required: true, document_id: null })] },
+      documents: { data: [documentRow({ document_type: "infection_protection_instruction", is_required: true, document_id: null })] },
     });
 
     const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
-    expect(result.detail.documents.map((d) => d.documentType)).toContain("identity_document");
+    expect(result.detail.documents.map((d) => d.documentType)).toContain("infection_protection_instruction");
   });
 
   test("a required, currently-applicable, uploaded document stays visible", async () => {
@@ -482,10 +482,49 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
+    // The historical identity_document (retired, Ticket P1) is hidden
+    // even though it has an uploaded document.
     expect(result.detail.documents.map((d) => d.documentType)).toEqual([
-      "identity_document",
       "work_permit",
       "infection_protection_instruction",
     ]);
+  });
+
+  test("Ticket P1: a historical identity_document is never shown, even with a verified uploaded document", async () => {
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] }, // EU citizen — identity_document was required before P1
+      documents: {
+        data: [
+          documentRow({
+            requirement_id: "a0000000-0000-0000-0000-000000000000",
+            document_type: "identity_document",
+            is_required: true, // historical DB value, never rewritten
+            document_id: "eeeeeeee-0000-0000-0000-000000000000",
+            status: "verified",
+          }),
+        ],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.documents).toEqual([]);
+  });
+
+  test("Ticket P1: a historical identity_document requirement with no document is hidden (never shown as missing)", async () => {
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] },
+      documents: {
+        data: [documentRow({ document_type: "identity_document", is_required: true, document_id: null })],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.documents).toEqual([]);
   });
 });

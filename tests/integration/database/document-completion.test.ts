@@ -34,14 +34,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
     return (data as Completion[])[0];
   }
 
-  test("EU applicant: required_count=2 (identity_document + infection_protection_instruction)", async () => {
+  test("EU applicant: required_count=1 (infection_protection_instruction only — identity_document retired, Ticket P1)", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
     await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
 
     const completion = await getCompletion(applicantId);
-    expect(completion.required_count).toBe(2);
+    expect(completion.required_count).toBe(1);
     expect(completion.completed_required_count).toBe(0);
     expect(completion.is_complete).toBe(false);
   });
@@ -95,10 +95,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
     });
     await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
 
-    // Same 2 required as any EU applicant — school_certificate is
+    // Same 1 required as any EU applicant — school_certificate is
     // optional and must not inflate required_count.
     const completion = await getCompletion(applicantId);
-    expect(completion.required_count).toBe(2);
+    expect(completion.required_count).toBe(1);
   });
 
   test("document status counting: pending_upload doesn't count, uploaded does", async () => {
@@ -111,7 +111,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
       .from("applicant_document_requirements")
       .select("id, document_type")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id;
 
     const prepResult = await client.rpc("prepare_document_upload", {
@@ -142,7 +142,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id;
 
     const prep = expectRpcSuccess(
@@ -186,10 +186,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
       .from("applicant_document_requirements")
       .select("id")
       .eq("applicant_id", applicantId)
-      .eq("document_type", "identity_document");
+      .eq("document_type", "infection_protection_instruction");
     const requirementId = reqs![0].id;
 
-    // identity_document allows maxFiles=2 — upload both.
+    // infection_protection_instruction allows maxFiles=1 in the catalog;
+    // raised to 2 for this requirement row only, to exercise two current
+    // documents on one requirement.
+    await dbPool.query("update public.applicant_document_requirements set max_files = 2 where id = $1", [requirementId]);
     for (let i = 0; i < 2; i++) {
       const prep = expectRpcSuccess(
         await client.rpc("prepare_document_upload", {
@@ -205,10 +208,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
     }
 
     const completion = await getCompletion(applicantId);
-    // required_count is 2 (identity_document + infection...), and
-    // identity_document contributes exactly 1 to completed_required_count
+    // The requirement contributes exactly 1 to completed_required_count
     // despite having 2 uploaded documents.
-    expect(completion.required_count).toBe(2);
+    expect(completion.required_count).toBe(1);
     expect(completion.completed_required_count).toBe(1);
   });
 
@@ -224,26 +226,36 @@ describe.skipIf(!hasIsolatedTestEnvironment)("get_document_completion", () => {
     expect(completion.is_complete).toBe(true); // vacuously true
   });
 
-  // residence_permit/work_permit are always is_required=false now (UX
-  // refinement ticket, Change 3), so they can no longer demonstrate this
-  // exclusion — identity_document (still EU-conditional and required)
-  // is used instead.
-  test("historical inapplicable identity_document row is excluded after a nationality change", async () => {
-    const { applicantId } = await createSyntheticApplicant(client);
-    tracker.track(applicantId);
-    await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
-    await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
-    let completion = await getCompletion(applicantId);
-    // identity_document + infection_protection_instruction.
-    expect(completion.required_count).toBe(2);
+  // Ticket P1 (identity_document) / Ticket 5.11.8 (apprenticeship_document):
+  // historical retired rows keep is_required = true in the database and
+  // are never re-seeded — they must never count, whatever their document
+  // state.
+  test.each(["identity_document", "apprenticeship_document"])(
+    "a historical required %s row never counts toward required_count or completion",
+    async (retiredType) => {
+      const { applicantId } = await createSyntheticApplicant(client);
+      tracker.track(applicantId);
+      await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
+      await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
+      const { rows } = await dbPool.query(
+        `insert into public.applicant_document_requirements (applicant_id, document_type, is_required, max_files)
+         values ($1, $2, true, 2) returning id`,
+        [applicantId, retiredType],
+      );
 
-    // Now the applicant is no longer an EU citizen.
-    await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" });
-    await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId });
-    completion = await getCompletion(applicantId);
-    // identity_document's historical row must no longer count.
-    expect(completion.required_count).toBe(1);
-  });
+      let completion = await getCompletion(applicantId);
+      expect(completion).toEqual({ required_count: 1, completed_required_count: 0, is_complete: false });
+
+      // Even a verified historical document on it changes nothing.
+      await dbPool.query(
+        `insert into public.applicant_documents (applicant_id, requirement_id, document_type, storage_path, original_filename, mime_type, file_size, status)
+         values ($1, $2, $3, 'applicants/historical/retired.pdf', 'retired.pdf', 'application/pdf', 100, 'verified')`,
+        [applicantId, rows[0].id, retiredType],
+      );
+      completion = await getCompletion(applicantId);
+      expect(completion).toEqual({ required_count: 1, completed_required_count: 0, is_complete: false });
+    },
+  );
 
   test("missing applicant returns P0002", async () => {
     const result = await client.rpc("get_document_completion", {
