@@ -22,6 +22,7 @@ import type {
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
   isVisuallyRequired,
+  outstandingDocumentRequirements,
 } from "@/lib/onboarding/document-requirements";
 import { ReviewSection } from "@/components/onboarding/review-section";
 import { ReviewRow } from "@/components/onboarding/review-row";
@@ -350,6 +351,17 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
 
   const formattedSubmittedAt = formatSubmittedAt(draft.applicant.submittedAt);
 
+  // P1-B: what is still missing, by the same definition the reminder job
+  // uses — submitting is allowed regardless, but the applicant is told
+  // plainly what is outstanding, both before and after submitting.
+  const outstandingRequirements = outstandingDocumentRequirements(
+    draft.documents.requirements,
+    draft.documents.documents,
+  );
+  const canSupplyOutstandingNow = outstandingRequirements.some(
+    (requirement) => requirement.openForPostSubmissionReupload,
+  );
+
   const privacyLabel = (
     <>
       Ich habe die <LegalLink href={PRIVACY_NOTICE_URL}>Datenschutzerklärung</LegalLink> gemäß DSGVO
@@ -394,10 +406,19 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
             {draft.documents.completion.completedRequiredCount} von{" "}
             {draft.documents.completion.requiredCount} erforderlichen Dokumenten hochgeladen.
           </p>
-          {!draft.documents.completion.isComplete && (
-            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              Fehlende Dokumente können Sie auch später nachreichen.
-            </p>
+          {!isReadOnly && outstandingRequirements.length > 0 && (
+            <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <p className="font-medium">Noch fehlende Dokumente:</p>
+              <ul className="mt-1 list-disc pl-5">
+                {outstandingRequirements.map((requirement) => (
+                  <li key={requirement.id}>{documentTypeLabel(requirement.documentType)}</li>
+                ))}
+              </ul>
+              <p className="mt-2">
+                Sie können Ihre Angaben trotzdem jetzt absenden. Fehlende Dokumente können Sie später
+                nachreichen – wir senden Ihnen dazu eine E-Mail mit einem Link.
+              </p>
+            </div>
           )}
 
           <div className="flex flex-col gap-3">
@@ -478,6 +499,29 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
           </p>
           {formattedSubmittedAt && (
             <p className="mt-2 text-sm text-brand-muted">Eingereicht am {formattedSubmittedAt} Uhr.</p>
+          )}
+          {outstandingRequirements.length > 0 && (
+            <div className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <p className="font-medium">Folgende Dokumente fehlen noch:</p>
+              <ul className="mt-1 list-disc pl-5">
+                {outstandingRequirements.map((requirement) => (
+                  <li key={requirement.id}>{documentTypeLabel(requirement.documentType)}</li>
+                ))}
+              </ul>
+              <p className="mt-2">
+                {canSupplyOutstandingNow
+                  ? "Sie können diese Dokumente jetzt nachreichen."
+                  : "Sie erhalten von uns eine E-Mail mit einem Link, über den Sie diese Dokumente nachreichen können."}
+              </p>
+              {canSupplyOutstandingNow && (
+                <Link
+                  href={`/onboarding/${resumeTokenId}/documents`}
+                  className="mt-2 inline-block font-medium text-brand-pink outline-none hover:text-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+                >
+                  Dokumente nachreichen
+                </Link>
+              )}
+            </div>
           )}
         </div>
       )}

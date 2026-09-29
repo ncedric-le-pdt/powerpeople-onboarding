@@ -261,9 +261,9 @@ describe("ReviewForm — document summary", () => {
 
     expect(screen.getByText("Erforderliche Dokumente")).toBeInTheDocument();
     expect(screen.getByText("2 von 4 erforderlichen Dokumenten hochgeladen.")).toBeInTheDocument();
-    expect(
-      screen.getByText("Fehlende Dokumente können Sie auch später nachreichen."),
-    ).toBeInTheDocument();
+    // P1-B: the generic hint became an explicit list of what is missing.
+    expect(screen.getByText("Noch fehlende Dokumente:")).toBeInTheDocument();
+    expect(screen.getByText(/Sie können Ihre Angaben trotzdem jetzt absenden/)).toBeInTheDocument();
   });
 
   test("'Zusätzliche Dokumente' never appears — the active catalog has no genuinely optional document type left (Ticket 5.13.1)", () => {
@@ -893,6 +893,147 @@ describe("ReviewForm — submitted/read-only state", () => {
 
     expect(screen.getAllByRole("link", { name: "Bearbeiten" }).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Angaben verbindlich absenden" })).toBeInTheDocument();
+  });
+});
+
+describe("ReviewForm — missing documents / Nachreichung (P1-B)", () => {
+  const INFECTION = reviewRequirement({
+    id: "req-infection",
+    documentType: "infection_protection_instruction",
+    isRequired: true,
+    maxFiles: 1,
+  });
+  const PERMIT = reviewRequirement({
+    id: "req-permit",
+    documentType: "residence_permit",
+    isRequired: false,
+    maxFiles: 2,
+  });
+
+  function missingList(heading: string) {
+    return screen.getByText(heading).parentElement!;
+  }
+
+  function submittedDraft(overrides: Partial<ReviewFormDraft> = {}) {
+    return buildDraft({
+      applicant: {
+        email: "applicant@example.invalid",
+        status: "submitted",
+        submittedAt: "2026-08-06T12:00:00.000Z",
+        completedAt: null,
+      },
+      ...overrides,
+    });
+  }
+
+  test("before submitting, lists every outstanding document (incl. visually required ones) and still allows submission", async () => {
+    const user = userEvent.setup();
+    mockedSubmitAction.mockResolvedValue({ success: true, status: "submitted", submittedAt: "2026-08-06T12:00:00.000Z" });
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [INFECTION, PERMIT],
+          documents: [],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    const list = missingList("Noch fehlende Dokumente:");
+    expect(within(list).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
+    expect(within(list).getByText("Aufenthaltstitel")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    await waitFor(() => expect(mockedSubmitAction).toHaveBeenCalledTimes(1));
+  });
+
+  test("a requirement whose only document is rejected still counts as outstanding", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [INFECTION],
+          documents: [
+            reviewDocument({ requirementId: "req-infection", documentType: "infection_protection_instruction", status: "rejected" }),
+          ],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+        hasQualifyingDocument: true,
+      }),
+    );
+
+    expect(within(missingList("Noch fehlende Dokumente:")).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
+  });
+
+  test("a fully complete in_progress applicant sees no missing-documents notice (unchanged behavior)", () => {
+    renderReview(
+      buildDraft({
+        documents: {
+          requirements: [INFECTION],
+          documents: [reviewDocument({ requirementId: "req-infection", documentType: "infection_protection_instruction" })],
+          completion: { requiredCount: 1, completedRequiredCount: 1, isComplete: true },
+        },
+        hasQualifyingDocument: true,
+      }),
+    );
+
+    expect(screen.queryByText("Noch fehlende Dokumente:")).not.toBeInTheDocument();
+  });
+
+  test("after submitting with missing documents: thank-you plus the outstanding list, and the email hint when upload is not open yet", () => {
+    renderReview(
+      submittedDraft({
+        documents: {
+          requirements: [INFECTION],
+          documents: [],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    expect(screen.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt.")).toBeInTheDocument();
+    expect(within(missingList("Folgende Dokumente fehlen noch:")).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
+    expect(screen.getByText(/Sie erhalten von uns eine E-Mail mit einem Link/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Dokumente nachreichen" })).not.toBeInTheDocument();
+    // The submitted form itself stays locked.
+    expect(screen.queryByRole("button", { name: /absenden/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Bearbeiten" })).not.toBeInTheDocument();
+  });
+
+  test("after submitting, an outstanding document that is open for Nachreichung links to the Documents step", () => {
+    renderReview(
+      submittedDraft({
+        documents: {
+          requirements: [{ ...INFECTION, openForPostSubmissionReupload: true }],
+          documents: [],
+          completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+        },
+      }),
+    );
+
+    expect(screen.getByRole("link", { name: "Dokumente nachreichen" })).toHaveAttribute(
+      "href",
+      `/onboarding/${RESUME_TOKEN_ID}/documents`,
+    );
+  });
+
+  test("after submitting with every document supplied: thank-you only, no outstanding notice", () => {
+    renderReview(
+      submittedDraft({
+        documents: {
+          requirements: [INFECTION],
+          documents: [reviewDocument({ requirementId: "req-infection", documentType: "infection_protection_instruction" })],
+          completion: { requiredCount: 1, completedRequiredCount: 1, isComplete: true },
+        },
+      }),
+    );
+
+    expect(screen.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt.")).toBeInTheDocument();
+    expect(screen.queryByText("Folgende Dokumente fehlen noch:")).not.toBeInTheDocument();
   });
 });
 

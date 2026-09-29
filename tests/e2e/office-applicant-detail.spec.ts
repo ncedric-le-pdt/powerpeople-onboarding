@@ -219,8 +219,10 @@ test.describe("Office applicant detail", () => {
 
     // No Ausweis requirement appears for the now-EU applicant.
     await expect(page.getByText(/Ausweis/)).toHaveCount(0);
-    // Always applicable, required, still missing — visible.
-    await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
+    // Always applicable, required, still missing — visible (as a table
+    // cell; the P1-B "Fehlende Dokumente" summary names it too).
+    await expect(page.getByRole("cell", { name: "Infektionsschutzbelehrung" })).toBeVisible();
+    await expect(page.getByText("Fehlende Dokumente: Infektionsschutzbelehrung")).toBeVisible();
 
     // Stale, was uploaded before going stale — stays visible, and its
     // review action (Öffnen) is still present.

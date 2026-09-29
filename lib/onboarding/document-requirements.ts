@@ -240,6 +240,30 @@ export function isVisuallyRequired(requirement: {
   return requirement.isRequired || INLINE_MANAGED_DOCUMENT_TYPES.has(requirement.documentType);
 }
 
+// P1-B (Nachreichung): the single definition of "this requirement is
+// still outstanding" — visually required (see isVisuallyRequired) and
+// not satisfied by at least one 'uploaded' or 'verified' document, the
+// same satisfaction rule get_document_completion uses. A requirement
+// whose only document is 'rejected' or still 'pending_upload' is
+// outstanding. Shared by the automatic/manual reminder list
+// (reminder-service.ts), the applicant's Review/Documents pages, and
+// Office's applicant detail, so all of them agree on what is missing.
+export function outstandingDocumentRequirements<
+  TRequirement extends { id: string; documentType: string; isRequired: boolean },
+>(
+  requirements: TRequirement[],
+  documents: { requirementId: string | null; status: string }[],
+): TRequirement[] {
+  return requirements.filter(isVisuallyRequired).filter(
+    (requirement) =>
+      !documents.some(
+        (document) =>
+          document.requirementId === requirement.id &&
+          (document.status === "uploaded" || document.status === "verified"),
+      ),
+  );
+}
+
 // Mannheim pilot ticket: infection_protection_instruction gets the same
 // "Jetzt hochladen / Später hochladen" (here: "Überspringen") choice gate
 // as the four non-required types above, even though its own is_required
