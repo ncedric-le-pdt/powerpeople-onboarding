@@ -138,6 +138,7 @@ describe("ZvooveExportActions — result presentation and refresh", () => {
     ["write_unconfirmed", "möglicherweise bereits durchgeführt"],
     ["verification_failed", "stimmen jedoch nicht überein"],
     ["document_transfer_incomplete", "mindestens ein Dokument konnte jedoch nicht vollständig übertragen werden"],
+    ["social_insurance_manual_review", "Sozialversicherungsnummer in Zvoove manuell ein"],
     ["unexpected_error", "unerwarteter Fehler"],
   ])("code %s shows its own fixed message and does not refresh", async (code, expectedSubstring) => {
     const user = userEvent.setup();

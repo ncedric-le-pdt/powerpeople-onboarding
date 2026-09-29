@@ -76,6 +76,7 @@ const PP_FIELDS = {
   nationality: null,
   gender: null,
   maritalStatus: null,
+  socialSecurityNumber: null,
 };
 
 const CANDIDATE_FIXTURE = { id: 300006125, officeId: 100, firstName: "Jasin", lastName: "Beispiel", externalPayrollEmployeeNumber: 300006125 };

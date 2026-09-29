@@ -14,6 +14,7 @@ import { mapCandidateToUpdateRequest } from "./candidate-mapping";
 import { mapEmployeeToUpdateRequest } from "./employee-mapping";
 import { zvoovePut } from "../http-client";
 import { runDocumentExportPhase } from "./document-export-service";
+import { canonicalSocialSecurityNumber, exportSocialSecurityNumber } from "./social-insurance-export";
 import type { DocumentExportIssue, ExportErrorCode, ExportFieldName, ExportOutcome } from "./errors";
 
 /**
@@ -66,6 +67,13 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
     return finalize(claim.claimToken, { status: "failed", errorCode: targetsResult.errorCode }, []);
   }
 
+  // Validated before any write, so an unusable value can never leave a
+  // half-written export behind.
+  const socialSecurityNumber = canonicalSocialSecurityNumber(ppFields.socialSecurityNumber);
+  if (!socialSecurityNumber.success) {
+    return finalize(claim.claimToken, { status: "failed", errorCode: "zvoove_validation_failed" }, []);
+  }
+
   const identity = await resolvePersonalnummerIdentity(
     claim.personalnummer,
     claim.resourceType,
@@ -111,7 +119,7 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
   }
 
   if (targetsAlreadyCurrent(targets, mapped.current)) {
-    return finalizeStructuredSuccess(claim, "already_current", [], resolvedResourceType, resolvedResourceId);
+    return completeStructuredPhase(claim, "already_current", [], resolvedResourceType, resolvedResourceId, socialSecurityNumber.value);
   }
 
   const path =
@@ -156,7 +164,7 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
   const verifiedMatches = targetsAlreadyCurrent(targets, verifiedCurrent);
 
   if (verifiedMatches) {
-    return finalizeStructuredSuccess(claim, "success", fieldNames, resolvedResourceType, resolvedResourceId);
+    return completeStructuredPhase(claim, "success", fieldNames, resolvedResourceType, resolvedResourceId, socialSecurityNumber.value);
   }
 
   return finalize(
@@ -199,6 +207,46 @@ type FinalizeOutcome =
   | { status: "success"; attemptedFields: ExportFieldName[] }
   | { status: "partial_success"; attemptedFields: ExportFieldName[]; documentIssues: DocumentExportIssue[] }
   | { status: "verification_failed"; attemptedFields: ExportFieldName[] };
+
+/**
+ * Ticket P1-A3 — runs the Sozialversicherungsnummer phase once the main
+ * person record is confirmed current, before the document phase. The
+ * export never reports success while a number PP holds is not confirmed
+ * in Zvoove: a failed/blocked phase finalizes 'failed' (the main PUT,
+ * if any, stays listed in attemptedFields), and a post-write mismatch
+ * finalizes 'verification_failed'. Retries stay idempotent: the main
+ * PUT is then skipped as already_current, and the number is only
+ * written while Zvoove does not already hold it.
+ */
+async function completeStructuredPhase(
+  claim: AcquiredExportClaim,
+  structuredStatus: "success" | "already_current",
+  attemptedFields: ExportFieldName[],
+  resolvedResourceType: "candidate" | "employee",
+  resolvedResourceId: string,
+  socialSecurityNumber: string | null,
+): Promise<ExportOutcome> {
+  const result = await exportSocialSecurityNumber(resolvedResourceType, resolvedResourceId, socialSecurityNumber);
+  const withSocialSecurityNumber: ExportFieldName[] = [...attemptedFields, "socialSecurityNumber"];
+
+  if (result.outcome === "failed") {
+    const fields = result.writeAttempted ? withSocialSecurityNumber : attemptedFields;
+    return finalize(claim.claimToken, { status: "failed", errorCode: result.errorCode }, fields, resolvedResourceType, resolvedResourceId);
+  }
+  if (result.outcome === "verification_mismatch") {
+    return finalize(
+      claim.claimToken,
+      { status: "verification_failed", attemptedFields: withSocialSecurityNumber },
+      withSocialSecurityNumber,
+      resolvedResourceType,
+      resolvedResourceId,
+    );
+  }
+  if (result.outcome === "updated") {
+    return finalizeStructuredSuccess(claim, "success", withSocialSecurityNumber, resolvedResourceType, resolvedResourceId);
+  }
+  return finalizeStructuredSuccess(claim, structuredStatus, attemptedFields, resolvedResourceType, resolvedResourceId);
+}
 
 /**
  * Ticket T11 — runs the document-export phase after a confirmed

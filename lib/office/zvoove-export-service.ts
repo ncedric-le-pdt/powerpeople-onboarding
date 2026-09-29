@@ -26,6 +26,7 @@ export type OfficeZvooveExportCode =
   | "write_unconfirmed"
   | "verification_failed"
   | "document_transfer_incomplete"
+  | "social_insurance_manual_review"
   | "unexpected_error";
 
 export type OfficeZvooveExportWarning = "finalization_uncertain";
@@ -111,6 +112,12 @@ function mapErrorCode(errorCode: ExportErrorCode): { code: OfficeZvooveExportCod
     case "zvoove_mapping_failed":
     case "zvoove_validation_failed":
       return { code: "data_invalid", nextAction: "correct_data" };
+    case "zvoove_social_insurance_update_blocked":
+      // Ticket P1-A3: nothing wrong with the applicant's data — Zvoove
+      // holds insurance entries a social-insurance PUT could replace, so
+      // the number has to be entered in Zvoove by hand. A retry then
+      // finds it already current.
+      return { code: "social_insurance_manual_review", nextAction: "manual_review" };
     case "zvoove_read_failed":
     case "zvoove_link_reconciliation_failed":
     case "unexpected_error":

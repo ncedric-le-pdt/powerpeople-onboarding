@@ -30,7 +30,7 @@ export async function fetchPpExportFields(applicantId: string): Promise<PpExport
   const { data: profile, error: profileError } = await supabase
     .from("applicant_profiles")
     .select(
-      "date_of_birth, place_of_birth, contact_phone, street, house_number, address_addition, postal_code, city, country, iban, work_permit_valid_until, country_of_birth, nationality, gender, marital_status",
+      "date_of_birth, place_of_birth, contact_phone, street, house_number, address_addition, postal_code, city, country, iban, work_permit_valid_until, country_of_birth, nationality, gender, marital_status, social_security_number",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -56,5 +56,6 @@ export async function fetchPpExportFields(applicantId: string): Promise<PpExport
     nationality: profile.nationality,
     gender: profile.gender,
     maritalStatus: profile.marital_status,
+    socialSecurityNumber: profile.social_security_number,
   };
 }

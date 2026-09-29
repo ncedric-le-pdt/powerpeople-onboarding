@@ -319,6 +319,7 @@ describe("mapCandidateToUpdateRequest — production-shaped regression (candidat
     nationality: "Deutschland",
     gender: "Männlich",
     maritalStatus: "Ledig",
+    socialSecurityNumber: null,
   };
 
   test("stale/default Zvoove values are replaced; birthDate stays as it already was", () => {
