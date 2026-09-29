@@ -416,7 +416,7 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
               </ul>
               <p className="mt-2">
                 Sie können Ihre Angaben trotzdem jetzt absenden. Fehlende Dokumente können Sie später
-                nachreichen – wir senden Ihnen dazu eine E-Mail mit einem Link.
+                nachreichen – wir melden uns dazu per E-Mail.
               </p>
             </div>
           )}
@@ -511,7 +511,7 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
               <p className="mt-2">
                 {canSupplyOutstandingNow
                   ? "Sie können diese Dokumente jetzt nachreichen."
-                  : "Sie erhalten von uns eine E-Mail mit einem Link, über den Sie diese Dokumente nachreichen können."}
+                  : "Sobald wir diese Dokumente benötigen, senden wir Ihnen per E-Mail einen Link zum Hochladen."}
               </p>
               {canSupplyOutstandingNow && (
                 <Link

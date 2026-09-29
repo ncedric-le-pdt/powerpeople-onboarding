@@ -263,7 +263,9 @@ describe("ReviewForm — document summary", () => {
     expect(screen.getByText("2 von 4 erforderlichen Dokumenten hochgeladen.")).toBeInTheDocument();
     // P1-B: the generic hint became an explicit list of what is missing.
     expect(screen.getByText("Noch fehlende Dokumente:")).toBeInTheDocument();
-    expect(screen.getByText(/Sie können Ihre Angaben trotzdem jetzt absenden/)).toBeInTheDocument();
+    expect(screen.getByText(/Sie können Ihre Angaben trotzdem jetzt absenden/)).toHaveTextContent(
+      "Fehlende Dokumente können Sie später nachreichen – wir melden uns dazu per E-Mail.",
+    );
   });
 
   test("'Zusätzliche Dokumente' never appears — the active catalog has no genuinely optional document type left (Ticket 5.13.1)", () => {
@@ -997,7 +999,9 @@ describe("ReviewForm — missing documents / Nachreichung (P1-B)", () => {
 
     expect(screen.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt.")).toBeInTheDocument();
     expect(within(missingList("Folgende Dokumente fehlen noch:")).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
-    expect(screen.getByText(/Sie erhalten von uns eine E-Mail mit einem Link/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Sobald wir diese Dokumente benötigen, senden wir Ihnen per E-Mail einen Link zum Hochladen."),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Dokumente nachreichen" })).not.toBeInTheDocument();
     // The submitted form itself stays locked.
     expect(screen.queryByRole("button", { name: /absenden/ })).not.toBeInTheDocument();

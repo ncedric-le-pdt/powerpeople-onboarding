@@ -74,7 +74,9 @@ test.describe("Nachreichung of missing documents after submission", () => {
     });
     const outstandingNotice = page.getByText("Folgende Dokumente fehlen noch:").locator("xpath=..");
     await expect(outstandingNotice).toContainText(INFECTION);
-    await expect(outstandingNotice).toContainText("Sie erhalten von uns eine E-Mail mit einem Link");
+    await expect(outstandingNotice).toContainText(
+      "Sobald wir diese Dokumente benötigen, senden wir Ihnen per E-Mail einen Link zum Hochladen.",
+    );
     await expect(page.getByRole("button", { name: "Angaben verbindlich absenden" })).toHaveCount(0);
 
     // 4. Office: submitted, document still missing.
