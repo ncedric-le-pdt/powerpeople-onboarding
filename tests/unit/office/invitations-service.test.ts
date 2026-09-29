@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({
+  createAdminClient: () => ({ rpc: rpcMock }),
+}));
+
+import { listOfficeInvitations, recordInboundEmailCorrection } from "@/lib/office/invitations-service";
+import { buildOfficeInvitationListHref, parseOfficeInvitationListParams } from "@/lib/office/invitation-list-params";
+
+beforeEach(() => {
+  rpcMock.mockReset();
+});
+
+const RPC_ITEM = {
+  inbound_candidate_id: "c1",
+  zvoove_resource_id: "100007136",
+  zvoove_office_id: 100,
+  inbound_status: "imported",
+  inbound_error_code: null,
+  inbound_attempt_count: 1,
+  inbound_last_attempted_at: "2026-09-29T10:00:00+00:00",
+  discovered_at: "2026-09-29T09:59:00+00:00",
+  applicant_id: "a1",
+  first_name: "Eva",
+  last_name: "Muster",
+  email: "eva@example.invalid",
+  applicant_status: "in_progress",
+  applicant_current_step: 1,
+  personalnummer: "100007136",
+  invitation_status: "sent",
+  invitation_error_code: null,
+  invitation_attempt_count: 1,
+  invitation_last_attempted_at: "2026-09-29T10:01:00+00:00",
+  invitation_sent_at: "2026-09-29T10:01:00+00:00",
+  latest_attempt_status: "sent",
+  latest_attempt_error_code: null,
+  latest_attempt_at: "2026-09-29T10:01:00+00:00",
+  corrected_email: null,
+  corrected_at: null,
+  corrected_by_name: null,
+  category: "sent",
+};
+
+describe("listOfficeInvitations", () => {
+  test("passes the session branch and parsed filters to the RPC and maps the result", async () => {
+    rpcMock.mockResolvedValue({ data: [{ items: [RPC_ITEM], total_count: "1" }], error: null });
+
+    const result = await listOfficeInvitations("Mannheim", { search: "Eva", category: "sent", page: 2 });
+
+    expect(rpcMock).toHaveBeenCalledWith("office_list_zvoove_invitations", {
+      p_search: "Eva",
+      p_category: "sent",
+      p_page: 2,
+      p_page_size: 25,
+      p_office_branch: "Mannheim",
+    });
+    expect(result.totalCount).toBe(1);
+    expect(result.items[0]).toMatchObject({
+      inboundCandidateId: "c1",
+      personalnummer: "100007136",
+      invitationStatus: "sent",
+      invitationSentAt: "2026-09-29T10:01:00+00:00",
+      category: "sent",
+    });
+  });
+
+  test("throws (never an empty list) on an RPC error or an unexpected shape", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock.mockResolvedValueOnce({ data: null, error: { code: "XX000" } });
+    await expect(listOfficeInvitations("Mannheim", { search: null, category: null, page: 1 })).rejects.toThrow();
+
+    rpcMock.mockResolvedValueOnce({ data: [], error: null });
+    await expect(listOfficeInvitations("Mannheim", { search: null, category: null, page: 1 })).rejects.toThrow();
+  });
+});
+
+describe("recordInboundEmailCorrection", () => {
+  test.each(["recorded", "email_in_use", "not_correctable"])("returns the RPC outcome %s", async (outcome) => {
+    rpcMock.mockResolvedValue({ data: [{ outcome }], error: null });
+
+    await expect(recordInboundEmailCorrection("c1", "x@example.invalid", "u1", "Mannheim")).resolves.toBe(outcome);
+    expect(rpcMock).toHaveBeenCalledWith("office_correct_zvoove_inbound_email", {
+      p_inbound_candidate_id: "c1",
+      p_email: "x@example.invalid",
+      p_office_user_id: "u1",
+      p_office_branch: "Mannheim",
+    });
+  });
+
+  test("P0002 (unknown / other branch) maps to not_found", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0002" } });
+    await expect(recordInboundEmailCorrection("c1", "x@example.invalid", "u1", "Mannheim")).resolves.toBe("not_found");
+  });
+
+  test("any other error throws and logs only the error code", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0004", message: "invalid email" } });
+
+    await expect(recordInboundEmailCorrection("c1", "x@example.invalid", "u1", "Mannheim")).rejects.toThrow();
+    expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain("x@example.invalid");
+  });
+});
+
+describe("parseOfficeInvitationListParams / buildOfficeInvitationListHref", () => {
+  test("keeps valid values and degrades anything else to defaults", () => {
+    expect(parseOfficeInvitationListParams({ q: "  Eva ", category: "action_required", page: "3" })).toEqual({
+      search: "Eva",
+      category: "action_required",
+      page: 3,
+    });
+    expect(parseOfficeInvitationListParams({ q: "   ", category: "bogus", page: "-1" })).toEqual({
+      search: null,
+      category: null,
+      page: 1,
+    });
+    expect(parseOfficeInvitationListParams({ q: "x".repeat(500) }).search).toHaveLength(200);
+  });
+
+  test("builds URLs without empty/default params", () => {
+    expect(buildOfficeInvitationListHref({})).toBe("/office/invitations");
+    expect(buildOfficeInvitationListHref({ search: "a b", category: "sent", page: 2 })).toBe(
+      "/office/invitations?q=a+b&category=sent&page=2",
+    );
+    expect(buildOfficeInvitationListHref({ page: 1 })).toBe("/office/invitations");
+  });
+});

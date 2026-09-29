@@ -1,0 +1,174 @@
+import type { OfficeInvitationListItem } from "@/lib/office/invitations-service";
+import type { InvitationCategory } from "@/lib/office/invitation-list-params";
+import { APPLICANT_STATUS_LABELS } from "@/lib/office/applicant-labels";
+import type { OfficeApplicantStatus } from "@/lib/office/applicants-list-service";
+
+// The only place the Einladungen page turns raw inbound/invitation
+// states into Office-facing German text. The raw technical state is
+// always kept alongside (see formatInvitationTechnicalState) so Office
+// can quote it to support.
+
+export type InvitationStatusTone = "success" | "neutral" | "warning" | "danger";
+
+export type InvitationStatusPresentation = {
+  label: string;
+  tone: InvitationStatusTone;
+  explanation: string;
+};
+
+export const INVITATION_CATEGORY_LABELS: Record<InvitationCategory, string> = {
+  sent: "Versendet",
+  pending: "In Bearbeitung",
+  invitation_failed: "Versand fehlgeschlagen",
+  action_required: "Handlung erforderlich",
+};
+
+const INBOUND_STATUS_PRESENTATION: Record<string, InvitationStatusPresentation> = {
+  discovered: {
+    label: "Import läuft",
+    tone: "neutral",
+    explanation: "Der Kandidat wurde in zvoove gefunden und wird gerade übernommen.",
+  },
+  processing_failed: {
+    label: "Import wird wiederholt",
+    tone: "neutral",
+    explanation: "Vorübergehender Fehler beim Abruf aus zvoove. Wird automatisch erneut versucht.",
+  },
+  import_failed: {
+    label: "Import wird wiederholt",
+    tone: "neutral",
+    explanation: "Unerwarteter Fehler beim Anlegen der Bewerbung. Wird automatisch erneut versucht.",
+  },
+  email_missing: {
+    label: "E-Mail-Adresse fehlt",
+    tone: "warning",
+    explanation:
+      "In zvoove ist keine gültige E-Mail-Adresse hinterlegt. Bitte hier eintragen – danach wird die Bewerbung angelegt und die Einladung automatisch versendet. Eine nur in zvoove nachgetragene Adresse wird lediglich in den ersten 1–2 Tagen nach der Übernahme automatisch erkannt.",
+  },
+  identity_conflict: {
+    label: "Bereits vorhanden (Konflikt)",
+    tone: "danger",
+    explanation:
+      "Die E-Mail-Adresse oder Personalnummer ist bereits einer anderen Bewerbung zugeordnet. Es wird nichts automatisch zusammengeführt – bitte mit dem Support klären.",
+  },
+  candidate_data_incomplete: {
+    label: "Kandidatendaten unvollständig",
+    tone: "warning",
+    explanation: "Vor- oder Nachname fehlt in zvoove. Nach der Korrektur in zvoove bitte den Support informieren.",
+  },
+  candidate_not_found: {
+    label: "Kandidat nicht gefunden",
+    tone: "warning",
+    explanation: "Der Kandidat ist in zvoove nicht (mehr) abrufbar – eventuell gelöscht oder verschoben.",
+  },
+  office_unmapped: {
+    label: "Filiale nicht zugeordnet",
+    tone: "warning",
+    explanation: "Die zvoove-Filiale ist keinem PowerPeople-Standort zugeordnet. Bitte den Support informieren.",
+  },
+  personalnummer_unresolved: {
+    label: "Personalnummer fehlt",
+    tone: "warning",
+    explanation: "Für den Kandidaten konnte keine Personalnummer ermittelt werden. Bitte den Support informieren.",
+  },
+};
+
+const UNKNOWN_STATE: InvitationStatusPresentation = {
+  label: "Unbekannter Status",
+  tone: "warning",
+  explanation: "Bitte den Support mit dem technischen Status informieren.",
+};
+
+/**
+ * The single Office-facing status for one row, answering "what happened
+ * to the invitation, and does Office need to do anything". Invitation
+ * state wins once one exists; before that, the inbound (import) state.
+ */
+export function describeInvitationStatus(item: OfficeInvitationListItem): InvitationStatusPresentation {
+  switch (item.invitationStatus) {
+    case "sent":
+      return {
+        label: "Einladung versendet",
+        tone: "success",
+        explanation:
+          "Die Einladung wurde erfolgreich versendet. Ein verlorener Link kann über die Startseite („Vorgang fortsetzen“ mit der E-Mail-Adresse) neu angefordert werden.",
+      };
+    case "failed":
+      if (item.invitationErrorCode === "applicant_no_longer_eligible") {
+        return {
+          label: "Nicht versendet",
+          tone: "neutral",
+          explanation: "Die Bewerbung ist nicht mehr in Bearbeitung – eine Einladung ist nicht mehr nötig.",
+        };
+      }
+      return {
+        label: "Versand fehlgeschlagen",
+        tone: "danger",
+        explanation: "Der E-Mail-Versand ist fehlgeschlagen. Er wird automatisch alle paar Minuten erneut versucht.",
+      };
+    case "blocked_data":
+      return {
+        label: "Einladung blockiert",
+        tone: "danger",
+        explanation: "Die E-Mail-Adresse der Bewerbung ist ungültig oder konnte nicht gelesen werden. Bitte den Support informieren.",
+      };
+    case "claimed":
+      return { label: "Wird versendet …", tone: "neutral", explanation: "Die Einladung wird gerade versendet." };
+    case "pending":
+      return {
+        label: "Einladung ausstehend",
+        tone: "neutral",
+        explanation: "Die Bewerbung wurde angelegt. Die Einladung wird automatisch in Kürze versendet.",
+      };
+  }
+
+  if (item.inboundStatus === "imported") {
+    return {
+      label: "Einladung ausstehend",
+      tone: "neutral",
+      explanation: "Die Bewerbung wurde angelegt. Die Einladung wird automatisch in Kürze versendet.",
+    };
+  }
+
+  if (item.inboundStatus === "email_missing" && item.correctedEmail) {
+    return {
+      label: "E-Mail ergänzt – Import ausstehend",
+      tone: "warning",
+      explanation:
+        "Eine E-Mail-Adresse wurde im Office eingetragen, der Import ist aber noch nicht erfolgt. Speichern Sie die Adresse erneut, um den Import noch einmal anzustoßen.",
+    };
+  }
+
+  return INBOUND_STATUS_PRESENTATION[item.inboundStatus] ?? UNKNOWN_STATE;
+}
+
+/** Short raw state for support, e.g. "Import: email_missing · Einladung: failed (provider_error)". */
+export function formatInvitationTechnicalState(item: OfficeInvitationListItem): string {
+  const inbound = item.inboundErrorCode && item.inboundErrorCode !== item.inboundStatus
+    ? `${item.inboundStatus} (${item.inboundErrorCode})`
+    : item.inboundStatus;
+  const parts = [`Import: ${inbound}`];
+  if (item.invitationStatus) {
+    const errorCode = item.invitationErrorCode ?? item.latestAttemptErrorCode;
+    parts.push(`Einladung: ${item.invitationStatus}${errorCode ? ` (${errorCode})` : ""}`);
+  }
+  return parts.join(" · ");
+}
+
+/** Applicant/onboarding column. null applicantId means no applicant exists yet. */
+export function describeApplicantProgress(item: OfficeInvitationListItem): string {
+  if (!item.applicantId || !item.applicantStatus) {
+    return "Noch nicht angelegt";
+  }
+  const statusLabel =
+    APPLICANT_STATUS_LABELS[item.applicantStatus as OfficeApplicantStatus] ?? item.applicantStatus;
+  if (item.applicantStatus !== "in_progress") {
+    return statusLabel;
+  }
+  return (item.applicantCurrentStep ?? 1) > 1 ? "Onboarding begonnen" : "Onboarding noch nicht begonnen";
+}
+
+/** The only row state in which Office may enter an email. */
+export function canCorrectEmail(item: OfficeInvitationListItem): boolean {
+  return item.inboundStatus === "email_missing";
+}

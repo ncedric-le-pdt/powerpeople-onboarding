@@ -91,6 +91,16 @@ describe("OfficeSidebar", () => {
     expect(screen.getByRole("link", { name: "Exportverlauf" })).not.toHaveAttribute("aria-current");
   });
 
+  test("renders the Einladungen nav item linking to /office/invitations and marks it active there (Ticket P1-C)", () => {
+    mockedUsePathname.mockReturnValue("/office/invitations");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const link = screen.getByRole("link", { name: "Einladungen" });
+    expect(link).toHaveAttribute("href", "/office/invitations");
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Bewerber:innen" })).not.toHaveAttribute("aria-current");
+  });
+
   test("does not render a backdrop when closed", () => {
     mockedUsePathname.mockReturnValue("/office");
     const { container } = render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);

@@ -212,6 +212,7 @@ describe("processZvooveInboundCandidate", () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
       .mockResolvedValueOnce(resetStreakSuccess())
+      .mockResolvedValueOnce({ data: [], error: null }) // no Office email correction (Ticket P1-C)
       .mockResolvedValueOnce({ data: [{}], error: null });
     getZvooveCandidateMock.mockResolvedValueOnce({
       success: true,
@@ -222,11 +223,108 @@ describe("processZvooveInboundCandidate", () => {
     const result = await processZvooveInboundCandidate("row-1");
 
     expect(result).toEqual({ outcome: "email_missing", officeId: 100 });
+    const correctionCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_claimed_email_correction");
+    expect(correctionCall?.[1]).toEqual({ p_id: "row-1", p_claim_token: "token-a" });
     expect(resolvePersonalnummerMock).not.toHaveBeenCalled();
     const importCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_import_candidate");
     expect(importCall).toBeUndefined();
     const finalizeCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate");
     expect(finalizeCall?.[1]).toMatchObject({ p_status: "email_missing", p_error_code: "email_missing" });
+  });
+
+  describe("Office email correction (Ticket P1-C)", () => {
+    function queueEmailMissingCandidate(overrides: Record<string, unknown> = { email: null }) {
+      getZvooveCandidateMock.mockResolvedValueOnce({
+        success: true,
+        candidate: { ...VALID_CANDIDATE, ...overrides },
+      });
+      fromMock.mockReturnValueOnce(branchLookup({ data: [{ branch: "Mannheim" }], error: null }));
+    }
+
+    test("a recorded correction is imported through the unchanged import RPC when Zvoove still has no email", async () => {
+      rpcMock
+        .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+        .mockResolvedValueOnce(resetStreakSuccess())
+        .mockResolvedValueOnce({ data: [{ email: "corrected@example.invalid" }], error: null })
+        .mockResolvedValueOnce({ data: [{ applicant_id: "applicant-corrected" }], error: null });
+      queueEmailMissingCandidate();
+      resolvePersonalnummerFromCandidateIdMock.mockResolvedValueOnce({ resolved: true, personalnummer: "100007136" });
+
+      const result = await processZvooveInboundCandidate("row-1", "candidate_id");
+
+      expect(result).toEqual({ outcome: "imported", applicantId: "applicant-corrected" });
+      const importCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_import_candidate");
+      expect(importCall?.[1]).toMatchObject({
+        p_email: "corrected@example.invalid",
+        p_first_name: "Jasin",
+        p_last_name: "Testperson",
+        p_personalnummer_source: "candidate_id",
+      });
+      expect(rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate")).toBeUndefined();
+    });
+
+    test("a valid Zvoove email always wins — the correction is never even read", async () => {
+      rpcMock
+        .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+        .mockResolvedValueOnce(resetStreakSuccess())
+        .mockResolvedValueOnce({ data: [{ applicant_id: "applicant-zvoove-email" }], error: null });
+      queueEmailMissingCandidate({});
+      resolvePersonalnummerFromCandidateIdMock.mockResolvedValueOnce({ resolved: true, personalnummer: "100007136" });
+
+      const result = await processZvooveInboundCandidate("row-1", "candidate_id");
+
+      expect(result).toEqual({ outcome: "imported", applicantId: "applicant-zvoove-email" });
+      expect(rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_claimed_email_correction")).toBeUndefined();
+      const importCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_import_candidate");
+      expect(importCall?.[1]).toMatchObject({ p_email: "jasin@example.invalid" });
+    });
+
+    test("a duplicate corrected email ends in identity_conflict — never merged into the existing applicant", async () => {
+      rpcMock
+        .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+        .mockResolvedValueOnce(resetStreakSuccess())
+        .mockResolvedValueOnce({ data: [{ email: "taken@example.invalid" }], error: null })
+        .mockResolvedValueOnce({ data: null, error: { code: "P0003" } }) // applicants_email_normalized_key
+        .mockResolvedValueOnce({ data: [{}], error: null });
+      queueEmailMissingCandidate();
+      resolvePersonalnummerFromCandidateIdMock.mockResolvedValueOnce({ resolved: true, personalnummer: "100007136" });
+
+      const result = await processZvooveInboundCandidate("row-1", "candidate_id");
+
+      expect(result).toEqual({ outcome: "identity_conflict", officeId: 100 });
+      const finalizeCall = rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate");
+      expect(finalizeCall?.[1]).toMatchObject({ p_status: "identity_conflict" });
+    });
+
+    test("a lost claim during the correction lookup (P0002) stops without finalizing anything", async () => {
+      rpcMock
+        .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+        .mockResolvedValueOnce(resetStreakSuccess())
+        .mockResolvedValueOnce({ data: null, error: { code: "P0002" } });
+      queueEmailMissingCandidate();
+
+      const result = await processZvooveInboundCandidate("row-1", "candidate_id");
+
+      expect(result).toEqual({ outcome: "claim_lost" });
+      expect(rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_finalize_candidate")).toBeUndefined();
+      expect(rpcMock.mock.calls.find((c) => c[0] === "zvoove_inbound_import_candidate")).toBeUndefined();
+    });
+
+    test("any other lookup error keeps the candidate email_missing and logs only the error code", async () => {
+      const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      rpcMock
+        .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+        .mockResolvedValueOnce(resetStreakSuccess())
+        .mockResolvedValueOnce({ data: null, error: { code: "XX000", message: "boom" } })
+        .mockResolvedValueOnce({ data: [{}], error: null });
+      queueEmailMissingCandidate();
+
+      const result = await processZvooveInboundCandidate("row-1", "candidate_id");
+
+      expect(result).toEqual({ outcome: "email_missing", officeId: 100 });
+      expect(consoleErrorSpy).toHaveBeenCalledWith("zvoove_inbound_claimed_email_correction_failed", { code: "XX000" });
+      consoleErrorSpy.mockRestore();
+    });
   });
 
   test.each([
