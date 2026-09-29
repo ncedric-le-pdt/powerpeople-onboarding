@@ -2,6 +2,10 @@ import { z } from "zod";
 import { requiredText } from "@/lib/onboarding/form-validators";
 import { normalizeIban, isValidIban } from "@/lib/utils/iban";
 import { normalizeTaxId, isValidTaxId } from "@/lib/utils/tax-id";
+import {
+  normalizeSocialSecurityNumber,
+  isValidSocialSecurityNumber,
+} from "@/lib/utils/social-security-number";
 
 const MAX_ACCOUNT_HOLDER_LENGTH = 100;
 
@@ -37,6 +41,18 @@ export const bankDetailsSchema = z.object({
       (normalized) => normalized.length === 0 || isValidTaxId(normalized),
       { message: "Bitte geben Sie eine gültige Steuer-ID ein." },
     ),
+  // Optional (Ticket P1-A2), exactly like taxId: normalize first (trim,
+  // remove internal spaces, uppercase), treat an empty normalized result
+  // as "not supplied", and check only a supplied value against the
+  // § 2 VKVV structure and check digit.
+  socialSecurityNumber: z
+    .string()
+    .transform((value) => normalizeSocialSecurityNumber(value))
+    .refine(
+      (normalized) =>
+        normalized.length === 0 || isValidSocialSecurityNumber(normalized),
+      { message: "Bitte geben Sie eine gültige Sozialversicherungsnummer ein." },
+    ),
 });
 
 // Deliberately a flat object of plain strings — matches what the HTML
@@ -51,6 +67,7 @@ export type BankDetailsPayload = {
   accountHolder: string;
   iban: string;
   taxId: string | null;
+  socialSecurityNumber: string | null;
 };
 
 // accountHolder and iban are required, so they pass through unchanged
@@ -58,7 +75,8 @@ export type BankDetailsPayload = {
 // (Ticket 5.11.5): the schema's transform already normalized it, so an
 // empty string here means "not supplied" and is converted to null —
 // the database, not an empty string, is what should represent a
-// missing Steuer-ID.
+// missing Steuer-ID. socialSecurityNumber (Ticket P1-A2) follows the
+// exact same empty-string-to-null rule.
 export function toBankDetailsPayload(
   values: BankDetailsFormValues,
 ): BankDetailsPayload {
@@ -66,5 +84,7 @@ export function toBankDetailsPayload(
     accountHolder: values.accountHolder,
     iban: values.iban,
     taxId: values.taxId === "" ? null : values.taxId,
+    socialSecurityNumber:
+      values.socialSecurityNumber === "" ? null : values.socialSecurityNumber,
   };
 }

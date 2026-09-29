@@ -47,6 +47,7 @@ export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDet
     accountHolder: "Anna Muster",
     ibanMasked: "••••••••••••••••••3000",
     taxIdMasked: "•••••••8901",
+    socialSecurityNumber: "65170839J003",
 
     insuranceType: "gesetzlich",
     insuranceStatus: "self",

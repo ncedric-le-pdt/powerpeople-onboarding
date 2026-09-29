@@ -27,6 +27,7 @@ type OfficeApplicantDetailRow = Record<string, unknown> & {
   email: string;
   iban: string | null;
   tax_id: string | null;
+  social_security_number: string | null;
 };
 
 type OfficeApplicantDocumentRow = {
@@ -90,6 +91,26 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_detail", () =
     // is service_role-only and never reachable from the browser.
     expect(row.iban).toBe("DE89370400440532013000");
     expect(row.tax_id).toBe("12345678901");
+  });
+
+  test("returns social_security_number unmasked when supplied (Ticket P1-A2)", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    await saveValidPersonalData(client, applicantId);
+    await saveValidBankDetails(client, applicantId, { socialSecurityNumber: "65170839J003" });
+
+    const row = await getDetail(applicantId);
+    expect(row.social_security_number).toBe("65170839J003");
+  });
+
+  test("returns social_security_number as NULL for an applicant who never supplied one", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    await saveValidPersonalData(client, applicantId);
+    await saveValidBankDetails(client, applicantId);
+
+    const row = await getDetail(applicantId);
+    expect(row).toHaveProperty("social_security_number", null);
   });
 
   test("reflects submitted status and submitted_at after a real submission", async () => {

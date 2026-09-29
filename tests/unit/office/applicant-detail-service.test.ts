@@ -58,6 +58,7 @@ const FULL_DETAIL_ROW = {
   account_holder: "Anna Muster",
   iban: "DE89370400440532013000",
   tax_id: "12345678901",
+  social_security_number: "65170839J003",
 
   insurance_type: "gesetzlich",
   insurance_status: "self",
@@ -159,6 +160,27 @@ describe("getOfficeApplicantDetail", () => {
     expect(result.detail.taxIdMasked).toBe("–");
   });
 
+  test("Sozialversicherungsnummer is passed through unmasked (Ticket P1-A2 business decision)", async () => {
+    mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.socialSecurityNumber).toBe("65170839J003");
+  });
+
+  test("a NULL Sozialversicherungsnummer (existing applicant) maps to null", async () => {
+    const row = { ...FULL_DETAIL_ROW, social_security_number: null };
+    mockRpcResponses({ detail: { data: [row] }, documents: { data: [] } });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.socialSecurityNumber).toBeNull();
+  });
+
   test("the DTO never exposes raw iban/tax_id keys or any token/security field", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
@@ -170,6 +192,7 @@ describe("getOfficeApplicantDetail", () => {
     expect(keys).not.toContain("iban");
     expect(keys).not.toContain("taxId");
     expect(keys).not.toContain("tax_id");
+    expect(keys).not.toContain("social_security_number");
     expect(keys).not.toContain("resumeTokenHash");
     expect(keys).not.toContain("resumeTokenId");
     expect(keys).not.toContain("storagePath");

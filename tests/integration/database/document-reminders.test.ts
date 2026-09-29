@@ -1110,6 +1110,30 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       expect(candidate!.is_eu_citizen).toBe(true);
     });
 
+    // Ticket P1-A2 — the optional Sozialversicherungsnummer never affects
+    // reminder candidacy, and is never part of a candidate row (which is
+    // what the reminder e-mail is built from).
+    test("social_security_number (NULL or supplied) never affects candidacy and never appears in a candidate row", async () => {
+      const withoutNumber = await freshEuApplicant();
+      const withNumber = await freshEuApplicant();
+      expectRpcSuccess(
+        await saveValidBankDetails(client, withNumber.applicantId, { socialSecurityNumber: "65170839J003" }),
+      );
+      await backdateFirstActivity(withoutNumber.applicantId, 49);
+      await backdateFirstActivity(withNumber.applicantId, 49);
+
+      const result = expectRpcSuccess(
+        await client.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard" }),
+      ) as Record<string, unknown>[];
+      const ids = result.map((r) => r.applicant_id);
+      expect(ids).toContain(withoutNumber.applicantId);
+      expect(ids).toContain(withNumber.applicantId);
+      for (const row of result) {
+        expect(Object.keys(row).sort()).toEqual(["applicant_id", "current_status", "email", "is_eu_citizen"]);
+      }
+      expect(JSON.stringify(result)).not.toContain("65170839J003");
+    });
+
     test("last_activity_at moving forward (subsequent activity) does not change first_activity_at or candidacy", async () => {
       const { applicantId } = await freshEuApplicant();
       await backdateFirstActivity(applicantId, 49);

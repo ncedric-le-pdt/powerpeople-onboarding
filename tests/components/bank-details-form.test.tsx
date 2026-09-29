@@ -21,11 +21,13 @@ const RESUME_TOKEN_ID = "11111111-1111-4111-8111-111111111111";
 const VALID_IBAN = "DE89370400440532013000";
 const VALID_TAX_ID = "01234567896";
 const MALFORMED_TAX_ID = "12345678901";
+const VALID_SOCIAL_SECURITY_NUMBER = "65170839J003";
 
 const EMPTY_INITIAL_VALUES: BankDetailsFormValues = {
   accountHolder: "",
   iban: "",
   taxId: "",
+  socialSecurityNumber: "",
 };
 
 function renderForm(initialValues: BankDetailsFormValues = EMPTY_INITIAL_VALUES) {
@@ -123,7 +125,12 @@ describe("BankDetailsForm", () => {
   test("clearing a previously saved Tax ID submits null", async () => {
     const user = userEvent.setup();
     mockedSaveAction.mockResolvedValue({ success: true });
-    renderForm({ accountHolder: "Max Mustermann", iban: VALID_IBAN, taxId: VALID_TAX_ID });
+    renderForm({
+      accountHolder: "Max Mustermann",
+      iban: VALID_IBAN,
+      taxId: VALID_TAX_ID,
+      socialSecurityNumber: "",
+    });
 
     const taxIdInput = screen.getByLabelText("Steuer-ID");
     expect(taxIdInput).toHaveValue(VALID_TAX_ID);
@@ -138,19 +145,89 @@ describe("BankDetailsForm", () => {
   });
 
   test("initial values restore correctly into every field", () => {
-    renderForm({ accountHolder: "Erika Musterfrau", iban: VALID_IBAN, taxId: VALID_TAX_ID });
+    renderForm({
+      accountHolder: "Erika Musterfrau",
+      iban: VALID_IBAN,
+      taxId: VALID_TAX_ID,
+      socialSecurityNumber: VALID_SOCIAL_SECURITY_NUMBER,
+    });
 
     expect(screen.getByLabelText("Kontoinhaber", { exact: false })).toHaveValue("Erika Musterfrau");
     expect(screen.getByLabelText("IBAN", { exact: false })).toHaveValue(VALID_IBAN);
     expect(screen.getByLabelText("Steuer-ID")).toHaveValue(VALID_TAX_ID);
+    expect(screen.getByLabelText("Sozialversicherungsnummer")).toHaveValue(
+      VALID_SOCIAL_SECURITY_NUMBER,
+    );
   });
 
-  test("required markers: account holder and IBAN are marked required, Tax ID is not", () => {
+  test("required markers: account holder and IBAN are marked required, Tax ID and Sozialversicherungsnummer are not", () => {
     renderForm();
 
     expect(screen.getByLabelText("Kontoinhaber", { exact: false })).toHaveAttribute("aria-required", "true");
     expect(screen.getByLabelText("IBAN", { exact: false })).toHaveAttribute("aria-required", "true");
     expect(screen.getByLabelText("Steuer-ID")).not.toHaveAttribute("aria-required");
+    expect(screen.getByLabelText("Sozialversicherungsnummer")).not.toHaveAttribute("aria-required");
+  });
+
+  test("Sozialversicherungsnummer sits directly under Steuer-ID and is described as optional", () => {
+    renderForm();
+
+    const inputs = screen.getAllByRole("textbox");
+    const taxIdIndex = inputs.indexOf(screen.getByLabelText("Steuer-ID"));
+    const socialSecurityNumberInput = screen.getByLabelText("Sozialversicherungsnummer");
+    expect(inputs.indexOf(socialSecurityNumberInput)).toBe(taxIdIndex + 1);
+
+    const describedBy = socialSecurityNumberInput.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)).toHaveTextContent(/^Optional\./);
+  });
+
+  test("Sozialversicherungsnummer is optional — empty is submitted as an empty string", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm();
+
+    await user.type(screen.getByLabelText("Kontoinhaber", { exact: false }), "Max Mustermann");
+    await user.type(screen.getByLabelText("IBAN", { exact: false }), VALID_IBAN);
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ socialSecurityNumber: "" }),
+    );
+  });
+
+  test("a Sozialversicherungsnummer with spaces and lowercase is submitted normalized", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm();
+
+    await user.type(screen.getByLabelText("Kontoinhaber", { exact: false }), "Max Mustermann");
+    await user.type(screen.getByLabelText("IBAN", { exact: false }), VALID_IBAN);
+    await user.type(screen.getByLabelText("Sozialversicherungsnummer"), "65 170839 j 003");
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ socialSecurityNumber: VALID_SOCIAL_SECURITY_NUMBER }),
+    );
+  });
+
+  test("an invalid Sozialversicherungsnummer is rejected with a German message", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Kontoinhaber", { exact: false }), "Max Mustermann");
+    await user.type(screen.getByLabelText("IBAN", { exact: false }), VALID_IBAN);
+    await user.type(screen.getByLabelText("Sozialversicherungsnummer"), "65170839J004");
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    expect(
+      await screen.findByText("Bitte geben Sie eine gültige Sozialversicherungsnummer ein."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
   });
 
   test("server error renders with role=alert", async () => {
@@ -200,6 +277,7 @@ describe("BankDetailsForm", () => {
     expect(screen.getByLabelText("Kontoinhaber", { exact: false })).toBeDisabled();
     expect(screen.getByLabelText("IBAN", { exact: false })).toBeDisabled();
     expect(screen.getByLabelText("Steuer-ID")).toBeDisabled();
+    expect(screen.getByLabelText("Sozialversicherungsnummer")).toBeDisabled();
 
     resolveAction({ success: true });
     await waitFor(() => expect(submitButton).not.toBeDisabled());

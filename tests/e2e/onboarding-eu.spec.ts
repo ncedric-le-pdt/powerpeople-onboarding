@@ -76,10 +76,16 @@ test.describe("EU applicant journey (Deutschland)", () => {
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
 
     // --- Bank/Tax --------------------------------------------------------
+    // Sozialversicherungsnummer (Ticket P1-A2) is present, not marked
+    // required, and described as optional.
+    const socialSecurityNumberInput = page.getByLabel("Sozialversicherungsnummer");
+    await expect(socialSecurityNumberInput).toBeVisible();
+    await expect(socialSecurityNumberInput).not.toHaveAttribute("aria-required", "true");
+    await expect(page.getByText(/^Optional\. Die 12-stellige Nummer/)).toBeVisible();
     await fillBankTaxStep(page, {
       accountHolder: "Anaïs Testperson",
       iban: "DE89370400440532013000",
-      // Tax ID deliberately left empty — optional.
+      // Tax ID and Sozialversicherungsnummer deliberately left empty — optional.
     });
     await clickSaveAndContinue(page);
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/additional-info$`));
@@ -131,6 +137,8 @@ test.describe("EU applicant journey (Deutschland)", () => {
     await expect(page.getByText("Gültige Arbeitserlaubnis")).toHaveCount(0);
     // Masked IBAN, missing Tax ID placeholder.
     await expect(page.getByText(maskTrailing4("DE89370400440532013000"))).toBeVisible();
+    // The (empty) Sozialversicherungsnummer row is still listed.
+    await expect(page.getByText("Sozialversicherungsnummer")).toBeVisible();
     await expect(page.getByText("1 von 1 erforderlichen Dokumenten hochgeladen.")).toBeVisible();
     await expect(page.getByText(/Ausweis|Reisepass/)).toHaveCount(0);
 
@@ -162,6 +170,14 @@ test.describe("EU applicant journey (Deutschland)", () => {
     await expect(
       page.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt."),
     ).toBeVisible({ timeout: 15_000 });
+
+    // Submitted without a Sozialversicherungsnummer: stored as NULL.
+    const { data: storedProfile } = await serviceClient
+      .from("applicant_profiles")
+      .select("social_security_number")
+      .eq("applicant_id", applicant.applicantId)
+      .single();
+    expect(storedProfile?.social_security_number).toBeNull();
 
     // --- Final state: submitted, read-only, edit links gone --------------
     await expect(page.getByRole("link", { name: "Bearbeiten" })).toHaveCount(0);

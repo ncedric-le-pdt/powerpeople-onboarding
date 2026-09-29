@@ -11,6 +11,7 @@ import {
 import { uploadInputFor } from "../helpers/e2e/documents";
 import { saveValidPersonalData } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
+import { maskTrailing4 } from "@/lib/utils/masking";
 
 // Non-EU applicant journey (Kamerun) through the real browser. UX
 // refinement ticket, Change 3: the old "Besitzen Sie einen gültigen
@@ -68,10 +69,18 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     await clickSaveAndContinue(page);
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
 
+    // Sozialversicherungsnummer (Ticket P1-A2): a wrong check digit is
+    // rejected in place; a valid number typed with spaces and a
+    // lowercase letter is accepted and stored normalized.
     await fillBankTaxStep(page, {
       accountHolder: "Jean Testperson",
       iban: "DE89370400440532013000",
+      socialSecurityNumber: "65170839J004",
     });
+    await clickSaveAndContinue(page);
+    await expect(page.getByText("Bitte geben Sie eine gültige Sozialversicherungsnummer ein.")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
+    await page.getByLabel("Sozialversicherungsnummer").fill("65 170839 j 003");
     await clickSaveAndContinue(page);
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/additional-info$`));
 
@@ -121,6 +130,11 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/review$`));
 
+    // Review shows the Sozialversicherungsnummer masked, never in full.
+    await expect(page.getByText("Sozialversicherungsnummer")).toBeVisible();
+    await expect(page.getByText(maskTrailing4("65170839J003"))).toBeVisible();
+    expect(await page.locator("body").innerText()).not.toContain("65170839J003");
+
     // Review shows only the permit date that was actually supplied.
     await expect(page.getByText("Aufenthaltstitel gültig bis")).toBeVisible();
     await expect(page.getByText("01.01.2028")).toBeVisible();
@@ -140,6 +154,17 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     await expect(
       page.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt."),
     ).toBeVisible({ timeout: 15_000 });
+
+    // Submitted read-only view still masks it; the database holds the
+    // normalized compact form.
+    await expect(page.getByText(maskTrailing4("65170839J003"))).toBeVisible();
+    expect(await page.locator("body").innerText()).not.toContain("65170839J003");
+    const { data: storedProfile } = await serviceClient
+      .from("applicant_profiles")
+      .select("social_security_number")
+      .eq("applicant_id", applicant.applicantId)
+      .single();
+    expect(storedProfile?.social_security_number).toBe("65170839J003");
   });
 
   test("neither permit date is required — Additional Info can be saved with both left empty", async ({

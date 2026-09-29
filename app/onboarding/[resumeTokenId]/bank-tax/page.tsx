@@ -38,6 +38,7 @@ export default async function BankTaxPage({
     accountHolder: draft?.accountHolder ?? "",
     iban: draft?.iban ?? "",
     taxId: draft?.taxId ?? "",
+    socialSecurityNumber: draft?.socialSecurityNumber ?? "",
   };
 
   return (

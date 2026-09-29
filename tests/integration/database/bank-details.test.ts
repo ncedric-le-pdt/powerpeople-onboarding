@@ -83,6 +83,78 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_bank_details", () => {
     expect(data?.tax_id).toBeNull();
   });
 
+  // Ticket P1-A2 — optional Sozialversicherungsnummer.
+  async function loadSocialSecurityNumber(applicantId: string) {
+    const { data, error } = await client
+      .from("applicant_profiles")
+      .select("social_security_number")
+      .eq("applicant_id", applicantId)
+      .single();
+    expect(error).toBeNull();
+    return data?.social_security_number;
+  }
+
+  test("a fresh applicant's social_security_number is NULL (no default, no backfill)", async () => {
+    const applicantId = await freshApplicant();
+    expect(await loadSocialSecurityNumber(applicantId)).toBeNull();
+  });
+
+  test("social_security_number can be null", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(await saveValidBankDetails(client, applicantId, { socialSecurityNumber: null }));
+    expect(await loadSocialSecurityNumber(applicantId)).toBeNull();
+  });
+
+  test("a valid social_security_number persists exactly as given (already normalized by the schema)", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(
+      await saveValidBankDetails(client, applicantId, { socialSecurityNumber: "65170839J003" }),
+    );
+    expect(await loadSocialSecurityNumber(applicantId)).toBe("65170839J003");
+  });
+
+  test("clearing an existing social_security_number back to null succeeds", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(
+      await saveValidBankDetails(client, applicantId, { socialSecurityNumber: "65170839J003" }),
+    );
+    expectRpcSuccess(await saveValidBankDetails(client, applicantId, { socialSecurityNumber: null }));
+    expect(await loadSocialSecurityNumber(applicantId)).toBeNull();
+  });
+
+  test("social_security_number is saved independently of tax_id", async () => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(
+      await saveValidBankDetails(client, applicantId, {
+        taxId: "86095742719",
+        socialSecurityNumber: "65170839J003",
+      }),
+    );
+    const { data } = await client
+      .from("applicant_profiles")
+      .select("tax_id, social_security_number")
+      .eq("applicant_id", applicantId)
+      .single();
+    expect(data).toEqual({ tax_id: "86095742719", social_security_number: "65170839J003" });
+  });
+
+  test("a submitted applicant cannot write social_security_number (P0003) and the stored value is unchanged", async () => {
+    const applicantId = await freshApplicant();
+    await completeEuApplicantProfile(client, applicantId);
+    expectRpcSuccess(
+      await client.rpc("submit_applicant_onboarding", {
+        p_applicant_id: applicantId,
+        p_information_correct: true,
+        p_privacy_notice_acknowledged: true,
+        p_document_authenticity_confirmed: false,
+        p_privacy_notice_version: "test-v1",
+      }),
+    );
+    const result = await saveValidBankDetails(client, applicantId, { socialSecurityNumber: "65170839J003" });
+    expectRpcError(result, "P0003");
+    expect(await loadSocialSecurityNumber(applicantId)).toBeNull();
+  });
+
   test("duplicate IBAN across two applicants is allowed at the DB layer (schema validates format, not uniqueness)", async () => {
     const first = await freshApplicant();
     const second = await freshApplicant();

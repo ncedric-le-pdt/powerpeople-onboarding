@@ -5,13 +5,18 @@ type InputProps = InputHTMLAttributes<HTMLInputElement> & {
   label: string;
   error?: string;
   required?: boolean;
+  /** Optional helper text shown below the field (before any error). */
+  hint?: string;
 };
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, required, className, id, ...props }, ref) => {
+  ({ label, error, required, hint, className, id, ...props }, ref) => {
     const generatedId = useId();
     const inputId = id ?? generatedId;
     const errorId = `${inputId}-error`;
+    const hintId = `${inputId}-hint`;
+    const describedBy =
+      [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(" ") || undefined;
 
     return (
       <div className="flex flex-col gap-1.5">
@@ -35,10 +40,15 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             className,
           )}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
+          aria-describedby={describedBy}
           aria-required={required || undefined}
           {...props}
         />
+        {hint && (
+          <p id={hintId} className="text-sm text-brand-muted">
+            {hint}
+          </p>
+        )}
         {error && (
           <p id={errorId} className="text-sm text-red-600">
             {error}
