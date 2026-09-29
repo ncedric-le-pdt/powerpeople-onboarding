@@ -232,9 +232,15 @@ test.describe("Magic-link consumption", () => {
     await page.goto(recoveryUrlPath(minted.rawToken));
     await page.goto(recoveryUrlPath(minted.rawToken));
 
-    // The genuine, later, explicit action still succeeds.
+    // The genuine, later, explicit action still succeeds: a never-started
+    // applicant lands on the welcome route. Asserting the positive
+    // destination (not merely "not /invalid", which passes before the
+    // submission has even finished) also guarantees the consumption
+    // transaction has completed before the tracker deletes the
+    // applicant — otherwise that delete can deadlock against it.
     await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
-    await expect(page).not.toHaveURL(/\/recover\/invalid$/);
+    await expect(page).toHaveURL(/\/onboarding\/[^/]+$/);
+    await expect(page.getByRole("heading", { name: "Willkommen bei PowerPeople!" })).toBeVisible();
   });
 
   test("issuing a second token invalidates the first", async ({ page, serviceClient, tracker }) => {
@@ -249,9 +255,11 @@ test.describe("Magic-link consumption", () => {
     await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).toHaveURL(/\/onboarding\/recover\/invalid$/);
 
+    // Positive destination, for the same reason as the prefetch test above.
     await page.goto(recoveryUrlPath(second.rawToken));
     await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
-    await expect(page).not.toHaveURL(/\/recover\/invalid$/);
+    await expect(page).toHaveURL(/\/onboarding\/[^/]+$/);
+    await expect(page.getByRole("heading", { name: "Willkommen bei PowerPeople!" })).toBeVisible();
   });
 
   test("an expired token fails, but only after the confirmation page is submitted", async ({
