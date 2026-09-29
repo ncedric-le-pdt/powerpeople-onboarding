@@ -267,6 +267,20 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — anon", () => {
     const { error } = await anon().from(table).delete().eq("id", ZERO_UUID);
     expect(error).not.toBeNull();
   });
+
+  // Ticket P1-A2: the Sozialversicherungsnummer column specifically.
+  test("anon cannot SELECT, INSERT or UPDATE applicant_profiles.social_security_number (42501)", async () => {
+    expectPermissionDenied(await anon().from("applicant_profiles").select("social_security_number").limit(1));
+    expectPermissionDenied(
+      await anon().from("applicant_profiles").insert({ applicant_id: ZERO_UUID, social_security_number: "65170839J003" }),
+    );
+    expectPermissionDenied(
+      await anon()
+        .from("applicant_profiles")
+        .update({ social_security_number: "65170839J003" })
+        .eq("applicant_id", ZERO_UUID),
+    );
+  });
 });
 
 describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — authenticated (real signed-in test user)", () => {
@@ -330,6 +344,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — authenticated (
   test.each(BUSINESS_TABLES)("authenticated cannot SELECT from %s", async (table) => {
     const { error } = await authedClient.from(table).select("*").limit(1);
     expect(error).not.toBeNull();
+  });
+
+  // Ticket P1-A2: the Sozialversicherungsnummer column specifically.
+  test("authenticated cannot SELECT, INSERT or UPDATE applicant_profiles.social_security_number (42501)", async () => {
+    expectPermissionDenied(await authedClient.from("applicant_profiles").select("social_security_number").limit(1));
+    expectPermissionDenied(
+      await authedClient
+        .from("applicant_profiles")
+        .insert({ applicant_id: ZERO_UUID, social_security_number: "65170839J003" }),
+    );
+    expectPermissionDenied(
+      await authedClient
+        .from("applicant_profiles")
+        .update({ social_security_number: "65170839J003" })
+        .eq("applicant_id", ZERO_UUID),
+    );
   });
 });
 
@@ -492,6 +522,103 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
       `select has_column_privilege('service_role', 'public.applicant_profiles', 'social_security_number', 'SELECT') as can_select`,
     );
     expect(rows[0].can_select).toBe(true);
+  });
+
+  // Ticket P1-A2 follow-up: 20261005090000 revokes all table-level
+  // privileges on applicant_profiles from anon/authenticated before the
+  // column is added, because production carried historical table-level
+  // grants for both roles (a table-level grant covers every column,
+  // including new ones).
+  const TABLE_PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
+  const COLUMN_PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "REFERENCES"];
+
+  async function applicantProfilesPrivileges(
+    queryable: Pick<Pool, "query">,
+    role: string,
+  ): Promise<{ table: string[]; socialSecurityNumberColumn: string[] }> {
+    const { rows } = await queryable.query(
+      `select
+         array(select p from unnest($2::text[]) p
+               where has_table_privilege($1, 'public.applicant_profiles', p)) as table_privileges,
+         array(select p from unnest($3::text[]) p
+               where has_column_privilege($1, 'public.applicant_profiles', 'social_security_number', p)) as column_privileges`,
+      [role, TABLE_PRIVILEGES, COLUMN_PRIVILEGES],
+    );
+    return { table: rows[0].table_privileges, socialSecurityNumberColumn: rows[0].column_privileges };
+  }
+
+  test.each(["anon", "authenticated"])(
+    "%s has no table privileges on applicant_profiles and no privilege on social_security_number",
+    async (role) => {
+      expect(await applicantProfilesPrivileges(dbPool, role)).toEqual({ table: [], socialSecurityNumberColumn: [] });
+    },
+  );
+
+  test("service_role keeps column-level SELECT on every applicant_profiles column the application reads", async () => {
+    const { rows } = await dbPool.query(
+      `select a.attname
+       from pg_attribute a
+       where a.attrelid = 'public.applicant_profiles'::regclass and a.attnum > 0 and not a.attisdropped
+         and has_column_privilege('service_role', 'public.applicant_profiles', a.attname, 'SELECT')`,
+    );
+    const readable = rows.map((row: { attname: string }) => row.attname);
+    for (const column of [
+      "applicant_id",
+      "account_holder",
+      "iban",
+      "tax_id",
+      "social_security_number",
+      "branch",
+      "work_permit_valid_until",
+    ]) {
+      expect(readable).toContain(column);
+    }
+  });
+
+  test("the table-level revoke is a no-op on a fresh database (idempotent, rolled back)", async () => {
+    const connection = await dbPool.connect();
+    const aclSnapshot = `select
+         (select relacl::text from pg_class where oid = 'public.applicant_profiles'::regclass) as table_acl,
+         array(select attname || '=' || coalesce(attacl::text, '')
+               from pg_attribute
+               where attrelid = 'public.applicant_profiles'::regclass and attnum > 0 and not attisdropped
+               order by attnum) as column_acls`;
+    try {
+      await connection.query("begin");
+      const before = (await connection.query(aclSnapshot)).rows[0];
+      await connection.query("revoke all on table public.applicant_profiles from anon, authenticated");
+      const after = (await connection.query(aclSnapshot)).rows[0];
+      expect(after).toEqual(before);
+    } finally {
+      await connection.query("rollback");
+      connection.release();
+    }
+  });
+
+  test("the table-level revoke removes production-style historical grants from the new column (simulated, rolled back)", async () => {
+    const connection = await dbPool.connect();
+    try {
+      await connection.query("begin");
+      // Reproduce the production drift found by the deployment preflight.
+      await connection.query("grant all on table public.applicant_profiles to anon, authenticated");
+      expect((await applicantProfilesPrivileges(connection, "anon")).socialSecurityNumberColumn).toEqual(
+        COLUMN_PRIVILEGES,
+      );
+      const serviceRoleBefore = await applicantProfilesPrivileges(connection, "service_role");
+
+      await connection.query("revoke all on table public.applicant_profiles from anon, authenticated");
+
+      for (const role of ["anon", "authenticated"]) {
+        expect(await applicantProfilesPrivileges(connection, role)).toEqual({
+          table: [],
+          socialSecurityNumberColumn: [],
+        });
+      }
+      expect(await applicantProfilesPrivileges(connection, "service_role")).toEqual(serviceRoleBefore);
+    } finally {
+      await connection.query("rollback");
+      connection.release();
+    }
   });
 
   test("the previous 4-argument update_bank_details no longer exists (Ticket P1-A2)", async () => {

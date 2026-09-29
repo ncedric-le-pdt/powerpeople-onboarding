@@ -32,11 +32,24 @@
 -- tax_id). service_role is granted SELECT on the new column so
 -- loadBankDetailsDraft can read it; anon/authenticated get nothing.
 --
+-- Table-level privileges for anon/authenticated are revoked first. A
+-- fresh database never grants them, so there this is a no-op; but the
+-- production preflight found historical table-level grants for both
+-- roles on applicant_profiles (from database default privileges), and
+-- a table-level grant automatically covers every column — including a
+-- newly added one. Revoking before the column is added means the
+-- Sozialversicherungsnummer is never selectable, insertable or
+-- updatable by anon/authenticated. Scoped to this table only: other
+-- tables, default privileges, RLS policies and service_role are
+-- untouched (the wider privilege drift is a separate follow-up).
+--
 -- Both functions keep SECURITY DEFINER, search_path = '', and full
 -- schema qualification. Privileges are restated explicitly — revoke
 -- from public, anon, and authenticated, grant execute to service_role
 -- only — so a recreated function never inherits EXECUTE for anon/
 -- authenticated from database default privileges.
+
+revoke all on table public.applicant_profiles from anon, authenticated;
 
 alter table public.applicant_profiles
   add column social_security_number text;
