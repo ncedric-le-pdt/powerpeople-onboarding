@@ -1,5 +1,6 @@
 "use server";
 
+import { refresh } from "next/cache";
 import { verifyOfficeSession } from "@/lib/office/session";
 import {
   getOfficeDocumentDownloadUrl,
@@ -40,6 +41,23 @@ const ZVOOVE_EXPORT_HISTORY_ERROR_MESSAGE =
 // §16). session.userId (never a browser-supplied value) is the only
 // source for the office_user_id these mutations record.
 
+/**
+ * Verify/reject refresh the page from inside the Server Action
+ * (next/cache refresh()), so the updated page travels back in the same
+ * response as the action result and is applied together with it.
+ *
+ * Previously the client awaited the action and then called
+ * router.refresh() as a second, separately dispatched router action. In
+ * production builds that refresh intermittently fetched the correct,
+ * already-updated RSC payload (confirmed in CI traces and server logs)
+ * but the router never committed it, so the row kept showing
+ * "Hochgeladen" with its review buttons until a full reload. Only called
+ * on success: a failed mutation changed nothing worth re-rendering.
+ */
+function refreshAfterDocumentReview(): void {
+  refresh();
+}
+
 export async function verifyDocumentAction(
   applicantId: string,
   documentId: string,
@@ -49,7 +67,11 @@ export async function verifyDocumentAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  return verifyOfficeDocument(applicantId, documentId, session.userId, session.branch);
+  const result = await verifyOfficeDocument(applicantId, documentId, session.userId, session.branch);
+  if (result.success) {
+    refreshAfterDocumentReview();
+  }
+  return result;
 }
 
 export async function rejectDocumentAction(
@@ -62,7 +84,11 @@ export async function rejectDocumentAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  return rejectOfficeDocument(applicantId, documentId, session.userId, rejectionReason, session.branch);
+  const result = await rejectOfficeDocument(applicantId, documentId, session.userId, rejectionReason, session.branch);
+  if (result.success) {
+    refreshAfterDocumentReview();
+  }
+  return result;
 }
 
 export async function requestDocumentDownloadAction(

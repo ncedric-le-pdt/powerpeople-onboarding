@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { RejectDocumentDialog } from "@/components/office/reject-document-dialog";
 import {
@@ -27,12 +26,13 @@ type DocumentActionsProps = {
  * "not yet uploaded" placeholder rows). 'pending_upload' can never be
  * opened either — it was never confirmed, so its Storage object isn't
  * guaranteed to exist/match (see document-review-service.ts's own
- * DOWNLOADABLE_STATUSES). Every action re-fetches server state via
- * router.refresh() on success — nothing here optimistically updates the
- * row itself.
+ * DOWNLOADABLE_STATUSES). Verify/reject never update the row themselves
+ * and never call router.refresh(): their Server Actions refresh the page
+ * server-side on success (next/cache refresh()), so the updated row
+ * arrives in the same response as the action result — see
+ * refreshAfterDocumentReview in the actions file for why.
  */
 export function DocumentActions({ applicantId, documentId, status }: DocumentActionsProps) {
-  const router = useRouter();
   const [isDownloading, setIsDownloading] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -95,9 +95,7 @@ export function DocumentActions({ applicantId, documentId, status }: DocumentAct
     setIsVerifying(false);
     if (!result.success) {
       setActionError(result.error);
-      return;
     }
-    router.refresh();
   }
 
   function openRejectDialog() {
@@ -121,7 +119,6 @@ export function DocumentActions({ applicantId, documentId, status }: DocumentAct
     }
     setRejectDialogOpen(false);
     setRejectReason("");
-    router.refresh();
   }
 
   return (

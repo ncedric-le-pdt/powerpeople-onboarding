@@ -116,7 +116,10 @@ describe("DocumentActions", () => {
     );
   });
 
-  test("clicking Als geprüft markieren verifies the document and refreshes on success", async () => {
+  // The page refresh now happens inside the Server Action itself
+  // (next/cache refresh()) — the component must no longer dispatch a
+  // second, separate router.refresh() (see actions.ts).
+  test("clicking Als geprüft markieren verifies the document without a separate client router.refresh()", async () => {
     const user = userEvent.setup();
     mockedVerify.mockResolvedValue({ success: true });
 
@@ -124,7 +127,8 @@ describe("DocumentActions", () => {
     await user.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
 
     expect(mockedVerify).toHaveBeenCalledWith(APPLICANT_ID, DOCUMENT_ID);
-    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("button", { name: "Als geprüft markieren" })).toBeEnabled();
+    expect(refreshMock).not.toHaveBeenCalled();
   });
 
   test("a failed verify shows an error and does not refresh", async () => {
@@ -147,7 +151,7 @@ describe("DocumentActions", () => {
     expect(screen.getByRole("heading", { name: "Dokument ablehnen" })).toBeInTheDocument();
   });
 
-  test("submitting the reject dialog with a reason rejects the document, closes the dialog, and refreshes", async () => {
+  test("submitting the reject dialog with a reason rejects the document and closes the dialog, without a separate client router.refresh()", async () => {
     const user = userEvent.setup();
     mockedReject.mockResolvedValue({ success: true });
 
@@ -157,7 +161,7 @@ describe("DocumentActions", () => {
     await user.click(screen.getByRole("button", { name: "Dokument ablehnen" }));
 
     expect(mockedReject).toHaveBeenCalledWith(APPLICANT_ID, DOCUMENT_ID, "Bild ist unscharf");
-    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(refreshMock).not.toHaveBeenCalled();
     expect(screen.queryByRole("heading", { name: "Dokument ablehnen" })).not.toBeInTheDocument();
   });
 
