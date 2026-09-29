@@ -238,6 +238,56 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
       expectRpcSuccess(result);
     });
 
+    // Ticket P1-A2 — the optional Sozialversicherungsnummer never gates
+    // submission, whether left NULL (every existing applicant) or supplied.
+    test("Sozialversicherungsnummer left null still allows a successful submission (optional)", async () => {
+      const { applicantId } = await createSyntheticApplicant(client);
+      tracker.track(applicantId);
+      await completeEuApplicantProfile(client, applicantId);
+      const { data } = await client
+        .from("applicant_profiles")
+        .select("social_security_number")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(data?.social_security_number).toBeNull();
+
+      expectRpcSuccess(
+        await client.rpc("submit_applicant_onboarding", {
+          p_applicant_id: applicantId,
+          ...VALID_DECLARATIONS,
+        }),
+      );
+      const { data: applicant } = await client
+        .from("applicants")
+        .select("status, current_step")
+        .eq("id", applicantId)
+        .single();
+      expect(applicant?.status).toBe("submitted");
+      expect(applicant?.current_step).toBeGreaterThanOrEqual(8);
+    });
+
+    test("a supplied Sozialversicherungsnummer also submits successfully and is kept", async () => {
+      const { applicantId } = await createSyntheticApplicant(client);
+      tracker.track(applicantId);
+      await completeEuApplicantProfile(client, applicantId);
+      expectRpcSuccess(
+        await saveValidBankDetails(client, applicantId, { socialSecurityNumber: "65170839J003" }),
+      );
+
+      expectRpcSuccess(
+        await client.rpc("submit_applicant_onboarding", {
+          p_applicant_id: applicantId,
+          ...VALID_DECLARATIONS,
+        }),
+      );
+      const { data } = await client
+        .from("applicant_profiles")
+        .select("social_security_number")
+        .eq("applicant_id", applicantId)
+        .single();
+      expect(data?.social_security_number).toBe("65170839J003");
+    });
+
     // Regression test (production bug, 20260825000000_fix_desired_start_date_
     // completeness_check.sql): Ticket 5.11.3 made desiredStartDate optional
     // at the schema level (lib/onboarding/employment-schema.ts — "empty is
@@ -411,6 +461,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     expectRpcError(
       await client.rpc("update_bank_details", {
         p_applicant_id: applicantId, p_account_holder: "x", p_iban: "DE89370400440532013000", p_tax_id: null,
+        p_social_security_number: "65170839J003",
       }),
       "P0003",
     );

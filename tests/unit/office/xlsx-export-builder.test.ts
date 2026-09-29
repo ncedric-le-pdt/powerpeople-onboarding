@@ -171,6 +171,22 @@ describe("buildMitarbeiterdatenWorkbookBuffer", () => {
     expect(cellByKey(sheet, 2, "apprenticeshipCompanyName").value).toBeNull();
   });
 
+  test("never includes the Sozialversicherungsnummer (Ticket P1-A2: deliberately out of the XLSX)", async () => {
+    const detail = buildOfficeApplicantDetail({ socialSecurityNumber: "65170839J003" });
+    const buffer = await buildMitarbeiterdatenWorkbookBuffer([{ detail, meta: META }]);
+
+    const sheet = await readBackFirstSheet(buffer);
+    const cellTexts: string[] = [];
+    sheet.eachRow((row) => {
+      row.eachCell((cell) => {
+        cellTexts.push(String(cell.value));
+      });
+    });
+    expect(cellTexts.some((text) => text.includes("Sozialversicherung"))).toBe(false);
+    expect(cellTexts.some((text) => text.includes("65170839J003"))).toBe(false);
+    expect(cellTexts.some((text) => text.includes("J003"))).toBe(false);
+  });
+
   test("a masked IBAN/tax-id placeholder ('–', from a null raw value) becomes a blank cell, not the literal dash", async () => {
     const detail = buildOfficeApplicantDetail({ ibanMasked: "–", taxIdMasked: "–" });
     const buffer = await buildMitarbeiterdatenWorkbookBuffer([{ detail, meta: META }]);

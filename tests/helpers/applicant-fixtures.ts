@@ -168,12 +168,14 @@ export type BankDetailsOverrides = Partial<{
   accountHolder: string;
   iban: string;
   taxId: string | null;
+  socialSecurityNumber: string | null;
 }>;
 
 const DEFAULT_BANK_DETAILS: Required<BankDetailsOverrides> = {
   accountHolder: "Max Mustermann",
   iban: "DE89370400440532013000",
   taxId: null,
+  socialSecurityNumber: null,
 };
 
 export async function saveValidBankDetails(
@@ -187,6 +189,7 @@ export async function saveValidBankDetails(
     p_account_holder: values.accountHolder,
     p_iban: values.iban,
     p_tax_id: values.taxId,
+    p_social_security_number: values.socialSecurityNumber,
   });
 }
 

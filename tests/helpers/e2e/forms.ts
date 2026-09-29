@@ -136,6 +136,7 @@ export type BankDetailsInput = {
   accountHolder: string;
   iban: string;
   taxId?: string;
+  socialSecurityNumber?: string;
 };
 
 export async function fillBankTaxStep(page: Page, input: BankDetailsInput): Promise<void> {
@@ -143,6 +144,9 @@ export async function fillBankTaxStep(page: Page, input: BankDetailsInput): Prom
   await page.getByLabel("IBAN", { exact: false }).fill(input.iban);
   if (input.taxId) {
     await page.getByLabel("Steuer-ID", { exact: false }).fill(input.taxId);
+  }
+  if (input.socialSecurityNumber) {
+    await page.getByLabel("Sozialversicherungsnummer").fill(input.socialSecurityNumber);
   }
 }
 

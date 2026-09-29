@@ -252,6 +252,10 @@ function buildBankDetailsSection(draft: BankDetailsDraft, resumeTokenId: string)
       { label: "Kontoinhaber", value: displayValue(draft.accountHolder) },
       { label: "IBAN", value: maskTrailing4(draft.iban) },
       { label: "Steuer-ID", value: maskTrailing4(draft.taxId) },
+      {
+        label: "Sozialversicherungsnummer",
+        value: maskTrailing4(draft.socialSecurityNumber),
+      },
     ],
   };
 }

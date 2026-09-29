@@ -23,4 +23,22 @@ describe("ApplicantBankTaxSection", () => {
     expect(container.textContent).not.toContain("DE89370400440532013000");
     expect(container.textContent).not.toContain("12345678901");
   });
+
+  test("renders the full Sozialversicherungsnummer (deliberately unmasked for Office)", () => {
+    render(
+      <ApplicantBankTaxSection
+        detail={buildOfficeApplicantDetail({ socialSecurityNumber: "65170839J003" })}
+      />,
+    );
+
+    expect(screen.getByText("Sozialversicherungsnummer")).toBeInTheDocument();
+    expect(screen.getByText("65170839J003")).toBeInTheDocument();
+  });
+
+  test("shows 'Nicht angegeben' when no Sozialversicherungsnummer was supplied", () => {
+    render(<ApplicantBankTaxSection detail={buildOfficeApplicantDetail({ socialSecurityNumber: null })} />);
+
+    expect(screen.getByText("Sozialversicherungsnummer")).toBeInTheDocument();
+    expect(screen.getByText("Nicht angegeben")).toBeInTheDocument();
+  });
 });

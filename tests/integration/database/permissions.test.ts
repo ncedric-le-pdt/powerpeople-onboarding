@@ -50,7 +50,10 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   },
   {
     name: "update_bank_details",
-    args: { p_applicant_id: ZERO_UUID, p_account_holder: "x", p_iban: "DE89370400440532013000", p_tax_id: null },
+    args: {
+      p_applicant_id: ZERO_UUID, p_account_holder: "x", p_iban: "DE89370400440532013000", p_tax_id: null,
+      p_social_security_number: null,
+    },
   },
   {
     name: "update_additional_info",
@@ -444,6 +447,58 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
     const { error } = await client.from("applicants").delete().eq("id", applicantId);
     expect(error).not.toBeNull();
     expect(error?.code).toBe("42501");
+  });
+
+  // Ticket P1-A2 recreated both functions (drop + create). Checked
+  // directly in the catalog, not just via PostgREST, so a recreated
+  // function can never silently pick up EXECUTE for anon/authenticated
+  // from database default privileges, or lose SECURITY DEFINER / the
+  // empty search_path.
+  test.each([
+    "public.update_bank_details(uuid, text, text, text, text)",
+    "public.office_get_applicant_detail(uuid, public.branch_enum)",
+  ])("recreated function %s: service_role-only EXECUTE, SECURITY DEFINER, empty search_path", async (signature) => {
+    const { rows } = await dbPool.query(
+      `select
+         has_function_privilege('anon', $1::regprocedure, 'EXECUTE') as anon_can_execute,
+         has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') as authenticated_can_execute,
+         has_function_privilege('service_role', $1::regprocedure, 'EXECUTE') as service_role_can_execute,
+         p.prosecdef as security_definer,
+         p.proconfig as config,
+         exists (
+           select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+           where acl.grantee = 0 and acl.privilege_type = 'EXECUTE'
+         ) as public_can_execute
+       from pg_proc p
+       where p.oid = $1::regprocedure`,
+      [signature],
+    );
+    expect(rows).toEqual([
+      {
+        anon_can_execute: false,
+        authenticated_can_execute: false,
+        service_role_can_execute: true,
+        security_definer: true,
+        config: ['search_path=""'],
+        public_can_execute: false,
+      },
+    ]);
+  });
+
+  test("service_role has column-level SELECT on applicant_profiles.social_security_number (Ticket P1-A2)", async () => {
+    // Same explicit column-grant model as tax_id (20260731110527_bank_tax_id_access.sql):
+    // loadBankDetailsDraft reads this column directly as service_role.
+    const { rows } = await dbPool.query(
+      `select has_column_privilege('service_role', 'public.applicant_profiles', 'social_security_number', 'SELECT') as can_select`,
+    );
+    expect(rows[0].can_select).toBe(true);
+  });
+
+  test("the previous 4-argument update_bank_details no longer exists (Ticket P1-A2)", async () => {
+    const { rows } = await dbPool.query(
+      `select to_regprocedure('public.update_bank_details(uuid, text, text, text)') as old_signature`,
+    );
+    expect(rows[0].old_signature).toBeNull();
   });
 
   test("no public (unauthenticated Postgres role) execution leakage on any business RPC", async () => {

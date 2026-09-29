@@ -74,6 +74,15 @@ export function BankDetailsForm({
         {...register("taxId")}
       />
 
+      <Input
+        label="Sozialversicherungsnummer"
+        hint="Optional. Die 12-stellige Nummer finden Sie z. B. auf Ihrem Sozialversicherungsausweis."
+        autoComplete="off"
+        error={errors.socialSecurityNumber?.message}
+        disabled={isSubmitting}
+        {...register("socialSecurityNumber")}
+      />
+
       {serverError && (
         <p role="alert" className="text-sm text-red-600">
           {serverError}

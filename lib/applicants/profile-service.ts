@@ -222,6 +222,7 @@ export type BankDetailsDraft = {
   accountHolder: string | null;
   iban: string | null;
   taxId: string | null;
+  socialSecurityNumber: string | null;
 };
 
 /**
@@ -241,7 +242,7 @@ export async function loadBankDetailsDraft(
 
   const { data, error } = await supabase
     .from("applicant_profiles")
-    .select("account_holder, iban, tax_id")
+    .select("account_holder, iban, tax_id, social_security_number")
     .eq("applicant_id", applicantId)
     .maybeSingle();
 
@@ -260,6 +261,7 @@ export async function loadBankDetailsDraft(
     accountHolder: data.account_holder,
     iban: data.iban,
     taxId: data.tax_id,
+    socialSecurityNumber: data.social_security_number,
   };
 }
 
@@ -287,6 +289,7 @@ export async function saveBankDetails(
     p_account_holder: payload.accountHolder,
     p_iban: payload.iban,
     p_tax_id: payload.taxId,
+    p_social_security_number: payload.socialSecurityNumber,
   });
 
   if (error) {

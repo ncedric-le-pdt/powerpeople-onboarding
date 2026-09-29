@@ -70,6 +70,14 @@ export type OfficeApplicantDetail = {
   ibanMasked: string;
   /** Never the raw value — see maskTrailing4. */
   taxIdMasked: string;
+  /**
+   * The full, unmasked value (Ticket P1-A2) — unlike iban/tax_id, a
+   * deliberate business decision: authorized Office staff need the
+   * actual number for HR/payroll processing until it is transferred to
+   * Zvoove automatically. Rendered only by the Office applicant detail
+   * page; never logged, and never added to any export (XLSX/ZIP).
+   */
+  socialSecurityNumber: string | null;
 
   insuranceType: string | null;
   insuranceStatus: string | null;
@@ -132,6 +140,7 @@ type OfficeGetApplicantDetailRpcRow = {
   account_holder: string | null;
   iban: string | null;
   tax_id: string | null;
+  social_security_number: string | null;
 
   insurance_type: string | null;
   insurance_status: string | null;
@@ -218,6 +227,7 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     accountHolder: row.account_holder,
     ibanMasked: maskTrailing4(row.iban),
     taxIdMasked: maskTrailing4(row.tax_id),
+    socialSecurityNumber: row.social_security_number,
 
     insuranceType: row.insurance_type,
     insuranceStatus: row.insurance_status,
@@ -254,8 +264,11 @@ function mapDocumentRow(row: OfficeGetApplicantDocumentsRpcRow): OfficeApplicant
  * data-access path for /office/applicants/[applicantId]. Neither RPC is
  * ever called with broader intent than this function exposes: iban and
  * tax_id are masked here, before the DTO is constructed — the raw
- * values never leave this function. resume_token_hash/resume_token_id/
- * storage_path are never selected by either RPC in the first place.
+ * values never leave this function. social_security_number is the one
+ * deliberate exception (Ticket P1-A2): passed through unmasked for the
+ * Office detail page only (see OfficeApplicantDetail).
+ * resume_token_hash/resume_token_id/storage_path are never selected by
+ * either RPC in the first place.
  *
  * Three distinct outcomes, never collapsed into each other:
  *  - `{ status: "found", detail }` — a real, existing applicant.

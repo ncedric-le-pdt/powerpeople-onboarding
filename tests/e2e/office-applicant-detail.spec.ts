@@ -50,6 +50,7 @@ test.describe("Office applicant detail", () => {
       accountHolder: "Anna Muster",
       iban: "DE89370400440532013000",
       taxId: "12345678901",
+      socialSecurityNumber: "65170839J003",
     });
 
     // Seed one required document requirement and confirm a real upload
@@ -118,6 +119,10 @@ test.describe("Office applicant detail", () => {
     const bodyText = await page.locator("body").innerText();
     expect(bodyText).not.toContain("DE89370400440532013000");
     expect(bodyText).not.toContain("12345678901");
+    // The Sozialversicherungsnummer is deliberately shown in full to
+    // authorized Office users (Ticket P1-A2).
+    await expect(page.getByText("Sozialversicherungsnummer")).toBeVisible();
+    await expect(page.getByText("65170839J003", { exact: true })).toBeVisible();
 
     // Document state is displayed, and no storage path leaks anywhere.
     await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
