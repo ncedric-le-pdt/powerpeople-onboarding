@@ -1,14 +1,9 @@
 import { Fragment } from "react";
 import { DetailSection } from "@/components/office/detail-section";
-import { DocumentActions } from "@/components/office/document-actions";
+import { ReviewableDocumentRow } from "@/components/office/reviewable-document-row";
 import { MissingDocumentsRequestDialog } from "@/components/office/missing-documents-request-dialog";
 import { DocumentReminderHistoryDialog } from "@/components/office/document-reminder-history-dialog";
-import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
-import {
-  displayValue,
-  formatDocumentStatusLabel,
-  formatDocumentTypeLabel,
-} from "@/lib/office/applicant-detail-labels";
+import { displayValue } from "@/lib/office/applicant-detail-labels";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
 import type { OfficeDocumentHistoryItem } from "@/lib/office/document-review-service";
@@ -22,9 +17,10 @@ type ApplicantDocumentsSectionProps = {
 const TABLE_COLUMN_COUNT = 5;
 
 /**
- * Öffnen/Prüfen/Ablehnen (Ticket 5.13.3) live entirely in DocumentActions,
- * the only client-rendered piece of an otherwise server-rendered table —
- * same "small client island" pattern as ApplicantTable/SortButton. No
+ * Öffnen/Prüfen/Ablehnen (Ticket 5.13.3) live in DocumentActions, inside
+ * ReviewableDocumentRow — the client-rendered current row and its
+ * rejection reason, which show a successful review's returned state
+ * immediately (see that component). History stays server-rendered. No
  * other action (Ersetzen, Herunterladen-as-a-permanent-link, applicant-
  * workflow actions) exists here; download is a short-lived signed URL
  * requested through DocumentActions, never a stored/rendered link.
@@ -87,34 +83,11 @@ export function ApplicantDocumentsSection({ applicantId, documents, history }: A
                 const rowKey = `${document.requirementId}-${document.documentId ?? "none"}`;
                 return (
                   <Fragment key={rowKey}>
-                    <tr>
-                      <td className="py-2 pr-4 font-medium text-brand-charcoal">
-                        {formatDocumentTypeLabel(document.documentType)}
-                      </td>
-                      <td className="py-2 pr-4 text-brand-muted">{document.isRequired ? "Ja" : "Nein"}</td>
-                      <td className="py-2 pr-4 text-brand-muted">
-                        <span className="flex items-center gap-1.5">
-                          <DocumentStatusIcon status={document.status} />
-                          {formatDocumentStatusLabel(document.status)}
-                        </span>
-                      </td>
-                      <td className="py-2 pr-4 text-brand-muted">{formatGermanDateTime(document.uploadedAt)}</td>
-                      <td className="py-2 pr-4">
-                        <DocumentActions
-                          applicantId={applicantId}
-                          documentId={document.documentId}
-                          status={document.status}
-                        />
-                      </td>
-                    </tr>
-                    {document.status === "rejected" && document.rejectionReason && (
-                      <tr>
-                        <td colSpan={TABLE_COLUMN_COUNT} className="pb-2 pl-0 pr-4 text-sm">
-                          <span className="text-brand-muted">Ablehnungsgrund: </span>
-                          <span className="text-brand-charcoal">{displayValue(document.rejectionReason)}</span>
-                        </td>
-                      </tr>
-                    )}
+                    <ReviewableDocumentRow
+                      applicantId={applicantId}
+                      document={document}
+                      columnCount={TABLE_COLUMN_COUNT}
+                    />
                     {requirementHistory.length > 0 && (
                       <tr>
                         <td colSpan={TABLE_COLUMN_COUNT} className="pb-3 pl-0 pr-4">

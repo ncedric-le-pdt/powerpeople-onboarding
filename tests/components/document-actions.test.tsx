@@ -118,7 +118,7 @@ describe("DocumentActions", () => {
 
   test("clicking Als geprüft markieren verifies the document and refreshes on success", async () => {
     const user = userEvent.setup();
-    mockedVerify.mockResolvedValue({ success: true });
+    mockedVerify.mockResolvedValue({ success: true, document: { status: "verified", rejectionReason: null } });
 
     render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" />);
     await user.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
@@ -149,7 +149,7 @@ describe("DocumentActions", () => {
 
   test("submitting the reject dialog with a reason rejects the document, closes the dialog, and refreshes", async () => {
     const user = userEvent.setup();
-    mockedReject.mockResolvedValue({ success: true });
+    mockedReject.mockResolvedValue({ success: true, document: { status: "rejected", rejectionReason: "Bild ist unscharf" } });
 
     render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" />);
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));
@@ -195,5 +195,39 @@ describe("DocumentActions", () => {
 
     await user.type(screen.getByLabelText(/Ablehnungsgrund/), "x");
     expect(screen.getByRole("button", { name: "Dokument ablehnen" })).toBeEnabled();
+  });
+  test("a successful verify hands the returned state to onReviewed; a failed one does not", async () => {
+    const user = userEvent.setup();
+    const onReviewed = vi.fn();
+    mockedVerify.mockResolvedValueOnce({ success: false, error: "Fehler." });
+    mockedVerify.mockResolvedValueOnce({ success: true, document: { status: "verified", rejectionReason: null } });
+    render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" onReviewed={onReviewed} />);
+
+    await user.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Fehler.");
+    expect(onReviewed).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
+    expect(onReviewed).toHaveBeenCalledTimes(1);
+    expect(onReviewed).toHaveBeenCalledWith({ status: "verified", rejectionReason: null });
+    expect(mockedVerify).toHaveBeenCalledTimes(2);
+  });
+
+  test("a successful reject hands the returned state to onReviewed; a failed one does not", async () => {
+    const user = userEvent.setup();
+    const onReviewed = vi.fn();
+    mockedReject.mockResolvedValueOnce({ success: false, error: "Ablehnung fehlgeschlagen." });
+    mockedReject.mockResolvedValueOnce({ success: true, document: { status: "rejected", rejectionReason: "Bild ist unscharf" } });
+    render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" onReviewed={onReviewed} />);
+
+    await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+    await user.type(screen.getByLabelText(/Ablehnungsgrund/), "Bild ist unscharf");
+    await user.click(screen.getByRole("button", { name: "Dokument ablehnen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ablehnung fehlgeschlagen.");
+    expect(onReviewed).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Dokument ablehnen" }));
+    expect(onReviewed).toHaveBeenCalledTimes(1);
+    expect(onReviewed).toHaveBeenCalledWith({ status: "rejected", rejectionReason: "Bild ist unscharf" });
   });
 });

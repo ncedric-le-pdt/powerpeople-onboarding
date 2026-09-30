@@ -9,6 +9,7 @@ import {
   requestDocumentDownloadAction,
   verifyDocumentAction,
 } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
+import type { OfficeReviewedDocumentState } from "@/lib/office/document-review-service";
 
 type DocumentStatus = "pending_upload" | "uploaded" | "verified" | "rejected" | "superseded";
 
@@ -16,6 +17,12 @@ type DocumentActionsProps = {
   applicantId: string;
   documentId: string | null;
   status: DocumentStatus | null;
+  /**
+   * Called with the committed state after a successful verify/reject, so
+   * the row can show it immediately (see ReviewableDocumentRow). Never
+   * called for a failed action.
+   */
+  onReviewed?: (document: OfficeReviewedDocumentState) => void;
 };
 
 /**
@@ -27,11 +34,12 @@ type DocumentActionsProps = {
  * "not yet uploaded" placeholder rows). 'pending_upload' can never be
  * opened either — it was never confirmed, so its Storage object isn't
  * guaranteed to exist/match (see document-review-service.ts's own
- * DOWNLOADABLE_STATUSES). Every action re-fetches server state via
- * router.refresh() on success — nothing here optimistically updates the
- * row itself.
+ * DOWNLOADABLE_STATUSES). Nothing here updates the row optimistically:
+ * only after a successful verify/reject is the committed state (returned
+ * by the Server Action) handed to onReviewed, and router.refresh() is
+ * still requested for the rest of the page.
  */
-export function DocumentActions({ applicantId, documentId, status }: DocumentActionsProps) {
+export function DocumentActions({ applicantId, documentId, status, onReviewed }: DocumentActionsProps) {
   const router = useRouter();
   const [isDownloading, setIsDownloading] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -97,6 +105,10 @@ export function DocumentActions({ applicantId, documentId, status }: DocumentAct
       setActionError(result.error);
       return;
     }
+    onReviewed?.(result.document);
+    // Secondary, server-rendered parts of the page (e.g. document
+    // history) still come from a refresh; the row's own status and
+    // controls no longer depend on it.
     router.refresh();
   }
 
@@ -121,6 +133,7 @@ export function DocumentActions({ applicantId, documentId, status }: DocumentAct
     }
     setRejectDialogOpen(false);
     setRejectReason("");
+    onReviewed?.(result.document);
     router.refresh();
   }
 
