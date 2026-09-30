@@ -165,7 +165,7 @@ test.describe("Office dashboard overview", () => {
     // Clicking an item in Neu eingereicht opens the correct applicant
     // detail page.
     await recentSection.getByText(`${marker}MissingInfo Test`).click();
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${missingInfoId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${missingInfoId}\\?from=dashboard-recent&`));
     await expect(page.getByRole("heading", { name: `${marker}MissingInfo Test` })).toBeVisible();
   });
 
