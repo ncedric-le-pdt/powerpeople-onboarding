@@ -5,8 +5,6 @@ import type { Branch } from "@/lib/data/branches";
 const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
 const STALE_STATE_ERROR_MESSAGE =
   "Dieser Prüfstatus hat sich zwischenzeitlich geändert. Bitte laden Sie die Seite neu.";
-const REQUIRED_DOCUMENTS_NOT_VERIFIED_MESSAGE =
-  "Es müssen zunächst alle erforderlichen Dokumente geprüft und bestätigt werden, bevor der Bewerber als exportbereit markiert werden kann.";
 const INVALID_REASON_ERROR_MESSAGE = "Bitte geben Sie einen gültigen Rückfragegrund an.";
 
 const MAX_CLARIFICATION_REASON_LENGTH = 2000;
@@ -87,20 +85,13 @@ type OfficeGetApplicantWorkflowHistoryRpcRow = {
  * conflict — the applicant is no longer in an active review state, or
  * the requested transition isn't valid from the current one) gets its
  * own message because "reload the page" is genuinely actionable
- * feedback; P0006 (Ticket T11 — the required-document gate on the
- * export_ready transition specifically) gets its own distinct, actually-
- * actionable message rather than falling into the generic P0003 "reload
- * the page" bucket, since reloading fixes nothing here; everything else
- * (including P0002 "workflow/applicant not found", which a browser-
+ * feedback; everything else (including P0002 "workflow/applicant not found", which a browser-
  * supplied id should never legitimately trigger) collapses to one
  * generic message, matching document-review-service.ts's mapMutationError.
  */
 function mapMutationError(code: string | undefined): string {
   if (code === "P0003") {
     return STALE_STATE_ERROR_MESSAGE;
-  }
-  if (code === "P0006") {
-    return REQUIRED_DOCUMENTS_NOT_VERIFIED_MESSAGE;
   }
   return GENERIC_ERROR_MESSAGE;
 }

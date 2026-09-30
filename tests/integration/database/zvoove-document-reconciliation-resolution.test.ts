@@ -103,11 +103,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove_resolve_document_export_rec
   }
 
   async function acquireClaim(applicantId: string): Promise<string> {
+    // A full export moves the applicant to exported (even with a document
+    // outstanding); every later document retry is a documents_only claim.
+    const { data: workflow } = await client.from("applicant_office_workflow").select("status").eq("applicant_id", applicantId).single();
     const claimed = expectRpcSuccess(
       await client.rpc("zvoove_export_acquire_claim", {
         p_applicant_id: applicantId,
         p_office_branch: "Mannheim",
         p_office_user_id: officeUserId,
+        p_scope: workflow!.status === "exported" ? "documents_only" : "full",
       }),
     ) as Array<Record<string, unknown>>;
     return claimed[0].export_claim_token as string;

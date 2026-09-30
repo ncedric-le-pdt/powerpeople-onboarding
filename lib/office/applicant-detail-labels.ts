@@ -14,6 +14,7 @@ import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requ
 import type { OfficeApplicantDocumentStatus } from "@/lib/office/applicant-detail-service";
 import type {
   ZvooveDocumentExportStatus,
+  ZvooveExportAttemptScope,
   ZvooveExportAttemptStatus,
 } from "@/lib/office/zvoove-export-history-service";
 import type { ExportErrorCode, ExportFieldName } from "@/lib/zvoove/outbound/errors";
@@ -149,6 +150,11 @@ export function formatZvooveAttemptStatusLabel(status: ZvooveExportAttemptStatus
   return ZVOOVE_ATTEMPT_STATUS_LABELS[status] ?? status;
 }
 
+/** Which kind of Zvoove attempt this was, for the Exportverlauf. */
+export function formatZvooveAttemptScopeLabel(scope: ZvooveExportAttemptScope): string {
+  return scope === "documents_only" ? "Dokumentenübertragung" : "Bewerberübertragung";
+}
+
 const ZVOOVE_DOCUMENT_EXPORT_STATUS_LABELS: Record<ZvooveDocumentExportStatus, string> = {
   pending: "Ausstehend",
   success: "Erfolgreich",
@@ -196,7 +202,6 @@ export function formatZvooveExportFieldLabel(fieldName: string): string {
 const ZVOOVE_EXPORT_ERROR_EXPLANATIONS: Record<ExportErrorCode, string> = {
   export_not_available: "Für diesen Bewerber war keine zvoove-Übertragung möglich (z. B. keine zvoove-Verknüpfung).",
   applicant_not_exportable: "Der Bewerber war zu diesem Zeitpunkt nicht exportbereit.",
-  required_documents_not_verified: "Nicht alle erforderlichen Dokumente waren geprüft.",
   personalnummer_mismatch: "Die Personalnummer passte nicht zum zvoove-Datensatz.",
   personalnummer_mismatch_after_fallback: "Die Personalnummer passte auch nach erneuter Suche nicht zum zvoove-Datensatz.",
   zvoove_identity_reconciliation_required: "Der zvoove-Datensatz konnte nicht eindeutig zugeordnet werden.",

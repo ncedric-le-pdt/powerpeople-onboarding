@@ -435,7 +435,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
           errorHttpStatus: 400,
         }),
       );
-      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: claimToken1, p_status: "partial_success" }));
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: claimToken1, p_status: "failed" }));
 
       // A later, unrelated attempt records the SAME document, SAME checksum,
       // but routed to AE (Ticket T11.4's temporary override) and settling
@@ -517,7 +517,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
       expect(rows[0].status).toBe("partial_success");
     });
 
-    test("partial_success never transitions the workflow to exported â€” it stays at export_ready", async () => {
+    test("a full attempt's partial_success (structured phase ok, a document outstanding) still moves the workflow to exported, with its workflow event", async () => {
       const { applicantId } = await exportReadyLinkedApplicant();
       const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
       const claimToken = claimed[0].export_claim_token as string;
@@ -525,10 +525,24 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
       expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: claimToken, p_status: "partial_success" }));
 
       const { data: workflow } = await client.from("applicant_office_workflow").select("status").eq("applicant_id", applicantId).single();
-      expect(workflow!.status).toBe("export_ready");
+      expect(workflow!.status).toBe("exported");
 
       const { data: events } = await client.from("applicant_workflow_events").select("to_status").eq("applicant_id", applicantId);
-      expect(events!.some((e) => e.to_status === "exported")).toBe(false);
+      expect(events!.filter((e) => e.to_status === "exported")).toHaveLength(1);
+
+      const { data: attempt } = await client.from("applicant_zvoove_export_attempts").select("status").eq("claim_token", claimToken).single();
+      expect(attempt!.status).toBe("partial_success");
+    });
+
+    test.each(["failed", "verification_failed"])("a full attempt finalized as %s never moves the workflow", async (status) => {
+      const { applicantId } = await exportReadyLinkedApplicant();
+      const claimed = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      const claimToken = claimed[0].export_claim_token as string;
+
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: claimToken, p_status: status }));
+
+      const { data: workflow } = await client.from("applicant_office_workflow").select("status").eq("applicant_id", applicantId).single();
+      expect(workflow!.status).toBe("export_ready");
     });
 
     test("still releases the claim on partial_success, exactly like every other terminal status", async () => {

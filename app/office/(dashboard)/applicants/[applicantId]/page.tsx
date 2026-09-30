@@ -13,6 +13,8 @@ import { ApplicantDocumentsSection } from "@/components/office/applicant-documen
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import { getOfficeApplicantDocumentHistory } from "@/lib/office/document-review-service";
+import { getOfficeDocumentExportStates } from "@/lib/office/document-export-state-service";
+import { ApplicantExportStateProvider } from "@/components/office/applicant-export-state";
 import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
 import { parseApplicantNavigationContext, type ApplicantNavigationContext } from "@/lib/office/applicant-navigation";
 import { getOfficeApplicantNavigation, type OfficeApplicantNavigation } from "@/lib/office/applicant-navigation-service";
@@ -96,27 +98,36 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
   const { detail } = result;
   const history = await getOfficeApplicantDocumentHistory(applicantId, session.branch);
   const navigationContext = parseApplicantNavigationContext(await searchParams);
-  const [workflow, workflowHistory, navigation] = await Promise.all([
+  const [workflow, workflowHistory, navigation, documentExportStates] = await Promise.all([
     getOfficeApplicantWorkflow(applicantId, session.branch),
     getOfficeApplicantWorkflowHistory(applicantId, session.branch),
     loadNavigation(applicantId, session.branch, navigationContext),
+    getOfficeDocumentExportStates(applicantId, session.branch),
   ]);
 
   return (
-    <div className="flex flex-col gap-6">
-      <ApplicantDetailHeader
-        detail={detail}
-        navigation={navigation ? <ApplicantNavigation {...navigation} /> : undefined}
-      />
-      <ApplicantWorkflowSection applicantId={applicantId} workflow={workflow} history={workflowHistory} />
-      <ApplicantOverviewSection detail={detail} />
-      <ApplicantPersonalDataSection detail={detail} />
-      <ApplicantAddressSection detail={detail} />
-      <ApplicantEmploymentSection detail={detail} />
-      <ApplicantBankTaxSection detail={detail} />
-      <ApplicantAdditionalInfoSection detail={detail} />
-      <ApplicantDocumentsSection applicantId={applicantId} documents={detail.documents} history={history} />
-      <ApplicantSubmissionSection detail={detail} />
-    </div>
+    <ApplicantExportStateProvider>
+      <div className="flex flex-col gap-6">
+        <ApplicantDetailHeader
+          detail={detail}
+          navigation={navigation ? <ApplicantNavigation {...navigation} /> : undefined}
+        />
+        <ApplicantWorkflowSection applicantId={applicantId} workflow={workflow} history={workflowHistory} />
+        <ApplicantOverviewSection detail={detail} />
+        <ApplicantPersonalDataSection detail={detail} />
+        <ApplicantAddressSection detail={detail} />
+        <ApplicantEmploymentSection detail={detail} />
+        <ApplicantBankTaxSection detail={detail} />
+        <ApplicantAdditionalInfoSection detail={detail} />
+        <ApplicantDocumentsSection
+          applicantId={applicantId}
+          documents={detail.documents}
+          history={history}
+          exportStates={documentExportStates}
+          workflowStatus={workflow?.status ?? null}
+        />
+        <ApplicantSubmissionSection detail={detail} />
+      </div>
+    </ApplicantExportStateProvider>
   );
 }

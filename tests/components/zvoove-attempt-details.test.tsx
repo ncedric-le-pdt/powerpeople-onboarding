@@ -9,6 +9,7 @@ const BASE: ZvooveExportAttemptEntry = {
   createdAt: "2026-09-28T08:00:00Z",
   resolvedAt: "2026-09-28T08:00:05Z",
   status: "success",
+  scope: "full",
   personalnummer: "100007164",
   errorCode: null,
   attemptedFields: ["birthDate", "birthCountryCode", "citizenshipCountryCode", "gender", "maritalStatus", "address.streetAddress"],

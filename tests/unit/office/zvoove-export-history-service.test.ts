@@ -103,6 +103,7 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
             created_at: "2026-09-22T07:26:47Z",
             resolved_at: "2026-09-22T07:26:49Z",
             status: "success",
+            scope: "documents_only",
             personalnummer: "100007136",
             error_code: null,
             attempted_fields: ["birthDate", "gender"],
@@ -141,6 +142,7 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
         createdAt: "2026-09-22T07:26:47Z",
         resolvedAt: "2026-09-22T07:26:49Z",
         status: "success",
+        scope: "documents_only",
         personalnummer: "100007136",
         errorCode: null,
         attemptedFields: ["birthDate", "gender"],
@@ -181,6 +183,20 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
     expect(result[0].actorName).toBeNull();
     expect(result[0].resolvedAt).toBeNull();
     expect(JSON.stringify(result)).not.toContain("user-gone");
+  });
+
+  test("attempts recorded before scope existed (no scope value) read as full", async () => {
+    mockTables({
+      applicant_profiles: IN_BRANCH,
+      applicant_zvoove_export_attempts: {
+        data: [{ id: "att-1", applicant_id: APPLICANT_ID, created_at: "2026-09-22T00:00:00Z", resolved_at: null, status: "success", scope: null, personalnummer: "1", error_code: null, attempted_fields: [], initiated_by: null }],
+        error: null,
+      },
+      applicant_zvoove_document_exports: { data: [], error: null },
+    });
+
+    const result = await getOfficeApplicantZvooveExportHistory(APPLICANT_ID, "Mannheim");
+    expect(result[0].scope).toBe("full");
   });
 
   test("an office_users lookup failure throws the generic error, never a partial entry", async () => {
@@ -274,6 +290,7 @@ describe("getOfficeZvooveExportAttemptDetails", () => {
     created_at: "2026-09-28T08:00:00Z",
     resolved_at: "2026-09-28T08:00:05Z",
     status: "partial_success",
+    scope: "documents_only",
     personalnummer: "100007164",
     error_code: null,
     attempted_fields: ["gender"],
@@ -307,6 +324,7 @@ describe("getOfficeZvooveExportAttemptDetails", () => {
       createdAt: "2026-09-28T08:00:00Z",
       resolvedAt: "2026-09-28T08:00:05Z",
       status: "partial_success",
+      scope: "documents_only",
       personalnummer: "100007164",
       errorCode: null,
       attemptedFields: ["gender"],
