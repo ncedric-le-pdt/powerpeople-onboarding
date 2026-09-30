@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
@@ -17,9 +18,8 @@ import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
 // Covers the database half of the flow end to end: submit with a
 // document missing → the reminder job picks the submitted applicant up →
 // a sent reminder opens exactly the named document for upload → upload
-// → nothing missing any more → no further reminder; and that none of
-// this ever makes the applicant export-ready while a required document
-// is not verified.
+// → nothing missing any more → no further reminder; and that this
+// document lifecycle stays independent of the incremental Zvoove export.
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
@@ -212,16 +212,20 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
       expect(await candidateIds("infection_protection")).not.toContain(applicantId);
     });
 
+    // Since the incremental Zvoove export, export_ready/exported describe
+    // the profile transfer only; an outstanding document still needs the
+    // applicant, so the workflow status is not a reminder filter.
     test.each(["export_ready", "exported"])(
-      "a submitted applicant whose Office workflow is already %s is never a candidate",
+      "a submitted applicant whose Office workflow is already %s is still a candidate",
       async (workflowStatus) => {
         const { applicantId } = await submittedWithMissingDocument();
-        await backdate(applicantId, "first_activity_at", 49);
+        await backdate(applicantId, "first_activity_at", 7 * 24 + 1);
         await dbPool.query("update public.applicant_office_workflow set status = $2 where applicant_id = $1", [
           applicantId,
           workflowStatus,
         ]);
-        expect(await candidateIds("standard")).not.toContain(applicantId);
+        expect(await candidateIds("standard")).toContain(applicantId);
+        expect(await candidateIds("infection_protection")).toContain(applicantId);
       },
     );
 
@@ -373,7 +377,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
     });
   });
 
-  describe("Zvoove / export-ready gate is unchanged", () => {
+  // Compatibility with the incremental Zvoove export
+  // (20261006090000_zvoove_incremental_export.sql): the applicant/profile
+  // export never waits for documents, and a Nachreichung document follows
+  // its own lifecycle — review, then a later documents_only transfer.
+  describe("incremental Zvoove export compatibility", () => {
+    const CHECKSUM = "a".repeat(64);
+
     function transitionToExportReady(applicantId: string) {
       return client.rpc("office_transition_applicant_workflow", {
         p_applicant_id: applicantId,
@@ -383,45 +393,110 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
       });
     }
 
-    test("submitted + missing required document is not export-ready (predicate false, transition P0006)", async () => {
-      const { applicantId } = await submittedWithMissingDocument();
+    async function claimToken(applicantId: string, scope: "full" | "documents_only"): Promise<string> {
+      const rows = expectRpcSuccess(
+        await client.rpc("zvoove_export_acquire_claim", {
+          p_applicant_id: applicantId,
+          p_office_branch: "Mannheim",
+          p_office_user_id: officeUserId,
+          p_scope: scope,
+        }),
+      ) as Array<Record<string, unknown>>;
+      expect(rows).toHaveLength(1);
+      return rows[0].export_claim_token as string;
+    }
 
-      const { data: verified } = await client.rpc("applicant_required_documents_verified", {
-        p_applicant_id: applicantId,
-      });
-      expect(verified).toBe(false);
-      expectRpcError(await transitionToExportReady(applicantId), "P0006");
+    async function workflowStatus(applicantId: string): Promise<string> {
+      const { rows } = await dbPool.query("select status from public.applicant_office_workflow where applicant_id = $1", [
+        applicantId,
+      ]);
+      return rows[0].status;
+    }
+
+    async function applicantStatus(applicantId: string): Promise<string> {
+      const { rows } = await dbPool.query("select status from public.applicants where id = $1", [applicantId]);
+      return rows[0].status;
+    }
+
+    async function exportStates(applicantId: string): Promise<Map<string, string>> {
+      const rows = expectRpcSuccess(
+        await client.rpc("office_get_document_export_states", {
+          p_applicant_id: applicantId,
+          p_office_branch: "Mannheim",
+        }),
+      ) as Array<{ document_id: string; export_state: string }>;
+      return new Map(rows.map((row) => [row.document_id, row.export_state]));
+    }
+
+    /** Scenario A's path: submitted with the Infektionsschutzbelehrung missing, then fully exported. */
+    async function exportedWithMissingDocument(): Promise<{ applicantId: string; email: string }> {
+      const applicant = await submittedWithMissingDocument();
+      expectRpcSuccess(await transitionToExportReady(applicant.applicantId));
+      expectRpcSuccess(
+        await client.rpc("zvoove_create_link", {
+          p_applicant_id: applicant.applicantId,
+          p_personalnummer: `nachreichung-test-${Date.now()}-${randomUUID()}`,
+          p_resource_type: "candidate",
+          p_zvoove_resource_id: "300000001",
+          p_zvoove_office_id: 100,
+        }),
+      );
+      const token = await claimToken(applicant.applicantId, "full");
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "success" }));
+      return applicant;
+    }
+
+    afterEach(async () => {
+      // Document-export evidence is RESTRICT-protected by design; clear it before the tracker cleanup.
+      const applicantIds = tracker.getTrackedApplicantIds();
+      if (applicantIds.length > 0) {
+        await dbPool.query(
+          `delete from public.applicant_zvoove_document_exports
+           where applicant_document_id in (select id from public.applicant_documents where applicant_id = any($1::uuid[]))`,
+          [applicantIds],
+        );
+      }
     });
 
-    test("a document supplied via Nachreichung but not yet verified still does not make it export-ready", async () => {
+    test("A: submitted with a required document missing → export_ready, full export and exported all succeed", async () => {
+      const { applicantId } = await exportedWithMissingDocument();
+
+      expect(await workflowStatus(applicantId)).toBe("exported");
+      expect(await applicantStatus(applicantId)).toBe("submitted");
+      expect((await completion(applicantId)).is_complete).toBe(false);
+    });
+
+    test("an uploaded but unverified Nachreichung document does not block export_ready either", async () => {
       const { applicantId, email } = await submittedWithMissingDocument();
       await automaticReminder(applicantId, email, "infection_protection", ["infection_protection_instruction"], "sent");
       await uploadAndConfirm(applicantId, await requirementIdFor(applicantId, "infection_protection_instruction"));
 
-      expectRpcError(await transitionToExportReady(applicantId), "P0006");
+      expectRpcSuccess(await transitionToExportReady(applicantId));
     });
 
-    test("the export claim itself is refused while a required document is unverified, even if the workflow were export_ready", async () => {
-      const { applicantId } = await submittedWithMissingDocument();
-      await dbPool.query("update public.applicant_office_workflow set status = 'export_ready' where applicant_id = $1", [
-        applicantId,
-      ]);
+    test("B: an exported applicant with a document still missing remains a reminder candidate and can be opened for Nachreichung", async () => {
+      const { applicantId, email } = await exportedWithMissingDocument();
+      await backdate(applicantId, "first_activity_at", 7 * 24 + 1);
+      expect(await candidateIds("infection_protection")).toContain(applicantId);
 
-      const claim = await client.rpc("zvoove_export_acquire_claim", {
-        p_applicant_id: applicantId,
-        p_office_branch: "Mannheim",
-        p_office_user_id: officeUserId,
-      });
-      expectRpcError(claim, "P0006");
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
+      expectRpcError(await prepareUpload(applicantId, requirementId), "P0003");
+      await automaticReminder(applicantId, email, "infection_protection", ["infection_protection_instruction"], "sent");
+      expectRpcSuccess(await prepareUpload(applicantId, requirementId));
+      expect(await candidateIds("infection_protection")).not.toContain(applicantId);
     });
 
-    test("once Office verifies the supplied document, the normal export_ready transition succeeds (complete path unchanged)", async () => {
-      const { applicantId, email } = await submittedWithMissingDocument();
+    test("C: the supplied document is reviewed and then transferred on its own; profile and workflow are untouched", async () => {
+      const { applicantId, email } = await exportedWithMissingDocument();
       await automaticReminder(applicantId, email, "infection_protection", ["infection_protection_instruction"], "sent");
       const documentId = await uploadAndConfirm(
         applicantId,
         await requirementIdFor(applicantId, "infection_protection_instruction"),
       );
+
+      // Profile stays locked while the document is supplied.
+      expectRpcError(await saveValidEmployment(client, applicantId, { desiredStartDate: "2027-02-01" }), "P0003");
+
       expectRpcSuccess(
         await client.rpc("office_verify_applicant_document", {
           p_office_branch: "Mannheim",
@@ -430,8 +505,58 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
           p_office_user_id: officeUserId,
         }),
       );
+      expect((await exportStates(applicantId)).get(documentId)).toBe("not_exported");
 
-      expectRpcSuccess(await transitionToExportReady(applicantId));
+      const token = await claimToken(applicantId, "documents_only");
+      expectRpcSuccess(
+        await client.rpc("zvoove_export_record_document_result", {
+          p_claim_token: token,
+          p_applicant_id: applicantId,
+          p_applicant_document_id: documentId,
+          p_sha256_checksum: CHECKSUM,
+          p_resolved_resource_type: "candidate",
+          p_resolved_resource_id: "300000001",
+          p_document_route: "GB",
+          p_status: "success",
+          p_error_code: null,
+          p_error_http_status: null,
+          p_zvoove_kontakt_id: 9,
+          p_zvoove_contact_id: 5,
+          p_zvoove_contact_db_id: 0,
+        }),
+      );
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: token, p_status: "success" }));
+
+      expect((await exportStates(applicantId)).get(documentId)).toBe("exported");
+      expect(await workflowStatus(applicantId)).toBe("exported");
+      expect(await applicantStatus(applicantId)).toBe("submitted");
+    });
+
+    test("D: rejecting a supplied document leaves the exported state alone and keeps the replacement possible", async () => {
+      const { applicantId, email } = await exportedWithMissingDocument();
+      await automaticReminder(applicantId, email, "infection_protection", ["infection_protection_instruction"], "sent");
+      const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");
+      const documentId = await uploadAndConfirm(applicantId, requirementId);
+
+      expectRpcSuccess(
+        await client.rpc("office_reject_applicant_document", {
+          p_office_branch: "Mannheim",
+          p_applicant_id: applicantId,
+          p_document_id: documentId,
+          p_office_user_id: officeUserId,
+          p_rejection_reason: "Bild ist unscharf, bitte erneut hochladen.",
+        }),
+      );
+
+      expect(await workflowStatus(applicantId)).toBe("exported");
+      const stillOpen = expectRpcSuccess(
+        await client.rpc("applicant_has_open_document_request", {
+          p_applicant_id: applicantId,
+          p_requirement_id: requirementId,
+        }),
+      );
+      expect(stillOpen).toBe(true);
+      expectRpcSuccess(await prepareUpload(applicantId, requirementId));
     });
   });
 });

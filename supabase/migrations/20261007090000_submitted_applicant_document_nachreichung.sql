@@ -38,26 +38,30 @@
 --      applicant's Documents page is unchanged (in_progress applicants
 --      already have full upload access through the ordinary path).
 --   3) internal_list_automatic_reminder_candidates — additionally
---      returns a *submitted* applicant, bounded to:
---        - submitted within the last 14 days (the infection_protection
---          deadline is 7 days after first activity, so every category's
---          deadline for a fresh submission still falls inside this
---          window; it also keeps the job from rescanning every
---          historical submission on every 15-minute run, since
---          applicants never leave 'submitted' through any RPC today),
---        - whose Office workflow is not already export_ready/exported
---          (Office has already decided the file is complete enough to
---          proceed; reminding the applicant then would be incorrect).
+--      returns a *submitted* applicant submitted within the last 14
+--      days (the infection_protection deadline is 7 days after first
+--      activity, so every category's deadline for a fresh submission
+--      still falls inside this window; it also keeps the job from
+--      rescanning every historical submission on every 15-minute run,
+--      since applicants never leave 'submitted' through any RPC today).
+--      The Office workflow status is deliberately NOT a filter: since
+--      20261006090000_zvoove_incremental_export.sql, export_ready/
+--      exported describe the applicant/profile transfer only, and
+--      documents follow their own lifecycle (a profile can be exported
+--      while a required document is still outstanding and later be
+--      transferred on its own), so an exported applicant who still has
+--      an outstanding document is reminded like any other.
 --      Thresholds, the once-per-category claim exclusivity, and the
 --      application-layer "is anything actually missing" check are all
 --      untouched, so reminders still stop as soon as nothing is missing
 --      and a category that was already sent (in_progress or submitted)
 --      is never sent again.
 --
--- Zvoove/export safety: applicant_required_documents_verified, the
--- export_ready transition gate, and the export-claim gate are not
--- touched. Submitting with missing documents never makes an applicant
--- export-ready.
+-- Zvoove export: nothing here touches the export RPCs or the workflow.
+-- Documents supplied through this Nachreichung go through the normal
+-- Office review, and once verified are transferred by the existing
+-- incremental ("documents_only") export for an already exported
+-- applicant.
 
 -- ---------------------------------------------------------------------
 -- 1) applicant_has_open_document_request
@@ -189,12 +193,6 @@ begin
       or (
         a.status = 'submitted'
         and a.submitted_at >= now() - interval '14 days'
-        and not exists (
-          select 1
-          from public.applicant_office_workflow w
-          where w.applicant_id = a.id
-            and w.status in ('export_ready', 'exported')
-        )
       )
     )
     and a.first_activity_at is not null
