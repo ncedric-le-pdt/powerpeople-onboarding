@@ -69,7 +69,10 @@ describe("WorkflowActions", () => {
 
   test("confirming the dialog calls the action with the target status and refreshes on success", async () => {
     const user = userEvent.setup();
-    mockedTransition.mockResolvedValue({ success: true });
+    mockedTransition.mockImplementation(async (_applicantId, target, reason) => ({
+      success: true,
+      workflow: { status: target, newClarificationReason: target === "missing_info_requested" ? (reason ?? "").trim() : null },
+    }));
     render(<WorkflowActions applicantId={APPLICANT_ID} status="new" />);
 
     await user.click(screen.getByRole("button", { name: "Exportbereit markieren" }));
@@ -119,7 +122,10 @@ describe("WorkflowActions", () => {
 
   test("submitting the clarification dialog with a reason transitions to missing_info_requested and refreshes", async () => {
     const user = userEvent.setup();
-    mockedTransition.mockResolvedValue({ success: true });
+    mockedTransition.mockImplementation(async (_applicantId, target, reason) => ({
+      success: true,
+      workflow: { status: target, newClarificationReason: target === "missing_info_requested" ? (reason ?? "").trim() : null },
+    }));
     render(<WorkflowActions applicantId={APPLICANT_ID} status="new" />);
 
     await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
@@ -133,7 +139,10 @@ describe("WorkflowActions", () => {
 
   test("supplied's Erneut Informationen anfordern also opens the clarification dialog and transitions to missing_info_requested", async () => {
     const user = userEvent.setup();
-    mockedTransition.mockResolvedValue({ success: true });
+    mockedTransition.mockImplementation(async (_applicantId, target, reason) => ({
+      success: true,
+      workflow: { status: target, newClarificationReason: target === "missing_info_requested" ? (reason ?? "").trim() : null },
+    }));
     render(<WorkflowActions applicantId={APPLICANT_ID} status="supplied" />);
 
     await user.click(screen.getByRole("button", { name: "Erneut Informationen anfordern" }));
@@ -171,7 +180,10 @@ describe("WorkflowActions", () => {
 
   test("missing_info_requested's confirm transitions to supplied", async () => {
     const user = userEvent.setup();
-    mockedTransition.mockResolvedValue({ success: true });
+    mockedTransition.mockImplementation(async (_applicantId, target, reason) => ({
+      success: true,
+      workflow: { status: target, newClarificationReason: target === "missing_info_requested" ? (reason ?? "").trim() : null },
+    }));
     render(<WorkflowActions applicantId={APPLICANT_ID} status="missing_info_requested" />);
 
     await user.click(screen.getByRole("button", { name: "Nachreichung erhalten bestätigen" }));
@@ -180,5 +192,21 @@ describe("WorkflowActions", () => {
 
     expect(mockedTransition).toHaveBeenCalledWith(APPLICANT_ID, "supplied");
     expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+  test("a successful transition hands the returned state to onTransitioned; a failed one does not", async () => {
+    const user = userEvent.setup();
+    const onTransitioned = vi.fn();
+    mockedTransition.mockResolvedValueOnce({ success: false, error: "Fehler." });
+    mockedTransition.mockResolvedValueOnce({ success: true, workflow: { status: "export_ready", newClarificationReason: null } });
+    render(<WorkflowActions applicantId={APPLICANT_ID} status="supplied" onTransitioned={onTransitioned} />);
+
+    await user.click(screen.getByRole("button", { name: "Exportbereit markieren" }));
+    await user.click(screen.getAllByRole("button", { name: "Exportbereit markieren" })[1]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Fehler.");
+    expect(onTransitioned).not.toHaveBeenCalled();
+
+    await user.click(screen.getAllByRole("button", { name: "Exportbereit markieren" })[1]);
+    expect(onTransitioned).toHaveBeenCalledTimes(1);
+    expect(onTransitioned).toHaveBeenCalledWith({ status: "export_ready", newClarificationReason: null });
   });
 });

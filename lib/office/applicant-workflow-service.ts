@@ -45,7 +45,24 @@ export type OfficeWorkflowEvent = {
   createdAt: string;
 };
 
-export type OfficeWorkflowMutationResult = { success: true } | { success: false; error: string };
+/**
+ * The workflow state a successful transition has committed, known without
+ * a second read: office_transition_applicant_workflow sets status to the
+ * target, and only a transition into missing_info_requested writes a
+ * clarification reason (the trimmed reason passed in). Every other
+ * transition leaves the stored reason untouched, so
+ * newClarificationReason is null there, meaning "unchanged", not
+ * "cleared". The Office UI renders this immediately from the action
+ * result instead of depending on a router refresh to show it.
+ */
+export type OfficeTransitionedWorkflowState = {
+  status: OfficeWorkflowTargetStatus;
+  newClarificationReason: string | null;
+};
+
+export type OfficeWorkflowMutationResult =
+  | { success: true; workflow: OfficeTransitionedWorkflowState }
+  | { success: false; error: string };
 
 type OfficeGetApplicantWorkflowRpcRow = {
   status: OfficeWorkflowStatus;
@@ -212,5 +229,5 @@ export async function transitionOfficeApplicantWorkflow(
     return { success: false, error: mapMutationError(error.code) };
   }
 
-  return { success: true };
+  return { success: true, workflow: { status: targetStatus, newClarificationReason: trimmedReason } };
 }

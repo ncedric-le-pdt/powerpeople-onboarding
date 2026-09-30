@@ -1,0 +1,81 @@
+"use client";
+
+import { useState } from "react";
+import { DocumentActions } from "@/components/office/document-actions";
+import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
+import {
+  displayValue,
+  formatDocumentStatusLabel,
+  formatDocumentTypeLabel,
+} from "@/lib/office/applicant-detail-labels";
+import { formatGermanDateTime } from "@/lib/office/applicant-labels";
+import type { OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
+import type { OfficeReviewedDocumentState } from "@/lib/office/document-review-service";
+
+type ReviewableDocumentRowProps = {
+  applicantId: string;
+  document: OfficeApplicantDocumentItem;
+  columnCount: number;
+};
+
+type ReviewedOverride = {
+  /** The server-rendered status this override was recorded against. */
+  baseStatus: OfficeApplicantDocumentItem["status"];
+  state: OfficeReviewedDocumentState;
+};
+
+/**
+ * One current document row plus its rejection-reason row.
+ *
+ * After a successful verify/reject, the row shows the state the Server
+ * Action returned (the state the database just committed) immediately.
+ * It does not wait for router.refresh(): in production builds a refresh
+ * after a Server Action was observed to fetch the correct updated page
+ * and then intermittently never apply it, leaving "Hochgeladen" and the
+ * review buttons on screen.
+ *
+ * The returned state is only used while the server-rendered status is
+ * still the one it was recorded against. As soon as newer server data
+ * arrives (the refresh does apply, or a later navigation), the server
+ * value wins again. A failed action never reaches onReviewed, so the row
+ * is never changed optimistically.
+ */
+export function ReviewableDocumentRow({ applicantId, document, columnCount }: ReviewableDocumentRowProps) {
+  const [override, setOverride] = useState<ReviewedOverride | null>(null);
+
+  const reviewed = override !== null && override.baseStatus === document.status ? override.state : null;
+  const status = reviewed?.status ?? document.status;
+  const rejectionReason = reviewed ? reviewed.rejectionReason : document.rejectionReason;
+
+  return (
+    <>
+      <tr>
+        <td className="py-2 pr-4 font-medium text-brand-charcoal">{formatDocumentTypeLabel(document.documentType)}</td>
+        <td className="py-2 pr-4 text-brand-muted">{document.isRequired ? "Ja" : "Nein"}</td>
+        <td className="py-2 pr-4 text-brand-muted">
+          <span className="flex items-center gap-1.5">
+            <DocumentStatusIcon status={status} />
+            {formatDocumentStatusLabel(status)}
+          </span>
+        </td>
+        <td className="py-2 pr-4 text-brand-muted">{formatGermanDateTime(document.uploadedAt)}</td>
+        <td className="py-2 pr-4">
+          <DocumentActions
+            applicantId={applicantId}
+            documentId={document.documentId}
+            status={status}
+            onReviewed={(state) => setOverride({ baseStatus: document.status, state })}
+          />
+        </td>
+      </tr>
+      {status === "rejected" && rejectionReason && (
+        <tr>
+          <td colSpan={columnCount} className="pb-2 pl-0 pr-4 text-sm">
+            <span className="text-brand-muted">Ablehnungsgrund: </span>
+            <span className="text-brand-charcoal">{displayValue(rejectionReason)}</span>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

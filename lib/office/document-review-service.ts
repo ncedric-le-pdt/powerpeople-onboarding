@@ -15,7 +15,20 @@ const MAX_REJECTION_REASON_LENGTH = 1000;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export type OfficeDocumentMutationResult = { success: true } | { success: false; error: string };
+/**
+ * The document state a successful verify/reject has committed — exactly
+ * what office_verify_applicant_document / office_reject_applicant_document
+ * write (status, and for a rejection the trimmed reason), known without a
+ * second read. The Office UI renders it immediately from the action result
+ * instead of depending on a router refresh to show it.
+ */
+export type OfficeReviewedDocumentState =
+  | { status: "verified"; rejectionReason: null }
+  | { status: "rejected"; rejectionReason: string };
+
+export type OfficeDocumentMutationResult =
+  | { success: true; document: OfficeReviewedDocumentState }
+  | { success: false; error: string };
 
 /**
  * Maps a Postgrest/RPC error to a fixed, generic, German client-facing
@@ -67,7 +80,7 @@ export async function verifyOfficeDocument(
     return { success: false, error: mapMutationError(error.code) };
   }
 
-  return { success: true };
+  return { success: true, document: { status: "verified", rejectionReason: null } };
 }
 
 /**
@@ -111,7 +124,9 @@ export async function rejectOfficeDocument(
     return { success: false, error: mapMutationError(error.code) };
   }
 
-  return { success: true };
+  // The RPC stores btrim(p_rejection_reason); trimmedReason is already
+  // trimmed, so it is exactly the stored value.
+  return { success: true, document: { status: "rejected", rejectionReason: trimmedReason } };
 }
 
 export type OfficeDocumentHistoryItem = {
