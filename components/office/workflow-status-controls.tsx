@@ -5,6 +5,7 @@ import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
 import { WorkflowActions } from "@/components/office/workflow-actions";
 import { ExportActions } from "@/components/office/export-actions";
 import { ZvooveExportActions } from "@/components/office/zvoove-export-actions";
+import { useApplicantExportState } from "@/components/office/applicant-export-state";
 import { ExportHistoryDialog } from "@/components/office/export-history-dialog";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type {
@@ -54,6 +55,7 @@ type TransitionOverride = {
  */
 export function WorkflowStatusControls({ applicantId, workflow, serverEventCount }: WorkflowStatusControlsProps) {
   const [override, setOverride] = useState<TransitionOverride | null>(null);
+  const { reportApplicantExported } = useApplicantExportState();
 
   const active = workflow !== null && override !== null && override.expectedEventCount > serverEventCount ? override : null;
   const status = active?.status ?? workflow?.status ?? null;
@@ -67,6 +69,18 @@ export function WorkflowStatusControls({ applicantId, workflow, serverEventCount
       // every other transition leaves the stored (= displayed) one unchanged.
       clarificationReason: state.newClarificationReason ?? clarificationReason,
     });
+  }
+
+  // A confirmed export moves export_ready -> exported and writes exactly
+  // one workflow event, like every other transition — same override
+  // mechanism, so the badge and the export controls follow at once.
+  function handleExported() {
+    setOverride({
+      expectedEventCount: (active?.expectedEventCount ?? serverEventCount) + 1,
+      status: "exported",
+      clarificationReason,
+    });
+    reportApplicantExported();
   }
 
   return (
@@ -93,7 +107,7 @@ export function WorkflowStatusControls({ applicantId, workflow, serverEventCount
             status={status}
             onTransitioned={handleTransitioned}
           />
-          <ZvooveExportActions applicantId={applicantId} status={status} />
+          <ZvooveExportActions applicantId={applicantId} status={status} onExported={handleExported} />
           <ExportActions applicantId={applicantId} status={status} />
           {/* Shown once an export has become possible (export_ready) and stays visible after the applicant is actually exported — the history itself doesn't disappear just because ExportActions' own button does. */}
           {(status === "export_ready" || status === "exported") && (

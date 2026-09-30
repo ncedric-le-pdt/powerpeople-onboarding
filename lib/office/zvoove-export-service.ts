@@ -1,6 +1,7 @@
 import "server-only";
 import { exportApplicantToZvoove } from "@/lib/zvoove/outbound/export-service";
-import type { ExportErrorCode, ExportOutcome } from "@/lib/zvoove/outbound/errors";
+import { exportDocumentsForApplicant, type DocumentsOnlyExportOutcome } from "@/lib/zvoove/outbound/document-only-export-service";
+import type { DocumentExportStateEntry, ExportErrorCode, ExportOutcome } from "@/lib/zvoove/outbound/errors";
 import type { Branch } from "@/lib/data/branches";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -19,13 +20,12 @@ export type OfficeZvooveExportCode =
   | "concurrent_export"
   | "export_unavailable"
   | "not_export_ready"
-  | "required_documents_pending"
   | "data_invalid"
   | "identity_reconciliation_required"
   | "write_uncertain"
   | "write_unconfirmed"
   | "verification_failed"
-  | "document_transfer_incomplete"
+  | "exported_documents_need_attention"
   | "unexpected_error";
 
 export type OfficeZvooveExportWarning = "finalization_uncertain";
@@ -37,6 +37,13 @@ export type OfficeZvooveExportResult = {
   code: OfficeZvooveExportCode;
   nextAction: OfficeZvooveExportNextAction;
   warning?: OfficeZvooveExportWarning;
+  /**
+   * Per-document outcome of a full export whose structured phase
+   * succeeded — lets the page show each document's Zvoove state without
+   * re-reading. Only the applicant's own document ids and a closed
+   * three-value state; never a filename, path, checksum or Zvoove id.
+   */
+  documentStates?: DocumentExportStateEntry[];
 };
 
 /**
@@ -86,13 +93,6 @@ function mapErrorCode(errorCode: ExportErrorCode): { code: OfficeZvooveExportCod
       return { code: "export_unavailable", nextAction: "manual_review" };
     case "applicant_not_exportable":
       return { code: "not_export_ready", nextAction: "correct_data" };
-    case "required_documents_not_verified":
-      // Ticket T11 — a hard DB-level precondition (zvoove_export_acquire_claim's
-      // own required-document gate), not a Zvoove-side failure at all.
-      // "correct_data" here means "go verify the outstanding required
-      // document(s)", exactly the same actionable meaning it already has
-      // for applicant_not_exportable above.
-      return { code: "required_documents_pending", nextAction: "correct_data" };
     case "zvoove_identity_reconciliation_required":
       return { code: "identity_reconciliation_required", nextAction: "manual_review" };
     case "zvoove_write_failed":
@@ -147,25 +147,29 @@ export function mapExportOutcome(outcome: ExportOutcome): OfficeZvooveExportResu
   }
 
   if (outcome.status === "success") {
-    return { success: true, code: "exported", nextAction: "none", ...warningField };
+    return { success: true, code: "exported", nextAction: "none", documentStates: outcome.documentStates, ...warningField };
   }
 
   if (outcome.status === "already_current") {
-    return { success: true, code: "already_current", nextAction: "none", ...warningField };
+    return { success: true, code: "already_current", nextAction: "none", documentStates: outcome.documentStates, ...warningField };
   }
 
   if (outcome.status === "partial_success") {
-    // Ticket T11: the structured data transferred (or was already
-    // current), but at least one eligible document did not — including,
-    // possibly, one now sitting at reconciliation_required. Never
-    // "success": the workflow deliberately did not move to 'exported'
-    // (zvoove_export_finalize_attempt's own gate). Office's own
-    // per-document detail (which document, which of failed/
-    // reconciliation_required) is intentionally NOT surfaced through
-    // this closed vocabulary — outcome.documentIssues carries only
-    // document TYPE + a two-value outcome, safe to log server-side, but
-    // this boundary stays as narrow as every other OfficeZvooveExportCode.
-    return { success: false, code: "document_transfer_incomplete", nextAction: "manual_review", ...warningField };
+    // The structured data transferred (or was already current) and the
+    // applicant IS now exported (zvoove_export_finalize_attempt, scope
+    // 'full') — but at least one eligible document did not settle,
+    // possibly one now sitting at reconciliation_required. Reported as a
+    // success with its own code so the UI can say both things separately:
+    // applicant transfer succeeded, some documents need attention.
+    // Per-document detail travels as documentStates; outcome.documentIssues
+    // (type + outcome) stays server-side.
+    return {
+      success: true,
+      code: "exported_documents_need_attention",
+      nextAction: "manual_review",
+      documentStates: outcome.documentStates,
+      ...warningField,
+    };
   }
 
   // outcome.status === "verification_failed": PUT + verification GET
@@ -206,4 +210,102 @@ export async function requestZvooveExport(
 
   const outcome = await exportApplicantToZvoove(applicantId, officeBranch, officeUserId);
   return mapExportOutcome(outcome);
+}
+
+// ---------------------------------------------------------------------
+// Documents-only export — later, explicit transfer of newly verified
+// documents for an already exported applicant.
+// ---------------------------------------------------------------------
+
+// Closed, Office-facing vocabulary. Like the applicant export's, nothing
+// beyond this set (no raw error code, resource id/type, claim token,
+// Personalnummer) ever crosses this boundary into the browser.
+export type OfficeZvooveDocumentExportCode =
+  | "documents_exported"
+  | "no_documents_to_export"
+  | "documents_need_attention"
+  | "not_authorized"
+  | "invalid_request"
+  | "concurrent_export"
+  | "export_unavailable"
+  | "not_exported"
+  | "identity_reconciliation_required"
+  | "unexpected_error";
+
+export type OfficeZvooveDocumentExportResult = {
+  success: boolean;
+  code: OfficeZvooveDocumentExportCode;
+  nextAction: OfficeZvooveExportNextAction;
+  warning?: OfficeZvooveExportWarning;
+  documentStates?: DocumentExportStateEntry[];
+};
+
+function mapDocumentsOnlyErrorCode(errorCode: ExportErrorCode): {
+  code: OfficeZvooveDocumentExportCode;
+  nextAction: OfficeZvooveExportNextAction;
+} {
+  switch (errorCode) {
+    case "export_not_available":
+      return { code: "export_unavailable", nextAction: "manual_review" };
+    case "applicant_not_exportable":
+      // Documents-only claim requires workflow 'exported'.
+      return { code: "not_exported", nextAction: "correct_data" };
+    case "personalnummer_mismatch":
+    case "personalnummer_mismatch_after_fallback":
+    case "zvoove_identity_reconciliation_required":
+      return { code: "identity_reconciliation_required", nextAction: "manual_review" };
+    default:
+      return { code: "unexpected_error", nextAction: "manual_review" };
+  }
+}
+
+/** Pure translation of the documents-only outcome to the Office-safe result. */
+export function mapDocumentsOnlyOutcome(outcome: DocumentsOnlyExportOutcome): OfficeZvooveDocumentExportResult {
+  const warning: OfficeZvooveExportWarning | undefined =
+    "finalizeFailed" in outcome && outcome.finalizeFailed === true ? "finalization_uncertain" : undefined;
+  const warningField = warning ? { warning } : {};
+
+  switch (outcome.status) {
+    case "concurrent_export":
+      return { success: false, code: "concurrent_export", nextAction: "retry_later" };
+    case "claim_denied":
+    case "failed": {
+      const { code, nextAction } = mapDocumentsOnlyErrorCode(outcome.errorCode);
+      return { success: false, code, nextAction, ...warningField };
+    }
+    case "completed":
+      return {
+        success: true,
+        code: outcome.newlyExportedCount > 0 ? "documents_exported" : "no_documents_to_export",
+        nextAction: "none",
+        documentStates: outcome.documentStates,
+        ...warningField,
+      };
+    case "incomplete":
+      return {
+        success: false,
+        code: "documents_need_attention",
+        nextAction: "manual_review",
+        documentStates: outcome.documentStates,
+        ...warningField,
+      };
+  }
+}
+
+/**
+ * Entry point for the "Neue Dokumente an zvoove übertragen" action.
+ * officeUserId/officeBranch must be the server-verified caller's own
+ * session values. Never re-exports profile fields.
+ */
+export async function requestZvooveDocumentExport(
+  applicantId: string,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<OfficeZvooveDocumentExportResult> {
+  if (!UUID_PATTERN.test(applicantId)) {
+    return { success: false, code: "invalid_request", nextAction: "none" };
+  }
+
+  const outcome = await exportDocumentsForApplicant(applicantId, officeBranch, officeUserId);
+  return mapDocumentsOnlyOutcome(outcome);
 }

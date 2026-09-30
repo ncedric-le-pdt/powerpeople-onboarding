@@ -5,21 +5,30 @@ import { downloadDocumentBytes, loadStoredDocument, sha256Hex } from "./document
 import { exportDocumentToCandidate } from "./candidate-document-adapter";
 import { exportDocumentToEmployee } from "./employee-document-adapter";
 import { findSettledDocumentExport, getApplicantDocumentsForExport, recordDocumentExportResult } from "./document-export-rpc";
-import type { DocumentExportIssue } from "./errors";
+import type { DocumentExportIssue, DocumentExportState, DocumentExportStateEntry } from "./errors";
 
 /**
- * Ticket T11's document-export phase — the single unified export's second
- * half, run after the structured phase resolves (success or
- * already_current) and before finalize. Never runs at all if the
- * structured phase itself failed; never runs a document past the
- * required-document gate already enforced inside
- * zvoove_export_acquire_claim (this function re-reads current document
- * state independently regardless, since eligibility can only be computed
- * from a fresh read, not carried over from claim-acquire time).
+ * The document-export phase — shared by the full applicant export (run
+ * after the structured phase resolves as success or already_current, and
+ * before finalize) and by the documents-only export (which runs nothing
+ * else). Never runs at all if the structured phase itself failed.
+ *
+ * Each current document is judged on its own (see document-eligibility.ts):
+ * only a verified document is ever a candidate, and a document that is
+ * missing, unreviewed or rejected is simply skipped — never an issue and
+ * never a block. A candidate is then skipped when its exact version/
+ * target/route is already settled; a settled 'reconciliation_required'
+ * stays blocked from automatic retry and is reported as an issue.
+ * Eligibility is always computed from a fresh read, never carried over
+ * from claim-acquire time.
+ *
+ * `states` lists every document this phase looked at (exported, failed or
+ * reconciliation_required), so callers can show each row's outcome
+ * without re-reading.
  */
 export type DocumentPhaseResult =
-  | { outcome: "clear" }
-  | { outcome: "issues"; issues: DocumentExportIssue[] }
+  | { outcome: "clear"; states: DocumentExportStateEntry[]; newlyExportedCount: number }
+  | { outcome: "issues"; issues: DocumentExportIssue[]; states: DocumentExportStateEntry[]; newlyExportedCount: number }
   | { outcome: "phase_error" };
 
 type PreparedDocument = {
@@ -45,6 +54,7 @@ async function prepareDocument(
   resolvedResourceType: "candidate" | "employee",
   doc: { documentType: string; documentId: string },
   issues: DocumentExportIssue[],
+  states: DocumentExportStateEntry[],
 ): Promise<PreparedDocument | null> {
   const route = resolvedResourceType === "candidate" ? candidateKontaktTypeFor(doc.documentType) : employeeDocumentRouteFor(doc.documentType);
   if (route === null) {
@@ -54,12 +64,14 @@ async function prepareDocument(
   const stored = await loadStoredDocument(applicantId, doc.documentId);
   if (!stored) {
     issues.push({ documentType: doc.documentType, outcome: "failed" });
+    states.push({ documentId: doc.documentId, state: "failed" });
     return null;
   }
 
   const bytes = await downloadDocumentBytes(stored.storagePath);
   if (!bytes) {
     issues.push({ documentType: doc.documentType, outcome: "failed" });
+    states.push({ documentId: doc.documentId, state: "failed" });
     return null;
   }
 
@@ -76,18 +88,15 @@ async function prepareDocument(
 
 /**
  * Never throws — an uncaught exception here would otherwise propagate up
- * through export-service.ts's finalizeStructuredSuccess into
- * exportApplicantToZvoove's own top-level catch, which finalizes as a
- * blanket 'failed'. That would be actively misleading whenever this
- * phase runs at all: by the time it starts, the structured phase has
- * already confirmed success/already_current against the real Zvoove
- * API, and a document upload may have genuinely already landed before
- * the exception occurred — collapsing all of that to 'failed' would
- * hide a real write behind a status that looks like nothing happened.
- * Every internal error is instead converted to `phase_error`, which
- * finalizes as 'partial_success' (never 'success'/'already_current',
- * so 'exported' can still never fire on an unresolved document outcome)
- * and remains a visible, non-final Office condition.
+ * through the caller into the top-level catch, which finalizes as a
+ * blanket 'failed'. That would be actively misleading: by the time this
+ * phase runs, the structured phase has already confirmed success/
+ * already_current against the real Zvoove API, and a document upload may
+ * have genuinely landed before the exception occurred. Every internal
+ * error is instead converted to `phase_error`, which finalizes as
+ * 'partial_success' — a visible "documents need attention" condition that
+ * never hides a real write behind a status that looks like nothing
+ * happened.
  */
 export async function runDocumentExportPhase(params: {
   claimToken: string;
@@ -117,21 +126,16 @@ async function runDocumentExportPhaseUnsafe(params: {
   }
 
   const eligibility = evaluateDocumentEligibility(documents);
-  if (!eligibility.eligible) {
-    // Defense in depth only — zvoove_export_acquire_claim's own
-    // required-document gate already prevents a claim from ever being
-    // acquired in this state, so this branch should be unreachable in
-    // normal operation.
-    return {
-      outcome: "issues",
-      issues: eligibility.blockedDocumentTypes.map((documentType) => ({ documentType, outcome: "failed" as const })),
-    };
-  }
 
   const issues: DocumentExportIssue[] = [];
+  const states: DocumentExportStateEntry[] = [];
+  // Documents actually sent to Zvoove by THIS run (not skipped as already
+  // settled) — lets a documents-only caller tell "transferred something"
+  // from "nothing new to transfer".
+  let newlyExportedCount = 0;
 
   for (const doc of eligibility.toExport) {
-    const prepared = await prepareDocument(params.applicantId, params.resolvedResourceType, doc, issues);
+    const prepared = await prepareDocument(params.applicantId, params.resolvedResourceType, doc, issues, states);
     if (!prepared) {
       continue;
     }
@@ -146,30 +150,39 @@ async function runDocumentExportPhaseUnsafe(params: {
 
     if (alreadySettled) {
       if (alreadySettled.status === "reconciliation_required") {
+        // Blocked from automatic retry: an ambiguous write may already
+        // have landed in Zvoove, and retrying could duplicate the file.
         issues.push({ documentType: prepared.documentType, outcome: "reconciliation_required" });
+        states.push({ documentId: prepared.documentId, state: "reconciliation_required" });
+      } else {
+        // A prior 'success' for this exact (document version, resolved
+        // target, route) combination — idempotent skip, never re-uploaded.
+        states.push({ documentId: prepared.documentId, state: "exported" });
       }
-      // A prior 'success' for this exact (document version, resolved
-      // target, route) combination — idempotent skip, never re-uploaded.
       continue;
     }
 
-    const issue =
+    const state =
       params.resolvedResourceType === "candidate"
         ? await exportAsCandidate(params, prepared)
         : await exportAsEmployee(params, prepared);
 
-    if (issue) {
-      issues.push(issue);
+    states.push({ documentId: prepared.documentId, state });
+    if (state === "exported") {
+      newlyExportedCount += 1;
+    }
+    if (state !== "exported") {
+      issues.push({ documentType: prepared.documentType, outcome: state });
     }
   }
 
-  return issues.length > 0 ? { outcome: "issues", issues } : { outcome: "clear" };
+  return issues.length > 0 ? { outcome: "issues", issues, states, newlyExportedCount } : { outcome: "clear", states, newlyExportedCount };
 }
 
 async function exportAsCandidate(
   params: { claimToken: string; applicantId: string; resolvedResourceType: "candidate" | "employee"; resolvedResourceId: string },
   prepared: PreparedDocument,
-): Promise<DocumentExportIssue | null> {
+): Promise<DocumentExportState> {
   const adapterResult = await exportDocumentToCandidate({
     candidateResourceId: params.resolvedResourceId,
     kontaktType: prepared.route as CandidateKontaktType,
@@ -201,16 +214,16 @@ async function exportAsCandidate(
     // The adapter's outcome is known but could not be durably audited —
     // never silently treated as success regardless of what the adapter
     // itself reported.
-    return { documentType: prepared.documentType, outcome: "reconciliation_required" };
+    return "reconciliation_required";
   }
 
-  return adapterResult.outcome === "success" ? null : { documentType: prepared.documentType, outcome: adapterResult.outcome };
+  return adapterResult.outcome === "success" ? "exported" : adapterResult.outcome;
 }
 
 async function exportAsEmployee(
   params: { claimToken: string; applicantId: string; resolvedResourceType: "candidate" | "employee"; resolvedResourceId: string },
   prepared: PreparedDocument,
-): Promise<DocumentExportIssue | null> {
+): Promise<DocumentExportState> {
   const adapterResult = await exportDocumentToEmployee({
     employeeResourceId: params.resolvedResourceId,
     fileBuffer: prepared.bytes,
@@ -234,8 +247,8 @@ async function exportAsEmployee(
   });
 
   if (!recorded.recorded) {
-    return { documentType: prepared.documentType, outcome: "reconciliation_required" };
+    return "reconciliation_required";
   }
 
-  return adapterResult.outcome === "success" ? null : { documentType: prepared.documentType, outcome: adapterResult.outcome };
+  return adapterResult.outcome === "success" ? "exported" : adapterResult.outcome;
 }

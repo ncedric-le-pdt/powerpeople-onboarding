@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { DocumentActions } from "@/components/office/document-actions";
 import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
+import { useApplicantExportState } from "@/components/office/applicant-export-state";
+import { describeExportStatusOverride, type DocumentExportState } from "@/lib/office/document-export-state";
 import {
   displayValue,
   formatDocumentStatusLabel,
@@ -16,7 +18,15 @@ type ReviewableDocumentRowProps = {
   applicantId: string;
   document: OfficeApplicantDocumentItem;
   columnCount: number;
+  /** Server-rendered Zvoove export state of this document; null when it could not be loaded. */
+  exportState?: DocumentExportState | null;
 };
+
+const OVERRIDE_TONE_STYLES = {
+  success: "text-emerald-700",
+  error: "text-red-600",
+  warning: "text-orange-700",
+} as const;
 
 type ReviewedOverride = {
   /** The server-rendered status this override was recorded against. */
@@ -40,12 +50,23 @@ type ReviewedOverride = {
  * value wins again. A failed action never reaches onReviewed, so the row
  * is never changed optimistically.
  */
-export function ReviewableDocumentRow({ applicantId, document, columnCount }: ReviewableDocumentRowProps) {
+export function ReviewableDocumentRow({
+  applicantId,
+  document,
+  columnCount,
+  exportState = null,
+}: ReviewableDocumentRowProps) {
   const [override, setOverride] = useState<ReviewedOverride | null>(null);
+  const { reportReviewed, exportStates } = useApplicantExportState();
 
   const reviewed = override !== null && override.baseStatus === document.status ? override.state : null;
   const status = reviewed?.status ?? document.status;
   const rejectionReason = reviewed ? reviewed.rejectionReason : document.rejectionReason;
+  // A state learned from a just-finished export wins over the server-rendered one.
+  const exportOverride = describeExportStatusOverride({
+    reviewStatus: status,
+    exportState: (document.documentId ? exportStates[document.documentId] : undefined) ?? exportState,
+  });
 
   return (
     <>
@@ -55,7 +76,11 @@ export function ReviewableDocumentRow({ applicantId, document, columnCount }: Re
         <td className="py-2 pr-4 text-brand-muted">
           <span className="flex items-center gap-1.5">
             <DocumentStatusIcon status={status} />
-            {formatDocumentStatusLabel(status)}
+            {exportOverride ? (
+              <span className={OVERRIDE_TONE_STYLES[exportOverride.tone]}>{exportOverride.label}</span>
+            ) : (
+              formatDocumentStatusLabel(status)
+            )}
           </span>
         </td>
         <td className="py-2 pr-4 text-brand-muted">{formatGermanDateTime(document.uploadedAt)}</td>
@@ -64,7 +89,12 @@ export function ReviewableDocumentRow({ applicantId, document, columnCount }: Re
             applicantId={applicantId}
             documentId={document.documentId}
             status={status}
-            onReviewed={(state) => setOverride({ baseStatus: document.status, state })}
+            onReviewed={(state) => {
+              setOverride({ baseStatus: document.status, state });
+              if (document.documentId) {
+                reportReviewed(document.documentId, state.status);
+              }
+            }}
           />
         </td>
       </tr>
