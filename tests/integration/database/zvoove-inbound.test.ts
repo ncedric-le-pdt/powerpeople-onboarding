@@ -1744,10 +1744,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
     test("an imported (terminal) row can never reach candidate_not_found — it is never claimable again", async () => {
       await activate(new Date().toISOString());
       const { inboundId, resourceId: resId, claimToken } = await discoverAndClaim();
-      await client.rpc(
-        "zvoove_inbound_import_candidate",
-        importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken, p_personalnummer: resId, p_zvoove_resource_id: resId, p_email: email() }),
-      );
+      const importRows = expectRpcSuccess(
+        await client.rpc(
+          "zvoove_inbound_import_candidate",
+          importArgs({ p_inbound_candidate_id: inboundId, p_claim_token: claimToken, p_personalnummer: resId, p_zvoove_resource_id: resId, p_email: email() }),
+        ),
+      ) as { applicant_id: string }[];
+      // Tracked before any assertion, so afterEach removes the imported
+      // applicant (and its profile/zvoove_links via cascade) even if a
+      // later assertion fails. Previously the result was discarded and
+      // every run left this applicant behind.
+      trackedApplicantIds.push(importRows[0].applicant_id);
 
       const streak = await getStreak(inboundId);
       expect(streak.status).toBe("imported");
