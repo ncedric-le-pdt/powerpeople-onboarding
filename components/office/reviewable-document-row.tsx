@@ -20,6 +20,8 @@ type ReviewableDocumentRowProps = {
   columnCount: number;
   /** Server-rendered Zvoove export state of this document; null when it could not be loaded. */
   exportState?: DocumentExportState | null;
+  /** This rejected document's rejection email failed or went stale and can be retried. */
+  notificationUnsent?: boolean;
 };
 
 const OVERRIDE_TONE_STYLES = {
@@ -55,6 +57,7 @@ export function ReviewableDocumentRow({
   document,
   columnCount,
   exportState = null,
+  notificationUnsent = false,
 }: ReviewableDocumentRowProps) {
   const [override, setOverride] = useState<ReviewedOverride | null>(null);
   const { reportReviewed, exportStates } = useApplicantExportState();
@@ -89,6 +92,7 @@ export function ReviewableDocumentRow({
             applicantId={applicantId}
             documentId={document.documentId}
             status={status}
+            notificationUnsent={notificationUnsent}
             onReviewed={(state) => {
               setOverride({ baseStatus: document.status, state });
               if (document.documentId) {
