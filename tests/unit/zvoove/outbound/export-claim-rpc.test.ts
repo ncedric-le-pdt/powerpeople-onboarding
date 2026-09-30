@@ -17,6 +17,29 @@ beforeEach(() => {
   rpcMock.mockReset();
 });
 
+describe("acquireExportClaim — scope", () => {
+  test("defaults to the full scope", async () => {
+    rpcMock.mockResolvedValue({ data: [], error: null });
+
+    await acquireExportClaim(APPLICANT_ID, "Mannheim", OFFICE_USER_ID);
+
+    expect(rpcMock).toHaveBeenCalledWith("zvoove_export_acquire_claim", {
+      p_applicant_id: APPLICANT_ID,
+      p_office_branch: "Mannheim",
+      p_office_user_id: OFFICE_USER_ID,
+      p_scope: "full",
+    });
+  });
+
+  test("passes documents_only through to the RPC", async () => {
+    rpcMock.mockResolvedValue({ data: [], error: null });
+
+    await acquireExportClaim(APPLICANT_ID, "Mannheim", OFFICE_USER_ID, "documents_only");
+
+    expect(rpcMock).toHaveBeenCalledWith("zvoove_export_acquire_claim", expect.objectContaining({ p_scope: "documents_only" }));
+  });
+});
+
 describe("acquireExportClaim — P0002 neutralization", () => {
   test("P0002 maps to the neutral export_not_available, never the over-specific applicant_not_found", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0002" } });
@@ -34,12 +57,12 @@ describe("acquireExportClaim — P0002 neutralization", () => {
     expect(result).toEqual({ outcome: "denied", errorCode: "applicant_not_exportable" });
   });
 
-  test("P0006 (Ticket T11 required-document gate) maps to required_documents_not_verified", async () => {
+  test("P0006 no longer has a meaning (the required-document gate was removed) and falls into unexpected_error", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0006" } });
 
     const result = await acquireExportClaim(APPLICANT_ID, "Mannheim", OFFICE_USER_ID);
 
-    expect(result).toEqual({ outcome: "denied", errorCode: "required_documents_not_verified" });
+    expect(result).toEqual({ outcome: "denied", errorCode: "unexpected_error" });
   });
 
   test("any other RPC error maps to unexpected_error, not a business rejection code", async () => {

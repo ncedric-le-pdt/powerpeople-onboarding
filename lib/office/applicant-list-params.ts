@@ -36,6 +36,9 @@ const VALID_WORKFLOW_STATUSES: readonly OfficeWorkflowStatus[] = [
 export const DEFAULT_SORT_BY: OfficeApplicantSortBy = "last_activity";
 export const DEFAULT_SORT_DIR: OfficeApplicantSortDir = "desc";
 
+/** Rows per page on the Office applicant list — shared with applicant Previous/Next navigation, which must page through the list exactly like the list page does. */
+export const APPLICANT_LIST_PAGE_SIZE = 25;
+
 export type ApplicantListParams = {
   search: string | null;
   status: OfficeApplicantStatus | null;

@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import type { Branch } from "@/lib/data/branches";
+import { APPLICANT_LIST_PAGE_SIZE } from "@/lib/office/applicant-list-params";
 
 export type OfficeApplicantStatus = "in_progress" | "submitted" | "completed" | "archived";
 
@@ -50,7 +51,7 @@ export type OfficeApplicantListResult = {
 };
 
 const DEFAULT_PAGE = 1;
-const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = APPLICANT_LIST_PAGE_SIZE;
 const DEFAULT_SORT_BY: OfficeApplicantSortBy = "last_activity";
 const DEFAULT_SORT_DIR: OfficeApplicantSortDir = "desc";
 

@@ -302,8 +302,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Ticket P1 — retired identity_doc
     }
 
     async function acquireClaim(applicantId: string): Promise<{ claimToken: string; attemptId: string }> {
+      // Full export while export_ready; every later attempt (after the
+      // applicant reached exported) is a documents_only claim.
+      const { data: workflow } = await client.from("applicant_office_workflow").select("status").eq("applicant_id", applicantId).single();
       const claimed = expectRpcSuccess(
-        await client.rpc("zvoove_export_acquire_claim", { p_applicant_id: applicantId, p_office_branch: "Mannheim", p_office_user_id: officeUserId }),
+        await client.rpc("zvoove_export_acquire_claim", {
+          p_applicant_id: applicantId,
+          p_office_branch: "Mannheim",
+          p_office_user_id: officeUserId,
+          p_scope: workflow!.status === "exported" ? "documents_only" : "full",
+        }),
       ) as Array<Record<string, unknown>>;
       return { claimToken: claimed[0].export_claim_token as string, attemptId: claimed[0].export_attempt_id as string };
     }
@@ -333,34 +341,35 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Ticket P1 — retired identity_doc
       await acquireClaim(applicantId);
     });
 
-    test("an unresolved historical reconciliation_required identity_document row does not block: the next attempt can finalize already_current and move export_ready -> exported, leaving the historical rows untouched", async () => {
+    test("an unresolved historical reconciliation_required identity_document row does not block: the applicant is exported by the partial_success attempt, and the next (documents-only) attempt leaves the historical rows untouched", async () => {
       const { applicantId, gbDocumentId, identityDocumentId } = await exportReadyLinkedApplicant();
 
       // Earlier attempt (pre-P1): GB landed, the Ausweis upload ended at
-      // reconciliation_required, so the attempt finalized partial_success.
+      // reconciliation_required, so the attempt finalized partial_success —
+      // which still exports the applicant (documents are independent).
       const first = await acquireClaim(applicantId);
       expectRpcSuccess(await record(first.claimToken, applicantId, gbDocumentId, "GB", "success"));
       expectRpcSuccess(await record(first.claimToken, applicantId, identityDocumentId, "AE", "reconciliation_required"));
       expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: first.claimToken, p_status: "partial_success" }));
-      expect(await workflowStatus(applicantId)).toBe("export_ready");
+      expect(await workflowStatus(applicantId)).toBe("exported");
 
       const { rows: before } = await dbPool.query(
         "select * from public.applicant_zvoove_document_exports where applicant_document_id = $1",
         [identityDocumentId],
       );
 
-      // Post-P1 attempt: the export skips identity_document entirely and
-      // GB is already settled, so the orchestrator records nothing and
-      // finalizes already_current.
+      // Post-P1 attempt: the documents-only export skips identity_document
+      // entirely and GB is already settled, so the orchestrator records
+      // nothing and finalizes success.
       const second = await acquireClaim(applicantId);
-      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: second.claimToken, p_status: "already_current" }));
+      expectRpcSuccess(await client.rpc("zvoove_export_finalize_attempt", { p_claim_token: second.claimToken, p_status: "success" }));
 
       expect(await workflowStatus(applicantId)).toBe("exported");
       const { rows: attempts } = await dbPool.query(
         "select id, status from public.applicant_zvoove_export_attempts where applicant_id = $1 order by created_at",
         [applicantId],
       );
-      expect(attempts.map((a) => a.status)).toEqual(["partial_success", "already_current"]);
+      expect(attempts.map((a) => a.status)).toEqual(["partial_success", "success"]);
 
       const { rows: after } = await dbPool.query(
         "select * from public.applicant_zvoove_document_exports where applicant_document_id = $1",

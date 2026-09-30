@@ -1,7 +1,12 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Branch } from "@/lib/data/branches";
-import { ZVOOVE_EXPORT_ATTEMPT_STATUSES, type ZvooveExportAttemptStatus } from "@/lib/office/zvoove-export-history-service";
+import {
+  parseZvooveExportAttemptScope,
+  ZVOOVE_EXPORT_ATTEMPT_STATUSES,
+  type ZvooveExportAttemptScope,
+  type ZvooveExportAttemptStatus,
+} from "@/lib/office/zvoove-export-history-service";
 
 const ZVOOVE_EXPORT_ATTEMPT_STATUS_SET = new Set<string>(ZVOOVE_EXPORT_ATTEMPT_STATUSES);
 
@@ -185,6 +190,7 @@ export type OfficeZipExportActivityItem = OfficeExportActivityBase & {
 export type OfficeZvooveExportActivityItem = OfficeExportActivityBase & {
   kind: "zvoove";
   status: ZvooveExportAttemptStatus;
+  scope: ZvooveExportAttemptScope;
   /** Raw, stored ExportErrorCode — rendered as a German explanation plus this code as secondary diagnostic text. */
   errorCode: string | null;
   personalnummer: string;
@@ -218,6 +224,7 @@ type OfficeListExportActivityRpcItem = {
   generated_filename: string | null;
   export_version: number | null;
   status: string | null;
+  scope?: string | null;
   error_code: string | null;
   personalnummer: string | null;
   attempted_fields: string[] | null;
@@ -255,6 +262,7 @@ function toActivityItem(item: OfficeListExportActivityRpcItem): OfficeExportActi
       ...base,
       kind: "zvoove",
       status: item.status as ZvooveExportAttemptStatus,
+      scope: parseZvooveExportAttemptScope(item.scope),
       errorCode: item.error_code,
       personalnummer: item.personalnummer,
       attemptedFields: item.attempted_fields ?? [],

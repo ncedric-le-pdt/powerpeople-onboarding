@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ApplicantDetailHeader } from "@/components/office/applicant-detail-header";
+import { ApplicantNavigation } from "@/components/office/applicant-navigation";
 import { ApplicantWorkflowSection } from "@/components/office/applicant-workflow-section";
 import { ApplicantOverviewSection } from "@/components/office/applicant-overview-section";
 import { ApplicantPersonalDataSection } from "@/components/office/applicant-personal-data-section";
@@ -12,8 +13,14 @@ import { ApplicantDocumentsSection } from "@/components/office/applicant-documen
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import { getOfficeApplicantDocumentHistory } from "@/lib/office/document-review-service";
+import { getOfficeDocumentExportStates } from "@/lib/office/document-export-state-service";
+import { ApplicantExportStateProvider } from "@/components/office/applicant-export-state";
 import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
+import { parseApplicantNavigationContext, type ApplicantNavigationContext } from "@/lib/office/applicant-navigation";
+import { getOfficeApplicantNavigation, type OfficeApplicantNavigation } from "@/lib/office/applicant-navigation-service";
+import type { RawApplicantListSearchParams } from "@/lib/office/applicant-list-params";
 import { resolveOfficeBranch } from "@/lib/office/session";
+import type { Branch } from "@/lib/data/branches";
 
 export const metadata: Metadata = {
   title: "Bewerber:in | PowerPeople Office",
@@ -23,7 +30,29 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 type OfficeApplicantDetailPageProps = {
   params: Promise<{ applicantId: string }>;
+  searchParams: Promise<RawApplicantListSearchParams>;
 };
+
+/**
+ * Previous/Next is a convenience on top of the detail page, not part of
+ * it: if resolving it fails, the page still renders (without the
+ * controls) instead of replacing the whole applicant view with the
+ * error boundary. Only a fixed message is logged — the underlying
+ * services already log their own error codes.
+ */
+async function loadNavigation(
+  applicantId: string,
+  branch: Branch,
+  context: ApplicantNavigationContext | null,
+): Promise<OfficeApplicantNavigation | null> {
+  if (!context) return null;
+  try {
+    return await getOfficeApplicantNavigation(applicantId, branch, context);
+  } catch {
+    console.error("Failed to resolve office applicant navigation");
+    return null;
+  }
+}
 
 // Server Component only. applicantId is validated as a UUID *before*
 // calling the service — an invalid value never reaches
@@ -35,7 +64,12 @@ type OfficeApplicantDetailPageProps = {
 // { status: "not_found" } here calls notFound(), while a thrown error
 // is deliberately left uncaught so it propagates to the existing
 // app/office/error.tsx boundary, exactly like every other Office route.
-export default async function OfficeApplicantDetailPage({ params }: OfficeApplicantDetailPageProps) {
+//
+// Previous/Next: the URL only names the list the applicant was opened
+// from (see parseApplicantNavigationContext); neighbors are resolved
+// server-side from that list's own branch-scoped RPC, using the
+// session's branch — never anything client-supplied.
+export default async function OfficeApplicantDetailPage({ params, searchParams }: OfficeApplicantDetailPageProps) {
   const { applicantId } = await params;
 
   if (!UUID_PATTERN.test(applicantId)) {
@@ -63,23 +97,37 @@ export default async function OfficeApplicantDetailPage({ params }: OfficeApplic
 
   const { detail } = result;
   const history = await getOfficeApplicantDocumentHistory(applicantId, session.branch);
-  const [workflow, workflowHistory] = await Promise.all([
+  const navigationContext = parseApplicantNavigationContext(await searchParams);
+  const [workflow, workflowHistory, navigation, documentExportStates] = await Promise.all([
     getOfficeApplicantWorkflow(applicantId, session.branch),
     getOfficeApplicantWorkflowHistory(applicantId, session.branch),
+    loadNavigation(applicantId, session.branch, navigationContext),
+    getOfficeDocumentExportStates(applicantId, session.branch),
   ]);
 
   return (
-    <div className="flex flex-col gap-6">
-      <ApplicantDetailHeader detail={detail} />
-      <ApplicantWorkflowSection applicantId={applicantId} workflow={workflow} history={workflowHistory} />
-      <ApplicantOverviewSection detail={detail} />
-      <ApplicantPersonalDataSection detail={detail} />
-      <ApplicantAddressSection detail={detail} />
-      <ApplicantEmploymentSection detail={detail} />
-      <ApplicantBankTaxSection detail={detail} />
-      <ApplicantAdditionalInfoSection detail={detail} />
-      <ApplicantDocumentsSection applicantId={applicantId} documents={detail.documents} history={history} />
-      <ApplicantSubmissionSection detail={detail} />
-    </div>
+    <ApplicantExportStateProvider>
+      <div className="flex flex-col gap-6">
+        <ApplicantDetailHeader
+          detail={detail}
+          navigation={navigation ? <ApplicantNavigation {...navigation} /> : undefined}
+        />
+        <ApplicantWorkflowSection applicantId={applicantId} workflow={workflow} history={workflowHistory} />
+        <ApplicantOverviewSection detail={detail} />
+        <ApplicantPersonalDataSection detail={detail} />
+        <ApplicantAddressSection detail={detail} />
+        <ApplicantEmploymentSection detail={detail} />
+        <ApplicantBankTaxSection detail={detail} />
+        <ApplicantAdditionalInfoSection detail={detail} />
+        <ApplicantDocumentsSection
+          applicantId={applicantId}
+          documents={detail.documents}
+          history={history}
+          exportStates={documentExportStates}
+          workflowStatus={workflow?.status ?? null}
+        />
+        <ApplicantSubmissionSection detail={detail} />
+      </div>
+    </ApplicantExportStateProvider>
   );
 }

@@ -5,8 +5,6 @@ import type { Branch } from "@/lib/data/branches";
 const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
 const STALE_STATE_ERROR_MESSAGE =
   "Dieser Prüfstatus hat sich zwischenzeitlich geändert. Bitte laden Sie die Seite neu.";
-const REQUIRED_DOCUMENTS_NOT_VERIFIED_MESSAGE =
-  "Es müssen zunächst alle erforderlichen Dokumente geprüft und bestätigt werden, bevor der Bewerber als exportbereit markiert werden kann.";
 const INVALID_REASON_ERROR_MESSAGE = "Bitte geben Sie einen gültigen Rückfragegrund an.";
 
 const MAX_CLARIFICATION_REASON_LENGTH = 2000;
@@ -45,7 +43,24 @@ export type OfficeWorkflowEvent = {
   createdAt: string;
 };
 
-export type OfficeWorkflowMutationResult = { success: true } | { success: false; error: string };
+/**
+ * The workflow state a successful transition has committed, known without
+ * a second read: office_transition_applicant_workflow sets status to the
+ * target, and only a transition into missing_info_requested writes a
+ * clarification reason (the trimmed reason passed in). Every other
+ * transition leaves the stored reason untouched, so
+ * newClarificationReason is null there, meaning "unchanged", not
+ * "cleared". The Office UI renders this immediately from the action
+ * result instead of depending on a router refresh to show it.
+ */
+export type OfficeTransitionedWorkflowState = {
+  status: OfficeWorkflowTargetStatus;
+  newClarificationReason: string | null;
+};
+
+export type OfficeWorkflowMutationResult =
+  | { success: true; workflow: OfficeTransitionedWorkflowState }
+  | { success: false; error: string };
 
 type OfficeGetApplicantWorkflowRpcRow = {
   status: OfficeWorkflowStatus;
@@ -70,20 +85,13 @@ type OfficeGetApplicantWorkflowHistoryRpcRow = {
  * conflict — the applicant is no longer in an active review state, or
  * the requested transition isn't valid from the current one) gets its
  * own message because "reload the page" is genuinely actionable
- * feedback; P0006 (Ticket T11 — the required-document gate on the
- * export_ready transition specifically) gets its own distinct, actually-
- * actionable message rather than falling into the generic P0003 "reload
- * the page" bucket, since reloading fixes nothing here; everything else
- * (including P0002 "workflow/applicant not found", which a browser-
+ * feedback; everything else (including P0002 "workflow/applicant not found", which a browser-
  * supplied id should never legitimately trigger) collapses to one
  * generic message, matching document-review-service.ts's mapMutationError.
  */
 function mapMutationError(code: string | undefined): string {
   if (code === "P0003") {
     return STALE_STATE_ERROR_MESSAGE;
-  }
-  if (code === "P0006") {
-    return REQUIRED_DOCUMENTS_NOT_VERIFIED_MESSAGE;
   }
   return GENERIC_ERROR_MESSAGE;
 }
@@ -212,5 +220,5 @@ export async function transitionOfficeApplicantWorkflow(
     return { success: false, error: mapMutationError(error.code) };
   }
 
-  return { success: true };
+  return { success: true, workflow: { status: targetStatus, newClarificationReason: trimmedReason } };
 }

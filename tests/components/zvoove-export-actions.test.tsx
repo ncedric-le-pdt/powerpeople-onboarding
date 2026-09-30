@@ -116,17 +116,6 @@ describe("ZvooveExportActions — result presentation and refresh", () => {
     await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
   });
 
-  test("required_documents_pending (Ticket T11) shows its own message and does not refresh", async () => {
-    const user = userEvent.setup();
-    exportApplicantToZvooveActionMock.mockResolvedValue(result({ code: "required_documents_pending", nextAction: "correct_data" }));
-
-    render(<ZvooveExportActions applicantId={APPLICANT_ID} status="export_ready" />);
-    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
-
-    expect(await screen.findByText(/erforderlichen Dokumente geprüft und bestätigt/)).toBeInTheDocument();
-    expect(refreshMock).not.toHaveBeenCalled();
-  });
-
   test.each<[OfficeZvooveExportCode, string]>([
     ["not_authorized", "Diese Aktion ist nicht verfügbar"],
     ["invalid_request", "Ungültige Bewerber-ID"],
@@ -137,7 +126,6 @@ describe("ZvooveExportActions — result presentation and refresh", () => {
     ["write_uncertain", "Die Übertragung konnte nicht bestätigt werden"],
     ["write_unconfirmed", "möglicherweise bereits durchgeführt"],
     ["verification_failed", "stimmen jedoch nicht überein"],
-    ["document_transfer_incomplete", "mindestens ein Dokument konnte jedoch nicht vollständig übertragen werden"],
     ["unexpected_error", "unerwarteter Fehler"],
   ])("code %s shows its own fixed message and does not refresh", async (code, expectedSubstring) => {
     const user = userEvent.setup();
@@ -189,5 +177,71 @@ describe("ZvooveExportActions — result presentation and refresh", () => {
 
     expect(document.body.textContent).not.toMatch(/zvoove_validation_failed|zvoove_mapping_failed|invalid_iban/);
     expect(document.body.textContent).not.toContain(APPLICANT_ID);
+  });
+});
+
+describe("ZvooveExportActions — applicant transfer is independent of documents", () => {
+  test("profile ok + documents need attention: two separate statements, applicant success is not presented as a failure, onExported fires", async () => {
+    const user = userEvent.setup();
+    const onExported = vi.fn();
+    exportApplicantToZvooveActionMock.mockResolvedValue(
+      result({
+        success: true,
+        code: "exported_documents_need_attention",
+        nextAction: "manual_review",
+        documentStates: [{ documentId: "doc-1", state: "reconciliation_required" }],
+      }),
+    );
+
+    render(<ZvooveExportActions applicantId={APPLICANT_ID} status="export_ready" onExported={onExported} />);
+    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
+
+    const success = await screen.findByText("Der Bewerber wurde erfolgreich an Zvoove übertragen.");
+    expect(success).toHaveClass("text-emerald-700");
+    const attention = screen.getByText(/Mindestens ein Dokument konnte nicht übertragen werden/);
+    expect(attention).toHaveClass("text-orange-700");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onExported).toHaveBeenCalledTimes(1);
+  });
+
+  test.each<OfficeZvooveExportCode>(["exported", "already_current"])("%s calls onExported", async (code) => {
+    const user = userEvent.setup();
+    const onExported = vi.fn();
+    exportApplicantToZvooveActionMock.mockResolvedValue(result({ success: true, code, nextAction: "none" }));
+
+    render(<ZvooveExportActions applicantId={APPLICANT_ID} status="export_ready" onExported={onExported} />);
+    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
+
+    await waitFor(() => expect(onExported).toHaveBeenCalledTimes(1));
+  });
+
+  test("failures and an uncertain finalization never claim the applicant is exported", async () => {
+    const user = userEvent.setup();
+    const onExported = vi.fn();
+    exportApplicantToZvooveActionMock
+      .mockResolvedValueOnce(result({ code: "data_invalid", nextAction: "correct_data" }))
+      .mockResolvedValueOnce(result({ success: true, code: "exported", nextAction: "none", warning: "finalization_uncertain" }));
+
+    render(<ZvooveExportActions applicantId={APPLICANT_ID} status="export_ready" onExported={onExported} />);
+    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
+    await screen.findByText(/nicht übertragen werden/);
+    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
+    await screen.findByText(/konnte jedoch nicht zuverlässig bestätigt werden/);
+
+    expect(onExported).not.toHaveBeenCalled();
+  });
+
+  test("the result message stays visible after the status has moved on to exported, while the button is gone", async () => {
+    const user = userEvent.setup();
+    exportApplicantToZvooveActionMock.mockResolvedValue(result({ success: true, code: "exported", nextAction: "none" }));
+
+    const { rerender } = render(<ZvooveExportActions applicantId={APPLICANT_ID} status="export_ready" />);
+    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
+    await screen.findByText("Der Bewerber wurde erfolgreich an Zvoove übertragen.");
+
+    rerender(<ZvooveExportActions applicantId={APPLICANT_ID} status="exported" />);
+
+    expect(screen.getByText("Der Bewerber wurde erfolgreich an Zvoove übertragen.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "An zvoove übertragen" })).not.toBeInTheDocument();
   });
 });

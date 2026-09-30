@@ -99,7 +99,7 @@ test.describe("Office applicant detail", () => {
     await page.goto(`/office/applicants?search=${marker}`);
     await page.getByRole("link", { name: "Öffnen" }).click();
 
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}\\?from=list&`));
 
     // Correct applicant identity + every section heading renders.
     await expect(page.getByRole("heading", { name: `${marker}Anna Muster` })).toBeVisible();

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
@@ -6,18 +7,23 @@ import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-servic
 
 type ApplicantDetailHeaderProps = {
   detail: OfficeApplicantDetail;
+  /** Optional Previous/Next applicant controls, shown on the same row as the back link. */
+  navigation?: ReactNode;
 };
 
-export function ApplicantDetailHeader({ detail }: ApplicantDetailHeaderProps) {
+export function ApplicantDetailHeader({ detail, navigation }: ApplicantDetailHeaderProps) {
   return (
     <div className="flex flex-col gap-4">
-      <Link
-        href="/office/applicants"
-        className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-brand-muted outline-none transition hover:text-brand-pink focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
-      >
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        Zurück zu Bewerber:innen
-      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          href="/office/applicants"
+          className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-brand-muted outline-none transition hover:text-brand-pink focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          Zurück zu Bewerber:innen
+        </Link>
+        {navigation}
+      </div>
 
       <div className="flex flex-col gap-2 rounded-2xl border border-brand-border bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div>

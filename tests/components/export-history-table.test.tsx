@@ -41,6 +41,7 @@ const ZVOOVE_ITEM: OfficeZvooveExportActivityItem = {
   actorName: "Sabine Büro",
   status: "partial_success",
   errorCode: null,
+  scope: "full",
   personalnummer: "100007164",
   attemptedFields: ["birthDate", "gender"],
   documents: { total: 3, succeeded: 1, failed: 0, reconciliationRequired: 2 },
@@ -51,6 +52,7 @@ const ATTEMPT_DETAILS: ZvooveExportAttemptEntry = {
   createdAt: ZVOOVE_ITEM.occurredAt,
   resolvedAt: "2026-09-28T08:00:05Z",
   status: "partial_success",
+  scope: "full",
   personalnummer: "100007164",
   errorCode: null,
   attemptedFields: ["birthDate", "gender"],
@@ -128,11 +130,19 @@ describe("ExportHistoryTable — zvoove rows", () => {
     render(<ExportHistoryTable items={[ZVOOVE_ITEM]} />);
 
     const row = screen.getByRole("row", { name: /Bernd Zwei/ });
-    expect(within(row).getByText("zvoove")).toBeInTheDocument();
+    expect(within(row).getByText("zvoove · Bewerber")).toBeInTheDocument();
     expect(within(row).getByText("Teilweise erfolgreich")).toBeInTheDocument();
     expect(within(row).getByText("Sabine Büro")).toBeInTheDocument();
     expect(row).toHaveTextContent("Personalnr. 100007164 · 2 Felder · 1/3 Dokumente erfolgreich, 2 Abstimmung erforderlich");
     expect(row.textContent).not.toMatch(UUID_PATTERN);
+  });
+
+  test("a documents-only attempt is labelled as a later document transfer, distinct from the applicant transfer", () => {
+    render(<ExportHistoryTable items={[{ ...ZVOOVE_ITEM, scope: "documents_only" }]} />);
+
+    const row = screen.getByRole("row", { name: /Bernd Zwei/ });
+    expect(within(row).getByText("zvoove · Dokumente")).toBeInTheDocument();
+    expect(within(row).queryByText("zvoove · Bewerber")).not.toBeInTheDocument();
   });
 
   test.each([

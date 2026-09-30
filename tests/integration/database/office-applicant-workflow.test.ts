@@ -315,62 +315,63 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
     });
   });
 
-  describe("office_transition_applicant_workflow — Ticket T11 required-document gate (export_ready only)", () => {
-    test("new -> export_ready is rejected with P0006 when a required document was never uploaded", async () => {
-      const { applicantId } = await submittedApplicant();
-
-      expectRpcError(await transition(applicantId, "export_ready"), "P0006");
-
+  describe("office_transition_applicant_workflow — export_ready is independent of document completeness", () => {
+    async function workflowStatus(applicantId: string): Promise<string> {
       const { data: row } = await client
         .from("applicant_office_workflow")
         .select("status")
         .eq("applicant_id", applicantId)
         .single();
-      expect(row!.status).toBe("new");
+      return row!.status;
+    }
+
+    test("new -> export_ready succeeds when a required document was never uploaded", async () => {
+      const { applicantId } = await submittedApplicant();
+
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
     });
 
-    test("rejected with P0006 when a required document is uploaded but not yet verified", async () => {
+    test("succeeds when a required document is uploaded but not yet verified", async () => {
       const { applicantId } = await submittedApplicant((id) => uploadRequiredDocumentsForTest(client, id, tracker).then(() => undefined));
 
-      expectRpcError(await transition(applicantId, "export_ready"), "P0006");
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
     });
 
-    test("rejected with P0006 when a required document is rejected (the exact Jasin-class production bug this ticket closes)", async () => {
+    test("succeeds when a required document is rejected, and leaves the document review untouched", async () => {
       let uploaded: { documentId: string; documentType: string }[] = [];
       const { applicantId } = await submittedApplicant(async (id) => {
         uploaded = await uploadRequiredDocumentsForTest(client, id, tracker);
       });
-      // Verify every required document EXCEPT infection_protection_instruction, which
-      // is rejected instead — the exact shape of the production bug
-      // this ticket closes (Jasin reached export_ready with a rejected
-      // infection_protection_instruction while every other required document was fine).
-      const identityDoc = uploaded.find((doc) => doc.documentType === "infection_protection_instruction")!;
+      const rejectedDoc = uploaded.find((doc) => doc.documentType === "infection_protection_instruction")!;
       const otherRequiredDocIds = uploaded.filter((doc) => doc.documentType !== "infection_protection_instruction").map((doc) => doc.documentId);
       await officeVerifyDocumentsForTest(client, applicantId, otherRequiredDocIds, officeUserId);
       expectRpcSuccess(
         await client.rpc("office_reject_applicant_document", {
           p_applicant_id: applicantId,
-          p_document_id: identityDoc.documentId,
+          p_document_id: rejectedDoc.documentId,
           p_office_user_id: officeUserId,
           p_rejection_reason: "Dokument ist nicht lesbar",
           p_office_branch: "Mannheim",
         }),
       );
 
-      expectRpcError(await transition(applicantId, "export_ready"), "P0006");
+      expectRpcSuccess(await transition(applicantId, "export_ready"));
+
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
+      const { data: doc } = await client.from("applicant_documents").select("status").eq("id", rejectedDoc.documentId).single();
+      expect(doc!.status).toBe("rejected");
     });
 
-    test("succeeds once every required document is verified — an optional document left untouched does not block", async () => {
+    test("succeeds when every required document is verified (unchanged)", async () => {
       const { applicantId } = await submittedApplicant(withRequiredDocuments);
 
       expectRpcSuccess(await transition(applicantId, "export_ready"));
 
-      const { data: row } = await client
-        .from("applicant_office_workflow")
-        .select("status")
-        .eq("applicant_id", applicantId)
-        .single();
-      expect(row!.status).toBe("export_ready");
+      expect(await workflowStatus(applicantId)).toBe("export_ready");
     });
   });
 

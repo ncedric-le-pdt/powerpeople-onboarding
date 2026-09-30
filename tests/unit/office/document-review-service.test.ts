@@ -48,7 +48,8 @@ describe("verifyOfficeDocument", () => {
 
     const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "Mannheim");
 
-    expect(result).toEqual({ success: true });
+    // The committed state is returned so the Office row can show it immediately.
+    expect(result).toEqual({ success: true, document: { status: "verified", rejectionReason: null } });
     expect(rpcMock).toHaveBeenCalledWith("office_verify_applicant_document", {
       p_applicant_id: APPLICANT_ID,
       p_document_id: DOCUMENT_ID,
@@ -97,7 +98,8 @@ describe("rejectOfficeDocument", () => {
 
     const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "  Bild ist unscharf  ", "Mannheim");
 
-    expect(result).toEqual({ success: true });
+    // Returns exactly the stored (trimmed) reason with the committed status.
+    expect(result).toEqual({ success: true, document: { status: "rejected", rejectionReason: "Bild ist unscharf" } });
     expect(rpcMock).toHaveBeenCalledWith("office_reject_applicant_document", {
       p_applicant_id: APPLICANT_ID,
       p_document_id: DOCUMENT_ID,

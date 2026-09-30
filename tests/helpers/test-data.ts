@@ -41,6 +41,39 @@ export function generateSyntheticApplicantEmail(): string {
  * Storage removal still uses the service-role client, since
  * service_role does bypass RLS for storage.objects.
  */
+const DEADLOCK_DETECTED = "40P01";
+const MAX_DELETE_ATTEMPTS = 3;
+
+/**
+ * The applicant delete cascades applicants -> applicant_recovery_tokens
+ * (and other child rows), i.e. parent first. Application transactions
+ * can lock in the opposite order — consume_applicant_recovery_token
+ * updates the token row and then the applicant row. When a test ends
+ * (or fails) while such a server request is still running, Postgres
+ * resolves the lock cycle by aborting one side, and when that is this
+ * delete the applicant used to be left behind (seen in CI as
+ * "deadlock detected" followed by the global leak check failing).
+ *
+ * Only the deadlock victim case is retried: the aborted delete changed
+ * nothing, and once the competing transaction has finished the same
+ * statement succeeds. Any other error — or a deadlock on every attempt
+ * — is still thrown, so a genuinely broken cleanup keeps failing loudly.
+ */
+async function deleteApplicantsRetryingDeadlocks(dbPool: Pool, applicantIds: string[]): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await dbPool.query("delete from public.applicants where id = any($1::uuid[])", [applicantIds]);
+      return;
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      if (code !== DEADLOCK_DETECTED || attempt >= MAX_DELETE_ATTEMPTS) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+    }
+  }
+}
+
 export class TestApplicantTracker {
   private readonly applicantIds = new Set<string>();
   private readonly storagePaths = new Set<string>();
@@ -86,9 +119,7 @@ export class TestApplicantTracker {
 
     if (this.applicantIds.size > 0) {
       try {
-        await dbPool.query('delete from public.applicants where id = any($1::uuid[])', [
-          Array.from(this.applicantIds),
-        ]);
+        await deleteApplicantsRetryingDeadlocks(dbPool, Array.from(this.applicantIds));
       } catch (error) {
         errors.push(error);
       }

@@ -309,6 +309,49 @@ export async function uploadRequiredDocumentsForTest(
 }
 
 /**
+ * Uploads+confirms the tiny PNG fixture for ONE specific document type of
+ * an applicant that is still status='in_progress' (any requirement, required
+ * or optional), via the real prepare_document_upload/confirm_document_upload
+ * RPCs. Returns the created document id. The requirement must already be
+ * seeded (completeEuApplicantProfile / completeNonEuApplicantProfile).
+ */
+export async function uploadDocumentOfTypeForTest(
+  client: SupabaseClient,
+  applicantId: string,
+  documentType: string,
+  tracker: TestApplicantTracker,
+): Promise<string> {
+  const { data: requirement, error } = await client
+    .from("applicant_document_requirements")
+    .select("id")
+    .eq("applicant_id", applicantId)
+    .eq("document_type", documentType)
+    .single();
+
+  if (error || !requirement) {
+    throw new Error(`uploadDocumentOfTypeForTest: no ${documentType} requirement seeded for this applicant`);
+  }
+
+  const fixture = tinyPngFixture();
+  const prep = expectRpcSuccess(
+    await client.rpc("prepare_document_upload", {
+      p_applicant_id: applicantId,
+      p_requirement_id: requirement.id,
+      p_original_filename: fixture.filename,
+      p_mime_type: fixture.mimeType,
+      p_file_size: fixture.fileSize,
+      p_replaced_document_id: null,
+    }),
+  )[0] as { document_id: string; storage_path: string };
+
+  await uploadTinyFixture(client, prep.storage_path);
+  tracker.trackStoragePath(prep.storage_path);
+
+  expectRpcSuccess(await client.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: prep.document_id }));
+  return prep.document_id;
+}
+
+/**
  * Ticket T11 — the office-side half: verifies each given document via
  * the real office_verify_applicant_document RPC. Unlike upload/confirm,
  * this RPC has no applicant-status restriction — it may run before or
