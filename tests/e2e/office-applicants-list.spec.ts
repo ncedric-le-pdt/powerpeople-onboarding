@@ -339,7 +339,7 @@ test.describe("Office applicant list", () => {
     // overlay Playwright has to be told to trust.
     await row.getByText(`${marker}Anna Klick`).click();
 
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}\\?from=list&`));
   });
 
   test("the row link's accessible name includes the applicant's name, not a bare, indistinguishable Öffnen", async ({
