@@ -23,6 +23,23 @@ describe("buildDocumentReminderEmail", () => {
     expect(email.subject).toBe("Erinnerung zu Ihrem Bewerberbogen");
   });
 
+  // P1-B: the automatic reminder now also reaches applicants who already
+  // submitted (Nachreichung) — it must never tell them to ignore it just
+  // because the form itself is finished.
+  test("wording fits both an unfinished and an already submitted Bewerberbogen", () => {
+    const email = buildDocumentReminderEmail({
+      resumeUrl: RESUME_URL,
+      missingDocumentLabels: ["Infektionsschutzbelehrung"],
+    });
+
+    for (const body of [email.html, email.text]) {
+      expect(body).toContain("Dokumente hochladen");
+      expect(body).toContain("Falls Sie diese Dokumente inzwischen bereits hochgeladen haben");
+      expect(body).not.toContain("bereits vervollständigt");
+      expect(body).not.toContain("Onboarding fortsetzen");
+    }
+  });
+
   test("lists every missing document and includes the resume link, in both html and text", () => {
     const email = buildDocumentReminderEmail({
       resumeUrl: RESUME_URL,

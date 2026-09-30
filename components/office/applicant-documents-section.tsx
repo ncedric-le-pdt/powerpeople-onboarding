@@ -6,8 +6,9 @@ import { DocumentReminderHistoryDialog } from "@/components/office/document-remi
 import { DocumentExportControls } from "@/components/office/document-export-controls";
 import type { DocumentExportStates } from "@/lib/office/document-export-state";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
-import { displayValue } from "@/lib/office/applicant-detail-labels";
+import { displayValue, formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
+import { outstandingDocumentRequirements } from "@/lib/onboarding/document-requirements";
 import type { OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
 import type { OfficeDocumentHistoryItem } from "@/lib/office/document-review-service";
 
@@ -66,8 +67,38 @@ export function ApplicantDocumentsSection({
     }
   }
 
+  // P1-B: one-line "complete vs. still missing" summary, so Office can
+  // tell "eingereicht, Dokumente vollständig" from "eingereicht, Dokumente
+  // fehlen noch" at a glance (submission status itself is in Übersicht).
+  // Same outstanding rule as the applicant's own pages and the reminder
+  // job (outstandingDocumentRequirements). Rows are one per document, or
+  // one per requirement without a document — regrouped by requirement.
+  const requirementsById = new Map(
+    documents.map((document) => [
+      document.requirementId,
+      { id: document.requirementId, documentType: document.documentType, isRequired: document.isRequired },
+    ]),
+  );
+  const outstanding = outstandingDocumentRequirements(
+    [...requirementsById.values()],
+    documents
+      .filter((document) => document.status !== null)
+      .map((document) => ({ requirementId: document.requirementId, status: document.status as string })),
+  );
+
   return (
     <DetailSection title="Dokumente">
+      {documents.length > 0 &&
+        (outstanding.length === 0 ? (
+          <p className="mb-4 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">
+            Alle erforderlichen Dokumente wurden hochgeladen.
+          </p>
+        ) : (
+          <p className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <span className="font-medium">Fehlende Dokumente: </span>
+            {outstanding.map((requirement) => formatDocumentTypeLabel(requirement.documentType)).join(", ")}
+          </p>
+        ))}
       <div className="mb-4 flex flex-wrap gap-3">
         <MissingDocumentsRequestDialog applicantId={applicantId} />
         <DocumentReminderHistoryDialog applicantId={applicantId} />

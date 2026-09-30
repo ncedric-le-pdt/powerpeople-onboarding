@@ -95,12 +95,15 @@ describe("ApplicantDocumentsSection", () => {
   test("a required, not-yet-uploaded document shows the type label, 'Nicht hochgeladen', and no row actions", () => {
     render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[NOT_UPLOADED]} history={[]} />);
 
-    expect(screen.getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
+    // Scoped to the table — the "Fehlende Dokumente" summary above it
+    // (P1-B) names the same document type.
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Infektionsschutzbelehrung")).toBeInTheDocument();
     expect(screen.getByText("Nicht hochgeladen")).toBeInTheDocument();
     // Scoped to the document row itself — the section as a whole now
     // also renders the "Nachreichung anfordern"/"Kommunikationsverlauf"
     // buttons, which are unrelated to this specific row's own actions.
-    const row = screen.getByText("Infektionsschutzbelehrung").closest("tr")!;
+    const row = within(table).getByText("Infektionsschutzbelehrung").closest("tr")!;
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -223,5 +226,32 @@ describe("ApplicantDocumentsSection — Ampel status icons", () => {
     const icon = iconNextTo("Upload noch nicht bestätigt");
     expect(icon).toHaveAttribute("aria-hidden", "true");
     expect(icon).toHaveClass("text-amber-600");
+  });
+});
+
+describe("ApplicantDocumentsSection — missing-documents summary (P1-B)", () => {
+  test("every visually required document uploaded or verified: 'Alle erforderlichen Dokumente wurden hochgeladen.'", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[UPLOADED, VERIFIED]} history={[]} />);
+
+    expect(screen.getByText("Alle erforderlichen Dokumente wurden hochgeladen.")).toBeInTheDocument();
+    expect(screen.queryByText(/Fehlende Dokumente/)).not.toBeInTheDocument();
+  });
+
+  test("a missing and a rejected document are both listed as missing", () => {
+    render(
+      <ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[NOT_UPLOADED, REJECTED, UPLOADED]} history={[]} />,
+    );
+
+    const summary = screen.getByText("Fehlende Dokumente:", { exact: false }).closest("p")!;
+    expect(summary).toHaveTextContent("Fehlende Dokumente: Infektionsschutzbelehrung, Aufenthaltstitel");
+    expect(summary).not.toHaveTextContent("Immatrikulationsbescheinigung");
+    expect(screen.queryByText("Alle erforderlichen Dokumente wurden hochgeladen.")).not.toBeInTheDocument();
+  });
+
+  test("no requirements at all renders no summary", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[]} history={[]} />);
+
+    expect(screen.queryByText(/Fehlende Dokumente/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Alle erforderlichen Dokumente wurden hochgeladen.")).not.toBeInTheDocument();
   });
 });

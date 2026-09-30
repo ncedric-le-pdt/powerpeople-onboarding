@@ -8,6 +8,7 @@ import {
   certificateDocumentTypeForStatus,
   deriveApplicableDocumentRequirements,
   isActiveDocumentType,
+  outstandingDocumentRequirements,
   showsSkipUploadChoice,
   type DocumentRequirementProfile,
 } from "@/lib/onboarding/document-requirements";
@@ -285,3 +286,34 @@ describe("showsSkipUploadChoice", () => {
 // they cannot and do not verify the live database's applicability rules,
 // which remain the runtime source of truth. RPC-level coverage of the SQL
 // catalog belongs to Ticket 5.12.3.
+
+describe("outstandingDocumentRequirements (P1-B)", () => {
+  const infection = { id: "r-ipi", documentType: "infection_protection_instruction", isRequired: true };
+  const permit = { id: "r-permit", documentType: "residence_permit", isRequired: false };
+  const genericOptional = { id: "r-opt", documentType: "future_optional_document", isRequired: false };
+
+  test("a required or visually required requirement without any document is outstanding", () => {
+    expect(outstandingDocumentRequirements([infection, permit], [])).toEqual([infection, permit]);
+  });
+
+  test("a genuinely optional (not visually required) requirement is never outstanding", () => {
+    expect(outstandingDocumentRequirements([genericOptional], [])).toEqual([]);
+  });
+
+  test.each(["uploaded", "verified"])("a '%s' document satisfies its requirement", (status) => {
+    expect(outstandingDocumentRequirements([infection], [{ requirementId: "r-ipi", status }])).toEqual([]);
+  });
+
+  test.each(["rejected", "pending_upload", "superseded"])(
+    "a requirement whose only document is '%s' is still outstanding",
+    (status) => {
+      expect(outstandingDocumentRequirements([infection], [{ requirementId: "r-ipi", status }])).toEqual([infection]);
+    },
+  );
+
+  test("a document only satisfies its own requirement", () => {
+    expect(
+      outstandingDocumentRequirements([infection, permit], [{ requirementId: "r-permit", status: "uploaded" }]),
+    ).toEqual([infection]);
+  });
+});

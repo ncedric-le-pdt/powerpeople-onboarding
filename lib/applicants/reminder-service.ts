@@ -6,7 +6,7 @@ import { buildApplicantRecoveryUrl } from "@/lib/applicants/recovery-links";
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
   DOCUMENT_TYPE,
-  isVisuallyRequired,
+  outstandingDocumentRequirements,
 } from "@/lib/onboarding/document-requirements";
 import {
   sendDocumentReminderEmail,
@@ -106,24 +106,11 @@ export async function computeMissingOrRejectedDocuments(
     return null;
   }
 
-  return draft.requirements.filter(isVisuallyRequired).flatMap((requirement) => {
-    const activeDocumentsForRequirement = draft.documents.filter(
-      (document) => document.requirementId === requirement.id,
-    );
-    const isSatisfied = activeDocumentsForRequirement.some(
-      (document) => document.status === "uploaded" || document.status === "verified",
-    );
-    if (isSatisfied) {
-      return [];
-    }
-    return [
-      {
-        requirementId: requirement.id,
-        documentType: requirement.documentType,
-        label: formatDocumentTypeLabel(requirement.documentType),
-      },
-    ];
-  });
+  return outstandingDocumentRequirements(draft.requirements, draft.documents).map((requirement) => ({
+    requirementId: requirement.id,
+    documentType: requirement.documentType,
+    label: formatDocumentTypeLabel(requirement.documentType),
+  }));
 }
 
 type ReminderResumeLink = { resumeUrl: string; recoveryTokenId: string };

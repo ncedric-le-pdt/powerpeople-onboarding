@@ -1153,10 +1153,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       expect(result.map((r) => r.applicant_id)).toContain(applicantId);
     });
 
-    test("a submitted applicant is never a candidate, however long ago their first activity was", async () => {
+    // P1-B changed this: a *recent* submission with missing documents is
+    // now a candidate (see document-nachreichung.test.ts); a submission
+    // older than the 14-day window still never is.
+    test("a submitted applicant outside the 14-day submission window is never a candidate, however long ago their first activity was", async () => {
       const { applicantId } = await freshEuApplicant();
       await submitApplicant(applicantId);
-      await backdateFirstActivity(applicantId, 200);
+      await backdateFirstActivity(applicantId, 400);
+      await dbPool.query("update public.applicants set submitted_at = now() - interval '15 days' where id = $1", [
+        applicantId,
+      ]);
 
       const result = expectRpcSuccess(
         await client.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard" }),
