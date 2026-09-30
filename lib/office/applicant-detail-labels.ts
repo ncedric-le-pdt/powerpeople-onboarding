@@ -178,6 +178,7 @@ const ZVOOVE_EXPORT_FIELD_LABELS: Record<ExportFieldName, string> = {
   "address.cityName": "Ort",
   "address.countryCode": "Land (Adresse)",
   "address.streetAddress": "Straße und Hausnummer",
+  socialSecurityNumber: "Sozialversicherungsnummer",
 };
 
 /** Falls back to the raw stored name for anything outside the current vocabulary (never hidden). */
@@ -210,6 +211,8 @@ const ZVOOVE_EXPORT_ERROR_EXPLANATIONS: Record<ExportErrorCode, string> = {
   zvoove_validation_failed: "Die Daten entsprachen nicht den Vorgaben von zvoove. Es wurde nichts übertragen.",
   zvoove_write_failed: "Das Schreiben nach zvoove ist fehlgeschlagen. Ob zvoove die Daten übernommen hat, ist unklar.",
   zvoove_verification_failed: "Nach dem Schreiben konnte das Ergebnis nicht aus zvoove zurückgelesen werden.",
+  zvoove_social_insurance_update_blocked:
+    "Die Sozialversicherungsnummer wurde nicht übertragen, weil in zvoove Versicherungsdaten hinterlegt sein können, die dabei überschrieben würden.",
   unexpected_error: "Es ist ein unerwarteter Fehler aufgetreten.",
 };
 

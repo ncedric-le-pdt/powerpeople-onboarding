@@ -33,6 +33,7 @@ function pp(overrides: Partial<PpExportFields> = {}): PpExportFields {
     nationality: null,
     gender: null,
     maritalStatus: null,
+    socialSecurityNumber: null,
     ...overrides,
   };
 }

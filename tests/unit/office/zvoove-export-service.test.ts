@@ -128,6 +128,11 @@ describe("mapExportOutcome — primary business outcomes", () => {
     expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "write_unconfirmed", nextAction: "manual_review" });
   });
 
+  test("zvoove_social_insurance_update_blocked -> social_insurance_manual_review / manual_review", () => {
+    const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_social_insurance_update_blocked" };
+    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "social_insurance_manual_review", nextAction: "manual_review" });
+  });
+
   test("verification_failed status -> verification_failed / manual_review", () => {
     const outcome: ExportOutcome = { status: "verification_failed", attemptedFields: ["iban"] };
     expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "verification_failed", nextAction: "manual_review" });
@@ -237,6 +242,7 @@ describe("mapExportOutcome — no internal detail ever leaks", () => {
       "zvoove_validation_failed",
       "zvoove_write_failed",
       "zvoove_verification_failed",
+      "zvoove_social_insurance_update_blocked",
       "unexpected_error",
     ];
 

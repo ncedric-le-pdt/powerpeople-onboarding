@@ -94,6 +94,9 @@ export type PpExportFields = {
   nationality: string | null;
   gender: string | null;
   maritalStatus: string | null;
+  // Ticket P1-A3 — exported through its own social-insurance phase
+  // (social-insurance-export.ts), never part of the main person PUT.
+  socialSecurityNumber: string | null;
 };
 
 export type CanonicalAddressTargets = {

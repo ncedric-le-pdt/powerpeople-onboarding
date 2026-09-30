@@ -20,6 +20,10 @@ export type ExportErrorCode =
   | "zvoove_validation_failed"
   | "zvoove_write_failed"
   | "zvoove_verification_failed"
+  // Ticket P1-A3: the Sozialversicherungsnummer was not written because
+  // Zvoove holds (or may hold) insurance entries that a social-insurance
+  // PUT could replace. Nothing was written by the social-insurance phase.
+  | "zvoove_social_insurance_update_blocked"
   | "unexpected_error";
 
 // Fixed, hardcoded vocabulary for applicant_zvoove_export_attempts.attempted_fields
@@ -41,6 +45,7 @@ export const EXPORT_FIELD_NAMES = [
   "address.cityName",
   "address.countryCode",
   "address.streetAddress",
+  "socialSecurityNumber",
 ] as const;
 
 export type ExportFieldName = (typeof EXPORT_FIELD_NAMES)[number];

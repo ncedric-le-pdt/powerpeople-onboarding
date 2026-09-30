@@ -23,6 +23,8 @@ const REQUIRED_DOCUMENTS_PENDING_MESSAGE =
   "Es müssen zunächst alle erforderlichen Dokumente geprüft und bestätigt werden, bevor an Zvoove übertragen werden kann.";
 const DOCUMENT_TRANSFER_INCOMPLETE_MESSAGE =
   "Die Bewerberdaten wurden übertragen, mindestens ein Dokument konnte jedoch nicht vollständig übertragen werden. Bitte wenden Sie sich an einen Administrator, bevor Sie es erneut versuchen.";
+const SOCIAL_INSURANCE_MANUAL_REVIEW_MESSAGE =
+  "Die Sozialversicherungsnummer wurde nicht an Zvoove übertragen, weil dort bereits Versicherungsdaten (z. B. Krankenkasse) hinterlegt sein können, die dabei überschrieben werden könnten. Bitte tragen Sie die Sozialversicherungsnummer in Zvoove manuell ein und starten Sie die Übertragung danach erneut.";
 const DATA_INVALID_MESSAGE = "Die Bewerberdaten konnten nicht übertragen werden. Bitte prüfen Sie die Angaben.";
 const IDENTITY_RECONCILIATION_MESSAGE =
   "Die Zvoove-Verknüpfung konnte nicht eindeutig bestätigt werden. Bitte wenden Sie sich an einen Administrator.";
@@ -106,6 +108,8 @@ function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
       return { message: VERIFICATION_FAILED_MESSAGE, severity: "error", shouldRefresh: false };
     case "document_transfer_incomplete":
       return { message: DOCUMENT_TRANSFER_INCOMPLETE_MESSAGE, severity: "error", shouldRefresh: false };
+    case "social_insurance_manual_review":
+      return { message: SOCIAL_INSURANCE_MANUAL_REVIEW_MESSAGE, severity: "warning", shouldRefresh: false };
     case "unexpected_error":
       return { message: UNEXPECTED_ERROR_MESSAGE, severity: "error", shouldRefresh: false };
   }
