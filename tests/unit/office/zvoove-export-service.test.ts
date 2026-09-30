@@ -8,7 +8,12 @@ vi.mock("@/lib/zvoove/outbound/export-service", () => ({
   exportApplicantToZvoove: mockExportApplicantToZvoove,
 }));
 
-import { requestZvooveExport, mapExportOutcome } from "@/lib/office/zvoove-export-service";
+import {
+  MAX_ZVOOVE_BATCH_SIZE,
+  mapExportOutcome,
+  requestZvooveBatchExport,
+  requestZvooveExport,
+} from "@/lib/office/zvoove-export-service";
 import type { ExportOutcome, ExportErrorCode } from "@/lib/zvoove/outbound/errors";
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
@@ -245,5 +250,157 @@ describe("mapExportOutcome — no internal detail ever leaks", () => {
       expect(result.code).toBeDefined();
       expect(result.nextAction).toBeDefined();
     }
+  });
+});
+
+describe("requestZvooveBatchExport — Exportbereit bulk transfer", () => {
+  const APPLICANT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const APPLICANT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const APPLICANT_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+  test("a single selected applicant goes through the existing single-applicant export path", async () => {
+    mockExportApplicantToZvoove.mockResolvedValue({ status: "success", attemptedFields: ["email"] });
+
+    const result = await requestZvooveBatchExport([APPLICANT_A], OFFICE_USER_ID, BRANCH);
+
+    expect(mockExportApplicantToZvoove).toHaveBeenCalledTimes(1);
+    expect(mockExportApplicantToZvoove).toHaveBeenCalledWith(APPLICANT_A, BRANCH, OFFICE_USER_ID);
+    expect(result).toEqual({
+      status: "completed",
+      items: [{ applicantId: APPLICANT_A, result: { success: true, code: "exported", nextAction: "none" } }],
+    });
+  });
+
+  test("every selected applicant is exported, sequentially and in order, with the session's branch/user", async () => {
+    const order: string[] = [];
+    let inFlight = 0;
+    mockExportApplicantToZvoove.mockImplementation(async (applicantId: string) => {
+      inFlight += 1;
+      expect(inFlight).toBe(1);
+      order.push(applicantId);
+      await Promise.resolve();
+      inFlight -= 1;
+      return { status: "success", attemptedFields: ["email"] };
+    });
+
+    const result = await requestZvooveBatchExport([APPLICANT_A, APPLICANT_B, APPLICANT_C], OFFICE_USER_ID, BRANCH);
+
+    expect(order).toEqual([APPLICANT_A, APPLICANT_B, APPLICANT_C]);
+    for (const call of mockExportApplicantToZvoove.mock.calls) {
+      expect(call.slice(1)).toEqual([BRANCH, OFFICE_USER_ID]);
+    }
+    expect(result.status).toBe("completed");
+    if (result.status === "completed") {
+      expect(result.items.map((item) => item.result.code)).toEqual(["exported", "exported", "exported"]);
+    }
+  });
+
+  test("partial failure: A succeeds, B fails, C still runs and succeeds — nothing is rolled back or hidden", async () => {
+    mockExportApplicantToZvoove.mockImplementation(async (applicantId: string) =>
+      applicantId === APPLICANT_B
+        ? { status: "failed", errorCode: "zvoove_validation_failed" }
+        : { status: "success", attemptedFields: ["email"] },
+    );
+
+    const result = await requestZvooveBatchExport([APPLICANT_A, APPLICANT_B, APPLICANT_C], OFFICE_USER_ID, BRANCH);
+
+    expect(result).toEqual({
+      status: "completed",
+      items: [
+        { applicantId: APPLICANT_A, result: { success: true, code: "exported", nextAction: "none" } },
+        { applicantId: APPLICANT_B, result: { success: false, code: "data_invalid", nextAction: "correct_data" } },
+        { applicantId: APPLICANT_C, result: { success: true, code: "exported", nextAction: "none" } },
+      ],
+    });
+  });
+
+  test("a thrown failure for one applicant is recorded as that applicant's unexpected_error and the batch continues", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockExportApplicantToZvoove
+      .mockRejectedValueOnce(new Error("rpc client failed"))
+      .mockResolvedValueOnce({ status: "success", attemptedFields: ["email"] });
+
+    const result = await requestZvooveBatchExport([APPLICANT_A, APPLICANT_B], OFFICE_USER_ID, BRANCH);
+
+    expect(result).toEqual({
+      status: "completed",
+      items: [
+        { applicantId: APPLICANT_A, result: { success: false, code: "unexpected_error", nextAction: "manual_review" } },
+        { applicantId: APPLICANT_B, result: { success: true, code: "exported", nextAction: "none" } },
+      ],
+    });
+    consoleSpy.mockRestore();
+  });
+
+  test("an applicant outside the caller's branch is denied by the claim RPC and never exported", async () => {
+    // The claim RPC is scoped by the session branch passed here; a
+    // foreign-branch id comes back as P0002 -> export_not_available.
+    mockExportApplicantToZvoove.mockImplementation(async (applicantId: string) =>
+      applicantId === APPLICANT_B
+        ? { status: "claim_denied", errorCode: "export_not_available" }
+        : { status: "success", attemptedFields: ["email"] },
+    );
+
+    const result = await requestZvooveBatchExport([APPLICANT_A, APPLICANT_B], OFFICE_USER_ID, BRANCH);
+
+    expect(mockExportApplicantToZvoove).toHaveBeenCalledWith(APPLICANT_B, BRANCH, OFFICE_USER_ID);
+    expect(result).toEqual({
+      status: "completed",
+      items: [
+        { applicantId: APPLICANT_A, result: { success: true, code: "exported", nextAction: "none" } },
+        { applicantId: APPLICANT_B, result: { success: false, code: "export_unavailable", nextAction: "manual_review" } },
+      ],
+    });
+  });
+
+  test("malformed ids are rejected per applicant before the outbound export is reached", async () => {
+    mockExportApplicantToZvoove.mockResolvedValue({ status: "success", attemptedFields: ["email"] });
+
+    const result = await requestZvooveBatchExport(["../../etc", APPLICANT_A], OFFICE_USER_ID, BRANCH);
+
+    expect(mockExportApplicantToZvoove).toHaveBeenCalledTimes(1);
+    expect(mockExportApplicantToZvoove).toHaveBeenCalledWith(APPLICANT_A, BRANCH, OFFICE_USER_ID);
+    expect(result.status === "completed" && result.items[0].result.code).toBe("invalid_request");
+  });
+
+  test("duplicate ids in one request start only one export per applicant", async () => {
+    mockExportApplicantToZvoove.mockResolvedValue({ status: "success", attemptedFields: ["email"] });
+
+    const result = await requestZvooveBatchExport([APPLICANT_A, APPLICANT_A, APPLICANT_B], OFFICE_USER_ID, BRANCH);
+
+    expect(mockExportApplicantToZvoove).toHaveBeenCalledTimes(2);
+    expect(result.status === "completed" && result.items.map((item) => item.applicantId)).toEqual([APPLICANT_A, APPLICANT_B]);
+  });
+
+  test("retry: an already-exported applicant is rejected by the existing claim (not re-exported), a concurrent one is reported as such", async () => {
+    mockExportApplicantToZvoove.mockImplementation(async (applicantId: string) =>
+      applicantId === APPLICANT_A
+        ? { status: "claim_denied", errorCode: "applicant_not_exportable" }
+        : { status: "concurrent_export" },
+    );
+
+    const result = await requestZvooveBatchExport([APPLICANT_A, APPLICANT_B], OFFICE_USER_ID, BRANCH);
+
+    expect(result).toEqual({
+      status: "completed",
+      items: [
+        { applicantId: APPLICANT_A, result: { success: false, code: "not_export_ready", nextAction: "correct_data" } },
+        { applicantId: APPLICANT_B, result: { success: false, code: "concurrent_export", nextAction: "retry_later" } },
+      ],
+    });
+  });
+
+  test("an empty or oversized batch is rejected without any export", async () => {
+    const tooMany = Array.from(
+      { length: MAX_ZVOOVE_BATCH_SIZE + 1 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    );
+
+    expect(await requestZvooveBatchExport([], OFFICE_USER_ID, BRANCH)).toEqual({ status: "rejected", code: "invalid_request" });
+    expect(await requestZvooveBatchExport(tooMany, OFFICE_USER_ID, BRANCH)).toEqual({
+      status: "rejected",
+      code: "invalid_request",
+    });
+    expect(mockExportApplicantToZvoove).not.toHaveBeenCalled();
   });
 });

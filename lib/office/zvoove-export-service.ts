@@ -207,3 +207,71 @@ export async function requestZvooveExport(
   const outcome = await exportApplicantToZvoove(applicantId, officeBranch, officeUserId);
   return mapExportOutcome(outcome);
 }
+
+/**
+ * Upper bound for one batch — the applicant list's own page size, since
+ * batch selection is page-scoped (ApplicantBatchExportPanel). Each
+ * applicant is a full structured + document export against Zvoove, so
+ * this also keeps a single Server Action call to a bounded duration.
+ */
+export const MAX_ZVOOVE_BATCH_SIZE = 25;
+
+export type OfficeZvooveBatchExportItem = {
+  applicantId: string;
+  result: OfficeZvooveExportResult;
+};
+
+/**
+ * `completed` never means "every applicant succeeded" — it means every
+ * requested applicant was attempted and has its own result in `items`
+ * (success or failure). `rejected` means nothing was attempted at all.
+ */
+export type OfficeZvooveBatchExportResult =
+  | { status: "completed"; items: OfficeZvooveBatchExportItem[] }
+  | { status: "rejected"; code: "not_authorized" | "invalid_request" };
+
+/**
+ * The Office "Exportbereit" bulk action: composes requestZvooveExport
+ * once per selected applicant — the exact same single-applicant path
+ * the applicant detail page's "An zvoove übertragen" button uses — so
+ * every id is independently re-checked server-side by
+ * zvoove_export_acquire_claim (branch, export_ready, required
+ * documents, one active claim per applicant). Nothing about eligibility
+ * or branch is decided here, and browser-supplied ids are never trusted
+ * beyond their shape.
+ *
+ * Deliberately sequential and non-atomic: each applicant is its own
+ * independent Zvoove export with its own claim/finalize, so one failure
+ * never rolls back or skips another. Duplicate ids are collapsed so a
+ * single request never starts two exports for the same applicant.
+ *
+ * requestZvooveExport is designed to resolve rather than reject, but an
+ * infrastructure throw for one applicant (e.g. the claim RPC's client
+ * failing to construct) must not discard the already-known results of
+ * the others — so it is recorded as that applicant's own
+ * unexpected_error and the batch continues.
+ */
+export async function requestZvooveBatchExport(
+  applicantIds: readonly string[],
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<OfficeZvooveBatchExportResult> {
+  const uniqueIds = Array.from(new Set(applicantIds));
+  if (uniqueIds.length === 0 || uniqueIds.length > MAX_ZVOOVE_BATCH_SIZE) {
+    return { status: "rejected", code: "invalid_request" };
+  }
+
+  const items: OfficeZvooveBatchExportItem[] = [];
+  for (const applicantId of uniqueIds) {
+    let result: OfficeZvooveExportResult;
+    try {
+      result = await requestZvooveExport(applicantId, officeUserId, officeBranch);
+    } catch (err) {
+      console.error("zvoove_batch_export_item_failed", { message: err instanceof Error ? err.name : "UNKNOWN" });
+      result = { success: false, code: "unexpected_error", nextAction: "manual_review" };
+    }
+    items.push({ applicantId, result });
+  }
+
+  return { status: "completed", items };
+}

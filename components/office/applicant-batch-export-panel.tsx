@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ApplicantTable } from "@/components/office/applicant-table";
 import { BatchExportButton } from "@/components/office/batch-export-button";
+import { formatApplicantName } from "@/lib/office/applicant-labels";
 import type { ApplicantListParams } from "@/lib/office/applicant-list-params";
 import type { OfficeApplicantListItem } from "@/lib/office/applicants-list-service";
 
@@ -14,7 +15,7 @@ type ApplicantBatchExportPanelProps = {
 /**
  * Owns the one piece of shared state batch selection needs — which
  * applicantIds on the current page are selected — and wires it to both
- * the table's checkboxes and the export button's count/payload. A
+ * the table's checkboxes and the zvoove transfer button's count/payload. A
  * single `useState<Set<string>>` here, not a Context/provider: the
  * table and the button are direct children of exactly this one
  * component, so lifting state to their shared parent is already the
@@ -36,6 +37,12 @@ export function ApplicantBatchExportPanel({ items, params }: ApplicantBatchExpor
 
   const eligibleIds = items.filter((item) => item.workflowStatus === "export_ready").map((item) => item.applicantId);
   const allEligibleSelected = eligibleIds.length > 0 && eligibleIds.every((id) => selectedApplicantIds.has(id));
+  // Only applicants that are still export_ready on the current page are
+  // submitted — after a transfer + refresh, exported applicants drop
+  // out of the selection on their own, failed ones stay selected.
+  const selectedApplicants = items
+    .filter((item) => item.workflowStatus === "export_ready" && selectedApplicantIds.has(item.applicantId))
+    .map((item) => ({ applicantId: item.applicantId, displayName: formatApplicantName(item.firstName, item.lastName) }));
 
   function toggleApplicant(applicantId: string) {
     setSelectedApplicantIds((current) => {
@@ -65,7 +72,7 @@ export function ApplicantBatchExportPanel({ items, params }: ApplicantBatchExpor
   return (
     <div className="flex flex-col gap-3">
       <div className="flex justify-end">
-        <BatchExportButton selectedApplicantIds={Array.from(selectedApplicantIds)} />
+        <BatchExportButton selectedApplicants={selectedApplicants} />
       </div>
       <ApplicantTable
         items={items}
