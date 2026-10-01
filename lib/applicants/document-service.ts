@@ -434,8 +434,6 @@ export async function completeDocumentsStep(
 }
 
 export type NachreichungState = {
-  /** At least one currently requested document is uploaded, so "Fertig" is meaningful. */
-  hasSupplied: boolean;
   /** The applicant clicked "Fertig" after the newest Nachreichung activity. */
   finished: boolean;
 };
@@ -456,8 +454,8 @@ export async function loadNachreichungState(applicantId: string): Promise<Nachre
     return null;
   }
 
-  const row = (data as { has_supplied: boolean; finished: boolean }[] | null)?.[0];
-  return row ? { hasSupplied: row.has_supplied, finished: row.finished } : null;
+  const row = (data as { finished: boolean }[] | null)?.[0];
+  return row ? { finished: row.finished } : null;
 }
 
 /**

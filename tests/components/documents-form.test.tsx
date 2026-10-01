@@ -81,7 +81,7 @@ function renderForm(
     requirements: DocumentRequirementRecord[];
     documents: ClientDocumentRecord[];
     completion: DocumentCompletion;
-    nachreichung: { hasSupplied: boolean; finished: boolean } | null;
+    nachreichung: { finished: boolean } | null;
   }> = {},
 ) {
   return render(
@@ -356,7 +356,7 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
       applicantStatus: "submitted",
       requirements: [REQUESTED],
       documents: [uploadedDoc("uploaded")],
-      nachreichung: { hasSupplied: true, finished: false },
+      nachreichung: { finished: false },
     });
 
     expect(screen.queryByText(THANKS)).not.toBeInTheDocument();
@@ -366,14 +366,51 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
     expect(screen.queryByRole("button", { name: "Speichern und weiter" })).not.toBeInTheDocument();
   });
 
-  test("Fertig is not offered before anything requested has been uploaded", () => {
+  test("Fertig is offered even when nothing requested has been uploaded yet (0 of N)", () => {
     renderForm({
       applicantStatus: "submitted",
-      requirements: [REQUESTED],
+      requirements: [REQUESTED, OTHER_REQUESTED],
       documents: [],
-      nachreichung: { hasSupplied: false, finished: false },
+      nachreichung: { finished: false },
     });
 
+    expect(screen.getByRole("button", { name: "Fertig" })).toBeEnabled();
+    expect(screen.queryByText(/Vielen Dank/)).not.toBeInTheDocument();
+  });
+
+  test("0-of-N Fertig calls the action and refreshes", async () => {
+    const user = userEvent.setup();
+    mockedFinishAction.mockReset();
+    mockedFinishAction.mockResolvedValue({ success: true });
+    refreshMock.mockReset();
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED, OTHER_REQUESTED],
+      documents: [],
+      nachreichung: { finished: false },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Fertig" }));
+
+    expect(mockedFinishAction).toHaveBeenCalledWith(RESUME_TOKEN_ID);
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
+
+  test("after 0-of-N Fertig: session finished, everything still outstanding and can be submitted later", () => {
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED, OTHER_REQUESTED],
+      documents: [],
+      nachreichung: { finished: true },
+    });
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Vielen Dank! Wir haben Ihre Rückmeldung erhalten.");
+    expect(status).not.toHaveTextContent("hochgeladenen Dokumente erhalten");
+    expect(status).toHaveTextContent(/Noch ausstehend: .*Aufenthaltstitel/);
+    expect(status).toHaveTextContent(/Noch ausstehend: .*Infektionsschutzbelehrung/);
+    expect(status).toHaveTextContent("später nachreichen");
+    expect(status).not.toHaveTextContent("Sie müssen nichts weiter tun");
     expect(screen.queryByRole("button", { name: "Fertig" })).not.toBeInTheDocument();
   });
 
@@ -387,7 +424,7 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
       applicantStatus: "submitted",
       requirements: [REQUESTED],
       documents: [uploadedDoc("uploaded")],
-      nachreichung: { hasSupplied: true, finished: false },
+      nachreichung: { finished: false },
     });
 
     const button = screen.getByRole("button", { name: "Fertig" });
@@ -408,7 +445,7 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
       applicantStatus: "submitted",
       requirements: [REQUESTED],
       documents: [uploadedDoc("uploaded")],
-      nachreichung: { hasSupplied: true, finished: false },
+      nachreichung: { finished: false },
     });
 
     await user.click(screen.getByRole("button", { name: "Fertig" }));
@@ -422,7 +459,7 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
       applicantStatus: "submitted",
       requirements: [REQUESTED],
       documents: [uploadedDoc("uploaded")],
-      nachreichung: { hasSupplied: true, finished: true },
+      nachreichung: { finished: true },
     });
 
     expect(screen.getByRole("status")).toHaveTextContent(THANKS);
@@ -436,7 +473,7 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
       applicantStatus: "submitted",
       requirements: [REQUESTED, OTHER_REQUESTED],
       documents: [uploadedDoc("uploaded")],
-      nachreichung: { hasSupplied: true, finished: true },
+      nachreichung: { finished: true },
     });
 
     const status = screen.getByRole("status");
@@ -451,22 +488,22 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
       applicantStatus: "submitted",
       requirements: [REQUESTED, OTHER_REQUESTED],
       documents: [uploadedDoc("uploaded")],
-      nachreichung: { hasSupplied: true, finished: false },
+      nachreichung: { finished: false },
     });
 
     expect(screen.getByRole("button", { name: "Fertig" })).toBeEnabled();
   });
 
-  test("a rejected re-upload does not count as supplied and offers no thank-you", () => {
+  test("a rejected re-upload does not count as supplied: no thank-you yet, Fertig still offered", () => {
     renderForm({
       applicantStatus: "submitted",
       requirements: [REQUESTED],
       documents: [uploadedDoc("rejected")],
-      nachreichung: { hasSupplied: false, finished: false },
+      nachreichung: { finished: false },
     });
 
     expect(screen.queryByText(THANKS)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Fertig" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fertig" })).toBeEnabled();
   });
 
   test("an in_progress applicant never sees the Nachreichung confirmation", () => {
@@ -474,7 +511,7 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
       applicantStatus: "in_progress",
       requirements: [REQUESTED],
       documents: [uploadedDoc("uploaded")],
-      nachreichung: { hasSupplied: true, finished: true },
+      nachreichung: { finished: true },
     });
 
     expect(screen.queryByText(THANKS)).not.toBeInTheDocument();

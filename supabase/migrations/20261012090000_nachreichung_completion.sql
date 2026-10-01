@@ -3,7 +3,8 @@
 -- Why a (tiny) persisted record: whether the applicant has *finished* a
 -- Nachreichung visit is not derivable from documents/requests alone —
 -- uploading a file only means the applicant has supplied something, not
--- that they are done. Without a record the confirmation would vanish on
+-- that they are done, and an applicant may be done having supplied nothing
+-- (they do not have the documents yet). Without a record the confirmation would vanish on
 -- refresh and a double click could not be told apart from a first click.
 --
 -- What it is NOT: not a workflow status, not a document status, not a
@@ -17,7 +18,8 @@
 -- Model: one row per applicant holding the time of the latest Fertig.
 -- The visit counts as finished only while that time is not older than
 -- the newest Nachreichung activity (an upload of a currently requested
--- document, or a newly issued request). So a later upload or a new
+-- document, or a newly issued request). Fertig is valid with 0, some or
+-- all requested documents uploaded. So a later upload or a new
 -- request/rejection automatically re-opens the visit; partial
 -- completion needs no special case because open requests stay open.
 --
@@ -70,12 +72,10 @@ revoke all on function public.internal_nachreichung_activity_at(uuid) from anon;
 revoke all on function public.internal_nachreichung_activity_at(uuid) from authenticated;
 revoke all on function public.internal_nachreichung_activity_at(uuid) from service_role;
 
--- has_supplied: at least one currently requested document is uploaded
---               (so "Fertig" is meaningful);
--- finished:     the applicant clicked Fertig after the newest activity.
+-- finished: the applicant clicked Fertig after the newest activity.
+-- Only meaningful while a request is open (activity is null otherwise).
 create function public.get_applicant_nachreichung_state(p_applicant_id uuid)
 returns table (
-  has_supplied boolean,
   finished boolean
 )
 language plpgsql
@@ -84,20 +84,11 @@ set search_path = ''
 stable
 as $$
 declare
-  v_supplied boolean;
   v_activity timestamptz;
 begin
-  select exists (
-    select 1
-    from public.applicant_open_document_request_requirement_ids(p_applicant_id) o
-    join public.applicant_documents d on d.requirement_id = o.requirement_id
-    where d.status = 'uploaded'
-  ) into v_supplied;
-
   v_activity := public.internal_nachreichung_activity_at(p_applicant_id);
 
-  has_supplied := v_supplied;
-  finished := v_supplied and v_activity is not null and exists (
+  finished := v_activity is not null and exists (
     select 1
     from public.applicant_nachreichung_completions c
     where c.applicant_id = p_applicant_id
@@ -114,9 +105,8 @@ grant execute on function public.get_applicant_nachreichung_state(uuid) to servi
 
 -- Records Fertig. Idempotent: a repeated call (double click, retry,
 -- refresh) while already finished changes nothing (changed = false).
--- Requires a submitted applicant who has actually supplied at least one
--- currently requested document; it never requires *all* requested
--- documents (partial completion is intended). Does not touch documents,
+-- Requires a submitted applicant with an open request; it requires no
+-- uploads at all (0, some or all requested documents are all valid). Does not touch documents,
 -- requests, tokens, workflow, or anything exported.
 create function public.complete_applicant_nachreichung(p_applicant_id uuid)
 returns table (
@@ -146,17 +136,12 @@ begin
       using errcode = 'P0003';
   end if;
 
-  if not exists (
-    select 1
-    from public.applicant_open_document_request_requirement_ids(p_applicant_id) o
-    join public.applicant_documents d on d.requirement_id = o.requirement_id
-    where d.status = 'uploaded'
-  ) then
-    raise exception 'no requested document has been supplied'
+  v_activity := public.internal_nachreichung_activity_at(p_applicant_id);
+
+  if v_activity is null then
+    raise exception 'no open document request'
       using errcode = 'P0003';
   end if;
-
-  v_activity := public.internal_nachreichung_activity_at(p_applicant_id);
 
   -- The primary key serializes concurrent first clicks; the WHERE makes
   -- a repeat while already finished a no-op.

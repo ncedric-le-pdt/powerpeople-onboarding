@@ -13,15 +13,16 @@ import { tinyPngFixture } from "../helpers/storage";
 // refresh keeps it; nothing is verified, exported or emailed (Resend is
 // blank in this environment, and the request is recorded directly).
 
-test.describe("Nachreichung Fertig (partial completion)", () => {
-  test("upload 1 of 3 requested documents → Fertig → honest confirmation; other 2 stay outstanding", async ({
-    page,
-    context,
-    baseURL,
-    serviceClient,
-    dbPool,
-    tracker,
-  }) => {
+type Fixtures = {
+  context: Parameters<typeof createAndLoginApplicant>[0];
+  baseURL: string | undefined;
+  serviceClient: Parameters<typeof createAndLoginApplicant>[1];
+  dbPool: import("pg").Pool;
+  tracker: { track: (id: string) => void };
+};
+
+/** Submitted non-EU applicant; Office has requested Aufenthaltstitel, Arbeitserlaubnis and Infektionsschutzbelehrung. */
+async function submittedWithThreeRequests({ context, baseURL, serviceClient, dbPool, tracker }: Fixtures) {
     const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
     tracker.track(applicant.applicantId);
     await completeNonEuApplicantProfile(serviceClient, applicant.applicantId, {
@@ -54,14 +55,29 @@ test.describe("Nachreichung Fertig (partial completion)", () => {
       [applicant.applicantId],
     );
 
+  return { applicant, remindersBefore: before.rows[0].reminders as number };
+}
+
+test.describe("Nachreichung Fertig (0, partial and full completion)", () => {
+  test("upload 1 of 3 requested documents → Fertig → honest confirmation; other 2 stay outstanding", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const { applicant, remindersBefore } = await submittedWithThreeRequests({ context, baseURL, serviceClient, dbPool, tracker });
+
     // Applicant follows the (simulated) emailed link.
     const minted = await mintReminderRecoveryToken(serviceClient, applicant.applicantId);
     await page.goto(recoveryUrlPath(minted.rawToken));
     await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).toHaveURL(/\/onboarding\/[^/]+\/documents$/);
 
-    // Nothing uploaded yet: no Fertig, no thank-you.
-    await expect(page.getByRole("button", { name: "Fertig" })).toHaveCount(0);
+    // Nothing uploaded yet: Fertig is already available, but no thank-you.
+    await expect(page.getByRole("button", { name: "Fertig" })).toBeVisible();
+    await expect(page.getByText(/Vielen Dank/)).toHaveCount(0);
 
     // Upload only the Aufenthaltstitel.
     const fixture = tinyPngFixture();
@@ -108,6 +124,52 @@ test.describe("Nachreichung Fertig (partial completion)", () => {
               (select status from public.applicants where id = $1) as status`,
       [applicant.applicantId],
     );
-    expect(rows[0]).toEqual({ reminders: before.rows[0].reminders, verified: 0, status: "submitted" });
+    expect(rows[0]).toEqual({ reminders: remindersBefore, verified: 0, status: "submitted" });
+  });
+
+  test("upload 0 of 3 requested documents → Fertig → session finished, all 3 still outstanding", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const { applicant, remindersBefore } = await submittedWithThreeRequests({ context, baseURL, serviceClient, dbPool, tracker });
+
+    const minted = await mintReminderRecoveryToken(serviceClient, applicant.applicantId);
+    await page.goto(recoveryUrlPath(minted.rawToken));
+    await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
+    await expect(page).toHaveURL(/\/onboarding\/[^/]+\/documents$/);
+
+    // Nothing uploaded; Fertig is available and clearly visible (also on mobile).
+    const fertig = page.getByRole("button", { name: "Fertig" });
+    await expect(fertig).toBeVisible();
+    await fertig.scrollIntoViewIfNeeded();
+    const box = await fertig.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+
+    await fertig.click();
+    const status = page.getByRole("status").filter({ hasText: "Vielen Dank" });
+    await expect(status).toContainText("Wir haben Ihre Rückmeldung erhalten.");
+    await expect(status).toContainText("Noch ausstehend");
+    for (const label of ["Aufenthaltstitel", "Arbeitserlaubnis", "Infektionsschutzbelehrung"]) {
+      await expect(status).toContainText(label);
+    }
+    await expect(status).toContainText("später nachreichen");
+    await expect(status).not.toContainText("nichts weiter tun");
+    await expect(page.getByRole("button", { name: "Fertig" })).toHaveCount(0);
+
+    // Persisted: a refresh keeps it. Nothing else changed.
+    await page.reload();
+    await expect(page.getByRole("status").filter({ hasText: "Vielen Dank" })).toContainText("Noch ausstehend");
+    const { rows } = await dbPool.query(
+      `select (select count(*)::int from public.applicant_document_reminders where applicant_id = $1) as reminders,
+              (select count(*)::int from public.applicant_documents where applicant_id = $1) as documents,
+              (select status from public.applicants where id = $1) as status`,
+      [applicant.applicantId],
+    );
+    expect(rows[0]).toEqual({ reminders: remindersBefore, documents: 0, status: "submitted" });
   });
 });

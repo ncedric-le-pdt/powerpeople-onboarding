@@ -136,7 +136,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung Fertig", () => {
   async function state(applicantId: string) {
     const rows = expectRpcSuccess(
       await client.rpc("get_applicant_nachreichung_state", { p_applicant_id: applicantId }),
-    ) as { has_supplied: boolean; finished: boolean }[];
+    ) as { finished: boolean }[];
     return rows[0];
   }
 
@@ -170,12 +170,56 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung Fertig", () => {
     return rows[0];
   }
 
-  test("nothing supplied yet: not finished, and Fertig is refused", async () => {
+  test("0 of 3: Fertig is allowed, persists, and changes nothing else; all 3 stay Nachreichung offen and nothing is Nachgereicht", async () => {
     const { applicantId, email } = await submittedApplicant();
     await request(applicantId, email, [RESIDENCE, WORK, INFECTION]);
+    expect(await state(applicantId)).toEqual({ finished: false });
+    const before = await counts(applicantId);
 
-    expect(await state(applicantId)).toEqual({ has_supplied: false, finished: false });
+    expect(await finish(applicantId)).toEqual({ finished: true, changed: true });
+    expect(await state(applicantId)).toEqual({ finished: true });
+    const { rows } = await dbPool.query(
+      "select count(*)::int as n from public.applicant_nachreichung_completions where applicant_id = $1",
+      [applicantId],
+    );
+    expect(rows[0].n).toBe(1);
+
+    // Requests untouched, no side effects.
+    expect(await openTypes(applicantId)).toEqual([INFECTION, RESIDENCE, WORK].sort());
+    expect(await counts(applicantId)).toEqual(before);
+
+    // Office: all three Nachreichung offen, nothing Nachgereicht.
+    const queue = expectRpcSuccess(
+      await client.rpc("office_get_document_update_queue", { p_office_branch: "Mannheim" }),
+    ) as { applicant_id: string; needs_review: boolean; documents: { document_type: string; state: string }[] }[];
+    const item = queue.find((row) => row.applicant_id === applicantId)!;
+    expect(item.needs_review).toBe(false);
+    expect(Object.fromEntries(item.documents.map((d) => [d.document_type, d.state]))).toEqual({
+      [RESIDENCE]: "waiting",
+      [WORK]: "waiting",
+      [INFECTION]: "waiting",
+    });
+  });
+
+  test("0-of-N Fertig is idempotent, and a later upload or request re-opens it", async () => {
+    const { applicantId, email } = await submittedApplicant();
+    await request(applicantId, email, [RESIDENCE, WORK]);
+    expect(await finish(applicantId)).toEqual({ finished: true, changed: true });
+    expect(await finish(applicantId)).toEqual({ finished: true, changed: false });
+
+    await upload(applicantId, RESIDENCE);
+    expect(await state(applicantId)).toEqual({ finished: false });
+    expect(await finish(applicantId)).toEqual({ finished: true, changed: true });
+
+    await dbPool.query("select pg_sleep(0.05)");
+    await request(applicantId, email, [INFECTION]);
+    expect(await state(applicantId)).toEqual({ finished: false });
+  });
+
+  test("Fertig is refused when there is no open request to finish", async () => {
+    const { applicantId } = await submittedApplicant();
     expectRpcError(await client.rpc("complete_applicant_nachreichung", { p_applicant_id: applicantId }), "P0003");
+    expect(await state(applicantId)).toEqual({ finished: false });
   });
 
   test("uploading does not finish; Fertig with only 1 of 3 requested documents succeeds and leaves the other 2 open", async () => {
@@ -184,10 +228,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung Fertig", () => {
     const before = await counts(applicantId);
 
     const documentId = await upload(applicantId, RESIDENCE);
-    expect(await state(applicantId)).toEqual({ has_supplied: true, finished: false });
+    expect(await state(applicantId)).toEqual({ finished: false });
 
     expect(await finish(applicantId)).toEqual({ finished: true, changed: true });
-    expect(await state(applicantId)).toEqual({ has_supplied: true, finished: true });
+    expect(await state(applicantId)).toEqual({ finished: true });
 
     // Requests stay open (uploaded one until verified, the other two untouched).
     expect(await openTypes(applicantId)).toEqual([INFECTION, RESIDENCE, WORK].sort());
@@ -256,7 +300,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung Fertig", () => {
     await finish(applicantId);
 
     await upload(applicantId, WORK);
-    expect(await state(applicantId)).toEqual({ has_supplied: true, finished: false });
+    expect(await state(applicantId)).toEqual({ finished: false });
     await upload(applicantId, INFECTION);
     expect(await finish(applicantId)).toEqual({ finished: true, changed: true });
     expect((await state(applicantId)).finished).toBe(true);

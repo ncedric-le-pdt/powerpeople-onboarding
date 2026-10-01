@@ -122,7 +122,9 @@ export function DocumentsForm({
       )
     : [];
   const isFinished = hasRequestedRequirements && nachreichung?.finished === true;
-  const canFinish = hasRequestedRequirements && nachreichung?.hasSupplied === true && !isFinished;
+  // Fertig is valid with 0, some or all requested documents uploaded.
+  const canFinish = hasRequestedRequirements && nachreichung !== null && !isFinished;
+  const suppliedNothing = stillOutstanding.length === requestedRequirements.length;
 
   const [isFinishing, setIsFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
@@ -164,21 +166,24 @@ export function DocumentsForm({
 
       {isFinished && (
         <div role="status" className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">
-          <p className="font-medium">Vielen Dank! Wir haben Ihre hochgeladenen Dokumente erhalten.</p>
+          <p className="font-medium">
+            {suppliedNothing
+              ? "Vielen Dank! Wir haben Ihre Rückmeldung erhalten."
+              : "Vielen Dank! Wir haben Ihre hochgeladenen Dokumente erhalten."}
+          </p>
           {stillOutstanding.length === 0 ? (
             <p className="mt-1">
               Das PowerPeople-Team prüft Ihre Dokumente und meldet sich bei Ihnen, falls noch etwas benötigt wird.
             </p>
           ) : (
-            <>
-              <p className="mt-1">
-                Noch ausstehend:{" "}
-                {stillOutstanding
-                  .map((requirement) => DOCUMENT_LABELS.get(requirement.documentType) ?? requirement.documentType)
-                  .join(", ")}
-                . Sie können diese Dokumente später nachreichen; PowerPeople meldet sich bei Bedarf erneut bei Ihnen.
-              </p>
-            </>
+            <p className="mt-1">
+              Noch ausstehend:{" "}
+              {stillOutstanding
+                .map((requirement) => DOCUMENT_LABELS.get(requirement.documentType) ?? requirement.documentType)
+                .join(", ")}
+              . Sie können {stillOutstanding.length === 1 ? "dieses Dokument" : "diese Dokumente"} später nachreichen;
+              PowerPeople meldet sich bei Bedarf erneut bei Ihnen.
+            </p>
           )}
         </div>
       )}
@@ -218,7 +223,7 @@ export function DocumentsForm({
         <div className="flex flex-col gap-2 rounded-lg border border-brand-border bg-white p-4">
           <p className="text-sm text-brand-muted">
             Sie müssen nicht alle angeforderten Dokumente hochladen. Klicken Sie auf „Fertig“, wenn Sie alle
-            Dokumente hochgeladen haben, die Sie jetzt einreichen möchten.
+            Dokumente hochgeladen haben, die Sie jetzt einreichen möchten — auch wenn das noch keines ist.
           </p>
           {finishError && (
             <p role="alert" className="text-sm text-red-600">
