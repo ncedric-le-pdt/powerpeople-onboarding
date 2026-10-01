@@ -80,7 +80,7 @@ describe("exportDocumentToCandidate — Kontakt reuse policy", () => {
     // deprecated v1 batch contract this replaced sent `[{...}]`.
     expect(mockPostJson).toHaveBeenCalledWith(
       expect.stringMatching(/\/v2\/candidates\/.*\/contacts$/),
-      { contactTypeId: "GB", completed: true, contactOperatorId: "SYS" },
+      { contactTypeId: "GB", subject: "GB", completed: true, contactOperatorId: "SYS" },
     );
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 7, zvooveContactId: 7, zvooveContactDbId: 0 });
   });
@@ -574,7 +574,7 @@ describe("exportDocumentToCandidate — ContactOperatorId on Kontakt CREATE (ZVO
 
   // A — the create body carries the configured operator, for every route.
   test.each([["GB" as const], ["AE" as const], ["IS" as const]])(
-    "a new %s Kontakt is created with { contactTypeId, completed: true, contactOperatorId }",
+    "a new %s Kontakt is created with { contactTypeId, subject: contactTypeId, completed: true, contactOperatorId }",
     async (route) => {
       mockSuccessfulCreateAndUpload(41);
 
@@ -583,6 +583,7 @@ describe("exportDocumentToCandidate — ContactOperatorId on Kontakt CREATE (ZVO
       expect(mockPostJson).toHaveBeenCalledTimes(1);
       expect(mockPostJson).toHaveBeenCalledWith(expect.stringMatching(CREATE_PATH), {
         contactTypeId: route,
+        subject: route,
         completed: true,
         contactOperatorId: "SYS",
       });
@@ -597,6 +598,7 @@ describe("exportDocumentToCandidate — ContactOperatorId on Kontakt CREATE (ZVO
 
     expect(mockPostJson).toHaveBeenCalledWith(expect.stringMatching(CREATE_PATH), {
       contactTypeId: "GB",
+      subject: "GB",
       completed: true,
       contactOperatorId: "OPX-1",
     });

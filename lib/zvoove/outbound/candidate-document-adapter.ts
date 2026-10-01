@@ -93,13 +93,12 @@ type ResolveKontaktResult =
  * single-contact endpoint, confirmed against the live Zvoove OpenAPI spec.
  * Body is a single object, not array-wrapped; the response is a bare
  * created id (int), not an array of ids. Deliberately minimal —
- * contactTypeId/completed/contactOperatorId only. contactOperatorId is
+ * contactTypeId/subject/completed/contactOperatorId only. contactOperatorId is
  * optional per the published spec, but the live API rejects a create
  * without it (HTTP 400 "Validation error" on ContactOperatorId, confirmed
  * in production); it comes from ZVOOVE_CONTACT_OPERATOR_ID and, when that
  * is missing/invalid, no create is sent at all (clean `failed` /
- * configuration_error). Every other v2 request field (subject,
- * description, dispatcher, direction, card, articleId, reminderDate,
+ * configuration_error). Every other v2 request field (description, dispatcher, direction, card, articleId, reminderDate,
  * reminderOperators) stays unsent — current product behavior needs none.
  *
  * An ambiguous create (transport timeout/network error/5xx/unexpected
@@ -143,6 +142,8 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
 
   const createResult = await zvoovePostJson(`/temp-staffing-de/v2/candidates/${encodeURIComponent(candidateResourceId)}/contacts`, {
     contactTypeId: kontaktType,
+    // Zvoove "Thema": the same abbreviation as the contact type (AE/IS/GB).
+    subject: kontaktType,
     completed: true,
     contactOperatorId,
   });
