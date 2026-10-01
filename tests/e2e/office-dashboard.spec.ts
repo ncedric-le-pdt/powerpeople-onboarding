@@ -35,7 +35,7 @@ test.describe("Office dashboard overview", () => {
     await expect(page).toHaveURL(/\/office\/login$/);
   });
 
-  test("dashboard shows exactly three KPI cards, groups In Nachreichung across two statuses, and reflects Neu eingereicht / Exportbereit / Exportiert", async ({
+  test("dashboard shows exactly three KPI cards, has the Aktualisierung card jump to its queue, and reflects Neu eingereicht / Exportbereit / Exportiert", async ({
     page,
     serviceClient,
     dbPool,
@@ -128,9 +128,7 @@ test.describe("Office dashboard overview", () => {
     // workflow-status badge text on rows elsewhere on the page, so a
     // role-name regex alone would match more than one link.
     await expect(page.locator('a[href="/office/applicants?workflowStatus=new"]')).toBeVisible();
-    await expect(
-      page.locator('a[href="/office/applicants?workflowStatus=missing_info_requested%2Csupplied"]'),
-    ).toBeVisible();
+    await expect(page.locator('a[href="#aktualisierung"]')).toBeVisible();
     await expect(page.locator('a[href="/office/applicants?workflowStatus=export_ready"]')).toBeVisible();
     // No standalone "Nachgereicht" KPI card exists (its count is folded
     // into the In Nachreichung card above) — checked by asserting no
@@ -169,7 +167,7 @@ test.describe("Office dashboard overview", () => {
     await expect(page.getByRole("heading", { name: `${marker}MissingInfo Test` })).toBeVisible();
   });
 
-  test("the In Nachreichung KPI card filters the applicant list to both missing_info_requested and supplied, distinguished by badge", async ({
+  test("the Aktualisierung section lists manually flagged In Nachreichung / Nachgereicht applicants, distinguished by badge", async ({
     page,
     serviceClient,
     tracker,
@@ -239,18 +237,11 @@ test.describe("Office dashboard overview", () => {
     await loginOffice(page);
     await page.goto("/office");
 
-    // Scoped by href, not role name text: "In Nachreichung" also appears
-    // as a workflow-status badge on rows in the Neu eingereicht section.
-    await page.locator('a[href="/office/applicants?workflowStatus=missing_info_requested%2Csupplied"]').click();
-    await expect(page).toHaveURL(/\/office\/applicants\?workflowStatus=missing_info_requested%2Csupplied/);
-
-    await expect(page.getByText(`${marker}MissingInfo KpiTest`)).toBeVisible();
-    await expect(page.getByText(`${marker}Supplied KpiTest`)).toBeVisible();
-
-    // Both statuses land on the same combined view, but stay visually
-    // distinguishable — different label, different color badge.
-    const missingInfoRow = page.getByRole("row", { name: new RegExp(`${marker}MissingInfo KpiTest`) });
-    const suppliedRow = page.getByRole("row", { name: new RegExp(`${marker}Supplied KpiTest`) });
+    const section = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Aktualisierung", exact: true }) });
+    const missingInfoRow = section.getByRole("link", { name: new RegExp(`${marker}MissingInfo KpiTest`) });
+    const suppliedRow = section.getByRole("link", { name: new RegExp(`${marker}Supplied KpiTest`) });
     await expect(missingInfoRow.getByText("In Nachreichung", { exact: true })).toBeVisible();
     await expect(suppliedRow.getByText("Nachgereicht", { exact: true })).toBeVisible();
   });
