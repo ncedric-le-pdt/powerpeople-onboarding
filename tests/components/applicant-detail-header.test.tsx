@@ -30,6 +30,18 @@ describe("ApplicantDetailHeader", () => {
     expect(link).toHaveAttribute("href", "/office/applicants");
   });
 
+  test("a backLink prop changes the destination and label (e.g. back to Aktualisierung)", () => {
+    render(
+      <ApplicantDetailHeader
+        detail={buildOfficeApplicantDetail()}
+        backLink={{ href: "/office/updates", label: "Zurück zur Aktualisierung" }}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: /Zurück zur Aktualisierung/ })).toHaveAttribute("href", "/office/updates");
+    expect(screen.queryByRole("link", { name: /Zurück zu Bewerber:innen/ })).not.toBeInTheDocument();
+  });
+
   test("falls back to the em-dash placeholder when the applicant has no name yet", () => {
     render(<ApplicantDetailHeader detail={buildOfficeApplicantDetail({ firstName: null, lastName: null })} />);
 

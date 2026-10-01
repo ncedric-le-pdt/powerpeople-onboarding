@@ -47,7 +47,7 @@ export default async function OfficeUpdatesPage({ searchParams }: OfficeUpdatesP
       </div>
 
       <div className="flex flex-col">
-        <DocumentUpdatesList items={items} />
+        <DocumentUpdatesList items={items} page={page} />
         {queue.length > 0 ? (
           <ExportHistoryPagination page={page} totalCount={queue.length} pageSize={PAGE_SIZE} basePath="/office/updates" />
         ) : null}

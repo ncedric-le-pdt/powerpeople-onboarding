@@ -44,7 +44,16 @@ describe("DocumentUpdatesList", () => {
 
   test("the row links to the normal applicant detail page", () => {
     render(<DocumentUpdatesList items={[ITEM]} />);
-    expect(screen.getByRole("link", { name: /Anna Muster/ })).toHaveAttribute("href", `/office/applicants/${ID}`);
+    expect(screen.getByRole("link", { name: /Anna Muster/ })).toHaveAttribute("href", `/office/applicants/${ID}?from=updates`);
+  });
+
+  test("a later page is carried so the detail page returns to it", () => {
+    render(<DocumentUpdatesList items={[ITEM]} page={2} />);
+
+    expect(screen.getByRole("link", { name: /Anna Muster/ })).toHaveAttribute(
+      "href",
+      `/office/applicants/${ID}?from=updates&page=2`,
+    );
   });
 
   test("an applicant manually set to In Nachreichung shows the workflow status when no document is derived", () => {

@@ -79,7 +79,7 @@ describe("DocumentReminderHistoryTable", () => {
     render(<DocumentReminderHistoryTable items={[AUTOMATIC_ITEM]} />);
 
     const link = screen.getByRole("link", { name: "Anna Muster" });
-    expect(link).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111");
+    expect(link).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111?from=communication-history");
   });
 
   test("two entries render independently, each linking to their own applicant", () => {

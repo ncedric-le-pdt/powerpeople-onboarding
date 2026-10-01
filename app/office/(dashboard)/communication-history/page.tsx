@@ -65,7 +65,7 @@ export default async function OfficeCommunicationHistoryPage({ searchParams }: O
         </Card>
       ) : (
         <>
-          <DocumentReminderHistoryTable items={result.items} />
+          <DocumentReminderHistoryTable items={result.items} page={result.page} />
           <DocumentReminderHistoryPagination page={result.page} totalCount={result.totalCount} pageSize={result.pageSize} />
         </>
       )}

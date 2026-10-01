@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import {
   formatApplicantName,
   formatDocumentReminderStatusLabel,
@@ -10,6 +11,8 @@ import type { OfficeDocumentReminderHistoryListItem } from "@/lib/office/documen
 
 type DocumentReminderHistoryTableProps = {
   items: OfficeDocumentReminderHistoryListItem[];
+  /** Current page of /office/communication-history, so the detail page can return to it. */
+  page?: number;
 };
 
 const STATUS_BADGE_CLASSNAMES: Record<OfficeDocumentReminderHistoryListItem["status"], string> = {
@@ -30,7 +33,7 @@ const STATUS_BADGE_CLASSNAMES: Record<OfficeDocumentReminderHistoryListItem["sta
  * surfaces is applicantId as a link target (href), never rendered as
  * visible text.
  */
-export function DocumentReminderHistoryTable({ items }: DocumentReminderHistoryTableProps) {
+export function DocumentReminderHistoryTable({ items, page = 1 }: DocumentReminderHistoryTableProps) {
   return (
     <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[1100px] text-left text-sm">
@@ -69,7 +72,7 @@ export function DocumentReminderHistoryTable({ items }: DocumentReminderHistoryT
                 </td>
                 <td className="px-4 py-3 font-medium text-brand-charcoal">
                   <Link
-                    href={`/office/applicants/${item.applicantId}`}
+                    href={buildApplicantDetailHref(item.applicantId, { source: "communication-history", page })}
                     className="text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
                   >
                     {applicantName}

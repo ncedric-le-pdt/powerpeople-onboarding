@@ -2,6 +2,7 @@
 
 import { Fragment, useState } from "react";
 import Link from "next/link";
+import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import {
   canCorrectEmail,
@@ -124,7 +125,7 @@ export function InvitationTable({ items }: InvitationTableProps) {
                   <td className="px-4 py-3">
                     {item.applicantId && hasName ? (
                       <Link
-                        href={`/office/applicants/${item.applicantId}`}
+                        href={buildApplicantDetailHref(item.applicantId, { source: "invitations", page: 1 })}
                         className="font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
                       >
                         {formatApplicantName(item.firstName, item.lastName)}

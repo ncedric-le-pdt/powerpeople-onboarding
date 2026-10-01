@@ -101,6 +101,8 @@ test.describe("Office dashboard overview", () => {
 
     // Distinct scenarios, created in a deliberate order so
     // recently_submitted's ordering can be checked meaningfully.
+    const newId = await submittedApplicant("StillNew");
+
     const missingInfoId = await submittedApplicant("MissingInfo");
     await transition(missingInfoId, "missing_info_requested", "Bitte aktuelle Steuer-ID nachreichen");
 
@@ -141,13 +143,17 @@ test.describe("Office dashboard overview", () => {
       return page.locator("section").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
     }
 
-    // Neu eingereicht: both recently-submitted applicants appear, most
-    // recently submitted first.
+    // Neu eingereicht holds only status-"new" applicants: the untouched
+    // one appears; the missing-info, export-ready and exported ones —
+    // submitted later, so they would have topped the old mixed
+    // "recently submitted" list — must not, and no Exportiert badge may
+    // appear anywhere in the section.
     const recentSection = sectionByHeading("Neu eingereicht");
-    await expect(recentSection.getByText(`${marker}ExportReady Test`)).toBeVisible();
-    await expect(recentSection.getByText(`${marker}MissingInfo Test`)).toBeVisible();
-    const recentText = await recentSection.innerText();
-    expect(recentText.indexOf(`${marker}ExportReady`)).toBeLessThan(recentText.indexOf(`${marker}MissingInfo`));
+    await expect(recentSection.getByText(`${marker}StillNew Test`)).toBeVisible();
+    await expect(recentSection.getByText(`${marker}MissingInfo Test`)).toHaveCount(0);
+    await expect(recentSection.getByText(`${marker}ExportReady Test`)).toHaveCount(0);
+    await expect(recentSection.getByText(`${marker}Exported Test`)).toHaveCount(0);
+    await expect(recentSection.getByText("Exportiert", { exact: true })).toHaveCount(0);
 
     // Exportbereit shows only the still-export_ready applicant — the
     // already-exported one has moved on.
@@ -161,10 +167,18 @@ test.describe("Office dashboard overview", () => {
     await expect(exportedSection.getByText(`${marker}ExportReady Test`)).toHaveCount(0);
 
     // Clicking an item in Neu eingereicht opens the correct applicant
-    // detail page.
-    await recentSection.getByText(`${marker}MissingInfo Test`).click();
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${missingInfoId}\\?from=dashboard-recent&`));
-    await expect(page.getByRole("heading", { name: `${marker}MissingInfo Test` })).toBeVisible();
+    // detail page, and its back link returns to the dashboard.
+    await recentSection.getByText(`${marker}StillNew Test`).click();
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${newId}\\?from=dashboard-new&`));
+    await expect(page.getByRole("heading", { name: `${marker}StillNew Test` })).toBeVisible();
+    await page.getByRole("link", { name: "Zurück zum Dashboard" }).click();
+    await expect(page).toHaveURL(/\/office$/);
+
+    // Same for an Exportbereit row.
+    await sectionByHeading("Exportbereit").getByText(`${marker}ExportReady Test`).click();
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${exportReadyId}\\?from=dashboard-export-ready&`));
+    await page.getByRole("link", { name: "Zurück zum Dashboard" }).click();
+    await expect(page).toHaveURL(/\/office$/);
   });
 
   test("the Aktualisierung page lists manually flagged In Nachreichung / Nachgereicht applicants, distinguished by badge", async ({

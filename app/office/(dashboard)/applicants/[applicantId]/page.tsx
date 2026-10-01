@@ -19,7 +19,11 @@ import {
 import { getOfficeDocumentExportStates } from "@/lib/office/document-export-state-service";
 import { ApplicantExportStateProvider } from "@/components/office/applicant-export-state";
 import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
-import { parseApplicantNavigationContext, type ApplicantNavigationContext } from "@/lib/office/applicant-navigation";
+import {
+  getApplicantBackLink,
+  parseApplicantNavigationContext,
+  type ApplicantNavigationContext,
+} from "@/lib/office/applicant-navigation";
 import { getOfficeApplicantNavigation, type OfficeApplicantNavigation } from "@/lib/office/applicant-navigation-service";
 import type { RawApplicantListSearchParams } from "@/lib/office/applicant-list-params";
 import { resolveOfficeBranch } from "@/lib/office/session";
@@ -48,7 +52,8 @@ async function loadNavigation(
   branch: Branch,
   context: ApplicantNavigationContext | null,
 ): Promise<OfficeApplicantNavigation | null> {
-  if (!context) return null;
+  // Only list/dashboard-section contexts have Previous/Next; the other contexts only drive the back link.
+  if (!context || "page" in context) return null;
   try {
     return await getOfficeApplicantNavigation(applicantId, branch, context);
   } catch {
@@ -114,6 +119,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
       <div className="flex flex-col gap-6">
         <ApplicantDetailHeader
           detail={detail}
+          backLink={getApplicantBackLink(navigationContext)}
           navigation={navigation ? <ApplicantNavigation {...navigation} /> : undefined}
         />
         <ApplicantWorkflowSection applicantId={applicantId} workflow={workflow} history={workflowHistory} />

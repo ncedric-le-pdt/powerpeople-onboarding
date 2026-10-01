@@ -60,7 +60,7 @@ export default async function OfficeExportHistoryPage({ searchParams }: OfficeEx
         </Card>
       ) : (
         <>
-          <ExportHistoryTable items={result.items} />
+          <ExportHistoryTable items={result.items} page={result.page} />
           <ExportHistoryPagination page={result.page} totalCount={result.totalCount} pageSize={result.pageSize} />
         </>
       )}
