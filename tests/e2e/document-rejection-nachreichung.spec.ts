@@ -133,6 +133,9 @@ test.describe("Office document rejection opens Nachreichung", () => {
 
     // Applicant follows the (simulated) emailed link and lands on Documents.
     const minted = await mintReminderRecoveryToken(serviceClient, applicant.applicantId);
+    // A later request email (another rejection, a manual request…) must not
+    // kill this earlier link.
+    await mintReminderRecoveryToken(serviceClient, applicant.applicantId);
     await page.goto(recoveryUrlPath(minted.rawToken));
     await page.getByRole("button", { name: "Onboarding fortsetzen" }).click();
     await expect(page).toHaveURL(/\/onboarding\/[^/]+\/documents$/);

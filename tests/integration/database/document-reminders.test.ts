@@ -149,25 +149,32 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
       expect(consumed[0].redirect_target).toBeNull();
     });
 
-    test("issuing a reminder token invalidates a prior unconsumed token for the same applicant", async () => {
+    test("issuing a reminder token keeps earlier reminder tokens valid, but still retires a prior self-service token", async () => {
       const { applicantId } = await freshEuApplicant();
 
-      await client.rpc("create_applicant_reminder_recovery_token", {
-        p_applicant_id: applicantId,
-        p_token_hash: hashResumeToken(generateResumeToken()),
-        p_expires_at: futureExpiry(),
-      });
-      await client.rpc("create_applicant_reminder_recovery_token", {
-        p_applicant_id: applicantId,
-        p_token_hash: hashResumeToken(generateResumeToken()),
-        p_expires_at: futureExpiry(),
-      });
+      const selfService = hashResumeToken(generateResumeToken());
+      const { rows: applicant } = await dbPool.query("select email from public.applicants where id = $1", [applicantId]);
+      expectRpcSuccess(
+        await client.rpc("create_applicant_recovery_token", {
+          p_normalized_email: applicant[0].email.toLowerCase(),
+          p_token_hash: selfService,
+          p_expires_at: futureExpiry(1 / 24 / 2),
+        }),
+      );
+      for (let i = 0; i < 2; i++) {
+        await client.rpc("create_applicant_reminder_recovery_token", {
+          p_applicant_id: applicantId,
+          p_token_hash: hashResumeToken(generateResumeToken()),
+          p_expires_at: futureExpiry(),
+        });
+      }
 
       const { rows } = await dbPool.query(
-        "select count(*)::int as n from public.applicant_recovery_tokens where applicant_id = $1 and consumed_at is null",
+        "select redirect_target, count(*)::int as n from public.applicant_recovery_tokens where applicant_id = $1 and consumed_at is null group by 1",
         [applicantId],
       );
-      expect(rows[0].n).toBe(1);
+      // Both reminder tokens live; the self-service token was retired.
+      expect(rows).toEqual([{ redirect_target: "documents", n: 2 }]);
     });
 
     test("an unknown applicant_id is rejected (P0002)", async () => {

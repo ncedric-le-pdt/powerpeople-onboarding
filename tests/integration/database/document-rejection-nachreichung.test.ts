@@ -11,6 +11,11 @@ import {
 } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
+import {
+  generateResumeToken,
+  generateResumeTokenId,
+  hashResumeToken,
+} from "@/lib/applicants/tokens";
 import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
 import { evaluateDocumentEligibility } from "@/lib/zvoove/outbound/document-eligibility";
 import type { ExportableDocument } from "@/lib/zvoove/outbound/document-export-rpc";
@@ -512,6 +517,152 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document rejection → Nach
     test("submitted profile data stays locked while the document is open for replacement", async () => {
       const { applicantId, documentId } = await submittedWithUploadedDocument();
       await rejectOk(applicantId, documentId);
+
+      expectRpcError(await saveValidEmployment(client, applicantId, { desiredStartDate: "2027-02-01" }), "P0003");
+      const { rows } = await dbPool.query("select status from public.applicants where id = $1", [applicantId]);
+      expect(rows[0].status).toBe("submitted");
+    });
+  });
+
+  describe("several document-request links stay valid together", () => {
+    /** Mints a reminder link the way the app does (hash stored, raw returned only here). */
+    async function mintLink(applicantId: string, expiresInDays = 3) {
+      const raw = generateResumeToken();
+      const hash = hashResumeToken(raw);
+      expectRpcSuccess(
+        await client.rpc("create_applicant_reminder_recovery_token", {
+          p_applicant_id: applicantId,
+          p_token_hash: hash,
+          p_expires_at: new Date(Date.now() + expiresInDays * 86_400_000).toISOString(),
+        }),
+      );
+      return { raw, hash };
+    }
+
+    function open(link: { hash: string }) {
+      return client.rpc("consume_applicant_recovery_token", {
+        p_token_hash: link.hash,
+        p_new_resume_token_id: generateResumeTokenId(),
+        p_new_resume_token_hash: hashResumeToken(generateResumeToken()),
+      });
+    }
+
+    /** A submitted applicant with two uploaded documents (university student: certificate + Belehrung). */
+    async function submittedWithTwoDocuments() {
+      const { applicantId } = await createSyntheticApplicant(client);
+      tracker.track(applicantId);
+      await completeEuApplicantProfile(client, applicantId);
+      expectRpcSuccess(await saveValidEmployment(client, applicantId, { currentStatus: "university_student" }));
+      expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
+      const reqA = await requirementIdFor(applicantId, "university_enrollment_certificate");
+      const reqB = await requirementIdFor(applicantId, DOC_TYPE);
+      const docA = await uploadAndConfirm(applicantId, reqA);
+      const docB = await uploadAndConfirm(applicantId, reqB);
+      expectRpcSuccess(
+        await client.rpc("submit_applicant_onboarding", {
+          p_applicant_id: applicantId,
+          p_information_correct: true,
+          p_privacy_notice_acknowledged: true,
+          p_document_authenticity_confirmed: true,
+          p_privacy_notice_version: "test-v1",
+        }),
+      );
+      return { applicantId, reqA, reqB, docA, docB };
+    }
+
+    test("reject A → link A; reject B → link B; link A still works after B and each request is scoped to its own document", async () => {
+      const { applicantId, reqA, reqB, docA, docB } = await submittedWithTwoDocuments();
+
+      await rejectOk(applicantId, docA);
+      const linkA = await mintLink(applicantId);
+      expect(await isOpen(applicantId, reqA)).toBe(true);
+      expect(await isOpen(applicantId, reqB)).toBe(false);
+
+      await rejectOk(applicantId, docB);
+      const linkB = await mintLink(applicantId);
+      expect(await isOpen(applicantId, reqB)).toBe(true);
+
+      // Both emails' links are still live after the second mint.
+      const { rows: live } = await dbPool.query(
+        "select count(*)::int as n from public.applicant_recovery_tokens where applicant_id = $1 and consumed_at is null and expires_at > now()",
+        [applicantId],
+      );
+      expect(live[0].n).toBe(2);
+
+      const openedA = (expectRpcSuccess(await open(linkA)) as { redirect_target: string }[])[0];
+      expect(openedA.redirect_target).toBe("documents");
+      // Using A does not burn B.
+      const openedB = (expectRpcSuccess(await open(linkB)) as { redirect_target: string }[])[0];
+      expect(openedB.redirect_target).toBe("documents");
+
+      // Authorization is by persisted request, not by which link was used.
+      expectRpcSuccess(await prepare(applicantId, reqA));
+      expectRpcSuccess(await prepare(applicantId, reqB));
+    });
+
+    test("a link is single-use and an expired link still fails", async () => {
+      const { applicantId, docA } = await submittedWithTwoDocuments();
+      await rejectOk(applicantId, docA);
+      const used = await mintLink(applicantId);
+      const expired = await mintLink(applicantId);
+      await dbPool.query(
+        `update public.applicant_recovery_tokens
+            set created_at = now() - interval '4 days', expires_at = now() - interval '1 day'
+          where token_hash = $1`,
+        [expired.hash],
+      );
+
+      expectRpcSuccess(await open(used));
+      expectRpcError(await open(used), "P0002");
+      expectRpcError(await open(expired), "P0002");
+    });
+
+    test("manual requests and rejections in any order never invalidate an earlier reminder link", async () => {
+      const { applicantId, docA } = await submittedWithTwoDocuments();
+      const manual1 = await mintLink(applicantId);
+      const manual2 = await mintLink(applicantId);
+      await rejectOk(applicantId, docA);
+      const rejection = await mintLink(applicantId);
+
+      for (const link of [manual1, manual2, rejection]) {
+        expectRpcSuccess(await open(link));
+      }
+    });
+
+    test("an applicant's own self-service link request still retires earlier unconsumed tokens", async () => {
+      const { applicantId } = await submittedWithTwoDocuments();
+      const reminder = await mintLink(applicantId);
+      const { rows } = await dbPool.query("select email from public.applicants where id = $1", [applicantId]);
+      expectRpcSuccess(
+        await client.rpc("create_applicant_recovery_token", {
+          p_normalized_email: rows[0].email.toLowerCase(),
+          p_token_hash: hashResumeToken(generateResumeToken()),
+          p_expires_at: new Date(Date.now() + 1_800_000).toISOString(),
+        }),
+      );
+
+      expectRpcError(await open(reminder), "P0002");
+    });
+
+    test("only hashes are stored: no column of any token row contains the raw token", async () => {
+      const { applicantId } = await submittedWithTwoDocuments();
+      const link = await mintLink(applicantId);
+
+      const { rows } = await dbPool.query(
+        "select to_jsonb(t)::text as row from public.applicant_recovery_tokens t where applicant_id = $1",
+        [applicantId],
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].row).not.toContain(link.raw);
+      expect(rows[0].row).toContain(link.hash);
+      expect(link.hash).not.toBe(link.raw);
+    });
+
+    test("opening any link leaves the submitted profile locked and the applicant submitted", async () => {
+      const { applicantId, docA } = await submittedWithTwoDocuments();
+      await rejectOk(applicantId, docA);
+      const link = await mintLink(applicantId);
+      expectRpcSuccess(await open(link));
 
       expectRpcError(await saveValidEmployment(client, applicantId, { desiredStartDate: "2027-02-01" }), "P0003");
       const { rows } = await dbPool.query("select status from public.applicants where id = $1", [applicantId]);

@@ -178,8 +178,7 @@ async function recordManualReminder(input: {
 // end-to-end: independent DB eligibility windows, independent claim
 // exclusivity (see the migration's widened unique index), independent
 // idempotency keys — with one deliberate exception, the same-run
-// combined send below, needed only because both categories mint from
-// the same single-live-token recovery mechanism.
+// combined send below, which sends one email instead of two.
 
 export type AutomaticReminderCategory = "standard" | "infection_protection";
 
@@ -399,11 +398,10 @@ async function processSingleCategoryReminder(input: {
  * never a premature "already overdue" claim about a document whose own
  * deadline hasn't arrived yet).
  *
- * Sends exactly ONE email and mints exactly ONE recovery token, never
- * two — create_applicant_reminder_recovery_token invalidates any prior
- * unconsumed token for the applicant, so minting a second token here
- * would silently break the first email's still-unclicked link within
- * the same run (see this ticket's own architecture report). The two
+ * Sends exactly ONE email and mints exactly ONE recovery token — one
+ * combined message instead of two near-simultaneous ones (reminder
+ * tokens no longer invalidate each other, so this is about not sending
+ * the applicant two emails for one moment, not about link validity). The two
  * category rows are still claimed independently (so per-category
  * exclusivity and audit history stay exactly correct — each category
  * has its own claim, its own row, its own future eligibility), but once
