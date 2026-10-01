@@ -37,7 +37,7 @@ describe("DashboardKpiCards", () => {
     expect(newLink).toHaveTextContent("0");
   });
 
-  test("Neu and Exportbereit link to the applicant list filtered by their single workflow status; Aktualisierung jumps to the queue section", () => {
+  test("Neu and Exportbereit link to the applicant list filtered by their single workflow status; Aktualisierung opens the dedicated queue page", () => {
     render(<DashboardKpiCards counts={COUNTS} aktualisierungCount={5} />);
 
     expect(screen.getByRole("link", { name: /Neu/ })).toHaveAttribute(
@@ -46,7 +46,7 @@ describe("DashboardKpiCards", () => {
     );
     expect(screen.getByRole("link", { name: /Aktualisierung/ })).toHaveAttribute(
       "href",
-      "#aktualisierung",
+      "/office/updates",
     );
     expect(screen.getByRole("link", { name: /Exportbereit/ })).toHaveAttribute(
       "href",

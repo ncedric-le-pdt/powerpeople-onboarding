@@ -5,7 +5,7 @@ import { completeEuApplicantProfile, createSyntheticApplicant } from "../helpers
 import { expectRpcSuccess } from "../helpers/rpc";
 import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 
-// Dashboard "Aktualisierung" queue: a document rejected by Office shows up
+// "Aktualisierung" queue page (/office/updates): a document rejected by Office shows up
 // as "Nachreichung offen", the replacement flips it to "Nachgereicht", a
 // verified replacement removes the applicant, and the row opens the
 // normal Office applicant detail page. No email is sent: the rejection is
@@ -103,12 +103,18 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     );
 
     await loginOffice(page);
-    const section = () =>
-      page.locator("section").filter({ has: page.getByRole("heading", { name: "Aktualisierung", exact: true }) });
-    const rowLink = () => section().getByRole("link", { name: new RegExp(`${marker}Anna Queue`) });
+    const rowLink = () => page.getByRole("main").getByRole("link", { name: new RegExp(`${marker}Anna Queue`) });
+
+    // The dashboard is a summary: no queue rows, the card leads to /office/updates.
+    await page.goto("/office");
+    await expect(page.getByRole("heading", { name: "Aktualisierung", exact: true })).toHaveCount(0);
+    await expect(rowLink()).toHaveCount(0);
+    await page.getByRole("main").locator('a[href="/office/updates"]').click();
+    await expect(page).toHaveURL(/\/office\/updates$/);
+    await expect(page.getByRole("heading", { name: "Aktualisierung", exact: true })).toBeVisible();
 
     // Normal applicant, nothing rejected: not in the queue.
-    await page.goto("/office");
+    await page.goto("/office/updates");
     await expect(rowLink()).toHaveCount(0);
 
     // Office rejects (production RPC).
@@ -123,7 +129,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
         }),
       ) as { reminder_id: string }[]
     )[0];
-    await page.goto("/office");
+    await page.goto("/office/updates");
     await expect(rowLink().getByText("Infektionsschutzbelehrung")).toBeVisible();
     await expect(rowLink().getByText("Nachreichung offen")).toBeVisible();
     await expect(rowLink().getByText("E-Mail fehlgeschlagen")).toHaveCount(0);
@@ -136,12 +142,12 @@ test.describe("Office dashboard Aktualisierung queue", () => {
         p_recovery_token_id: null,
       }),
     );
-    await page.goto("/office");
+    await page.goto("/office/updates");
     await expect(rowLink().getByText("E-Mail fehlgeschlagen")).toBeVisible();
 
     // Applicant replaces → Nachgereicht.
     const replacementId = await upload(documentId, "replacement");
-    await page.goto("/office");
+    await page.goto("/office/updates");
     await expect(rowLink().getByText("Nachgereicht")).toBeVisible();
     await expect(rowLink().getByText("Nachreichung offen")).toHaveCount(0);
 
@@ -159,7 +165,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
         p_office_user_id: officeUserId,
       }),
     );
-    await page.goto("/office");
+    await page.goto("/office/updates");
     await expect(rowLink()).toHaveCount(0);
   });
 });

@@ -35,7 +35,7 @@ test.describe("Office dashboard overview", () => {
     await expect(page).toHaveURL(/\/office\/login$/);
   });
 
-  test("dashboard shows exactly three KPI cards, has the Aktualisierung card jump to its queue, and reflects Neu eingereicht / Exportbereit / Exportiert", async ({
+  test("dashboard shows exactly three KPI cards, has the Aktualisierung card link to the queue page, and reflects Neu eingereicht / Exportbereit / Exportiert", async ({
     page,
     serviceClient,
     dbPool,
@@ -128,7 +128,7 @@ test.describe("Office dashboard overview", () => {
     // workflow-status badge text on rows elsewhere on the page, so a
     // role-name regex alone would match more than one link.
     await expect(page.locator('a[href="/office/applicants?workflowStatus=new"]')).toBeVisible();
-    await expect(page.locator('a[href="#aktualisierung"]')).toBeVisible();
+    await expect(page.getByRole("main").locator('a[href="/office/updates"]')).toBeVisible();
     await expect(page.locator('a[href="/office/applicants?workflowStatus=export_ready"]')).toBeVisible();
     // No standalone "Nachgereicht" KPI card exists (its count is folded
     // into the In Nachreichung card above) — checked by asserting no
@@ -167,7 +167,7 @@ test.describe("Office dashboard overview", () => {
     await expect(page.getByRole("heading", { name: `${marker}MissingInfo Test` })).toBeVisible();
   });
 
-  test("the Aktualisierung section lists manually flagged In Nachreichung / Nachgereicht applicants, distinguished by badge", async ({
+  test("the Aktualisierung page lists manually flagged In Nachreichung / Nachgereicht applicants, distinguished by badge", async ({
     page,
     serviceClient,
     tracker,
@@ -237,11 +237,11 @@ test.describe("Office dashboard overview", () => {
     await loginOffice(page);
     await page.goto("/office");
 
-    const section = page
-      .locator("section")
-      .filter({ has: page.getByRole("heading", { name: "Aktualisierung", exact: true }) });
-    const missingInfoRow = section.getByRole("link", { name: new RegExp(`${marker}MissingInfo KpiTest`) });
-    const suppliedRow = section.getByRole("link", { name: new RegExp(`${marker}Supplied KpiTest`) });
+    await page.getByRole("main").locator('a[href="/office/updates"]').click();
+    await expect(page).toHaveURL(/\/office\/updates$/);
+
+    const missingInfoRow = page.getByRole("link", { name: new RegExp(`${marker}MissingInfo KpiTest`) });
+    const suppliedRow = page.getByRole("link", { name: new RegExp(`${marker}Supplied KpiTest`) });
     await expect(missingInfoRow.getByText("In Nachreichung", { exact: true })).toBeVisible();
     await expect(suppliedRow.getByText("Nachgereicht", { exact: true })).toBeVisible();
   });

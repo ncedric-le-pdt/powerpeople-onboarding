@@ -5,6 +5,8 @@ type ExportHistoryPaginationProps = {
   page: number;
   totalCount: number;
   pageSize: number;
+  /** Route the `?page=N` links point to; defaults to the Exportverlauf page. */
+  basePath?: string;
 };
 
 const buttonClassName =
@@ -22,7 +24,7 @@ const disabledClassName = "bg-brand-bg-secondary text-brand-muted cursor-not-all
  * of every other param" logic — a plain `?page=N` is the whole URL
  * contract here.
  */
-export function ExportHistoryPagination({ page, totalCount, pageSize }: ExportHistoryPaginationProps) {
+export function ExportHistoryPagination({ page, totalCount, pageSize, basePath = "/office/export-history" }: ExportHistoryPaginationProps) {
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const hasPrevious = page > 1;
   const hasNext = page < totalPages;
@@ -35,7 +37,7 @@ export function ExportHistoryPagination({ page, totalCount, pageSize }: ExportHi
       <div className="flex gap-2">
         {hasPrevious ? (
           <Link
-            href={page - 1 <= 1 ? "/office/export-history" : `/office/export-history?page=${page - 1}`}
+            href={page - 1 <= 1 ? basePath : `${basePath}?page=${page - 1}`}
             className={clsx(buttonClassName, enabledClassName)}
           >
             Zurück
@@ -46,7 +48,7 @@ export function ExportHistoryPagination({ page, totalCount, pageSize }: ExportHi
           </button>
         )}
         {hasNext ? (
-          <Link href={`/office/export-history?page=${page + 1}`} className={clsx(buttonClassName, enabledClassName)}>
+          <Link href={`${basePath}?page=${page + 1}`} className={clsx(buttonClassName, enabledClassName)}>
             Weiter
           </Link>
         ) : (

@@ -3,7 +3,6 @@ import { DashboardKpiCards } from "@/components/office/dashboard-kpi-cards";
 import { DashboardRecentSubmittedSection } from "@/components/office/dashboard-recent-submitted-section";
 import { DashboardExportReadySection } from "@/components/office/dashboard-export-ready-section";
 import { DashboardExportedSection } from "@/components/office/dashboard-exported-section";
-import { DashboardDocumentUpdatesSection } from "@/components/office/dashboard-document-updates-section";
 import { getOfficeDashboardSummary, getOfficeDocumentUpdateQueue } from "@/lib/office/dashboard-service";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
@@ -21,7 +20,8 @@ export const metadata: Metadata = {
 // counts, by contrast, are normal data and render exactly like any
 // other count.
 //
-// Layout: three KPI cards, the Aktualisierung queue, then three full-width stacked sections
+// Layout: three KPI cards (Aktualisierung links to the dedicated
+// /office/updates queue — the dashboard stays a summary), then three full-width stacked sections
 // (Neu eingereicht -> Exportbereit -> Exportiert) — the same single-
 // column stacking the dashboard already used, kept unchanged rather
 // than introducing a new grid for this ticket.
@@ -48,7 +48,6 @@ export default async function OfficeDashboardPage() {
       </div>
 
       <DashboardKpiCards counts={summary.counts} aktualisierungCount={documentUpdates.length} />
-      <DashboardDocumentUpdatesSection items={documentUpdates} />
       <DashboardRecentSubmittedSection items={summary.recentlySubmitted} />
       <DashboardExportReadySection items={summary.exportReadyApplicants} />
       <DashboardExportedSection items={summary.exportedApplicants} />
