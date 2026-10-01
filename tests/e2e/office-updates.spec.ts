@@ -107,8 +107,10 @@ test.describe("Office dashboard Aktualisierung queue", () => {
 
     // The dashboard is a summary: no queue rows, the card leads to /office/updates.
     await page.goto("/office");
+    // (The applicant may legitimately appear in "Neu eingereicht" on a fresh
+    // database; what must be absent is the queue itself.)
     await expect(page.getByRole("heading", { name: "Aktualisierung", exact: true })).toHaveCount(0);
-    await expect(rowLink()).toHaveCount(0);
+    await expect(page.getByText("Nachreichung offen")).toHaveCount(0);
     await page.getByRole("main").locator('a[href="/office/updates"]').click();
     await expect(page).toHaveURL(/\/office\/updates$/);
     await expect(page.getByRole("heading", { name: "Aktualisierung", exact: true })).toBeVisible();
