@@ -4,8 +4,9 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { OfficeInvitationListItem } from "@/lib/office/invitations-service";
 
-const { mockCorrectAction, mockRefresh } = vi.hoisted(() => ({
+const { mockCorrectAction, mockSendAction, mockRefresh } = vi.hoisted(() => ({
   mockCorrectAction: vi.fn(),
+  mockSendAction: vi.fn(),
   mockRefresh: vi.fn(),
 }));
 
@@ -14,6 +15,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/app/office/(dashboard)/invitations/actions", () => ({
   correctInboundEmailAction: mockCorrectAction,
+  sendInvitationAction: mockSendAction,
 }));
 
 import { InvitationTable } from "@/components/office/invitation-table";
@@ -80,6 +82,7 @@ function rowFor(text: string): HTMLElement {
 
 beforeEach(() => {
   mockCorrectAction.mockReset();
+  mockSendAction.mockReset();
   mockRefresh.mockReset();
 });
 
@@ -97,7 +100,7 @@ describe("InvitationTable (Ticket P1-C)", () => {
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  test("a failed invitation explains the automatic retry and keeps the technical state visible", () => {
+  test("a failed invitation explains the retry option, keeps the technical state visible and offers Einladung senden", () => {
     render(
       <InvitationTable
         items={[item({ invitationStatus: "failed", invitationErrorCode: "provider_error", invitationSentAt: null, category: "invitation_failed", invitationAttemptCount: 3 })]}
@@ -106,10 +109,10 @@ describe("InvitationTable (Ticket P1-C)", () => {
 
     const row = rowFor("Eva Muster");
     expect(within(row).getByText("Versand fehlgeschlagen")).toBeInTheDocument();
-    expect(within(row).getByText(/automatisch alle paar Minuten erneut/)).toBeInTheDocument();
+    expect(within(row).getByText(/nach kurzer Wartezeit erneut gesendet/)).toBeInTheDocument();
     expect(within(row).getByText("Import: imported · Einladung: failed (provider_error)")).toBeInTheDocument();
     expect(within(row).getByText("3 Versuche")).toBeInTheDocument();
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Einladung senden"]);
   });
 
   test("identity_conflict is shown clearly with no resolution action", () => {
@@ -180,5 +183,27 @@ describe("InvitationTable (Ticket P1-C)", () => {
     expect(screen.getByText("im Office eingetragen von Anna Office")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "E-Mail-Adresse eintragen" }));
     expect(screen.getByLabelText("E-Mail-Adresse für Kandidat 100007200")).toHaveValue("earlier@example.invalid");
+  });
+  test("Einladung senden is offered for a pending invitation and shows the action's result on the row", async () => {
+    const user = userEvent.setup();
+    mockSendAction.mockResolvedValue({ success: true, message: "Die Einladung wurde versendet." });
+    render(<InvitationTable items={[item({ invitationStatus: "pending", invitationSentAt: null, latestAttemptAt: null, invitationLastAttemptedAt: null, category: "pending" })]} />);
+
+    await user.click(screen.getByRole("button", { name: "Einladung senden" }));
+
+    expect(mockSendAction).toHaveBeenCalledTimes(1);
+    expect(mockSendAction).toHaveBeenCalledWith("a-1");
+    expect(await screen.findByRole("status")).toHaveTextContent("Die Einladung wurde versendet.");
+  });
+
+  test.each([
+    ["sent", {}],
+    ["claimed", { invitationStatus: "claimed" }],
+    ["blocked_data", { invitationStatus: "blocked_data" }],
+    ["submitted applicant", { invitationStatus: "pending", applicantStatus: "submitted" }],
+    ["no longer eligible", { invitationStatus: "failed", invitationErrorCode: "applicant_no_longer_eligible" }],
+  ] as const)("no Einladung senden for %s", (_label, overrides) => {
+    render(<InvitationTable items={[item(overrides as Partial<OfficeInvitationListItem>)]} />);
+    expect(screen.queryByRole("button", { name: "Einladung senden" })).not.toBeInTheDocument();
   });
 });

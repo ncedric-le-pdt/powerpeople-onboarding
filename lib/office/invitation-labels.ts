@@ -32,18 +32,18 @@ const INBOUND_STATUS_PRESENTATION: Record<string, InvitationStatusPresentation> 
   processing_failed: {
     label: "Import wird wiederholt",
     tone: "neutral",
-    explanation: "Vorübergehender Fehler beim Abruf aus zvoove. Wird automatisch erneut versucht.",
+    explanation: "Vorübergehender Fehler beim Abruf aus zvoove. Wird beim nächsten zvoove-Abgleich erneut versucht.",
   },
   import_failed: {
     label: "Import wird wiederholt",
     tone: "neutral",
-    explanation: "Unerwarteter Fehler beim Anlegen der Bewerbung. Wird automatisch erneut versucht.",
+    explanation: "Unerwarteter Fehler beim Anlegen der Bewerbung. Wird beim nächsten zvoove-Abgleich erneut versucht.",
   },
   email_missing: {
     label: "E-Mail-Adresse fehlt",
     tone: "warning",
     explanation:
-      "In zvoove ist keine gültige E-Mail-Adresse hinterlegt. Bitte hier eintragen – danach wird die Bewerbung angelegt und die Einladung automatisch versendet. Eine nur in zvoove nachgetragene Adresse wird lediglich in den ersten 1–2 Tagen nach der Übernahme automatisch erkannt.",
+      "In zvoove ist keine gültige E-Mail-Adresse hinterlegt. Bitte hier eintragen – danach wird die Bewerbung angelegt und die Einladung versendet. Eine nur in zvoove nachgetragene Adresse wird erst durch den automatischen zvoove-Abgleich übernommen.",
   },
   identity_conflict: {
     label: "Bereits vorhanden (Konflikt)",
@@ -104,7 +104,7 @@ export function describeInvitationStatus(item: OfficeInvitationListItem): Invita
       return {
         label: "Versand fehlgeschlagen",
         tone: "danger",
-        explanation: "Der E-Mail-Versand ist fehlgeschlagen. Er wird automatisch alle paar Minuten erneut versucht.",
+        explanation: "Der E-Mail-Versand ist fehlgeschlagen. Die Einladung kann hier nach kurzer Wartezeit erneut gesendet werden.",
       };
     case "blocked_data":
       return {
@@ -118,7 +118,7 @@ export function describeInvitationStatus(item: OfficeInvitationListItem): Invita
       return {
         label: "Einladung ausstehend",
         tone: "neutral",
-        explanation: "Die Bewerbung wurde angelegt. Die Einladung wird automatisch in Kürze versendet.",
+        explanation: "Die Bewerbung wurde angelegt, die Einladung aber noch nicht versendet. Sie kann hier gesendet werden.",
       };
   }
 
@@ -126,7 +126,7 @@ export function describeInvitationStatus(item: OfficeInvitationListItem): Invita
     return {
       label: "Einladung ausstehend",
       tone: "neutral",
-      explanation: "Die Bewerbung wurde angelegt. Die Einladung wird automatisch in Kürze versendet.",
+      explanation: "Die Bewerbung wurde angelegt, die Einladung aber noch nicht versendet. Sie kann hier gesendet werden.",
     };
   }
 
@@ -171,4 +171,21 @@ export function describeApplicantProgress(item: OfficeInvitationListItem): strin
 /** The only row state in which Office may enter an email. */
 export function canCorrectEmail(item: OfficeInvitationListItem): boolean {
   return item.inboundStatus === "email_missing";
+}
+
+/**
+ * "Einladung senden" is offered only where the existing invitation
+ * service could legitimately send: an imported, still in-progress
+ * applicant whose invitation is pending (or not created yet) or failed
+ * for a send-side reason. Never for a sent, in-flight or blocked
+ * invitation. The service enforces all of this again server-side.
+ */
+export function canSendInvitation(item: OfficeInvitationListItem): boolean {
+  if (!item.applicantId || item.applicantStatus !== "in_progress" || item.inboundStatus !== "imported") {
+    return false;
+  }
+  if (item.invitationStatus === null || item.invitationStatus === "pending") {
+    return true;
+  }
+  return item.invitationStatus === "failed" && item.invitationErrorCode !== "applicant_no_longer_eligible";
 }

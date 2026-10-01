@@ -5,6 +5,7 @@ import Link from "next/link";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import {
   canCorrectEmail,
+  canSendInvitation,
   describeApplicantProgress,
   describeInvitationStatus,
   formatInvitationTechnicalState,
@@ -12,6 +13,7 @@ import {
 } from "@/lib/office/invitation-labels";
 import type { OfficeInvitationListItem } from "@/lib/office/invitations-service";
 import { InvitationEmailCorrectionForm } from "@/components/office/invitation-email-correction-form";
+import { SendInvitationButton } from "@/components/office/send-invitation-button";
 
 type RowNotice = { tone: "success" | "error"; message: string };
 
@@ -143,6 +145,21 @@ export function InvitationTable({ items }: InvitationTableProps) {
                     {timestamp ?? "–"}
                     {item.invitationAttemptCount !== null && item.invitationAttemptCount > 1 && (
                       <div className="mt-0.5 text-xs">{item.invitationAttemptCount} Versuche</div>
+                    )}
+                    {item.applicantId && canSendInvitation(item) && (
+                      <div>
+                        <SendInvitationButton
+                          applicantId={item.applicantId}
+                          onResult={(result) =>
+                            setNotices((current) => ({
+                              ...current,
+                              [item.inboundCandidateId]: result.success
+                                ? { tone: "success", message: result.message }
+                                : { tone: "error", message: result.error },
+                            }))
+                          }
+                        />
+                      </div>
                     )}
                   </td>
                   <td className="px-4 py-3 text-brand-charcoal">{describeApplicantProgress(item)}</td>
