@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
 import { DashboardKpiCards } from "@/components/office/dashboard-kpi-cards";
-import { DashboardRecentSubmittedSection } from "@/components/office/dashboard-recent-submitted-section";
+import { DashboardNewSection } from "@/components/office/dashboard-new-section";
 import { DashboardExportReadySection } from "@/components/office/dashboard-export-ready-section";
 import { DashboardExportedSection } from "@/components/office/dashboard-exported-section";
-import { getOfficeDashboardSummary, getOfficeDocumentUpdateQueue } from "@/lib/office/dashboard-service";
+import {
+  getOfficeDashboardSummary,
+  getOfficeDocumentUpdateQueue,
+  listOfficeDashboardNewApplicants,
+} from "@/lib/office/dashboard-service";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -20,11 +24,12 @@ export const metadata: Metadata = {
 // counts, by contrast, are normal data and render exactly like any
 // other count.
 //
-// Layout: three KPI cards (Aktualisierung links to the dedicated
-// /office/updates queue — the dashboard stays a summary), then three full-width stacked sections
-// (Neu eingereicht -> Exportbereit -> Exportiert) — the same single-
-// column stacking the dashboard already used, kept unchanged rather
-// than introducing a new grid for this ticket.
+// Layout: three KPI cards (Neu / Aktualisierung / Exportbereit —
+// Aktualisierung opens the dedicated /office/updates queue, the dashboard
+// stays a summary), then three full-width stacked sections (Neu
+// eingereicht -> Exportbereit -> Exportiert). Each section holds only
+// applicants of its own status; Neu eingereicht is the list behind the
+// "Neu" card, never a mix of statuses.
 export default async function OfficeDashboardPage() {
   // layout.tsx is the single place that decides access (its own
   // verifyOfficeSession() call). This resolves only the authorized
@@ -35,8 +40,9 @@ export default async function OfficeDashboardPage() {
     return null;
   }
 
-  const [summary, documentUpdates] = await Promise.all([
+  const [summary, newApplicants, documentUpdates] = await Promise.all([
     getOfficeDashboardSummary(session.branch),
+    listOfficeDashboardNewApplicants(session.branch),
     getOfficeDocumentUpdateQueue(session.branch),
   ]);
 
@@ -48,7 +54,7 @@ export default async function OfficeDashboardPage() {
       </div>
 
       <DashboardKpiCards counts={summary.counts} aktualisierungCount={documentUpdates.length} />
-      <DashboardRecentSubmittedSection items={summary.recentlySubmitted} />
+      <DashboardNewSection items={newApplicants} />
       <DashboardExportReadySection items={summary.exportReadyApplicants} />
       <DashboardExportedSection items={summary.exportedApplicants} />
     </div>

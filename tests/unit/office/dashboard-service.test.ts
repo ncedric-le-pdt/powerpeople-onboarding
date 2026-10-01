@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { getOfficeDashboardSummary } from "@/lib/office/dashboard-service";
+import { getOfficeDashboardSummary, listOfficeDashboardNewApplicants } from "@/lib/office/dashboard-service";
 
 // Pure unit tests — no real network/database. Same mocking convention
 // as tests/unit/office/applicant-workflow-service.test.ts.
@@ -17,15 +17,6 @@ const FULL_ROW = {
   count_missing_info_requested: 1,
   count_supplied: 0,
   count_export_ready: 4,
-  recently_submitted: [
-    {
-      applicant_id: APPLICANT_ID,
-      first_name: "Anna",
-      last_name: "Muster",
-      submitted_at: "2026-08-01T09:00:00Z",
-      workflow_status: "missing_info_requested",
-    },
-  ],
   export_ready_applicants: [
     {
       applicant_id: APPLICANT_ID,
@@ -60,15 +51,6 @@ describe("getOfficeDashboardSummary", () => {
       supplied: 0,
       exportReady: 4,
     });
-    expect(result.recentlySubmitted).toEqual([
-      {
-        applicantId: APPLICANT_ID,
-        firstName: "Anna",
-        lastName: "Muster",
-        submittedAt: "2026-08-01T09:00:00Z",
-        workflowStatus: "missing_info_requested",
-      },
-    ]);
     expect(result.exportReadyApplicants).toEqual([
       {
         applicantId: APPLICANT_ID,
@@ -96,7 +78,6 @@ describe("getOfficeDashboardSummary", () => {
           count_missing_info_requested: 0,
           count_supplied: 0,
           count_export_ready: 0,
-          recently_submitted: [],
           export_ready_applicants: [],
           exported_applicants: [],
         },
@@ -112,7 +93,6 @@ describe("getOfficeDashboardSummary", () => {
       supplied: 0,
       exportReady: 0,
     });
-    expect(result.recentlySubmitted).toEqual([]);
     expect(result.exportReadyApplicants).toEqual([]);
     expect(result.exportedApplicants).toEqual([]);
   });
@@ -132,13 +112,12 @@ describe("getOfficeDashboardSummary", () => {
 
   test("a null list field maps to an empty array, not null", async () => {
     rpcMock.mockResolvedValue({
-      data: [{ ...FULL_ROW, recently_submitted: null, export_ready_applicants: null, exported_applicants: null }],
+      data: [{ ...FULL_ROW, export_ready_applicants: null, exported_applicants: null }],
       error: null,
     });
 
     const result = await getOfficeDashboardSummary("Mannheim");
 
-    expect(result.recentlySubmitted).toEqual([]);
     expect(result.exportReadyApplicants).toEqual([]);
     expect(result.exportedApplicants).toEqual([]);
   });
@@ -166,5 +145,49 @@ describe("getOfficeDashboardSummary", () => {
     rpcMock.mockResolvedValue({ data: [FULL_ROW, FULL_ROW], error: null });
 
     await expect(getOfficeDashboardSummary("Mannheim")).rejects.toThrow();
+  });
+});
+
+describe("listOfficeDashboardNewApplicants", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+  });
+
+  test("asks the branch-scoped list RPC for status-new applicants only, one section's worth", async () => {
+    rpcMock.mockResolvedValue({
+      data: [
+        {
+          items: [
+            {
+              applicant_id: APPLICANT_ID,
+              first_name: "Bugs",
+              last_name: "Bunny",
+              email: "bugs@example.invalid",
+              status: "submitted",
+              current_step: 7,
+              current_status: null,
+              last_activity_at: "2026-08-01T09:00:00Z",
+              created_at: "2026-07-30T09:00:00Z",
+              workflow_status: "new",
+            },
+          ],
+          total_count: 1,
+        },
+      ],
+      error: null,
+    });
+
+    const items = await listOfficeDashboardNewApplicants("Mannheim");
+
+    expect(items.map((item) => item.applicantId)).toEqual([APPLICANT_ID]);
+    expect(rpcMock).toHaveBeenCalledWith(
+      "office_list_applicants",
+      expect.objectContaining({
+        p_workflow_status: ["new"],
+        p_office_branch: "Mannheim",
+        p_page: 1,
+        p_page_size: 10,
+      }),
+    );
   });
 });

@@ -2,6 +2,7 @@
 
 import { Fragment, useState } from "react";
 import Link from "next/link";
+import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import { formatZvooveAttemptStatusLabel } from "@/lib/office/applicant-detail-labels";
 import type {
@@ -14,6 +15,8 @@ import { ZvooveAttemptDetails } from "@/components/office/zvoove-attempt-details
 
 type ExportHistoryTableProps = {
   items: OfficeExportActivityItem[];
+  /** Current page of /office/export-history, so the detail page can return to it. */
+  page?: number;
 };
 
 type DetailsState =
@@ -56,7 +59,7 @@ function formatDocumentSummary(documents: OfficeZvooveExportActivityItem["docume
  * rendered with the same ZvooveAttemptDetails the per-applicant dialog
  * uses.
  */
-export function ExportHistoryTable({ items }: ExportHistoryTableProps) {
+export function ExportHistoryTable({ items, page = 1 }: ExportHistoryTableProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [details, setDetails] = useState<Record<string, DetailsState>>({});
 
@@ -115,7 +118,7 @@ export function ExportHistoryTable({ items }: ExportHistoryTableProps) {
                   <td className="px-4 py-3 text-brand-charcoal">{item.kind === "zip" ? "ZIP-Export" : item.scope === "documents_only" ? "zvoove · Dokumente" : "zvoove · Bewerber"}</td>
                   <td className="px-4 py-3 font-medium text-brand-charcoal">
                     <Link
-                      href={`/office/applicants/${item.applicantId}`}
+                      href={buildApplicantDetailHref(item.applicantId, { source: "export-history", page })}
                       className="text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
                     >
                       {applicantName}

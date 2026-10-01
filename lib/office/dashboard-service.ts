@@ -1,17 +1,10 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
+import { listOfficeApplicants, type OfficeApplicantListItem } from "@/lib/office/applicants-list-service";
 import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Failed to load office dashboard summary";
-
-export type OfficeRecentlySubmittedItem = {
-  applicantId: string;
-  firstName: string | null;
-  lastName: string | null;
-  submittedAt: string;
-  workflowStatus: OfficeWorkflowStatus | null;
-};
 
 export type OfficeExportReadyItem = {
   applicantId: string;
@@ -36,7 +29,6 @@ export type OfficeDashboardCounts = {
 
 export type OfficeDashboardSummary = {
   counts: OfficeDashboardCounts;
-  recentlySubmitted: OfficeRecentlySubmittedItem[];
   exportReadyApplicants: OfficeExportReadyItem[];
   exportedApplicants: OfficeExportedItem[];
 };
@@ -46,17 +38,8 @@ type OfficeGetDashboardSummaryRpcRow = {
   count_missing_info_requested: number | string;
   count_supplied: number | string;
   count_export_ready: number | string;
-  recently_submitted: unknown;
   export_ready_applicants: unknown;
   exported_applicants: unknown;
-};
-
-type RecentlySubmittedRpcShape = {
-  applicant_id: string;
-  first_name: string | null;
-  last_name: string | null;
-  submitted_at: string;
-  workflow_status: OfficeWorkflowStatus | null;
 };
 
 type ExportReadyRpcShape = {
@@ -72,17 +55,6 @@ type ExportedRpcShape = {
   last_name: string | null;
   exported_at: string;
 };
-
-function mapRecentlySubmitted(value: unknown): OfficeRecentlySubmittedItem[] {
-  const rows = (value ?? []) as RecentlySubmittedRpcShape[];
-  return rows.map((row) => ({
-    applicantId: row.applicant_id,
-    firstName: row.first_name,
-    lastName: row.last_name,
-    submittedAt: row.submitted_at,
-    workflowStatus: row.workflow_status,
-  }));
-}
 
 function mapExportReady(value: unknown): OfficeExportReadyItem[] {
   const rows = (value ?? []) as ExportReadyRpcShape[];
@@ -144,10 +116,28 @@ export async function getOfficeDashboardSummary(officeBranch: Branch): Promise<O
       supplied: Number(row.count_supplied),
       exportReady: Number(row.count_export_ready),
     },
-    recentlySubmitted: mapRecentlySubmitted(row.recently_submitted),
     exportReadyApplicants: mapExportReady(row.export_ready_applicants),
     exportedApplicants: mapExported(row.exported_applicants),
   };
+}
+
+const DASHBOARD_SECTION_LIMIT = 10;
+
+/**
+ * The dashboard's "Neu eingereicht" list: the most recently active
+ * applicants whose workflow status is "new" — the very set the "Neu" KPI
+ * card counts and links to, so the section can never contain another
+ * status (the summary RPC's recently_submitted list mixes all statuses
+ * and is no longer used for this). Same branch-scoped list RPC and
+ * default order as the Bewerber:innen list.
+ */
+export async function listOfficeDashboardNewApplicants(officeBranch: Branch): Promise<OfficeApplicantListItem[]> {
+  const result = await listOfficeApplicants(officeBranch, {
+    workflowStatus: ["new"],
+    page: 1,
+    pageSize: DASHBOARD_SECTION_LIMIT,
+  });
+  return result.items;
 }
 
 export type OfficeDocumentUpdateState = "waiting" | "submitted";

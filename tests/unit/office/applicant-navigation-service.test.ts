@@ -49,7 +49,7 @@ function fakeListApplicants(args: {
   return { data: [{ items, total_count: filtered.length }], error: null };
 }
 
-function dashboardRow(recentIds: string[]) {
+function dashboardRow() {
   const entry = (applicantId: string) => ({
     applicant_id: applicantId,
     first_name: null,
@@ -66,7 +66,6 @@ function dashboardRow(recentIds: string[]) {
         count_missing_info_requested: 0,
         count_supplied: 0,
         count_export_ready: 0,
-        recently_submitted: recentIds.map(entry),
         export_ready_applicants: [entry(id(900))],
         exported_applicants: [],
       },
@@ -217,31 +216,42 @@ describe("getOfficeApplicantNavigation — branch scope", () => {
 });
 
 describe("getOfficeApplicantNavigation — dashboard sections", () => {
-  test("walks the Neu eingereicht section in dashboard order, from the branch-scoped summary", async () => {
-    rpcMock.mockImplementation(async (fn: string) =>
-      fn === "office_get_dashboard_summary" ? dashboardRow([id(7), id(8), id(9)]) : { data: null, error: { code: "X" } },
-    );
+  test("walks the Neu eingereicht section: only status-new applicants of the branch, in list order", async () => {
+    applicants = [
+      { id: id(7), branch: "Mannheim", workflowStatus: "new" },
+      { id: id(5), branch: "Mannheim", workflowStatus: "exported" },
+      { id: id(8), branch: "Mannheim", workflowStatus: "new" },
+      { id: id(6), branch: "Hannover", workflowStatus: "new" },
+      { id: id(9), branch: "Mannheim", workflowStatus: "new" },
+    ];
 
-    const nav = await getOfficeApplicantNavigation(id(8), "Mannheim", { source: "dashboard-recent", position: 1 });
+    const nav = await getOfficeApplicantNavigation(id(8), "Mannheim", { source: "dashboard-new", position: 1 });
 
-    expect(nav.previousHref).toBe(`/office/applicants/${id(7)}?from=dashboard-recent&pos=0`);
-    expect(nav.nextHref).toBe(`/office/applicants/${id(9)}?from=dashboard-recent&pos=2`);
+    expect(nav.previousHref).toBe(`/office/applicants/${id(7)}?from=dashboard-new&pos=0`);
+    expect(nav.nextHref).toBe(`/office/applicants/${id(9)}?from=dashboard-new&pos=2`);
     expect(nav.position).toBe(2);
-    expect(rpcMock).toHaveBeenCalledWith("office_get_dashboard_summary", { p_office_branch: "Mannheim" });
+    expect(nav.totalCount).toBe(3);
+    expect(rpcMock).toHaveBeenCalledWith(
+      "office_list_applicants",
+      expect.objectContaining({ p_workflow_status: ["new"], p_office_branch: "Mannheim" }),
+    );
   });
 
   test("first and last entries of a section have no Previous / Next", async () => {
-    rpcMock.mockImplementation(async () => dashboardRow([id(7), id(8)]));
+    applicants = [
+      { id: id(7), branch: "Mannheim", workflowStatus: "new" },
+      { id: id(8), branch: "Mannheim", workflowStatus: "new" },
+    ];
 
-    const first = await getOfficeApplicantNavigation(id(7), "Mannheim", { source: "dashboard-recent", position: 0 });
-    const last = await getOfficeApplicantNavigation(id(8), "Mannheim", { source: "dashboard-recent", position: 1 });
+    const first = await getOfficeApplicantNavigation(id(7), "Mannheim", { source: "dashboard-new", position: 0 });
+    const last = await getOfficeApplicantNavigation(id(8), "Mannheim", { source: "dashboard-new", position: 1 });
 
     expect(first.previousHref).toBeNull();
     expect(last.nextHref).toBeNull();
   });
 
   test("each section walks its own list only", async () => {
-    rpcMock.mockImplementation(async () => dashboardRow([id(7), id(8)]));
+    rpcMock.mockImplementation(async () => dashboardRow());
 
     const nav = await getOfficeApplicantNavigation(id(900), "Mannheim", { source: "dashboard-export-ready", position: 0 });
 
@@ -249,12 +259,20 @@ describe("getOfficeApplicantNavigation — dashboard sections", () => {
   });
 
   test("a position hint beyond the section yields no neighbors", async () => {
-    rpcMock.mockImplementation(async () => dashboardRow([id(7), id(8)]));
+    applicants = [7, 8].map((n) => ({ id: id(n), branch: "Mannheim", workflowStatus: "new" }));
 
-    const nav = await getOfficeApplicantNavigation(id(1), "Mannheim", { source: "dashboard-recent", position: 50 });
+    const nav = await getOfficeApplicantNavigation(id(1), "Mannheim", { source: "dashboard-new", position: 50 });
 
     expect(nav.previousHref).toBeNull();
     expect(nav.nextHref).toBeNull();
+  });
+});
+
+describe("getOfficeApplicantNavigation — back-link-only contexts", () => {
+  test("the Aktualisierung page context has no Previous/Next to resolve", async () => {
+    await expect(
+      getOfficeApplicantNavigation(id(1), "Mannheim", { source: "updates", page: 1 }),
+    ).rejects.toThrow();
   });
 });
 

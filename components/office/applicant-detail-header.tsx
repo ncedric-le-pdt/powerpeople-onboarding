@@ -3,24 +3,29 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
+import type { ApplicantBackLink } from "@/lib/office/applicant-navigation";
 import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 
 type ApplicantDetailHeaderProps = {
   detail: OfficeApplicantDetail;
   /** Optional Previous/Next applicant controls, shown on the same row as the back link. */
   navigation?: ReactNode;
+  /** Where the applicant was opened from; defaults to the Bewerber:innen list (direct/bookmarked opens). */
+  backLink?: ApplicantBackLink;
 };
 
-export function ApplicantDetailHeader({ detail, navigation }: ApplicantDetailHeaderProps) {
+const DEFAULT_BACK_LINK: ApplicantBackLink = { href: "/office/applicants", label: "Zurück zu Bewerber:innen" };
+
+export function ApplicantDetailHeader({ detail, navigation, backLink = DEFAULT_BACK_LINK }: ApplicantDetailHeaderProps) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          href="/office/applicants"
+          href={backLink.href}
           className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-brand-muted outline-none transition hover:text-brand-pink focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
-          Zurück zu Bewerber:innen
+          {backLink.label}
         </Link>
         {navigation}
       </div>

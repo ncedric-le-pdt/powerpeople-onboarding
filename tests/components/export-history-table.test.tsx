@@ -98,7 +98,7 @@ describe("ExportHistoryTable — ZIP rows", () => {
     render(<ExportHistoryTable items={[ZIP_ITEM]} />);
 
     const link = screen.getByRole("link", { name: "Anna Muster" });
-    expect(link).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111");
+    expect(link).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111?from=export-history");
   });
 
   test("a null actorName falls back to a human-readable placeholder, never a raw id", () => {

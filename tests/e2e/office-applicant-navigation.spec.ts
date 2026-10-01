@@ -106,6 +106,10 @@ test.describe("Office applicant Previous/Next navigation", () => {
     await previousControl(page).click();
     await expectApplicantHeading(page, `${marker} Aaa`);
     await expect(page.getByText(`${marker} Abb`)).toHaveCount(0);
+
+    // Back returns to the Bewerber:innen list with its filters/sort intact.
+    await page.getByRole("link", { name: "Zurück zu Bewerber:innen" }).click();
+    await expect(page).toHaveURL(new RegExp(`/office/applicants\\?search=${marker}&sort=name&dir=asc$`));
   });
 
   test("from the Neu list, Previous/Next only walks applicants with workflow status Neu", async ({
@@ -182,5 +186,10 @@ test.describe("Office applicant Previous/Next navigation", () => {
 
     await expectApplicantHeading(page, "Ohne Kontext");
     await expect(page.getByRole("navigation", { name: "Bewerber:innen-Navigation" })).toHaveCount(0);
+    // No origin known → safe fallback to Bewerber:innen.
+    await expect(page.getByRole("link", { name: "Zurück zu Bewerber:innen" })).toHaveAttribute(
+      "href",
+      "/office/applicants",
+    );
   });
 });

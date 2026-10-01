@@ -136,6 +136,13 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     await expect(rowLink().getByText("Nachreichung offen")).toBeVisible();
     await expect(rowLink().getByText("E-Mail fehlgeschlagen")).toHaveCount(0);
 
+    // Opening the applicant from the queue and going back returns to
+    // Aktualisierung, not to Bewerber:innen.
+    await rowLink().click();
+    await expect(page).toHaveURL(/\/office\/applicants\/[0-9a-f-]+\?from=updates$/);
+    await page.getByRole("link", { name: "Zurück zur Aktualisierung" }).click();
+    await expect(page).toHaveURL(/\/office\/updates$/);
+
     // The email failed → visible on the same row.
     expectRpcSuccess(
       await serviceClient.rpc("finalize_document_rejection_notification", {
@@ -155,7 +162,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
 
     // Row opens the normal applicant detail page.
     await rowLink().click();
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}\\?from=updates$`));
     await expect(page.getByRole("heading", { name: `${marker}Anna Queue` })).toBeVisible();
 
     // Office verifies → the applicant leaves the queue.

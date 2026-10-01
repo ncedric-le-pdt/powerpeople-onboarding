@@ -1,7 +1,7 @@
 import "server-only";
 import { APPLICANT_LIST_PAGE_SIZE, type ApplicantListParams } from "@/lib/office/applicant-list-params";
 import { listOfficeApplicants, type OfficeApplicantListResult } from "@/lib/office/applicants-list-service";
-import { getOfficeDashboardSummary } from "@/lib/office/dashboard-service";
+import { getOfficeDashboardSummary, listOfficeDashboardNewApplicants } from "@/lib/office/dashboard-service";
 import {
   buildApplicantDetailHref,
   type ApplicantNavigationContext,
@@ -105,14 +105,14 @@ async function resolveDashboardNavigation(
 ): Promise<OfficeApplicantNavigation> {
   // The same branch-scoped RPC the dashboard itself renders from, so
   // the order matches the section the user clicked in.
-  const summary = await getOfficeDashboardSummary(officeBranch);
-  const items =
-    source === "dashboard-recent"
-      ? summary.recentlySubmitted
-      : source === "dashboard-export-ready"
-        ? summary.exportReadyApplicants
-        : summary.exportedApplicants;
-  const ids = items.map((item) => item.applicantId);
+  let ids: string[];
+  if (source === "dashboard-new") {
+    ids = (await listOfficeDashboardNewApplicants(officeBranch)).map((item) => item.applicantId);
+  } else {
+    const summary = await getOfficeDashboardSummary(officeBranch);
+    const items = source === "dashboard-export-ready" ? summary.exportReadyApplicants : summary.exportedApplicants;
+    ids = items.map((item) => item.applicantId);
+  }
   const indexes = neighborIndexes(ids.indexOf(applicantId), positionHint);
 
   const hrefAt = (index: number) => {
@@ -148,6 +148,9 @@ export async function getOfficeApplicantNavigation(
 ): Promise<OfficeApplicantNavigation> {
   if (context.source === "list") {
     return resolveListNavigation(applicantId, officeBranch, context.list, context.position);
+  }
+  if ("page" in context) {
+    throw new Error("This navigation context has no Previous/Next");
   }
   return resolveDashboardNavigation(applicantId, officeBranch, context.source, context.position);
 }

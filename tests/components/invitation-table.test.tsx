@@ -100,7 +100,7 @@ describe("InvitationTable (Ticket P1-C)", () => {
     render(<InvitationTable items={[item({})]} />);
 
     const row = rowFor("Eva Muster");
-    expect(within(row).getByRole("link", { name: "Eva Muster" })).toHaveAttribute("href", "/office/applicants/a-1");
+    expect(within(row).getByRole("link", { name: "Eva Muster" })).toHaveAttribute("href", "/office/applicants/a-1?from=invitations");
     expect(within(row).getByText("Personalnr. 100007136")).toBeInTheDocument();
     expect(within(row).getByText("eva@example.invalid")).toBeInTheDocument();
     expect(within(row).getByText("Einladung versendet")).toBeInTheDocument();

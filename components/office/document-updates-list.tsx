@@ -8,6 +8,8 @@ import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requ
 
 type DocumentUpdatesListProps = {
   items: OfficeDocumentUpdateItem[];
+  /** Current page of /office/updates, so the detail page can return to it. */
+  page?: number;
 };
 
 const STATE_LABELS: Record<OfficeDocumentUpdateState, string> = {
@@ -33,7 +35,7 @@ function documentLabel(documentType: string): string {
  * Office can retry it on the detail page. Ordering comes from the database
  * (review first, then failed email, then newest).
  */
-export function DocumentUpdatesList({ items }: DocumentUpdatesListProps) {
+export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProps) {
   if (items.length === 0) {
     return (
       <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
@@ -54,7 +56,7 @@ export function DocumentUpdatesList({ items }: DocumentUpdatesListProps) {
         {items.map((item) => (
           <li key={item.applicantId}>
             <Link
-              href={buildApplicantDetailHref(item.applicantId, null)}
+              href={buildApplicantDetailHref(item.applicantId, { source: "updates", page })}
               className="grid gap-2 px-4 py-3 outline-none transition hover:bg-brand-bg-secondary/60 focus-visible:bg-brand-bg-secondary/60 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_11rem] sm:gap-4 sm:px-5"
             >
               <span className="font-medium text-brand-charcoal">{formatApplicantName(item.firstName, item.lastName)}</span>
