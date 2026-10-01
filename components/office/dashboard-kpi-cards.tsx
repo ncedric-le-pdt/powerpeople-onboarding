@@ -28,8 +28,8 @@ const BASE_LIST_PARAMS = {
  * Neu and Exportbereit count and link by workflow status. "Aktualisierung"
  * is not a workflow status: its count is the number of applicants in the
  * document-update queue (derived from documents/reminders, see
- * office_get_document_update_queue) and the card jumps to that section on
- * the dashboard.
+ * office_get_document_update_queue) and the card opens the dedicated
+ * queue page /office/updates.
  */
 export function DashboardKpiCards({ counts, aktualisierungCount }: DashboardKpiCardsProps) {
   const cards: { key: string; label: string; count: number; href: string }[] = [
@@ -39,7 +39,7 @@ export function DashboardKpiCards({ counts, aktualisierungCount }: DashboardKpiC
       count: counts.new,
       href: buildApplicantListHref(BASE_LIST_PARAMS, { workflowStatus: ["new"] }),
     },
-    { key: "aktualisierung", label: "Aktualisierung", count: aktualisierungCount, href: "#aktualisierung" },
+    { key: "aktualisierung", label: "Aktualisierung", count: aktualisierungCount, href: "/office/updates" },
     {
       key: "export_ready",
       label: OFFICE_WORKFLOW_STATUS_LABELS.export_ready,

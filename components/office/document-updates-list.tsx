@@ -1,0 +1,104 @@
+import { clsx } from "clsx";
+import Link from "next/link";
+import { Card } from "@/components/ui/card";
+import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
+import { formatApplicantName, formatGermanDateTime, OFFICE_WORKFLOW_STATUS_LABELS } from "@/lib/office/applicant-labels";
+import type { OfficeDocumentUpdateItem, OfficeDocumentUpdateState } from "@/lib/office/dashboard-service";
+import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
+
+type DocumentUpdatesListProps = {
+  items: OfficeDocumentUpdateItem[];
+};
+
+const STATE_LABELS: Record<OfficeDocumentUpdateState, string> = {
+  waiting: "Nachreichung offen",
+  submitted: "Nachgereicht",
+};
+
+const STATE_STYLES: Record<OfficeDocumentUpdateState, string> = {
+  waiting: "bg-orange-100 text-orange-800",
+  submitted: "bg-purple-100 text-purple-800",
+};
+
+function documentLabel(documentType: string): string {
+  return DOCUMENT_REQUIREMENT_DEFINITIONS.find((d) => d.documentType === documentType)?.label ?? documentType;
+}
+
+/**
+ * The Aktualisierung work queue (page /office/updates) — one row per
+ * applicant with documents in Nachreichung, regardless of their workflow
+ * status (an exported applicant appears too). Per document: "Nachreichung
+ * offen" (waiting for the applicant) or "Nachgereicht" (replacement
+ * uploaded, Office must review); a failed notification email is flagged so
+ * Office can retry it on the detail page. Ordering comes from the database
+ * (review first, then failed email, then newest).
+ */
+export function DocumentUpdatesList({ items }: DocumentUpdatesListProps) {
+  if (items.length === 0) {
+    return (
+      <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
+        <h2 className="text-base font-semibold text-brand-charcoal">Keine Aktualisierungen</h2>
+        <p className="max-w-sm text-sm text-brand-muted">Aktuell keine Dokumente in Nachreichung.</p>
+      </Card>
+    );
+  }
+
+  return (
+    <Card className="flex flex-col p-0">
+      <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,2fr)_11rem] gap-4 border-b border-brand-border px-5 py-3 text-xs font-medium uppercase tracking-wide text-brand-muted sm:grid">
+        <span>Bewerber:in</span>
+        <span>Dokumente</span>
+        <span>Letzte Aktivität</span>
+      </div>
+      <ul className="flex flex-col divide-y divide-brand-border">
+        {items.map((item) => (
+          <li key={item.applicantId}>
+            <Link
+              href={buildApplicantDetailHref(item.applicantId, null)}
+              className="grid gap-2 px-4 py-3 outline-none transition hover:bg-brand-bg-secondary/60 focus-visible:bg-brand-bg-secondary/60 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_11rem] sm:gap-4 sm:px-5"
+            >
+              <span className="font-medium text-brand-charcoal">{formatApplicantName(item.firstName, item.lastName)}</span>
+              <span className="flex flex-col gap-1">
+                {item.documents.length === 0 && item.manualWorkflowStatus ? (
+                  <span>
+                    <span
+                      className={clsx(
+                        "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+                        item.manualWorkflowStatus === "supplied" ? STATE_STYLES.submitted : STATE_STYLES.waiting,
+                      )}
+                    >
+                      {OFFICE_WORKFLOW_STATUS_LABELS[item.manualWorkflowStatus]}
+                    </span>
+                  </span>
+                ) : null}
+                <ul className="flex flex-col gap-1">
+                  {item.documents.map((doc) => (
+                    <li key={doc.documentType} className="flex flex-wrap items-center gap-2 text-sm text-brand-charcoal">
+                      <span>{documentLabel(doc.documentType)}</span>
+                      <span
+                        className={clsx(
+                          "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+                          STATE_STYLES[doc.state],
+                        )}
+                      >
+                        {STATE_LABELS[doc.state]}
+                      </span>
+                      {doc.notificationFailed ? (
+                        <span className="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800">
+                          E-Mail fehlgeschlagen
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </span>
+              <span className="text-xs text-brand-muted sm:text-sm">
+                {item.lastActivityAt ? formatGermanDateTime(item.lastActivityAt) : "–"}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}

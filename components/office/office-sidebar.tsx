@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
-import { History, LayoutDashboard, Mail, MessageSquare, Users, X } from "lucide-react";
+import { History, LayoutDashboard, Mail, MessageSquare, RefreshCw, Users, X } from "lucide-react";
 import type { ComponentType } from "react";
 
 type OfficeNavItem = {
@@ -26,6 +26,7 @@ type OfficeNavItem = {
 const NAV_ITEMS: OfficeNavItem[] = [
   { label: "Dashboard", href: "/office", icon: LayoutDashboard },
   { label: "Bewerber:innen", href: "/office/applicants", icon: Users },
+  { label: "Aktualisierung", href: "/office/updates", icon: RefreshCw },
   { label: "Einladungen", href: "/office/invitations", icon: Mail },
   { label: "Exportverlauf", href: "/office/export-history", icon: History },
   { label: "Kommunikationsverlauf", href: "/office/communication-history", icon: MessageSquare },

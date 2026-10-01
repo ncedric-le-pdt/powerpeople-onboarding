@@ -59,3 +59,11 @@ describe("ExportHistoryPagination", () => {
     expect(screen.getByRole("button", { name: "Weiter" })).toBeDisabled();
   });
 });
+
+describe("ExportHistoryPagination basePath", () => {
+  test("links use the given basePath", () => {
+    render(<ExportHistoryPagination page={2} totalCount={90} pageSize={25} basePath="/office/updates" />);
+    expect(screen.getByRole("link", { name: "Zurück" })).toHaveAttribute("href", "/office/updates");
+    expect(screen.getByRole("link", { name: "Weiter" })).toHaveAttribute("href", "/office/updates?page=3");
+  });
+});
