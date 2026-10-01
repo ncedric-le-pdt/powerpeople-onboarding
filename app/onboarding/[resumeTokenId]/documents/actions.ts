@@ -10,6 +10,7 @@ import {
   supersedeDocument,
   createDocumentDownloadUrl,
   completeDocumentsStep,
+  completeNachreichung,
   type CreateDocumentUploadAuthorizationResult,
   type CreateDocumentDownloadUrlResult,
   type SimpleDocumentMutationResult,
@@ -220,4 +221,25 @@ export async function completeDocumentsStepAction(
   }
 
   return completeDocumentsStep(applicantId);
+}
+
+/**
+ * The applicant's explicit "Fertig" for a Nachreichung visit. Takes only
+ * resumeTokenId — identity comes from the verified session, never from
+ * the browser. Idempotent; changes no document, request or workflow state.
+ */
+export async function completeNachreichungAction(
+  resumeTokenId: string,
+): Promise<SimpleDocumentMutationResult> {
+  const parsedResumeTokenId = resumeTokenIdSchema.safeParse(resumeTokenId);
+  if (!parsedResumeTokenId.success) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const applicantId = await resolveApplicantId(parsedResumeTokenId.data);
+  if (!applicantId) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return completeNachreichung(applicantId);
 }

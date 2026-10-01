@@ -3,11 +3,15 @@ import { describe, expect, test, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DocumentsForm, type ClientDocumentRecord } from "@/components/onboarding/documents-form";
-import { completeDocumentsStepAction } from "@/app/onboarding/[resumeTokenId]/documents/actions";
+import {
+  completeDocumentsStepAction,
+  completeNachreichungAction,
+} from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import type { DocumentRequirementRecord, DocumentCompletion } from "@/lib/applicants/document-service";
 
 vi.mock("@/app/onboarding/[resumeTokenId]/documents/actions", () => ({
   completeDocumentsStepAction: vi.fn(),
+  completeNachreichungAction: vi.fn(),
   prepareDocumentUploadAction: vi.fn(),
   confirmDocumentUploadAction: vi.fn(),
   confirmDocumentReplacementAction: vi.fn(),
@@ -42,6 +46,7 @@ vi.mock("@/components/onboarding/document-upload-row", () => ({
 }));
 
 const mockedCompleteAction = vi.mocked(completeDocumentsStepAction);
+const mockedFinishAction = vi.mocked(completeNachreichungAction);
 
 const RESUME_TOKEN_ID = "77777777-7777-4777-8777-777777777777";
 
@@ -76,6 +81,7 @@ function renderForm(
     requirements: DocumentRequirementRecord[];
     documents: ClientDocumentRecord[];
     completion: DocumentCompletion;
+    nachreichung: { hasSupplied: boolean; finished: boolean } | null;
   }> = {},
 ) {
   return render(
@@ -95,6 +101,7 @@ function renderForm(
       }
       initialDocuments={overrides.documents ?? []}
       initialCompletion={overrides.completion ?? COMPLETION_INCOMPLETE}
+      nachreichung={overrides.nachreichung ?? null}
     />,
   );
 }
@@ -331,28 +338,146 @@ describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
     renderForm({ applicantStatus: "submitted", requirements: [REQUESTED], documents: [] });
 
     expect(screen.getByText(/Sie können nur die unten gekennzeichneten, angeforderten/)).toBeInTheDocument();
-    expect(screen.queryByText("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Vielen Dank/)).not.toBeInTheDocument();
     expect(screen.getByTestId("upload-row-infection_protection_instruction")).toHaveAttribute("data-read-only", "false");
   });
 
-  test("once every requested document is uploaded, a clear completion confirmation is shown", () => {
-    renderForm({ applicantStatus: "submitted", requirements: [REQUESTED], documents: [uploadedDoc("uploaded")] });
+  const OTHER_REQUESTED = req({
+    documentType: "residence_permit",
+    id: "req-rp",
+    isRequired: true,
+    maxFiles: 1,
+    openForPostSubmissionReupload: true,
+  });
+  const THANKS = "Vielen Dank! Wir haben Ihre hochgeladenen Dokumente erhalten.";
 
-    expect(screen.getByRole("status")).toHaveTextContent("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.");
-    expect(screen.queryByText(/Sie können nur die unten gekennzeichneten/)).not.toBeInTheDocument();
+  test("uploading alone never shows the final thank-you; the Fertig button is offered instead", () => {
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED],
+      documents: [uploadedDoc("uploaded")],
+      nachreichung: { hasSupplied: true, finished: false },
+    });
+
+    expect(screen.queryByText(THANKS)).not.toBeInTheDocument();
+    expect(screen.queryByText(/erfolgreich nachgereicht/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fertig" })).toBeEnabled();
     // Still no wizard footer — the applicant is not sent back through onboarding.
     expect(screen.queryByRole("button", { name: "Speichern und weiter" })).not.toBeInTheDocument();
   });
 
-  test("a rejected re-upload does not count as supplied", () => {
-    renderForm({ applicantStatus: "submitted", requirements: [REQUESTED], documents: [uploadedDoc("rejected")] });
+  test("Fertig is not offered before anything requested has been uploaded", () => {
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED],
+      documents: [],
+      nachreichung: { hasSupplied: false, finished: false },
+    });
 
-    expect(screen.queryByText("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fertig" })).not.toBeInTheDocument();
+  });
+
+  test("clicking Fertig calls the action once with the resume token id and refreshes (double click is safe)", async () => {
+    const user = userEvent.setup();
+    let resolveAction!: (value: { success: true }) => void;
+    mockedFinishAction.mockReset();
+    mockedFinishAction.mockImplementation(() => new Promise((resolve) => { resolveAction = resolve; }));
+    refreshMock.mockReset();
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED],
+      documents: [uploadedDoc("uploaded")],
+      nachreichung: { hasSupplied: true, finished: false },
+    });
+
+    const button = screen.getByRole("button", { name: "Fertig" });
+    await user.dblClick(button);
+
+    expect(mockedFinishAction).toHaveBeenCalledTimes(1);
+    expect(mockedFinishAction).toHaveBeenCalledWith(RESUME_TOKEN_ID);
+    await waitFor(() => expect(button).toBeDisabled());
+    resolveAction({ success: true });
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
+
+  test("a failed Fertig shows an error and keeps the button available", async () => {
+    const user = userEvent.setup();
+    mockedFinishAction.mockReset();
+    mockedFinishAction.mockResolvedValue({ success: false, error: "Fehler." });
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED],
+      documents: [uploadedDoc("uploaded")],
+      nachreichung: { hasSupplied: true, finished: false },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Fertig" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Fehler.");
+    expect(screen.getByRole("button", { name: "Fertig" })).toBeEnabled();
+  });
+
+  test("after Fertig with everything requested supplied: thank-you, no Fertig button", () => {
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED],
+      documents: [uploadedDoc("uploaded")],
+      nachreichung: { hasSupplied: true, finished: true },
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent(THANKS);
+    expect(screen.getByRole("status")).toHaveTextContent("prüft Ihre Dokumente");
+    expect(screen.queryByText(/Noch ausstehend/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fertig" })).not.toBeInTheDocument();
+  });
+
+  test("partial Fertig: thank-you names what is still outstanding and does not claim nothing is missing", () => {
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED, OTHER_REQUESTED],
+      documents: [uploadedDoc("uploaded")],
+      nachreichung: { hasSupplied: true, finished: true },
+    });
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(THANKS);
+    expect(status).toHaveTextContent("Noch ausstehend: Aufenthaltstitel");
+    expect(status).toHaveTextContent("später nachreichen");
+    expect(status).not.toHaveTextContent("Sie müssen nichts weiter tun");
+  });
+
+  test("Fertig works with only some of several requested documents uploaded", () => {
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED, OTHER_REQUESTED],
+      documents: [uploadedDoc("uploaded")],
+      nachreichung: { hasSupplied: true, finished: false },
+    });
+
+    expect(screen.getByRole("button", { name: "Fertig" })).toBeEnabled();
+  });
+
+  test("a rejected re-upload does not count as supplied and offers no thank-you", () => {
+    renderForm({
+      applicantStatus: "submitted",
+      requirements: [REQUESTED],
+      documents: [uploadedDoc("rejected")],
+      nachreichung: { hasSupplied: false, finished: false },
+    });
+
+    expect(screen.queryByText(THANKS)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fertig" })).not.toBeInTheDocument();
   });
 
   test("an in_progress applicant never sees the Nachreichung confirmation", () => {
-    renderForm({ applicantStatus: "in_progress", requirements: [REQUESTED], documents: [uploadedDoc("uploaded")] });
+    renderForm({
+      applicantStatus: "in_progress",
+      requirements: [REQUESTED],
+      documents: [uploadedDoc("uploaded")],
+      nachreichung: { hasSupplied: true, finished: true },
+    });
 
-    expect(screen.queryByText("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.")).not.toBeInTheDocument();
+    expect(screen.queryByText(THANKS)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fertig" })).not.toBeInTheDocument();
   });
 });
