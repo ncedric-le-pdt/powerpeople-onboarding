@@ -403,4 +403,95 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung Fertig", () => {
     expect((await anon.rpc("complete_applicant_nachreichung", { p_applicant_id: applicantId })).error).not.toBeNull();
     expect((await anon.rpc("get_applicant_nachreichung_state", { p_applicant_id: applicantId })).error).not.toBeNull();
   });
+
+  describe("privileges (20261013090000_nachreichung_completion_privileges.sql)", () => {
+    const TABLE = "public.applicant_nachreichung_completions";
+
+    test("no client role or PUBLIC holds any privilege on the completion table", async () => {
+      for (const role of ["anon", "authenticated", "service_role"]) {
+        const { rows } = await dbPool.query<{ p: string; ok: boolean }>(
+          `select p, has_table_privilege($1, '${TABLE}', p) as ok
+           from unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p`,
+          [role],
+        );
+        expect(rows.filter((r) => r.ok), role).toEqual([]);
+      }
+      const { rows: pub } = await dbPool.query(
+        `select 1 from pg_class c, aclexplode(c.relacl) a
+         where c.oid = '${TABLE}'::regclass and a.grantee = 0`,
+      );
+      expect(pub).toEqual([]);
+      const { rows: cols } = await dbPool.query(
+        `select 1 from pg_attribute a, aclexplode(a.attacl) x
+         where a.attrelid = '${TABLE}'::regclass and a.attacl is not null and x.grantee <> 'postgres'::regrole`,
+      );
+      expect(cols).toEqual([]);
+    });
+
+    test("anon and authenticated cannot SELECT/INSERT/UPDATE/DELETE completion rows", async () => {
+      const { applicantId } = await submittedApplicant();
+      for (const role of ["anon", "authenticated"]) {
+        for (const sql of [
+          `select * from ${TABLE}`,
+          `insert into ${TABLE} (applicant_id, completed_at) values ('${applicantId}', now())`,
+          `update ${TABLE} set completed_at = now()`,
+          `delete from ${TABLE}`,
+        ]) {
+          const conn = await dbPool.connect();
+          try {
+            await conn.query("begin");
+            await conn.query(`set local role ${role}`);
+            await expect(conn.query(sql), `${role}: ${sql}`).rejects.toMatchObject({ code: "42501" });
+          } finally {
+            await conn.query("rollback");
+            conn.release();
+          }
+        }
+      }
+      const anon = createTestAnonClient();
+      expect((await anon.from("applicant_nachreichung_completions").select("*")).error).not.toBeNull();
+      expect(
+        (await anon.from("applicant_nachreichung_completions").insert({ applicant_id: applicantId, completed_at: new Date().toISOString() })).error,
+      ).not.toBeNull();
+      // service_role needs no direct table access either: the RPCs are the only path.
+      expect((await client.from("applicant_nachreichung_completions").select("*")).error).not.toBeNull();
+    });
+
+    test("only service_role may execute the completion RPCs; the internal helper is executable by no client role; all are hardened SECURITY DEFINER", async () => {
+      const { rows } = await dbPool.query<{
+        proname: string; anon: boolean; authn: boolean; svc: boolean; pub: boolean; definer: boolean; config: string[] | null; src: string;
+      }>(
+        `select p.proname,
+                has_function_privilege('anon', p.oid, 'execute') as anon,
+                has_function_privilege('authenticated', p.oid, 'execute') as authn,
+                has_function_privilege('service_role', p.oid, 'execute') as svc,
+                exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as pub,
+                p.prosecdef as definer, p.proconfig as config, p.prosrc as src
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public'
+           and p.proname in ('internal_nachreichung_activity_at','get_applicant_nachreichung_state','complete_applicant_nachreichung')`,
+      );
+      expect(rows).toHaveLength(3);
+      for (const fn of rows) {
+        expect(fn).toMatchObject({ anon: false, authn: false, pub: false, definer: true });
+        expect(fn.config).toEqual(['search_path=""']);
+        expect(fn.svc).toBe(fn.proname !== "internal_nachreichung_activity_at");
+      }
+    });
+
+    test("authenticated cannot execute the completion RPCs", async () => {
+      const { applicantId } = await submittedApplicant();
+      for (const fn of ["complete_applicant_nachreichung", "get_applicant_nachreichung_state"]) {
+        const conn = await dbPool.connect();
+        try {
+          await conn.query("begin");
+          await conn.query("set local role authenticated");
+          await expect(conn.query(`select * from public.${fn}($1)`, [applicantId])).rejects.toMatchObject({ code: "42501" });
+        } finally {
+          await conn.query("rollback");
+          conn.release();
+        }
+      }
+    });
+  });
 });
