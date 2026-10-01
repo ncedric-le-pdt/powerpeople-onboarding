@@ -194,7 +194,7 @@ test.describe("Global Export History", () => {
     await page.goto("/office/export-history");
 
     await page.getByRole("link", { name: `${applicant.firstName} ${applicant.lastName}` }).click();
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}\\?from=export-history$`));
   });
 
   test("a batch export's rows share the same outer filename and both appear here", async ({

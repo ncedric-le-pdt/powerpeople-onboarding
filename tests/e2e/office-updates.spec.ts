@@ -162,7 +162,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
 
     // Row opens the normal applicant detail page.
     await rowLink().click();
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}\\?from=updates$`));
     await expect(page.getByRole("heading", { name: `${marker}Anna Queue` })).toBeVisible();
 
     // Office verifies → the applicant leaves the queue.

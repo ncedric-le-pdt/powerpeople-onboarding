@@ -492,7 +492,7 @@ test.describe("Global Kommunikationsverlauf", () => {
 
     // The applicant name links to that applicant's own detail page.
     await automaticRow.getByRole("link").click();
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${automaticApplicant.applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${automaticApplicant.applicantId}\\?from=communication-history$`));
   });
 
   test("with no reminders at all, shows a clear empty state", async ({ page, dbPool }) => {
