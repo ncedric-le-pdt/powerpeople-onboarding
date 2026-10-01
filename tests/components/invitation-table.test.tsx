@@ -4,10 +4,12 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { OfficeInvitationListItem } from "@/lib/office/invitations-service";
 
-const { mockCorrectAction, mockSendAction, mockRefresh } = vi.hoisted(() => ({
+const { mockCorrectAction, mockSendAction, mockRefresh, mockCorrectApplicant, mockResend } = vi.hoisted(() => ({
   mockCorrectAction: vi.fn(),
   mockSendAction: vi.fn(),
   mockRefresh: vi.fn(),
+  mockCorrectApplicant: vi.fn(),
+  mockResend: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -16,6 +18,8 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/app/office/(dashboard)/invitations/actions", () => ({
   correctInboundEmailAction: mockCorrectAction,
   sendInvitationAction: mockSendAction,
+  correctApplicantEmailAction: mockCorrectApplicant,
+  resendInvitationAction: mockResend,
 }));
 
 import { InvitationTable } from "@/components/office/invitation-table";
@@ -48,6 +52,9 @@ function item(overrides: Partial<OfficeInvitationListItem>): OfficeInvitationLis
     correctedEmail: null,
     correctedAt: null,
     correctedByName: null,
+    correctionKind: null,
+    onboardingStarted: false,
+    emailCorrectedAfterSent: false,
     category: "sent",
     ...overrides,
   };
@@ -83,6 +90,8 @@ function rowFor(text: string): HTMLElement {
 beforeEach(() => {
   mockCorrectAction.mockReset();
   mockSendAction.mockReset();
+  mockCorrectApplicant.mockReset();
+  mockResend.mockReset();
   mockRefresh.mockReset();
 });
 
@@ -97,7 +106,8 @@ describe("InvitationTable (Ticket P1-C)", () => {
     expect(within(row).getByText("Einladung versendet")).toBeInTheDocument();
     expect(within(row).getByText(/^Versendet 29\.09\.2026/)).toBeInTheDocument();
     expect(within(row).getByText("Onboarding noch nicht begonnen")).toBeInTheDocument();
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    // A sent invitation is never offered for sending again; only the explicit email correction is available.
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["E-Mail korrigieren"]);
   });
 
   test("a failed invitation explains the retry option, keeps the technical state visible and offers Einladung senden", () => {
@@ -112,7 +122,7 @@ describe("InvitationTable (Ticket P1-C)", () => {
     expect(within(row).getByText(/nach kurzer Wartezeit erneut gesendet/)).toBeInTheDocument();
     expect(within(row).getByText("Import: imported · Einladung: failed (provider_error)")).toBeInTheDocument();
     expect(within(row).getByText("3 Versuche")).toBeInTheDocument();
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Einladung senden"]);
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["E-Mail korrigieren", "Einladung senden"]);
   });
 
   test("identity_conflict is shown clearly with no resolution action", () => {
@@ -205,5 +215,120 @@ describe("InvitationTable (Ticket P1-C)", () => {
   ] as const)("no Einladung senden for %s", (_label, overrides) => {
     render(<InvitationTable items={[item(overrides as Partial<OfficeInvitationListItem>)]} />);
     expect(screen.queryByRole("button", { name: "Einladung senden" })).not.toBeInTheDocument();
+  });
+  describe("E-Mail korrigieren (imported applicant)", () => {
+    const PENDING = item({
+      invitationStatus: "pending",
+      invitationSentAt: null,
+      latestAttemptAt: null,
+      invitationLastAttemptedAt: null,
+      category: "pending",
+    });
+
+    test("clicking the email does nothing; the explicit button opens the form showing the current address, Cancel closes it", async () => {
+      const user = userEvent.setup();
+      render(<InvitationTable items={[PENDING]} />);
+
+      await user.click(screen.getByText("eva@example.invalid"));
+      expect(screen.queryByLabelText("Neue E-Mail-Adresse")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "E-Mail korrigieren" }));
+      expect(screen.getByText("Aktuelle E-Mail-Adresse:", { exact: false })).toHaveTextContent("eva@example.invalid");
+      expect(screen.getByLabelText("Neue E-Mail-Adresse")).toHaveValue("");
+      expect(screen.getByText(/Beim Speichern wird keine Einladung versendet/)).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Abbrechen" }));
+      expect(screen.queryByLabelText("Neue E-Mail-Adresse")).not.toBeInTheDocument();
+      expect(mockCorrectApplicant).not.toHaveBeenCalled();
+    });
+
+    test("a successful correction shows the new address immediately and offers the existing explicit send", async () => {
+      const user = userEvent.setup();
+      mockCorrectApplicant.mockResolvedValue({
+        success: true,
+        email: "richtig@example.invalid",
+        resendAvailable: false,
+        message: "E-Mail-Adresse korrigiert. Es wurde keine Einladung versendet.",
+      });
+      render(<InvitationTable items={[PENDING]} />);
+
+      await user.click(screen.getByRole("button", { name: "E-Mail korrigieren" }));
+      await user.type(screen.getByLabelText("Neue E-Mail-Adresse"), "richtig@example.invalid");
+      await user.click(screen.getByRole("button", { name: "Korrektur speichern" }));
+
+      expect(mockCorrectApplicant).toHaveBeenCalledWith("c-1", "richtig@example.invalid");
+      expect(await screen.findByText("richtig@example.invalid")).toBeInTheDocument();
+      expect(screen.queryByText("eva@example.invalid")).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("keine Einladung versendet");
+      expect(screen.getByRole("button", { name: "Einladung senden" })).toBeInTheDocument();
+      expect(mockSendAction).not.toHaveBeenCalled();
+    });
+
+    test("a refused correction keeps the old address and shows the error", async () => {
+      const user = userEvent.setup();
+      mockCorrectApplicant.mockResolvedValue({ success: false, error: "Diese E-Mail-Adresse ist bereits einer anderen Bewerbung zugeordnet." });
+      render(<InvitationTable items={[PENDING]} />);
+
+      await user.click(screen.getByRole("button", { name: "E-Mail korrigieren" }));
+      await user.type(screen.getByLabelText("Neue E-Mail-Adresse"), "vergeben@example.invalid");
+      await user.click(screen.getByRole("button", { name: "Korrektur speichern" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("bereits einer anderen Bewerbung zugeordnet");
+      expect(screen.getAllByText("eva@example.invalid").length).toBeGreaterThan(0);
+    });
+
+    test("invitation already sent: the form warns that nothing is resent; afterwards only an explicit 'Neue Einladung senden' is offered", async () => {
+      const user = userEvent.setup();
+      mockCorrectApplicant.mockResolvedValue({
+        success: true,
+        email: "richtig@example.invalid",
+        resendAvailable: true,
+        message: "E-Mail-Adresse korrigiert. Es wurde keine neue Einladung versendet.",
+      });
+      mockResend.mockResolvedValue({ success: true, message: "Die Einladung wurde versendet." });
+      render(<InvitationTable items={[item({})]} />);
+
+      await user.click(screen.getByRole("button", { name: "E-Mail korrigieren" }));
+      expect(screen.getByText(/Es wird nicht automatisch eine neue Einladung versendet/)).toBeInTheDocument();
+      await user.type(screen.getByLabelText("Neue E-Mail-Adresse"), "richtig@example.invalid");
+      await user.click(screen.getByRole("button", { name: "Korrektur speichern" }));
+
+      expect(await screen.findByText("richtig@example.invalid")).toBeInTheDocument();
+      expect(mockResend).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Neue Einladung senden" }));
+      expect(mockResend).toHaveBeenCalledTimes(1);
+      expect(mockResend).toHaveBeenCalledWith("c-1");
+      expect(await screen.findByRole("status")).toHaveTextContent("Die Einladung wurde versendet.");
+      expect(screen.queryByRole("button", { name: "Neue Einladung senden" })).not.toBeInTheDocument();
+    });
+
+    test("server data already showing a correction after the send offers the resend", () => {
+      render(<InvitationTable items={[item({ emailCorrectedAfterSent: true, correctionKind: "applicant_email", correctedByName: "Anna" })]} />);
+      expect(screen.getByRole("button", { name: "Neue Einladung senden" })).toBeInTheDocument();
+      expect(screen.getByText("im Office korrigiert von Anna")).toBeInTheDocument();
+    });
+
+    test.each([
+      ["onboarding started", { onboardingStarted: true }, /nur über den Support/],
+      ["submitted", { applicantStatus: "submitted" }, /nur über den Support/],
+      ["invitation being sent", { invitationStatus: "claimed" }, /gerade versendet/],
+    ] as const)("%s: no correction offered, reason shown", (_label, overrides, reason) => {
+      render(<InvitationTable items={[item(overrides as Partial<OfficeInvitationListItem>)]} />);
+      expect(screen.queryByRole("button", { name: "E-Mail korrigieren" })).not.toBeInTheDocument();
+      expect(screen.getAllByText(reason).length).toBeGreaterThan(0);
+    });
+
+    test("identity_conflict and email_missing are not edited through this form", () => {
+      render(
+        <InvitationTable
+          items={[
+            { ...EMAIL_MISSING, inboundCandidateId: "c-conflict", zvooveResourceId: "100007300", inboundStatus: "identity_conflict" },
+            EMAIL_MISSING,
+          ]}
+        />,
+      );
+      expect(screen.queryByRole("button", { name: "E-Mail korrigieren" })).not.toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "E-Mail-Adresse eintragen" })).toHaveLength(1);
+    });
   });
 });

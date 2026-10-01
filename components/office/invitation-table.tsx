@@ -5,7 +5,10 @@ import Link from "next/link";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import {
   canCorrectEmail,
+  canEditApplicantEmail,
+  canResendInvitation,
   canSendInvitation,
+  emailCorrectionBlockedReason,
   describeApplicantProgress,
   describeInvitationStatus,
   formatInvitationTechnicalState,
@@ -14,8 +17,24 @@ import {
 import type { OfficeInvitationListItem } from "@/lib/office/invitations-service";
 import { InvitationEmailCorrectionForm } from "@/components/office/invitation-email-correction-form";
 import { SendInvitationButton } from "@/components/office/send-invitation-button";
+import { ApplicantEmailCorrectionForm } from "@/components/office/applicant-email-correction-form";
+import { ResendInvitationButton } from "@/components/office/resend-invitation-button";
 
 type RowNotice = { tone: "success" | "error"; message: string };
+
+/**
+ * State a successful applicant-email correction returned. Applied only
+ * while the server-rendered row still shows the email it was recorded
+ * against; once newer server data arrives, that wins.
+ */
+type EmailOverride = {
+  baseEmail: string | null;
+  email: string;
+  resendAvailable: boolean;
+  invitationStatus: string | null;
+};
+
+type ExpandedForm = "missing" | "applicant";
 
 type InvitationTableProps = {
   items: OfficeInvitationListItem[];
@@ -46,7 +65,9 @@ function invitationTimestamp(item: OfficeInvitationListItem): string | null {
  * "send again" control.
  */
 export function InvitationTable({ items }: InvitationTableProps) {
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, ExpandedForm | undefined>>({});
+  const [emailOverrides, setEmailOverrides] = useState<Record<string, EmailOverride>>({});
+  const [resendDone, setResendDone] = useState<Record<string, boolean>>({});
   const [notices, setNotices] = useState<Record<string, RowNotice>>({});
 
   return (
@@ -75,10 +96,22 @@ export function InvitationTable({ items }: InvitationTableProps) {
           </tr>
         </thead>
         <tbody className="divide-y divide-brand-border">
-          {items.map((item) => {
+          {items.map((serverItem) => {
+            const override = emailOverrides[serverItem.inboundCandidateId];
+            const overrideActive = override !== undefined && override.baseEmail === serverItem.email;
+            const item: OfficeInvitationListItem = overrideActive
+              ? { ...serverItem, email: override.email, invitationStatus: override.invitationStatus }
+              : serverItem;
             const status = describeInvitationStatus(item);
             const correctable = canCorrectEmail(item);
-            const isExpanded = correctable && expanded[item.inboundCandidateId] === true;
+            const editable = canEditApplicantEmail(item);
+            const blockedReason = emailCorrectionBlockedReason(item);
+            const showResend =
+              !resendDone[item.inboundCandidateId] &&
+              ((overrideActive && override.resendAvailable) || canResendInvitation(item));
+            const expandedForm = expanded[item.inboundCandidateId];
+            const isExpanded = correctable && expandedForm === "missing";
+            const isEditing = editable && expandedForm === "applicant" && item.email !== null;
             const detailsId = `invitation-correction-${item.inboundCandidateId}`;
             const hasName = Boolean(item.firstName?.trim() || item.lastName?.trim());
             const timestamp = invitationTimestamp(item);
@@ -110,6 +143,28 @@ export function InvitationTable({ items }: InvitationTableProps) {
                         im Office eingetragen{item.correctedByName ? ` von ${item.correctedByName}` : ""}
                       </div>
                     )}
+                    {item.email && item.correctionKind === "applicant_email" && (
+                      <div className="mt-0.5 text-xs text-brand-muted">
+                        im Office korrigiert{item.correctedByName ? ` von ${item.correctedByName}` : ""}
+                      </div>
+                    )}
+                    {editable && item.email && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpanded((current) => ({
+                            ...current,
+                            [item.inboundCandidateId]: isEditing ? undefined : "applicant",
+                          }))
+                        }
+                        aria-expanded={isEditing}
+                        aria-controls={detailsId}
+                        className="mt-1 block text-sm font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+                      >
+                        E-Mail korrigieren
+                      </button>
+                    )}
+                    {blockedReason && <div className="mt-0.5 text-xs text-brand-muted">{blockedReason}</div>}
                   </td>
                   <td className="px-4 py-3">
                     <span
@@ -131,7 +186,10 @@ export function InvitationTable({ items }: InvitationTableProps) {
                       <button
                         type="button"
                         onClick={() =>
-                          setExpanded((current) => ({ ...current, [item.inboundCandidateId]: !isExpanded }))
+                          setExpanded((current) => ({
+                            ...current,
+                            [item.inboundCandidateId]: isExpanded ? undefined : "missing",
+                          }))
                         }
                         aria-expanded={isExpanded}
                         aria-controls={detailsId}
@@ -145,6 +203,24 @@ export function InvitationTable({ items }: InvitationTableProps) {
                     {timestamp ?? "–"}
                     {item.invitationAttemptCount !== null && item.invitationAttemptCount > 1 && (
                       <div className="mt-0.5 text-xs">{item.invitationAttemptCount} Versuche</div>
+                    )}
+                    {showResend && (
+                      <div>
+                        <ResendInvitationButton
+                          inboundCandidateId={item.inboundCandidateId}
+                          onResult={(result) => {
+                            setNotices((current) => ({
+                              ...current,
+                              [item.inboundCandidateId]: result.success
+                                ? { tone: "success", message: result.message }
+                                : { tone: "error", message: result.error },
+                            }));
+                            if (result.success) {
+                              setResendDone((current) => ({ ...current, [item.inboundCandidateId]: true }));
+                            }
+                          }}
+                        />
+                      </div>
                     )}
                     {item.applicantId && canSendInvitation(item) && (
                       <div>
@@ -179,7 +255,41 @@ export function InvitationTable({ items }: InvitationTableProps) {
                               : { tone: "error", message: result.error },
                           }));
                           if (result.success) {
-                            setExpanded((current) => ({ ...current, [item.inboundCandidateId]: false }));
+                            setExpanded((current) => ({ ...current, [item.inboundCandidateId]: undefined }));
+                          }
+                        }}
+                      />
+                    </td>
+                  </tr>
+                )}
+                {isEditing && item.email && (
+                  <tr id={detailsId} className="bg-brand-bg-secondary/40">
+                    <td colSpan={COLUMN_COUNT} className="px-4 py-4">
+                      <ApplicantEmailCorrectionForm
+                        inboundCandidateId={item.inboundCandidateId}
+                        currentEmail={item.email}
+                        invitationAlreadySent={item.invitationStatus === "sent"}
+                        onCancel={() => setExpanded((current) => ({ ...current, [item.inboundCandidateId]: undefined }))}
+                        onResult={(result) => {
+                          setNotices((current) => ({
+                            ...current,
+                            [item.inboundCandidateId]: result.success
+                              ? { tone: "success", message: result.message }
+                              : { tone: "error", message: result.error },
+                          }));
+                          if (result.success) {
+                            setEmailOverrides((current) => ({
+                              ...current,
+                              [item.inboundCandidateId]: {
+                                baseEmail: serverItem.email,
+                                email: result.email,
+                                resendAvailable: result.resendAvailable,
+                                // A blocked (invalid stored email) invitation becomes sendable again.
+                                invitationStatus: item.invitationStatus === "blocked_data" ? "pending" : item.invitationStatus,
+                              },
+                            }));
+                            setResendDone((current) => ({ ...current, [item.inboundCandidateId]: false }));
+                            setExpanded((current) => ({ ...current, [item.inboundCandidateId]: undefined }));
                           }
                         }}
                       />

@@ -107,4 +107,70 @@ test.describe("Office Einladungen", () => {
     );
     expect(inbound[0].applicant_id).toBeNull();
   });
+  test("E-Mail korrigieren: an imported applicant's wrong address is corrected explicitly, audited, and nothing is sent", async ({
+    page,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const resourceId = `e2e-einl-${randomUUID().slice(0, 8)}-edit`;
+    const wrongEmail = `einladungen-falsch-${randomUUID()}@example.invalid`;
+    const rightEmail = `einladungen-richtig-${randomUUID()}@example.invalid`;
+
+    // Imported applicant with a pending invitation, through the real RPCs.
+    const discovered = (await serviceClient.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }))
+      .data as { id: string }[];
+    const inboundId = discovered[0].id;
+    seededIds.push(inboundId);
+    const claim = (await serviceClient.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })).data as { claim_token: string }[];
+    const imported = (
+      await serviceClient.rpc("zvoove_inbound_import_candidate", {
+        p_inbound_candidate_id: inboundId,
+        p_claim_token: claim[0].claim_token,
+        p_personalnummer: resourceId,
+        p_zvoove_resource_id: resourceId,
+        p_zvoove_office_id: MANNHEIM_OFFICE_ID,
+        p_first_name: "Eva",
+        p_last_name: "Korrektur",
+        p_email: wrongEmail,
+        p_phone: null,
+        p_resume_token_hash: randomUUID().replace(/-/g, "").padEnd(64, "0"),
+        p_personalnummer_source: "candidate_id",
+      })
+    ).data as { applicant_id: string }[];
+    const applicantId = imported[0].applicant_id;
+    tracker.track(applicantId);
+    await serviceClient.rpc("zvoove_invitation_reconcile");
+
+    await loginOffice(page);
+    await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+    await expect(page.getByText(wrongEmail)).toBeVisible();
+
+    // Clicking the address itself does not open anything.
+    await page.getByText(wrongEmail).click();
+    await expect(page.getByLabel("Neue E-Mail-Adresse")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "E-Mail korrigieren" }).click();
+    await expect(page.getByText("Aktuelle E-Mail-Adresse:", { exact: false })).toContainText(wrongEmail);
+    await page.getByLabel("Neue E-Mail-Adresse").fill(rightEmail);
+    await page.getByRole("button", { name: "Korrektur speichern" }).click();
+
+    await expect(page.getByRole("status").filter({ hasText: "E-Mail-Adresse korrigiert" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(rightEmail)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Einladung senden" })).toBeVisible();
+
+    const { rows: applicantRows } = await dbPool.query<{ email: string }>("select email from public.applicants where id = $1", [applicantId]);
+    expect(applicantRows[0].email).toBe(rightEmail);
+    const { rows: audit } = await dbPool.query(
+      "select correction_kind, previous_email, email from public.zvoove_inbound_email_corrections where zvoove_inbound_candidate_id = $1",
+      [inboundId],
+    );
+    expect(audit).toEqual([{ correction_kind: "applicant_email", previous_email: wrongEmail, email: rightEmail }]);
+    const { rows: attempts } = await dbPool.query(
+      `select count(*)::int as n from public.applicant_invitation_attempts x
+       join public.applicant_invitations ai on ai.id = x.invitation_id where ai.zvoove_inbound_candidate_id = $1`,
+      [inboundId],
+    );
+    expect(attempts[0].n).toBe(0);
+  });
 });
