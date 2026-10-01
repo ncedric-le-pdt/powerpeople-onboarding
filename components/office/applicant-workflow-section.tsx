@@ -1,8 +1,4 @@
-import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
-import { WorkflowActions } from "@/components/office/workflow-actions";
-import { ExportActions } from "@/components/office/export-actions";
-import { ZvooveExportActions } from "@/components/office/zvoove-export-actions";
-import { ExportHistoryDialog } from "@/components/office/export-history-dialog";
+import { WorkflowStatusControls } from "@/components/office/workflow-status-controls";
 import { formatGermanDateTime, formatWorkflowStatusLabel } from "@/lib/office/applicant-labels";
 import type { OfficeApplicantWorkflow, OfficeWorkflowEvent } from "@/lib/office/applicant-workflow-service";
 
@@ -19,38 +15,18 @@ type ApplicantWorkflowSectionProps = {
  * workflow === null means no Office review has started yet (the
  * applicant is still 'in_progress') — rendered as an explicit message,
  * not an empty/missing card, so the page layout stays consistent
- * regardless of applicant state.
+ * regardless of applicant state. Everything that depends on the status
+ * lives in WorkflowStatusControls (client), which shows a successful
+ * transition's returned state immediately; the Verlauf list stays
+ * server-rendered.
  */
 export function ApplicantWorkflowSection({ applicantId, workflow, history }: ApplicantWorkflowSectionProps) {
   return (
     <section className="flex flex-col gap-4 rounded-xl border border-brand-border bg-white p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-brand-charcoal">Prüfstatus</h2>
-        <WorkflowStatusBadge status={workflow?.status ?? null} />
-      </div>
+      <WorkflowStatusControls applicantId={applicantId} workflow={workflow} serverEventCount={history.length} />
 
-      {workflow === null ? (
-        <p className="text-sm text-brand-muted">Die Bewerbung wurde noch nicht eingereicht.</p>
-      ) : (
+      {workflow !== null && (
         <>
-          <p className="text-sm text-brand-muted">Letzte Änderung: {formatGermanDateTime(workflow.updatedAt)}</p>
-
-          {workflow.clarificationReason && (
-            <div className="rounded-lg bg-orange-50 p-3 text-sm text-brand-charcoal">
-              <span className="font-medium">Rückfragegrund:</span> {workflow.clarificationReason}
-            </div>
-          )}
-
-          <WorkflowActions applicantId={applicantId} status={workflow.status} />
-          <ZvooveExportActions applicantId={applicantId} status={workflow.status} />
-          <ExportActions applicantId={applicantId} status={workflow.status} />
-          {/* Shown once an export has become possible (export_ready) and stays visible after the applicant is actually exported — the history itself doesn't disappear just because ExportActions' own button does. */}
-          {(workflow.status === "export_ready" || workflow.status === "exported") && (
-            <div className="flex justify-start">
-              <ExportHistoryDialog applicantId={applicantId} />
-            </div>
-          )}
-
           {history.length > 0 && (
             <div className="flex flex-col gap-2 border-t border-brand-border pt-3">
               <h3 className="text-sm font-semibold text-brand-charcoal">Verlauf</h3>

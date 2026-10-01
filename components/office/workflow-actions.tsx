@@ -6,11 +6,21 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/office/confirm-dialog";
 import { ClarificationDialog } from "@/components/office/clarification-dialog";
 import { transitionWorkflowAction } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
-import type { OfficeWorkflowStatus, OfficeWorkflowTargetStatus } from "@/lib/office/applicant-workflow-service";
+import type {
+  OfficeTransitionedWorkflowState,
+  OfficeWorkflowStatus,
+  OfficeWorkflowTargetStatus,
+} from "@/lib/office/applicant-workflow-service";
 
 type WorkflowActionsProps = {
   applicantId: string;
   status: OfficeWorkflowStatus | null;
+  /**
+   * Called with the committed state after a successful transition, so the
+   * Prüfstatus card can show it immediately (see WorkflowStatusControls).
+   * Never called for a failed transition.
+   */
+  onTransitioned?: (workflow: OfficeTransitionedWorkflowState) => void;
 };
 
 type ArmedConfirm = {
@@ -30,12 +40,13 @@ type ArmedConfirm = {
  * supplied -> missing_info_requested | export_ready.
  * Every transition goes through a confirmation step first: a reused
  * ConfirmDialog for every transition except * -> missing_info_requested,
- * which needs a reason (ClarificationDialog). Nothing here optimistically
- * updates the badge/card itself — success always calls router.refresh()
- * to re-fetch authoritative server state, exactly like
- * components/office/document-actions.tsx.
+ * which needs a reason (ClarificationDialog). Nothing here updates the
+ * card optimistically: only after a successful transition is the
+ * committed state (returned by the Server Action) handed to
+ * onTransitioned, and router.refresh() is still requested for the rest of
+ * the page.
  */
-export function WorkflowActions({ applicantId, status }: WorkflowActionsProps) {
+export function WorkflowActions({ applicantId, status, onTransitioned }: WorkflowActionsProps) {
   const router = useRouter();
 
   const [armedConfirm, setArmedConfirm] = useState<ArmedConfirm | null>(null);
@@ -67,6 +78,7 @@ export function WorkflowActions({ applicantId, status }: WorkflowActionsProps) {
       return;
     }
     setArmedConfirm(null);
+    onTransitioned?.(result.workflow);
     router.refresh();
   }
 
@@ -90,6 +102,7 @@ export function WorkflowActions({ applicantId, status }: WorkflowActionsProps) {
       return;
     }
     setClarificationOpen(false);
+    onTransitioned?.(result.workflow);
     router.refresh();
   }
 

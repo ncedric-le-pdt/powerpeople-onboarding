@@ -43,11 +43,11 @@ function parseApplicantIds(body: unknown): string[] | null {
 /**
  * POST, not GET — same reasoning as the single-applicant export route:
  * a real side effect (applicant_export_history rows) must never be
- * triggerable by a plain link/prefetch/refresh. The "Bewerber
- * exportieren" batch button (components/office/batch-export-button.tsx)
- * calls this via fetch() and turns the binary response into a Blob
- * download itself, exactly like ExportActions already does for a
- * single applicant.
+ * triggerable by a plain link/prefetch/refresh. No Office UI calls
+ * this any more: the applicant list's bulk button
+ * (components/office/batch-export-button.tsx) now transfers the
+ * selection to zvoove instead, and document download is available only
+ * per applicant on the detail page (ExportActions).
  *
  * Every byte of the response is produced by
  * generateBatchApplicantExport() server-side, in memory — this route

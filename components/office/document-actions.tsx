@@ -7,8 +7,10 @@ import { RejectDocumentDialog } from "@/components/office/reject-document-dialog
 import {
   rejectDocumentAction,
   requestDocumentDownloadAction,
+  retryRejectionNotificationAction,
   verifyDocumentAction,
 } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
+import type { OfficeReviewedDocumentState } from "@/lib/office/document-review-service";
 
 type DocumentStatus = "pending_upload" | "uploaded" | "verified" | "rejected" | "superseded";
 
@@ -16,7 +18,22 @@ type DocumentActionsProps = {
   applicantId: string;
   documentId: string | null;
   status: DocumentStatus | null;
+  /**
+   * Called with the committed state after a successful verify/reject, so
+   * the row can show it immediately (see ReviewableDocumentRow). Never
+   * called for a failed action.
+   */
+  onReviewed?: (document: OfficeReviewedDocumentState) => void;
+  /**
+   * Server-rendered: this rejected document's email to the applicant
+   * failed (or its send attempt went stale) and can be retried.
+   */
+  notificationUnsent?: boolean;
 };
+
+const NOTIFICATION_FAILED_MESSAGE =
+  "Die Nachreichung ist freigeschaltet, aber die E-Mail an die Bewerber:in konnte nicht gesendet werden.";
+const NOTIFICATION_SENT_MESSAGE = "E-Mail mit Nachreichungs-Link an die Bewerber:in gesendet.";
 
 /**
  * Öffnen/Prüfen/Ablehnen — the only interactive piece of an otherwise
@@ -27,11 +44,18 @@ type DocumentActionsProps = {
  * "not yet uploaded" placeholder rows). 'pending_upload' can never be
  * opened either — it was never confirmed, so its Storage object isn't
  * guaranteed to exist/match (see document-review-service.ts's own
- * DOWNLOADABLE_STATUSES). Every action re-fetches server state via
- * router.refresh() on success — nothing here optimistically updates the
- * row itself.
+ * DOWNLOADABLE_STATUSES). Nothing here updates the row optimistically:
+ * only after a successful verify/reject is the committed state (returned
+ * by the Server Action) handed to onReviewed, and router.refresh() is
+ * still requested for the rest of the page.
  */
-export function DocumentActions({ applicantId, documentId, status }: DocumentActionsProps) {
+export function DocumentActions({
+  applicantId,
+  documentId,
+  status,
+  onReviewed,
+  notificationUnsent = false,
+}: DocumentActionsProps) {
   const router = useRouter();
   const [isDownloading, setIsDownloading] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -42,12 +66,19 @@ export function DocumentActions({ applicantId, documentId, status }: DocumentAct
   const [isRejecting, setIsRejecting] = useState(false);
   const [rejectError, setRejectError] = useState<string | null>(null);
 
+  // Learned from an action in this session; wins over the server-rendered
+  // flag until newer server data arrives with a different value.
+  const [retryNeededOverride, setRetryNeededOverride] = useState<boolean | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
   if (!documentId || !status) {
     return null;
   }
 
   const canDownload = status !== "pending_upload";
   const canReview = status === "uploaded";
+  const canRetryNotification = status === "rejected" && (retryNeededOverride ?? notificationUnsent);
 
   async function handleDownload() {
     setActionError(null);
@@ -97,6 +128,10 @@ export function DocumentActions({ applicantId, documentId, status }: DocumentAct
       setActionError(result.error);
       return;
     }
+    onReviewed?.(result.document);
+    // Secondary, server-rendered parts of the page (e.g. document
+    // history) still come from a refresh; the row's own status and
+    // controls no longer depend on it.
     router.refresh();
   }
 
@@ -121,6 +156,33 @@ export function DocumentActions({ applicantId, documentId, status }: DocumentAct
     }
     setRejectDialogOpen(false);
     setRejectReason("");
+    if (result.notification === "failed") {
+      setRetryNeededOverride(true);
+      setNotice(null);
+    } else {
+      setRetryNeededOverride(false);
+      setNotice(result.notification === "sent" ? NOTIFICATION_SENT_MESSAGE : null);
+    }
+    onReviewed?.(result.document);
+    router.refresh();
+  }
+
+  async function handleRetryNotification() {
+    setActionError(null);
+    setIsRetrying(true);
+    const result = await retryRejectionNotificationAction(applicantId, documentId!);
+    setIsRetrying(false);
+    if (!result.success) {
+      setActionError(result.error);
+      return;
+    }
+    if (result.notification === "failed") {
+      setRetryNeededOverride(true);
+      setActionError("Die E-Mail konnte erneut nicht gesendet werden. Bitte versuchen Sie es später noch einmal.");
+      return;
+    }
+    setRetryNeededOverride(false);
+    setNotice(result.notification === "sent" ? NOTIFICATION_SENT_MESSAGE : null);
     router.refresh();
   }
 
@@ -143,6 +205,21 @@ export function DocumentActions({ applicantId, documentId, status }: DocumentAct
           </>
         )}
       </div>
+      {canRetryNotification && (
+        <>
+          <p role="status" className="text-right text-sm text-amber-700">
+            {NOTIFICATION_FAILED_MESSAGE}
+          </p>
+          <Button type="button" variant="secondary" onClick={handleRetryNotification} disabled={isRetrying}>
+            {isRetrying ? "Wird gesendet…" : "E-Mail erneut senden"}
+          </Button>
+        </>
+      )}
+      {notice && !canRetryNotification && (
+        <p role="status" className="text-right text-sm text-emerald-700">
+          {notice}
+        </p>
+      )}
       {actionError && (
         <p role="alert" className="text-sm text-red-600">
           {actionError}

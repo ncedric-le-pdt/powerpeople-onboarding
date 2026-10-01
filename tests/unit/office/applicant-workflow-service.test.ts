@@ -151,7 +151,8 @@ describe("transitionOfficeApplicantWorkflow", () => {
 
     const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "supplied", "Mannheim");
 
-    expect(result).toEqual({ success: true });
+    // Committed status returned; a non-clarification transition leaves the stored reason unchanged (null here).
+    expect(result).toEqual({ success: true, workflow: { status: "supplied", newClarificationReason: null } });
     expect(rpcMock).toHaveBeenCalledWith("office_transition_applicant_workflow", {
       p_applicant_id: APPLICANT_ID,
       p_target_status: "supplied",
@@ -172,7 +173,10 @@ describe("transitionOfficeApplicantWorkflow", () => {
       "  Bitte Steuer-ID nachreichen  ",
     );
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({
+      success: true,
+      workflow: { status: "missing_info_requested", newClarificationReason: "Bitte Steuer-ID nachreichen" },
+    });
     expect(rpcMock).toHaveBeenCalledWith("office_transition_applicant_workflow", {
       p_applicant_id: APPLICANT_ID,
       p_target_status: "missing_info_requested",
@@ -251,17 +255,14 @@ describe("transitionOfficeApplicantWorkflow", () => {
     }
   });
 
-  test("a P0006 (Ticket T11 required-document gate) error maps to its own actionable message, not the generic stale-state one", async () => {
-    rpcMock.mockResolvedValue({
-      data: null,
-      error: { code: "P0006", message: "required documents are not all verified for internal-id-123" },
-    });
+  test("P0006 (the removed required-document gate) has no special message any more — it is just the generic error", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0006", message: "anything" } });
 
     const result = await transitionOfficeApplicantWorkflow(APPLICANT_ID, OFFICE_USER_ID, "export_ready", "Mannheim");
 
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toContain("erforderlichen Dokumente");
+      expect(result.error).not.toContain("erforderlichen Dokumente");
       expect(result.error).not.toContain("geändert");
     }
   });

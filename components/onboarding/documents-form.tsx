@@ -10,6 +10,7 @@ import type {
 import { completeDocumentsStepAction } from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import { DocumentUploadRow } from "@/components/onboarding/document-upload-row";
 import { Button } from "@/components/ui/button";
+import { outstandingDocumentRequirements } from "@/lib/onboarding/document-requirements";
 
 // Client-facing document shape: identical to ApplicantDocumentRecord
 // minus storagePath. storagePath is never sent to the browser on page
@@ -91,6 +92,20 @@ export function DocumentsForm({
     );
   }
 
+  // P1-B: a submitted applicant who came back to supply requested
+  // documents gets an explicit "done" confirmation once every requested
+  // requirement on this page is satisfied (uploaded or verified). The
+  // requested rows stay visible (Office has not verified them yet), so
+  // without this the page would look unchanged after a successful upload.
+  const requestedRequirements = requirements.filter((requirement) => requirement.openForPostSubmissionReupload);
+  const hasRequestedRequirements = isReadOnly && requestedRequirements.length > 0;
+  const allRequestedSupplied =
+    hasRequestedRequirements &&
+    outstandingDocumentRequirements(
+      requestedRequirements.map((requirement) => ({ ...requirement, isRequired: true })),
+      documents,
+    ).length === 0;
+
   async function handleComplete() {
     setFooterError(null);
     setIsCompleting(true);
@@ -109,13 +124,22 @@ export function DocumentsForm({
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">Dokumente</h1>
 
-      {isReadOnly && requirements.some((requirement) => requirement.openForPostSubmissionReupload) && (
+      {allRequestedSupplied && (
+        <div role="status" className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">
+          <p className="font-medium">Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.</p>
+          <p className="mt-1">
+            Sie müssen nichts weiter tun. Das PowerPeople-Team prüft Ihre Dokumente und meldet sich bei Ihnen, falls
+            noch etwas benötigt wird.
+          </p>
+        </div>
+      )}
+      {hasRequestedRequirements && !allRequestedSupplied && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
           Diese Bewerbung wurde bereits eingereicht. Sie können nur die unten gekennzeichneten, angeforderten
           Dokumente hochladen — alle anderen Angaben bleiben unverändert.
         </p>
       )}
-      {isReadOnly && !requirements.some((requirement) => requirement.openForPostSubmissionReupload) && (
+      {isReadOnly && !hasRequestedRequirements && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
           Diese Bewerbung wurde bereits eingereicht. Änderungen an Dokumenten sind nicht mehr möglich.
         </p>

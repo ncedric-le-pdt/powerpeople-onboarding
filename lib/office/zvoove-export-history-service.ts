@@ -61,6 +61,14 @@ export const ZVOOVE_EXPORT_ATTEMPT_STATUSES = [
 
 export type ZvooveExportAttemptStatus = (typeof ZVOOVE_EXPORT_ATTEMPT_STATUSES)[number];
 
+/** full: applicant transfer (with whatever documents were eligible). documents_only: a later, separate document transfer. */
+export type ZvooveExportAttemptScope = "full" | "documents_only";
+
+export function parseZvooveExportAttemptScope(value: unknown): ZvooveExportAttemptScope {
+  // Rows recorded before scope existed are all full attempts.
+  return value === "documents_only" ? "documents_only" : "full";
+}
+
 export type ZvooveDocumentExportStatus = "pending" | "success" | "failed" | "reconciliation_required";
 
 export type ZvooveDocumentExportEntry = {
@@ -79,6 +87,7 @@ export type ZvooveExportAttemptEntry = {
   /** null while the attempt is still pending (or was abandoned before finalize). */
   resolvedAt: string | null;
   status: ZvooveExportAttemptStatus;
+  scope: ZvooveExportAttemptScope;
   /** Already the safe, non-secret Personalnummer column — never the raw Zvoove resource id/type or claim token. */
   personalnummer: string;
   errorCode: string | null;
@@ -94,6 +103,7 @@ type ExportAttemptRow = {
   created_at: string;
   resolved_at: string | null;
   status: ZvooveExportAttemptStatus;
+  scope: string | null;
   personalnummer: string;
   error_code: string | null;
   attempted_fields: string[] | null;
@@ -102,7 +112,7 @@ type ExportAttemptRow = {
 
 // initiated_by is read only to resolve the actor's name server-side; it
 // is never copied into any returned entry.
-const ATTEMPT_COLUMNS = "id, created_at, resolved_at, status, personalnummer, error_code, attempted_fields, initiated_by";
+const ATTEMPT_COLUMNS = "id, created_at, resolved_at, status, scope, personalnummer, error_code, attempted_fields, initiated_by";
 
 type DocumentExportRow = {
   id: string;
@@ -203,6 +213,7 @@ export async function getOfficeZvooveExportAttemptDetails(
     createdAt: attempt.created_at,
     resolvedAt: attempt.resolved_at,
     status: attempt.status as ZvooveExportAttemptStatus,
+    scope: parseZvooveExportAttemptScope(attempt.scope),
     personalnummer: attempt.personalnummer,
     errorCode: attempt.error_code,
     attemptedFields: attempt.attempted_fields ?? [],
@@ -224,6 +235,7 @@ type AttemptDetailsRpcAttempt = {
   created_at: string;
   resolved_at: string | null;
   status: string;
+  scope?: string | null;
   personalnummer: string;
   error_code: string | null;
   attempted_fields: string[] | null;
@@ -319,6 +331,7 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
     createdAt: row.created_at,
     resolvedAt: row.resolved_at,
     status: row.status,
+    scope: parseZvooveExportAttemptScope(row.scope),
     personalnummer: row.personalnummer,
     errorCode: row.error_code,
     attemptedFields: row.attempted_fields ?? [],

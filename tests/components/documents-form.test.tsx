@@ -301,3 +301,58 @@ describe("DocumentsForm — navigation and completion action", () => {
     await waitFor(() => expect(pushMock).toHaveBeenCalled());
   });
 });
+
+describe("DocumentsForm — Nachreichung completion (P1-B)", () => {
+  const REQUESTED = req({
+    documentType: "infection_protection_instruction",
+    id: "req-ipi",
+    isRequired: true,
+    maxFiles: 1,
+    openForPostSubmissionReupload: true,
+  });
+
+  function uploadedDoc(status: ClientDocumentRecord["status"]): ClientDocumentRecord {
+    return {
+      id: "doc-ipi",
+      requirementId: "req-ipi",
+      documentType: "infection_protection_instruction",
+      originalFilename: "belehrung.pdf",
+      mimeType: "application/pdf",
+      fileSize: 100,
+      status,
+      uploadedAt: "2026-09-01T10:00:00.000Z",
+      verifiedAt: null,
+      rejectedAt: null,
+      rejectionReason: null,
+    };
+  }
+
+  test("a submitted applicant with a still-missing requested document sees the restricted-upload notice, no success yet", () => {
+    renderForm({ applicantStatus: "submitted", requirements: [REQUESTED], documents: [] });
+
+    expect(screen.getByText(/Sie können nur die unten gekennzeichneten, angeforderten/)).toBeInTheDocument();
+    expect(screen.queryByText("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.")).not.toBeInTheDocument();
+    expect(screen.getByTestId("upload-row-infection_protection_instruction")).toHaveAttribute("data-read-only", "false");
+  });
+
+  test("once every requested document is uploaded, a clear completion confirmation is shown", () => {
+    renderForm({ applicantStatus: "submitted", requirements: [REQUESTED], documents: [uploadedDoc("uploaded")] });
+
+    expect(screen.getByRole("status")).toHaveTextContent("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.");
+    expect(screen.queryByText(/Sie können nur die unten gekennzeichneten/)).not.toBeInTheDocument();
+    // Still no wizard footer — the applicant is not sent back through onboarding.
+    expect(screen.queryByRole("button", { name: "Speichern und weiter" })).not.toBeInTheDocument();
+  });
+
+  test("a rejected re-upload does not count as supplied", () => {
+    renderForm({ applicantStatus: "submitted", requirements: [REQUESTED], documents: [uploadedDoc("rejected")] });
+
+    expect(screen.queryByText("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.")).not.toBeInTheDocument();
+  });
+
+  test("an in_progress applicant never sees the Nachreichung confirmation", () => {
+    renderForm({ applicantStatus: "in_progress", requirements: [REQUESTED], documents: [uploadedDoc("uploaded")] });
+
+    expect(screen.queryByText("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.")).not.toBeInTheDocument();
+  });
+});

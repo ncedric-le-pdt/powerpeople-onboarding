@@ -6,6 +6,7 @@ import { DocumentActions } from "@/components/office/document-actions";
 import {
   rejectDocumentAction,
   requestDocumentDownloadAction,
+  retryRejectionNotificationAction,
   verifyDocumentAction,
 } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 
@@ -17,11 +18,13 @@ vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
   verifyDocumentAction: vi.fn(),
   rejectDocumentAction: vi.fn(),
   requestDocumentDownloadAction: vi.fn(),
+  retryRejectionNotificationAction: vi.fn(),
 }));
 
 const mockedVerify = vi.mocked(verifyDocumentAction);
 const mockedReject = vi.mocked(rejectDocumentAction);
 const mockedDownload = vi.mocked(requestDocumentDownloadAction);
+const mockedRetry = vi.mocked(retryRejectionNotificationAction);
 
 const APPLICANT_ID = "77777777-7777-7777-7777-777777777777";
 const DOCUMENT_ID = "88888888-8888-8888-8888-888888888888";
@@ -32,6 +35,7 @@ describe("DocumentActions", () => {
     mockedVerify.mockReset();
     mockedReject.mockReset();
     mockedDownload.mockReset();
+    mockedRetry.mockReset();
   });
 
   test("renders nothing when there is no document yet", () => {
@@ -118,7 +122,7 @@ describe("DocumentActions", () => {
 
   test("clicking Als geprüft markieren verifies the document and refreshes on success", async () => {
     const user = userEvent.setup();
-    mockedVerify.mockResolvedValue({ success: true });
+    mockedVerify.mockResolvedValue({ success: true, document: { status: "verified", rejectionReason: null } });
 
     render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" />);
     await user.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
@@ -149,7 +153,7 @@ describe("DocumentActions", () => {
 
   test("submitting the reject dialog with a reason rejects the document, closes the dialog, and refreshes", async () => {
     const user = userEvent.setup();
-    mockedReject.mockResolvedValue({ success: true });
+    mockedReject.mockResolvedValue({ success: true, document: { status: "rejected", rejectionReason: "Bild ist unscharf" }, notification: "sent" });
 
     render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" />);
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));
@@ -195,5 +199,110 @@ describe("DocumentActions", () => {
 
     await user.type(screen.getByLabelText(/Ablehnungsgrund/), "x");
     expect(screen.getByRole("button", { name: "Dokument ablehnen" })).toBeEnabled();
+  });
+  test("a successful verify hands the returned state to onReviewed; a failed one does not", async () => {
+    const user = userEvent.setup();
+    const onReviewed = vi.fn();
+    mockedVerify.mockResolvedValueOnce({ success: false, error: "Fehler." });
+    mockedVerify.mockResolvedValueOnce({ success: true, document: { status: "verified", rejectionReason: null } });
+    render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" onReviewed={onReviewed} />);
+
+    await user.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Fehler.");
+    expect(onReviewed).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
+    expect(onReviewed).toHaveBeenCalledTimes(1);
+    expect(onReviewed).toHaveBeenCalledWith({ status: "verified", rejectionReason: null });
+    expect(mockedVerify).toHaveBeenCalledTimes(2);
+  });
+
+  test("a successful reject hands the returned state to onReviewed; a failed one does not", async () => {
+    const user = userEvent.setup();
+    const onReviewed = vi.fn();
+    mockedReject.mockResolvedValueOnce({ success: false, error: "Ablehnung fehlgeschlagen." });
+    mockedReject.mockResolvedValueOnce({ success: true, document: { status: "rejected", rejectionReason: "Bild ist unscharf" }, notification: "sent" });
+    render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" onReviewed={onReviewed} />);
+
+    await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+    await user.type(screen.getByLabelText(/Ablehnungsgrund/), "Bild ist unscharf");
+    await user.click(screen.getByRole("button", { name: "Dokument ablehnen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ablehnung fehlgeschlagen.");
+    expect(onReviewed).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Dokument ablehnen" }));
+    expect(onReviewed).toHaveBeenCalledTimes(1);
+    expect(onReviewed).toHaveBeenCalledWith({ status: "rejected", rejectionReason: "Bild ist unscharf" });
+  });
+
+  async function rejectWith(notification: "sent" | "failed" | "already_handled" | "not_applicable") {
+    const user = userEvent.setup();
+    mockedReject.mockResolvedValue({
+      success: true,
+      document: { status: "rejected", rejectionReason: "Bild ist unscharf" },
+      notification,
+    });
+    const view = render(
+      <DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="uploaded" />,
+    );
+    await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+    await user.type(screen.getByLabelText(/Ablehnungsgrund/), "Bild ist unscharf");
+    await user.click(screen.getByRole("button", { name: "Dokument ablehnen" }));
+    return { user, view };
+  }
+
+  test("after a rejection whose email failed, the failure is shown with a retry (the rejection itself is not undone)", async () => {
+    const { view } = await rejectWith("failed");
+    // The parent row re-renders the document as rejected once the action result is applied.
+    view.rerender(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="rejected" />);
+
+    expect(await screen.findByText(/E-Mail an die Bewerber:in konnte nicht gesendet werden/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "E-Mail erneut senden" })).toBeInTheDocument();
+  });
+
+  test("after a rejection whose email was sent, a confirmation is shown and no retry is offered", async () => {
+    const { view } = await rejectWith("sent");
+    view.rerender(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="rejected" />);
+
+    expect(await screen.findByText(/E-Mail mit Nachreichungs-Link an die Bewerber:in gesendet/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "E-Mail erneut senden" })).not.toBeInTheDocument();
+  });
+
+  test("a rejected document flagged unsent by the server offers the retry; a successful retry clears it", async () => {
+    const user = userEvent.setup();
+    mockedRetry.mockResolvedValue({ success: true, notification: "sent" });
+    render(
+      <DocumentActions
+        applicantId={APPLICANT_ID}
+        documentId={DOCUMENT_ID}
+        status="rejected"
+        notificationUnsent
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "E-Mail erneut senden" }));
+
+    expect(mockedRetry).toHaveBeenCalledTimes(1);
+    expect(mockedRetry).toHaveBeenCalledWith(APPLICANT_ID, DOCUMENT_ID);
+    expect(screen.queryByRole("button", { name: "E-Mail erneut senden" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/gesendet/)).toBeInTheDocument();
+  });
+
+  test("a retry that fails again keeps the retry available", async () => {
+    const user = userEvent.setup();
+    mockedRetry.mockResolvedValue({ success: true, notification: "failed" });
+    render(
+      <DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="rejected" notificationUnsent />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "E-Mail erneut senden" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("erneut nicht gesendet werden");
+    expect(screen.getByRole("button", { name: "E-Mail erneut senden" })).toBeInTheDocument();
+  });
+
+  test("a rejected document whose email is not flagged offers no retry", () => {
+    render(<DocumentActions applicantId={APPLICANT_ID} documentId={DOCUMENT_ID} status="rejected" />);
+    expect(screen.queryByRole("button", { name: "E-Mail erneut senden" })).not.toBeInTheDocument();
   });
 });

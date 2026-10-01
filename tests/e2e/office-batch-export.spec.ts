@@ -1,8 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
-import JSZip from "jszip";
-import ExcelJS from "exceljs";
 import { test, expect } from "../helpers/e2e/fixtures";
 import {
   createSyntheticApplicant,
@@ -17,7 +14,7 @@ import { expectRpcSuccess } from "../helpers/rpc";
 import { resolveTestOfficeUserId } from "../helpers/office-fixtures";
 
 // Batch Export + Export History: the Office applicant list's checkbox
-// selection, the "Dokumente von N Bewerbern herunterladen" batch button, and the
+// selection, the "N Bewerber an zvoove übertragen" batch button, and the
 // Exportverlauf dialog on the applicant detail page. Applicants are
 // driven straight to export_ready via the real backend RPCs, exactly
 // like tests/e2e/office-export.spec.ts already does for the single-
@@ -81,8 +78,7 @@ test.describe("Batch Export + Export History", () => {
    * Ticket T11: office_transition_applicant_workflow now blocks
    * export_ready unless every is_required=true document is current +
    * verified. Idempotent with respect to a document a test already
-   * uploaded itself (e.g. the batch-ZIP-contents test below, which
-   * attaches infection_protection_instruction manually to assert real folder contents)
+   * uploaded itself
    * — verifies an existing uploaded-but-unverified document in place
    * rather than creating a second one, and uploads+confirms+verifies a
    * fresh tiny fixture only for a requirement with no document at all.
@@ -183,46 +179,19 @@ test.describe("Batch Export + Export History", () => {
     return applicant;
   }
 
-  test("select two export-ready applicants, run a batch export, and verify the downloaded ZIP", async ({
+  test("select two export-ready applicants and transfer them to zvoove — per-applicant results, no download", async ({
     page,
     serviceClient,
     tracker,
   }) => {
+    // Neither applicant has a zvoove_links row, so
+    // zvoove_export_acquire_claim denies both (P0002) before any Zvoove
+    // request is made — this proves the bulk action goes through the
+    // server-side outbound export path per applicant, without ever
+    // contacting Zvoove from a test.
     const marker = `e2obatch${randomUUID().slice(0, 6)}`;
-    const first = await buildApplicantUpToDocuments(serviceClient, marker, "a");
+    const first = await exportReadyApplicant(serviceClient, marker, "a");
     tracker.track(first.applicantId);
-
-    // Give the first applicant one uploaded, verified document — while
-    // still pre-submission, per prepare_document_upload's own
-    // requirement — so the downloaded ZIP's per-applicant Dokumente/
-    // folder can be asserted for real, not just inferred from
-    // unit-level coverage.
-    const fixture = tinyPngFixture();
-    const { data: reqs } = await serviceClient
-      .from("applicant_document_requirements")
-      .select("id")
-      .eq("applicant_id", first.applicantId)
-      .eq("document_type", "infection_protection_instruction");
-    const requirementId = reqs![0].id as string;
-    const prep = expectRpcSuccess(
-      await serviceClient.rpc("prepare_document_upload", {
-        p_applicant_id: first.applicantId,
-        p_requirement_id: requirementId,
-        p_original_filename: "e2e-batch-belehrung.png",
-        p_mime_type: fixture.mimeType,
-        p_file_size: fixture.fileSize,
-        p_replaced_document_id: null,
-      }),
-    )[0] as { document_id: string; storage_path: string };
-    await uploadTinyFixture(serviceClient, prep.storage_path);
-    expectRpcSuccess(
-      await serviceClient.rpc("confirm_document_upload", {
-        p_applicant_id: first.applicantId,
-        p_document_id: prep.document_id,
-      }),
-    );
-    await submitAndMarkExportReady(serviceClient, first.applicantId);
-
     const second = await exportReadyApplicant(serviceClient, marker, "b");
     tracker.track(second.applicantId);
 
@@ -246,28 +215,37 @@ test.describe("Batch Export + Export History", () => {
     await secondCheckbox.press("Space");
     await expect(secondCheckbox).toBeChecked();
 
-    const exportButton = page.getByRole("button", { name: "Dokumente von 2 Bewerbern herunterladen" });
-    await expect(exportButton).toBeEnabled();
+    const transferButton = page.getByRole("button", { name: "2 Bewerber an zvoove übertragen" });
+    await expect(transferButton).toBeEnabled();
 
-    const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()]);
+    let downloaded = false;
+    page.on("download", () => {
+      downloaded = true;
+    });
+    await transferButton.click();
 
-    expect(download.suggestedFilename()).toMatch(/^PowerPeople_Export_\d{4}-\d{2}-\d{2}_\d{4}\.zip$/);
+    await expect(page.getByRole("alert").filter({ hasText: "0 von 2 Bewerbern erfolgreich an zvoove übertragen." })).toBeVisible({
+      timeout: 15_000,
+    });
+    const results = page.getByRole("list", { name: "Ergebnis der zvoove-Übertragung" });
+    await expect(results.getByText(`${first.firstName} ${first.lastName}:`)).toBeVisible();
+    await expect(results.getByText(`${second.firstName} ${second.lastName}:`)).toBeVisible();
+    await expect(results.getByText("Die Übertragung ist derzeit nicht möglich.", { exact: false })).toHaveCount(2);
+    expect(downloaded).toBe(false);
 
-    const downloadPath = await download.path();
-    expect(downloadPath).not.toBeNull();
-    const zipBytes = await readFile(downloadPath!);
-    const zip = await JSZip.loadAsync(zipBytes);
-    const fileNames = Object.keys(zip.files);
-
-    expect(fileNames).toContain(`${first.firstName}_${first.lastName}/Dokumente/e2e-batch-belehrung.png`);
-    expect(fileNames).toContain("Mitarbeiterdaten.xlsx");
-    expect(fileNames.some((name) => name.endsWith(".pdf"))).toBe(false);
-
-    const xlsxBuffer = Buffer.from(await zip.files["Mitarbeiterdaten.xlsx"].async("nodebuffer"));
-    const workbook = new ExcelJS.Workbook();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- exceljs's transitive @types/node@14 conflicts with this project's @types/node@20 Buffer type at this exact API boundary.
-    await workbook.xlsx.load(xlsxBuffer as any);
-    expect(workbook.worksheets[0].rowCount).toBe(3); // header + 2 applicants
+    // Nothing was exported, so both stay export_ready and no document
+    // download was recorded.
+    for (const applicantId of [first.applicantId, second.applicantId]) {
+      const workflow = expectRpcSuccess(
+        await serviceClient.rpc("office_get_applicant_workflow", { p_office_branch: "Mannheim", p_applicant_id: applicantId }),
+      ) as { status: string }[];
+      expect(workflow[0].status).toBe("export_ready");
+      const { count } = await serviceClient
+        .from("applicant_export_history")
+        .select("id", { count: "exact", head: true })
+        .eq("applicant_id", applicantId);
+      expect(count).toBe(0);
+    }
   });
 
   test("checkbox selection does not interfere with normal row navigation", async ({ page, serviceClient, tracker }) => {
@@ -281,7 +259,7 @@ test.describe("Batch Export + Export History", () => {
     const row = page.getByRole("row", { name: new RegExp(`${applicant.firstName} ${applicant.lastName}`) });
     await row.getByRole("link", { name: new RegExp(`${applicant.firstName} ${applicant.lastName} öffnen`) }).click();
 
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}\\?from=list&`));
   });
 
   // Regression test: a reported bug where every row's stretched-link
@@ -323,7 +301,7 @@ test.describe("Batch Export + Export History", () => {
       // doesn't just duplicate that one's click target.
       await row.getByText("Beschäftigt", { exact: true }).click({ force: true });
 
-      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}\\?from=list&`));
     }
   });
 
@@ -374,7 +352,7 @@ test.describe("Batch Export + Export History", () => {
       // coordinates still being correct at dispatch time.
       await link.dispatchEvent("click");
 
-      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}\\?from=list&`));
 
       await page.goBack();
       await expect(page).toHaveURL(new RegExp(`/office/applicants\\?search=${marker}`));
@@ -399,7 +377,7 @@ test.describe("Batch Export + Export History", () => {
     // Still on the list — the checkbox click never triggered the row's
     // own stretched-link navigation.
     await expect(page).toHaveURL(/\/office\/applicants(\?|$)/);
-    await expect(page.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "1 Bewerber an zvoove übertragen" })).toBeEnabled();
   });
 
   test("a non-export_ready applicant has no selectable checkbox on the list", async ({
@@ -424,7 +402,7 @@ test.describe("Batch Export + Export History", () => {
     await expect(checkbox).toBeDisabled();
   });
 
-  test("after a batch export, Exportverlauf on the applicant detail page shows the recorded history", async ({
+  test("after a document download on the applicant detail page, Exportverlauf shows the recorded history", async ({
     page,
     serviceClient,
     tracker,
@@ -434,18 +412,16 @@ test.describe("Batch Export + Export History", () => {
     tracker.track(applicant.applicantId);
 
     await loginOffice(page);
-    await page.goto(`/office/applicants?search=${marker}`);
+    await page.goto(`/office/applicants/${applicant.applicantId}`);
 
-    const row = page.getByRole("row", { name: new RegExp(`${applicant.firstName} ${applicant.lastName}`) });
-    await row.getByRole("checkbox", { name: /für den Batch-Export auswählen/ }).check();
-
+    // Document download lives only on the detail page now; the list's
+    // bulk action transfers to zvoove instead.
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Dokumente von 1 Bewerber herunterladen" }).click(),
+      page.getByRole("button", { name: "Dokumente herunterladen" }).click(),
     ]);
     const downloadedFilename = download.suggestedFilename();
 
-    await page.goto(`/office/applicants/${applicant.applicantId}`);
     await page.getByRole("button", { name: "Exportverlauf" }).click();
 
     const dialog = page.getByRole("dialog");

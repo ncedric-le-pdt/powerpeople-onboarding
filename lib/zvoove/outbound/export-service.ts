@@ -14,7 +14,7 @@ import { mapCandidateToUpdateRequest } from "./candidate-mapping";
 import { mapEmployeeToUpdateRequest } from "./employee-mapping";
 import { zvoovePut } from "../http-client";
 import { runDocumentExportPhase } from "./document-export-service";
-import type { DocumentExportIssue, ExportErrorCode, ExportFieldName, ExportOutcome } from "./errors";
+import type { DocumentExportIssue, DocumentExportStateEntry, ExportErrorCode, ExportFieldName, ExportOutcome } from "./errors";
 
 /**
  * The full structured Zvoove export sequence (Ticket T9.2), locked by
@@ -201,16 +201,14 @@ type FinalizeOutcome =
   | { status: "verification_failed"; attemptedFields: ExportFieldName[] };
 
 /**
- * Ticket T11 — runs the document-export phase after a confirmed
- * structured success/already_current outcome, then finalizes exactly
- * once with the combined result. A clear document phase finalizes with
- * the structured outcome unchanged (so a genuinely document-free
- * applicant, or one whose documents were already exported on a prior
- * attempt, still reaches 'exported' exactly as before this ticket); any
- * document issue (or an inability to even read document state) instead
- * finalizes as 'partial_success' — never 'success'/'already_current' —
- * so zvoove_export_finalize_attempt's own exported-transition gate can
- * never fire while a document outcome is unresolved.
+ * Runs the document-export phase after a confirmed structured success/
+ * already_current outcome, then finalizes exactly once with the combined
+ * result. A clear document phase finalizes with the structured outcome
+ * unchanged; any document issue (or an inability to even read document
+ * state) finalizes as 'partial_success' instead. Both move the applicant
+ * to 'exported' (zvoove_export_finalize_attempt, scope 'full') — the
+ * profile reached Zvoove either way; 'partial_success' only records that
+ * one or more document transfers still need attention.
  */
 async function finalizeStructuredSuccess(
   claim: AcquiredExportClaim,
@@ -234,16 +232,19 @@ async function finalizeStructuredSuccess(
       attemptedFields,
       resolvedResourceType,
       resolvedResourceId,
+      documentPhase.states,
     );
   }
 
   const documentIssues = documentPhase.outcome === "issues" ? documentPhase.issues : [];
+  const documentStates = documentPhase.outcome === "issues" ? documentPhase.states : [];
   return finalize(
     claim.claimToken,
     { status: "partial_success", attemptedFields, documentIssues },
     attemptedFields,
     resolvedResourceType,
     resolvedResourceId,
+    documentStates,
   );
 }
 
@@ -253,6 +254,7 @@ async function finalize(
   attemptedFields: ExportFieldName[],
   resolvedResourceType?: "candidate" | "employee",
   resolvedResourceId?: string,
+  documentStates: DocumentExportStateEntry[] = [],
 ): Promise<ExportOutcome> {
   const result = await finalizeExportAttempt({
     claimToken,
@@ -269,13 +271,13 @@ async function finalize(
     return { status: "failed", errorCode: outcome.errorCode, finalizeFailed };
   }
   if (outcome.status === "already_current") {
-    return { status: "already_current", finalizeFailed };
+    return { status: "already_current", documentStates, finalizeFailed };
   }
   if (outcome.status === "success") {
-    return { status: "success", attemptedFields: outcome.attemptedFields, finalizeFailed };
+    return { status: "success", attemptedFields: outcome.attemptedFields, documentStates, finalizeFailed };
   }
   if (outcome.status === "partial_success") {
-    return { status: "partial_success", attemptedFields: outcome.attemptedFields, documentIssues: outcome.documentIssues, finalizeFailed };
+    return { status: "partial_success", attemptedFields: outcome.attemptedFields, documentIssues: outcome.documentIssues, documentStates, finalizeFailed };
   }
   return { status: "verification_failed", attemptedFields: outcome.attemptedFields, finalizeFailed };
 }

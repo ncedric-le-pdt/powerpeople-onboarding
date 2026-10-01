@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { useApplicantExportState } from "@/components/office/applicant-export-state";
 import { exportApplicantToZvooveAction } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import type { OfficeZvooveExportResult } from "@/lib/office/zvoove-export-service";
@@ -10,7 +11,16 @@ import type { OfficeZvooveExportResult } from "@/lib/office/zvoove-export-servic
 type ZvooveExportActionsProps = {
   applicantId: string;
   status: OfficeWorkflowStatus | null;
+  /**
+   * Called when the action's result proves the applicant is now exported
+   * (exported / already_current / exported_documents_need_attention, and
+   * not a finalization_uncertain warning), so the page can show the new
+   * status without waiting for a refresh.
+   */
+  onExported?: () => void;
 };
+
+const EXPORTED_CODES = new Set<OfficeZvooveExportResult["code"]>(["exported", "already_current", "exported_documents_need_attention"]);
 
 const NOT_AUTHORIZED_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
 const INVALID_REQUEST_MESSAGE = "Ungültige Bewerber-ID.";
@@ -19,10 +29,8 @@ const CONCURRENT_EXPORT_MESSAGE =
 const EXPORT_UNAVAILABLE_MESSAGE =
   "Die Übertragung ist derzeit nicht möglich. Bitte wenden Sie sich an einen Administrator.";
 const NOT_EXPORT_READY_MESSAGE = "Dieser Bewerber ist nicht mehr exportbereit. Bitte laden Sie die Seite neu.";
-const REQUIRED_DOCUMENTS_PENDING_MESSAGE =
-  "Es müssen zunächst alle erforderlichen Dokumente geprüft und bestätigt werden, bevor an Zvoove übertragen werden kann.";
-const DOCUMENT_TRANSFER_INCOMPLETE_MESSAGE =
-  "Die Bewerberdaten wurden übertragen, mindestens ein Dokument konnte jedoch nicht vollständig übertragen werden. Bitte wenden Sie sich an einen Administrator, bevor Sie es erneut versuchen.";
+const DOCUMENTS_NEED_ATTENTION_MESSAGE =
+  "Mindestens ein Dokument konnte nicht übertragen werden. Bitte prüfen Sie den Status der Dokumente im Bereich „Dokumente“. Dokumente mit „Prüfung erforderlich“ werden nicht automatisch erneut gesendet.";
 const DATA_INVALID_MESSAGE = "Die Bewerberdaten konnten nicht übertragen werden. Bitte prüfen Sie die Angaben.";
 const IDENTITY_RECONCILIATION_MESSAGE =
   "Die Zvoove-Verknüpfung konnte nicht eindeutig bestätigt werden. Bitte wenden Sie sich an einen Administrator.";
@@ -41,7 +49,7 @@ const FINALIZATION_UNCERTAIN_MESSAGE =
 
 type DisplaySeverity = "success" | "info" | "warning" | "error";
 
-type ResultDisplay = {
+export type ResultDisplay = {
   message: string;
   severity: DisplaySeverity;
   // Whether to re-fetch authoritative server state after showing this
@@ -49,6 +57,12 @@ type ResultDisplay = {
   // (see describeResult's own comment on the finalization_uncertain
   // case in particular).
   shouldRefresh: boolean;
+  /**
+   * A second, separate statement shown beneath the first — used when the
+   * applicant transfer succeeded but some document transfers still need
+   * attention, so the two facts are never merged into one message.
+   */
+  secondary?: { message: string; severity: DisplaySeverity };
 };
 
 /**
@@ -70,7 +84,7 @@ type ResultDisplay = {
  * same one that recorded the finalize result (T9.4 architecture gate) —
  * whatever the refreshed page shows is the true, authoritative state.
  */
-function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
+export function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
   if (result.warning === "finalization_uncertain") {
     return { message: FINALIZATION_UNCERTAIN_MESSAGE, severity: "warning", shouldRefresh: true };
   }
@@ -92,8 +106,6 @@ function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
       // The page's own idea of "still export_ready" is stale — refresh
       // so the badge/button reflect the applicant's real current state.
       return { message: NOT_EXPORT_READY_MESSAGE, severity: "warning", shouldRefresh: true };
-    case "required_documents_pending":
-      return { message: REQUIRED_DOCUMENTS_PENDING_MESSAGE, severity: "warning", shouldRefresh: false };
     case "data_invalid":
       return { message: DATA_INVALID_MESSAGE, severity: "error", shouldRefresh: false };
     case "identity_reconciliation_required":
@@ -104,8 +116,13 @@ function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
       return { message: WRITE_UNCONFIRMED_MESSAGE, severity: "warning", shouldRefresh: false };
     case "verification_failed":
       return { message: VERIFICATION_FAILED_MESSAGE, severity: "error", shouldRefresh: false };
-    case "document_transfer_incomplete":
-      return { message: DOCUMENT_TRANSFER_INCOMPLETE_MESSAGE, severity: "error", shouldRefresh: false };
+    case "exported_documents_need_attention":
+      return {
+        message: EXPORTED_MESSAGE,
+        severity: "success",
+        shouldRefresh: true,
+        secondary: { message: DOCUMENTS_NEED_ATTENTION_MESSAGE, severity: "warning" },
+      };
     case "unexpected_error":
       return { message: UNEXPECTED_ERROR_MESSAGE, severity: "error", shouldRefresh: false };
   }
@@ -118,7 +135,7 @@ function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
   return _exhaustive;
 }
 
-const SEVERITY_STYLES: Record<DisplaySeverity, string> = {
+export const SEVERITY_STYLES: Record<DisplaySeverity, string> = {
   success: "text-emerald-700",
   info: "text-blue-700",
   warning: "text-orange-700",
@@ -126,14 +143,14 @@ const SEVERITY_STYLES: Record<DisplaySeverity, string> = {
 };
 
 /**
- * The "An zvoove übertragen" button (Ticket T9.4) — rendered only for a
- * workflow currently in 'export_ready'. Once a confirmed export moves
- * the applicant to 'exported' (lib/zvoove/outbound/export-service.ts +
- * the T9.4 finalize-attempt migration), this component disappears the
- * same way ExportActions already disappears once its own condition no
- * longer holds — there is nothing left for this button to do afterward
- * (T9.1's zvoove_export_acquire_claim requires export_ready and rejects
- * everything else, by design; no re-export path exists in this ticket).
+ * The "An zvoove übertragen" button (Ticket T9.4) — offered only for a
+ * workflow currently in 'export_ready'. A confirmed structured export
+ * moves the applicant to 'exported' even when some document transfers did
+ * not settle; the button then disappears (zvoove_export_acquire_claim
+ * requires export_ready for a full export — no profile re-export path
+ * exists) and later documents are transferred through the separate
+ * documents-only action in the Dokumente card. The result message stays
+ * visible after the button is gone.
  *
  * No confirmation dialog: this is a one-shot action, not a destructive
  * state change like WorkflowActions' transitions — matching
@@ -147,12 +164,15 @@ const SEVERITY_STYLES: Record<DisplaySeverity, string> = {
  * `disabled={isSubmitting}` is the only guard against a repeated click
  * while a request is already in flight.
  */
-export function ZvooveExportActions({ applicantId, status }: ZvooveExportActionsProps) {
+export function ZvooveExportActions({ applicantId, status, onExported }: ZvooveExportActionsProps) {
   const router = useRouter();
+  const { reportExportStates } = useApplicantExportState();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [display, setDisplay] = useState<ResultDisplay | null>(null);
 
-  if (status !== "export_ready") {
+  // The button belongs to export_ready only, but a just-finished export's
+  // message must stay visible after the status has moved on to exported.
+  if (status !== "export_ready" && display === null) {
     return null;
   }
 
@@ -161,6 +181,13 @@ export function ZvooveExportActions({ applicantId, status }: ZvooveExportActions
     setIsSubmitting(true);
     const result = await exportApplicantToZvooveAction(applicantId);
     setIsSubmitting(false);
+
+    if (result.documentStates) {
+      reportExportStates(result.documentStates);
+    }
+    if (result.warning !== "finalization_uncertain" && EXPORTED_CODES.has(result.code)) {
+      onExported?.();
+    }
 
     const next = describeResult(result);
     setDisplay(next);
@@ -171,15 +198,25 @@ export function ZvooveExportActions({ applicantId, status }: ZvooveExportActions
 
   return (
     <div className="flex flex-col items-start gap-1.5 border-t border-brand-border pt-3">
-      <Button type="button" onClick={handleClick} disabled={isSubmitting}>
-        {isSubmitting ? "Wird an Zvoove übertragen…" : "An zvoove übertragen"}
-      </Button>
+      {status === "export_ready" && (
+        <Button type="button" onClick={handleClick} disabled={isSubmitting}>
+          {isSubmitting ? "Wird an Zvoove übertragen…" : "An zvoove übertragen"}
+        </Button>
+      )}
       {display && (
         <p
           role={display.severity === "error" ? "alert" : "status"}
           className={`text-sm ${SEVERITY_STYLES[display.severity]}`}
         >
           {display.message}
+        </p>
+      )}
+      {display?.secondary && (
+        <p
+          role={display.secondary.severity === "error" ? "alert" : "status"}
+          className={`text-sm ${SEVERITY_STYLES[display.secondary.severity]}`}
+        >
+          {display.secondary.message}
         </p>
       )}
     </div>

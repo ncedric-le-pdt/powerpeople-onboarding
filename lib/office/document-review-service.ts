@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { toPublicStorageUrl } from "@/lib/supabase/urls";
 import type { Branch } from "@/lib/data/branches";
 import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
+import { sendDocumentRejectionNotification } from "@/lib/applicants/reminder-service";
 
 const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
 const STALE_STATE_ERROR_MESSAGE =
@@ -15,7 +16,20 @@ const MAX_REJECTION_REASON_LENGTH = 1000;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export type OfficeDocumentMutationResult = { success: true } | { success: false; error: string };
+/**
+ * The document state a successful verify/reject has committed — exactly
+ * what office_verify_applicant_document / office_reject_applicant_document
+ * write (status, and for a rejection the trimmed reason), known without a
+ * second read. The Office UI renders it immediately from the action result
+ * instead of depending on a router refresh to show it.
+ */
+export type OfficeReviewedDocumentState =
+  | { status: "verified"; rejectionReason: null }
+  | { status: "rejected"; rejectionReason: string };
+
+export type OfficeDocumentMutationResult =
+  | { success: true; document: OfficeReviewedDocumentState }
+  | { success: false; error: string };
 
 /**
  * Maps a Postgrest/RPC error to a fixed, generic, German client-facing
@@ -67,16 +81,71 @@ export async function verifyOfficeDocument(
     return { success: false, error: mapMutationError(error.code) };
   }
 
-  return { success: true };
+  return { success: true, document: { status: "verified", rejectionReason: null } };
 }
 
 /**
- * Rejects a currently-uploaded document with a required reason.
+ * What happened to the applicant email that follows a rejection.
+ * 'sent'           — email accepted by the provider;
+ * 'failed'         — the rejection stands and access is open, but the email
+ *                    could not be sent; Office can retry it;
+ * 'already_handled' — a replay: the first request already sent it or is
+ *                    still sending it, so nothing was sent again;
+ * 'not_applicable' — the applicant can no longer act on a request
+ *                    (completed/archived) or has no email.
+ */
+export type RejectionNotificationStatus = "sent" | "failed" | "already_handled" | "not_applicable";
+
+export type OfficeRejectDocumentResult =
+  | { success: true; document: OfficeReviewedDocumentState; notification: RejectionNotificationStatus }
+  | { success: false; error: string };
+
+type RejectRpcRow = {
+  reminder_id: string | null;
+  recipient_email: string | null;
+  document_type: string;
+  rejection_reason: string;
+  should_notify: boolean;
+};
+
+async function deliverRejectionNotification(
+  applicantId: string,
+  row: RejectRpcRow,
+): Promise<RejectionNotificationStatus> {
+  if (!row.reminder_id || !row.recipient_email) {
+    return "not_applicable";
+  }
+  if (!row.should_notify) {
+    return "already_handled";
+  }
+  return sendDocumentRejectionNotification({
+    reminderId: row.reminder_id,
+    applicantId,
+    recipientEmail: row.recipient_email,
+    documentType: row.document_type,
+    rejectionReason: row.rejection_reason,
+  });
+}
+
+/**
+ * Rejects a currently-uploaded document with a required reason, opens
+ * Nachreichung for exactly that document type and emails the applicant
+ * a secure replacement link.
+ *
+ * Transaction boundary: office_reject_document_and_request_replacement
+ * commits the rejection AND the reminder row that opens upload access
+ * (status 'claimed') in one transaction — they can never diverge. The
+ * email is sent afterwards, outside the transaction; a send failure
+ * leaves the row 'failed' (auditable, retryable via
+ * retryRejectionNotification) and never undoes the rejection. The same
+ * RPC is idempotent per document version (unique rejected_document_id),
+ * so a double click or retried action cannot create a second row or a
+ * second email.
+ *
  * Reason validation (non-empty after trim, length-capped) is performed
  * here as user-facing feedback *before* the RPC call — the RPC itself
- * (office_reject_applicant_document) re-validates the same rule
- * server-side regardless, so this is defense-in-depth, not the sole
- * guard.
+ * re-validates the same rule server-side regardless, so this is
+ * defense-in-depth, not the sole guard.
  */
 export async function rejectOfficeDocument(
   applicantId: string,
@@ -84,7 +153,7 @@ export async function rejectOfficeDocument(
   officeUserId: string,
   rejectionReason: string,
   officeBranch: Branch,
-): Promise<OfficeDocumentMutationResult> {
+): Promise<OfficeRejectDocumentResult> {
   if (!isValidUuid(applicantId) || !isValidUuid(documentId)) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
@@ -95,7 +164,7 @@ export async function rejectOfficeDocument(
   }
 
   const supabase = createAdminClient();
-  const { error } = await supabase.rpc("office_reject_applicant_document", {
+  const { data, error } = await supabase.rpc("office_reject_document_and_request_replacement", {
     p_applicant_id: applicantId,
     p_document_id: documentId,
     p_office_user_id: officeUserId,
@@ -111,7 +180,85 @@ export async function rejectOfficeDocument(
     return { success: false, error: mapMutationError(error.code) };
   }
 
-  return { success: true };
+  const row = ((data ?? []) as RejectRpcRow[])[0];
+  if (!row) {
+    console.error("Failed to reject office document", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const notification = await deliverRejectionNotification(applicantId, row);
+
+  // The stored reason is btrim(p_rejection_reason); on a replay it is the
+  // originally stored one, which is what the row must show.
+  return {
+    success: true,
+    document: { status: "rejected", rejectionReason: row.rejection_reason },
+    notification,
+  };
+}
+
+export type OfficeRetryRejectionNotificationResult =
+  | { success: true; notification: RejectionNotificationStatus }
+  | { success: false; error: string };
+
+/**
+ * Explicit Office retry of a rejection email that failed (or whose
+ * attempt went stale). The database re-claims the notification row only
+ * when it is actually unsent, so pressing this for an already-sent or
+ * currently-sending notification sends nothing.
+ */
+export async function retryRejectionNotification(
+  applicantId: string,
+  documentId: string,
+  officeBranch: Branch,
+): Promise<OfficeRetryRejectionNotificationResult> {
+  if (!isValidUuid(applicantId) || !isValidUuid(documentId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_retry_document_rejection_notification", {
+    p_applicant_id: applicantId,
+    p_document_id: documentId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    console.error("Failed to retry document rejection notification", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: mapMutationError(error.code) };
+  }
+
+  const row = ((data ?? []) as RejectRpcRow[])[0];
+  if (!row) {
+    console.error("Failed to retry document rejection notification", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true, notification: await deliverRejectionNotification(applicantId, row) };
+}
+
+/**
+ * Ids of currently rejected documents whose rejection email still needs
+ * sending (failed or stale). A secondary indicator for the Office
+ * document list: on any failure it degrades to "none" (logged) rather
+ * than breaking the applicant page.
+ */
+export async function listUnsentRejectionNotificationDocumentIds(
+  applicantId: string,
+  officeBranch: Branch,
+): Promise<string[]> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_list_unsent_rejection_notifications", {
+    p_applicant_id: applicantId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    console.error("Failed to list unsent rejection notifications", { code: error.code ?? "UNKNOWN" });
+    return [];
+  }
+
+  return ((data ?? []) as { document_id: string }[]).map((row) => row.document_id);
 }
 
 export type OfficeDocumentHistoryItem = {

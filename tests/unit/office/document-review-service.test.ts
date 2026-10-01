@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   getOfficeApplicantDocumentHistory,
   getOfficeDocumentDownloadUrl,
+  listUnsentRejectionNotificationDocumentIds,
   rejectOfficeDocument,
+  retryRejectionNotification,
   verifyOfficeDocument,
 } from "@/lib/office/document-review-service";
 
@@ -24,7 +26,12 @@ const { rpcMock, storageFromMock, createSignedUrlMock, tableSelectChain } = vi.h
   return { rpcMock: vi.fn(), storageFromMock, createSignedUrlMock, tableSelectChain };
 });
 
+const { sendRejectionMock } = vi.hoisted(() => ({ sendRejectionMock: vi.fn() }));
+
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/applicants/reminder-service", () => ({
+  sendDocumentRejectionNotification: sendRejectionMock,
+}));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     rpc: rpcMock,
@@ -48,7 +55,8 @@ describe("verifyOfficeDocument", () => {
 
     const result = await verifyOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "Mannheim");
 
-    expect(result).toEqual({ success: true });
+    // The committed state is returned so the Office row can show it immediately.
+    expect(result).toEqual({ success: true, document: { status: "verified", rejectionReason: null } });
     expect(rpcMock).toHaveBeenCalledWith("office_verify_applicant_document", {
       p_applicant_id: APPLICANT_ID,
       p_document_id: DOCUMENT_ID,
@@ -87,24 +95,94 @@ describe("verifyOfficeDocument", () => {
   });
 });
 
+const REMINDER_ID = "44444444-4444-4444-4444-444444444444";
+
+function rejectRpcRow(overrides: Record<string, unknown> = {}) {
+  return {
+    reminder_id: REMINDER_ID,
+    recipient_email: "applicant@example.test",
+    document_type: "health_certificate",
+    rejection_reason: "Bild ist unscharf",
+    should_notify: true,
+    ...overrides,
+  };
+}
+
 describe("rejectOfficeDocument", () => {
   beforeEach(() => {
     rpcMock.mockReset();
+    sendRejectionMock.mockReset();
+    sendRejectionMock.mockResolvedValue("sent");
   });
 
-  test("a successful call trims the reason before sending it", async () => {
-    rpcMock.mockResolvedValue({ data: null, error: null });
+  test("rejects via the atomic RPC with the trimmed reason and sends exactly one notification", async () => {
+    rpcMock.mockResolvedValue({ data: [rejectRpcRow()], error: null });
 
     const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "  Bild ist unscharf  ", "Mannheim");
 
-    expect(result).toEqual({ success: true });
-    expect(rpcMock).toHaveBeenCalledWith("office_reject_applicant_document", {
+    // Returns exactly the stored (trimmed) reason with the committed status.
+    expect(result).toEqual({
+      success: true,
+      document: { status: "rejected", rejectionReason: "Bild ist unscharf" },
+      notification: "sent",
+    });
+    expect(rpcMock).toHaveBeenCalledTimes(1);
+    expect(rpcMock).toHaveBeenCalledWith("office_reject_document_and_request_replacement", {
       p_applicant_id: APPLICANT_ID,
       p_document_id: DOCUMENT_ID,
       p_office_user_id: OFFICE_USER_ID,
       p_rejection_reason: "Bild ist unscharf",
       p_office_branch: "Mannheim",
     });
+    expect(sendRejectionMock).toHaveBeenCalledTimes(1);
+    expect(sendRejectionMock).toHaveBeenCalledWith({
+      reminderId: REMINDER_ID,
+      applicantId: APPLICANT_ID,
+      recipientEmail: "applicant@example.test",
+      documentType: "health_certificate",
+      rejectionReason: "Bild ist unscharf",
+    });
+  });
+
+  test("email failure keeps the rejection (success) and reports the notification as failed", async () => {
+    rpcMock.mockResolvedValue({ data: [rejectRpcRow()], error: null });
+    sendRejectionMock.mockResolvedValue("failed");
+
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "Bild ist unscharf", "Mannheim");
+
+    expect(result).toEqual({
+      success: true,
+      document: { status: "rejected", rejectionReason: "Bild ist unscharf" },
+      notification: "failed",
+    });
+  });
+
+  test("a replay (should_notify = false) sends nothing and shows the originally stored reason", async () => {
+    rpcMock.mockResolvedValue({
+      data: [rejectRpcRow({ should_notify: false, rejection_reason: "Erster Grund" })],
+      error: null,
+    });
+
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "Zweiter Grund", "Mannheim");
+
+    expect(result).toEqual({
+      success: true,
+      document: { status: "rejected", rejectionReason: "Erster Grund" },
+      notification: "already_handled",
+    });
+    expect(sendRejectionMock).not.toHaveBeenCalled();
+  });
+
+  test("an applicant who cannot act on a request (no reminder row) is rejected without any email", async () => {
+    rpcMock.mockResolvedValue({
+      data: [rejectRpcRow({ reminder_id: null, recipient_email: null, should_notify: false })],
+      error: null,
+    });
+
+    const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "Bild ist unscharf", "Mannheim");
+
+    expect(result).toMatchObject({ success: true, notification: "not_applicable" });
+    expect(sendRejectionMock).not.toHaveBeenCalled();
   });
 
   test("an empty (or whitespace-only) reason is rejected before the RPC is ever called", async () => {
@@ -122,14 +200,14 @@ describe("rejectOfficeDocument", () => {
   });
 
   test("a reason at exactly 1000 characters is accepted", async () => {
-    rpcMock.mockResolvedValue({ data: null, error: null });
+    rpcMock.mockResolvedValue({ data: [rejectRpcRow()], error: null });
 
     const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "x".repeat(1000), "Mannheim");
 
     expect(result.success).toBe(true);
   });
 
-  test("a P0004 (validation) error from the RPC maps to the invalid-reason message", async () => {
+  test("a P0004 (validation) error from the RPC maps to the invalid-reason message and sends nothing", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0004", message: "rejection reason is required" } });
 
     const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "valid reason", "Mannheim");
@@ -138,9 +216,10 @@ describe("rejectOfficeDocument", () => {
     if (!result.success) {
       expect(result.error).not.toContain("rejection reason is required");
     }
+    expect(sendRejectionMock).not.toHaveBeenCalled();
   });
 
-  test("a P0003 (state conflict) error maps to the stale-state message", async () => {
+  test("a P0003 (state conflict) error maps to the stale-state message and sends nothing", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "document is not in a reviewable state" } });
 
     const result = await rejectOfficeDocument(APPLICANT_ID, DOCUMENT_ID, OFFICE_USER_ID, "valid reason", "Mannheim");
@@ -149,6 +228,65 @@ describe("rejectOfficeDocument", () => {
     if (!result.success) {
       expect(result.error).toContain("nicht mehr in einem prüfbaren Zustand");
     }
+    expect(sendRejectionMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("retryRejectionNotification", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+    sendRejectionMock.mockReset();
+    sendRejectionMock.mockResolvedValue("sent");
+  });
+
+  test("re-claims via the RPC and sends when the notification is unsent", async () => {
+    rpcMock.mockResolvedValue({ data: [rejectRpcRow()], error: null });
+
+    const result = await retryRejectionNotification(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
+
+    expect(result).toEqual({ success: true, notification: "sent" });
+    expect(rpcMock).toHaveBeenCalledWith("office_retry_document_rejection_notification", {
+      p_applicant_id: APPLICANT_ID,
+      p_document_id: DOCUMENT_ID,
+      p_office_branch: "Mannheim",
+    });
+    expect(sendRejectionMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("sends nothing when the RPC says the notification is already sent or in flight", async () => {
+    rpcMock.mockResolvedValue({ data: [rejectRpcRow({ should_notify: false })], error: null });
+
+    const result = await retryRejectionNotification(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
+
+    expect(result).toEqual({ success: true, notification: "already_handled" });
+    expect(sendRejectionMock).not.toHaveBeenCalled();
+  });
+
+  test("a document that is no longer rejected maps to the stale-state message", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "x" } });
+
+    const result = await retryRejectionNotification(APPLICANT_ID, DOCUMENT_ID, "Mannheim");
+
+    expect(result.success).toBe(false);
+    expect(sendRejectionMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("listUnsentRejectionNotificationDocumentIds", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+  });
+
+  test("maps the RPC rows to document ids", async () => {
+    rpcMock.mockResolvedValue({ data: [{ document_id: DOCUMENT_ID }], error: null });
+
+    expect(await listUnsentRejectionNotificationDocumentIds(APPLICANT_ID, "Mannheim")).toEqual([DOCUMENT_ID]);
+  });
+
+  test("degrades to an empty list on an RPC error instead of breaking the page", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "XX000", message: "boom" } });
+
+    expect(await listUnsentRejectionNotificationDocumentIds(APPLICANT_ID, "Mannheim")).toEqual([]);
   });
 });
 

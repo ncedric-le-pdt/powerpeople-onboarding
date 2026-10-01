@@ -90,7 +90,7 @@ beforeEach(() => {
   mockFetchPp.mockResolvedValue(PP_FIELDS);
   mockResolve.mockResolvedValue(resolvedUnchanged());
   mockFinalize.mockResolvedValue({ finalized: true });
-  mockDocumentPhase.mockResolvedValue({ outcome: "clear" });
+  mockDocumentPhase.mockResolvedValue({ outcome: "clear", states: [], newlyExportedCount: 0 });
 });
 
 describe("exportApplicantToZvoove — claim acquisition gate", () => {
@@ -353,7 +353,7 @@ describe("exportApplicantToZvoove — Ticket T11 document phase integration", ()
   });
 
   test("a clear document phase after already_current still finalizes already_current", async () => {
-    mockDocumentPhase.mockResolvedValue({ outcome: "clear" });
+    mockDocumentPhase.mockResolvedValue({ outcome: "clear", states: [], newlyExportedCount: 0 });
 
     const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
 
@@ -373,6 +373,8 @@ describe("exportApplicantToZvoove — Ticket T11 document phase integration", ()
     mockDocumentPhase.mockResolvedValue({
       outcome: "issues",
       issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }],
+      states: [{ documentId: "doc-1", state: "reconciliation_required" }],
+      newlyExportedCount: 0,
     });
 
     const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
@@ -382,6 +384,20 @@ describe("exportApplicantToZvoove — Ticket T11 document phase integration", ()
       expect(result.documentIssues).toEqual([{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }]);
     }
     expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ status: "partial_success" }));
+  });
+
+  test("a full export acquires a full-scope claim and, when documents are outstanding, still asks to finalize partial_success (which moves the workflow to exported)", async () => {
+    mockDocumentPhase.mockResolvedValue({
+      outcome: "issues",
+      issues: [{ documentType: "residence_permit", outcome: "failed" }],
+      states: [{ documentId: "doc-2", state: "failed" }],
+      newlyExportedCount: 0,
+    });
+
+    const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
+
+    expect(mockAcquire).toHaveBeenCalledWith("app-1", "Mannheim", "office-user-1");
+    expect(result).toMatchObject({ status: "partial_success", documentStates: [{ documentId: "doc-2", state: "failed" }] });
   });
 
   test("a phase_error (documents could not even be read) also finalizes partial_success, never a silent success", async () => {
@@ -399,7 +415,12 @@ describe("exportApplicantToZvoove — Ticket T11 document phase integration", ()
     mockFetchPp.mockResolvedValue({ ...PP_FIELDS, email: "new@example.invalid" });
     mockPut.mockResolvedValue({ success: true, data: {} });
     mockGetCandidate.mockResolvedValue({ success: true, candidate: { ...CANDIDATE_FIXTURE, email: "new@example.invalid" } as never });
-    mockDocumentPhase.mockResolvedValue({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }] });
+    mockDocumentPhase.mockResolvedValue({
+      outcome: "issues",
+      issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }],
+      states: [{ documentId: "doc-1", state: "failed" }],
+      newlyExportedCount: 0,
+    });
 
     const result = await exportApplicantToZvoove("app-1", "Mannheim", "office-user-1");
 

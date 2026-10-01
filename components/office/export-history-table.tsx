@@ -112,7 +112,7 @@ export function ExportHistoryTable({ items }: ExportHistoryTableProps) {
               <Fragment key={rowKey}>
                 <tr className="hover:bg-brand-bg-secondary/60">
                   <td className="px-4 py-3 text-brand-muted">{formatGermanDateTime(item.occurredAt)}</td>
-                  <td className="px-4 py-3 text-brand-charcoal">{item.kind === "zip" ? "ZIP-Export" : "zvoove"}</td>
+                  <td className="px-4 py-3 text-brand-charcoal">{item.kind === "zip" ? "ZIP-Export" : item.scope === "documents_only" ? "zvoove · Dokumente" : "zvoove · Bewerber"}</td>
                   <td className="px-4 py-3 font-medium text-brand-charcoal">
                     <Link
                       href={`/office/applicants/${item.applicantId}`}
