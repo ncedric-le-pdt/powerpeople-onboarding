@@ -49,7 +49,7 @@ const FINALIZATION_UNCERTAIN_MESSAGE =
 
 type DisplaySeverity = "success" | "info" | "warning" | "error";
 
-type ResultDisplay = {
+export type ResultDisplay = {
   message: string;
   severity: DisplaySeverity;
   // Whether to re-fetch authoritative server state after showing this
@@ -84,7 +84,7 @@ type ResultDisplay = {
  * same one that recorded the finalize result (T9.4 architecture gate) —
  * whatever the refreshed page shows is the true, authoritative state.
  */
-function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
+export function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
   if (result.warning === "finalization_uncertain") {
     return { message: FINALIZATION_UNCERTAIN_MESSAGE, severity: "warning", shouldRefresh: true };
   }
@@ -135,7 +135,7 @@ function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
   return _exhaustive;
 }
 
-const SEVERITY_STYLES: Record<DisplaySeverity, string> = {
+export const SEVERITY_STYLES: Record<DisplaySeverity, string> = {
   success: "text-emerald-700",
   info: "text-blue-700",
   warning: "text-orange-700",
