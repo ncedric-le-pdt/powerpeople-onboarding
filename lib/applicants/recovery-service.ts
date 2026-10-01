@@ -186,12 +186,11 @@ export type CreateReminderRecoveryTokenResult =
 
 /**
  * Issues a fresh recovery token directly for a known applicant_id, via
- * create_applicant_reminder_recovery_token. Same invalidate-prior-token
- * behavior as the email-based path (only one unconsumed token per
- * applicant at a time, regardless of how it was issued) — calling this
- * while a self-service or earlier reminder token is still unconsumed
- * silently supersedes it, which is correct: only the newest link should
- * work.
+ * create_applicant_reminder_recovery_token. Earlier *reminder* tokens stay
+ * valid until they expire or are used, so several document-request emails
+ * sent close together all keep working; only a prior self-service
+ * ("I lost my link") token is retired. Upload rights never come from the
+ * token — they come from the persisted document requests.
  */
 export async function createReminderRecoveryToken(
   applicantId: string,

@@ -20,6 +20,8 @@ type ApplicantDocumentsSectionProps = {
   exportStates?: DocumentExportStates | null;
   /** Server-rendered workflow status; null when the applicant has no workflow yet. */
   workflowStatus?: OfficeWorkflowStatus | null;
+  /** Rejected documents whose rejection email still needs sending (failed/stale). */
+  unsentRejectionNotificationDocumentIds?: string[];
 };
 
 const TABLE_COLUMN_COUNT = 5;
@@ -56,6 +58,7 @@ export function ApplicantDocumentsSection({
   history,
   exportStates = null,
   workflowStatus = null,
+  unsentRejectionNotificationDocumentIds = [],
 }: ApplicantDocumentsSectionProps) {
   const historyByRequirement = new Map<string, OfficeDocumentHistoryItem[]>();
   for (const item of history) {
@@ -145,6 +148,9 @@ export function ApplicantDocumentsSection({
                       applicantId={applicantId}
                       document={document}
                       columnCount={TABLE_COLUMN_COUNT}
+                      notificationUnsent={
+                        document.documentId !== null && unsentRejectionNotificationDocumentIds.includes(document.documentId)
+                      }
                       exportState={
                         exportStates && document.documentId ? (exportStates.states[document.documentId] ?? "not_exported") : null
                       }

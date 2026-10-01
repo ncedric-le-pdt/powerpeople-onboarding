@@ -5,6 +5,10 @@ import {
   type DocumentReminderEmailInput,
 } from "@/lib/email/templates/document-reminder";
 import {
+  buildDocumentRejectionEmail,
+  type DocumentRejectionEmailInput,
+} from "@/lib/email/templates/document-rejection";
+import {
   buildOfficeMissingDocumentsRequestEmail,
   type OfficeMissingDocumentsRequestEmailInput,
 } from "@/lib/email/templates/office-missing-documents-request";
@@ -48,8 +52,8 @@ async function sendReminderEmail(input: {
    * defense-in-depth on top of the database's own claim/finalize state
    * machine (see the migration's section 5 header comment), for the
    * narrow window between a confirmed Resend send and this process
-   * recording that outcome. Only ever set for the automatic reminder
-   * (see sendDocumentReminderEmail below) — a manual "Nachreichung
+   * recording that outcome. Set for the automatic reminder
+   * (see sendDocumentReminderEmail below) and the per-attempt rejection email — a manual "Nachreichung
    * anfordern" send is intentionally unlimited/repeatable, so it must
    * never carry a stable key that could cause Resend to silently
    * suppress a second, genuinely-intended send.
@@ -147,5 +151,34 @@ export async function sendOfficeMissingDocumentsRequestEmail(
     html,
     text,
     operationName: "Failed to send office missing-documents-request email",
+  });
+}
+
+export type SendDocumentRejectionEmailInput = DocumentRejectionEmailInput & {
+  recipientEmail: string;
+  /**
+   * Stable per send attempt (reminder row + the recovery token minted for
+   * that attempt), so Resend suppresses a duplicate of the *same* attempt
+   * (e.g. a process retry after a lost response) while a deliberate Office
+   * retry — which mints a new token — is a genuinely new send.
+   */
+  idempotencyKey: string;
+};
+
+/** Sends the email that follows an Office document rejection. Same recording posture as sendDocumentReminderEmail: the caller finalizes the claim. */
+export async function sendDocumentRejectionEmail(input: SendDocumentRejectionEmailInput): Promise<SendReminderEmailResult> {
+  const { subject, html, text } = buildDocumentRejectionEmail({
+    resumeUrl: input.resumeUrl,
+    documentLabel: input.documentLabel,
+    rejectionReason: input.rejectionReason,
+  });
+
+  return sendReminderEmail({
+    recipientEmail: input.recipientEmail,
+    subject,
+    html,
+    text,
+    operationName: "Failed to send document rejection email",
+    idempotencyKey: input.idempotencyKey,
   });
 }

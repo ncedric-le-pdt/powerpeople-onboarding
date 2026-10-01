@@ -12,7 +12,10 @@ import { ApplicantAdditionalInfoSection } from "@/components/office/applicant-ad
 import { ApplicantDocumentsSection } from "@/components/office/applicant-documents-section";
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
-import { getOfficeApplicantDocumentHistory } from "@/lib/office/document-review-service";
+import {
+  getOfficeApplicantDocumentHistory,
+  listUnsentRejectionNotificationDocumentIds,
+} from "@/lib/office/document-review-service";
 import { getOfficeDocumentExportStates } from "@/lib/office/document-export-state-service";
 import { ApplicantExportStateProvider } from "@/components/office/applicant-export-state";
 import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
@@ -98,11 +101,12 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
   const { detail } = result;
   const history = await getOfficeApplicantDocumentHistory(applicantId, session.branch);
   const navigationContext = parseApplicantNavigationContext(await searchParams);
-  const [workflow, workflowHistory, navigation, documentExportStates] = await Promise.all([
+  const [workflow, workflowHistory, navigation, documentExportStates, unsentRejectionNotifications] = await Promise.all([
     getOfficeApplicantWorkflow(applicantId, session.branch),
     getOfficeApplicantWorkflowHistory(applicantId, session.branch),
     loadNavigation(applicantId, session.branch, navigationContext),
     getOfficeDocumentExportStates(applicantId, session.branch),
+    listUnsentRejectionNotificationDocumentIds(applicantId, session.branch),
   ]);
 
   return (
@@ -125,6 +129,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           history={history}
           exportStates={documentExportStates}
           workflowStatus={workflow?.status ?? null}
+          unsentRejectionNotificationDocumentIds={unsentRejectionNotifications}
         />
         <ApplicantSubmissionSection detail={detail} />
       </div>

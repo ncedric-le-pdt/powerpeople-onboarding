@@ -4,9 +4,12 @@ import { verifyOfficeSession } from "@/lib/office/session";
 import {
   getOfficeDocumentDownloadUrl,
   rejectOfficeDocument,
+  retryRejectionNotification,
   verifyOfficeDocument,
   type OfficeDocumentDownloadResult,
   type OfficeDocumentMutationResult,
+  type OfficeRejectDocumentResult,
+  type OfficeRetryRejectionNotificationResult,
 } from "@/lib/office/document-review-service";
 import {
   transitionOfficeApplicantWorkflow,
@@ -61,13 +64,25 @@ export async function rejectDocumentAction(
   applicantId: string,
   documentId: string,
   rejectionReason: string,
-): Promise<OfficeDocumentMutationResult> {
+): Promise<OfficeRejectDocumentResult> {
   const session = await verifyOfficeSession();
   if (!session.valid) {
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
   return rejectOfficeDocument(applicantId, documentId, session.userId, rejectionReason, session.branch);
+}
+
+export async function retryRejectionNotificationAction(
+  applicantId: string,
+  documentId: string,
+): Promise<OfficeRetryRejectionNotificationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  return retryRejectionNotification(applicantId, documentId, session.branch);
 }
 
 export async function requestDocumentDownloadAction(

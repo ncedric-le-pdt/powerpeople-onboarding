@@ -10,6 +10,7 @@ import {
 } from "@/lib/onboarding/document-requirements";
 import {
   sendDocumentReminderEmail,
+  sendDocumentRejectionEmail,
   sendOfficeMissingDocumentsRequestEmail,
 } from "@/lib/email/send-document-reminder-emails";
 import type { Branch } from "@/lib/data/branches";
@@ -177,8 +178,7 @@ async function recordManualReminder(input: {
 // end-to-end: independent DB eligibility windows, independent claim
 // exclusivity (see the migration's widened unique index), independent
 // idempotency keys — with one deliberate exception, the same-run
-// combined send below, needed only because both categories mint from
-// the same single-live-token recovery mechanism.
+// combined send below, which sends one email instead of two.
 
 export type AutomaticReminderCategory = "standard" | "infection_protection";
 
@@ -398,11 +398,10 @@ async function processSingleCategoryReminder(input: {
  * never a premature "already overdue" claim about a document whose own
  * deadline hasn't arrived yet).
  *
- * Sends exactly ONE email and mints exactly ONE recovery token, never
- * two — create_applicant_reminder_recovery_token invalidates any prior
- * unconsumed token for the applicant, so minting a second token here
- * would silently break the first email's still-unclicked link within
- * the same run (see this ticket's own architecture report). The two
+ * Sends exactly ONE email and mints exactly ONE recovery token — one
+ * combined message instead of two near-simultaneous ones (reminder
+ * tokens no longer invalidate each other, so this is about not sending
+ * the applicant two emails for one moment, not about link validity). The two
  * category rows are still claimed independently (so per-category
  * exclusivity and audit history stay exactly correct — each category
  * has its own claim, its own row, its own future eligibility), but once
@@ -728,4 +727,82 @@ export async function sendOfficeMissingDocumentsRequest(
   });
 
   return { success: true, missingDocuments: missing };
+}
+
+// ---------------------------------------------------------------------
+// Office document rejection notification
+// ---------------------------------------------------------------------
+
+export type RejectionNotificationOutcome = "sent" | "failed";
+
+async function finalizeRejectionNotification(
+  reminderId: string,
+  status: "sent" | "failed",
+  recoveryTokenId: string | null,
+): Promise<boolean> {
+  const supabase = createAdminClient();
+  const { error } = await supabase.rpc("finalize_document_rejection_notification", {
+    p_reminder_id: reminderId,
+    p_status: status,
+    p_recovery_token_id: recoveryTokenId,
+  });
+
+  if (error) {
+    console.error("Failed to finalize document rejection notification", { code: error.code ?? "UNKNOWN" });
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Sends the rejection email for one claimed notification row (created
+ * atomically with the rejection by office_reject_document_and_request_replacement,
+ * or re-claimed by office_retry_document_rejection_notification) and
+ * records the outcome on that row. The caller owns the claim: this must
+ * only be called when the RPC returned should_notify = true, which is
+ * what guarantees a single sender per attempt.
+ *
+ * Never throws and never rolls anything back — the rejection and the
+ * opened Nachreichung access are already committed. A failure at any
+ * step (token, URL, Resend) leaves the row 'failed', which Office can
+ * retry. Reuses the #61 reminder recovery token (hashed at rest, 3-day
+ * expiry, redirect to the Documents page) and the shared Resend sender.
+ */
+export async function sendDocumentRejectionNotification(input: {
+  reminderId: string;
+  applicantId: string;
+  recipientEmail: string;
+  documentType: string;
+  rejectionReason: string;
+}): Promise<RejectionNotificationOutcome> {
+  try {
+    const resumeLink = await issueReminderResumeLink(input.applicantId);
+    if (!resumeLink) {
+      await finalizeRejectionNotification(input.reminderId, "failed", null);
+      return "failed";
+    }
+
+    const sendResult = await sendDocumentRejectionEmail({
+      recipientEmail: input.recipientEmail,
+      resumeUrl: resumeLink.resumeUrl,
+      documentLabel: formatDocumentTypeLabel(input.documentType),
+      rejectionReason: input.rejectionReason,
+      idempotencyKey: `document-rejection/${input.reminderId}/${resumeLink.recoveryTokenId}`,
+    });
+
+    if (!sendResult.success) {
+      await finalizeRejectionNotification(input.reminderId, "failed", null);
+      return "failed";
+    }
+
+    // If this finalize fails the row stays 'claimed' and is treated as
+    // stale (=> retryable) after the claim threshold; the email itself
+    // already went out, same accepted narrow gap as the manual request.
+    await finalizeRejectionNotification(input.reminderId, "sent", resumeLink.recoveryTokenId);
+    return "sent";
+  } catch {
+    console.error("Failed to send document rejection notification", { code: "UNEXPECTED" });
+    await finalizeRejectionNotification(input.reminderId, "failed", null).catch(() => false);
+    return "failed";
+  }
 }
