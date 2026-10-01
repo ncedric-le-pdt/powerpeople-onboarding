@@ -12,9 +12,10 @@ const refreshMock = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: refreshMock }),
 }));
+const { exportApplicantToZvooveActionMock } = vi.hoisted(() => ({ exportApplicantToZvooveActionMock: vi.fn() }));
 vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
   transitionWorkflowAction: vi.fn(),
-  exportApplicantToZvooveAction: vi.fn(),
+  exportApplicantToZvooveAction: exportApplicantToZvooveActionMock,
   getExportHistoryAction: vi.fn(),
   getZvooveExportHistoryAction: vi.fn(),
 }));
@@ -40,6 +41,7 @@ async function confirm(user: ReturnType<typeof userEvent.setup>, label: string) 
 
 beforeEach(() => {
   refreshMock.mockReset();
+  exportApplicantToZvooveActionMock.mockReset();
   mockedTransition.mockReset();
 });
 
@@ -172,5 +174,37 @@ describe("WorkflowStatusControls", () => {
     render(<WorkflowStatusControls applicantId={APPLICANT_ID} workflow={null} serverEventCount={0} />);
     expect(screen.getByText("Die Bewerbung wurde noch nicht eingereicht.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("a full Zvoove export moves the card to Exportiert from the action result alone, even with documents outstanding", async () => {
+    const user = userEvent.setup();
+    exportApplicantToZvooveActionMock.mockResolvedValue({
+      success: true,
+      code: "exported_documents_need_attention",
+      nextAction: "manual_review",
+      documentStates: [{ documentId: "doc-1", state: "failed" }],
+    });
+    render(<WorkflowStatusControls applicantId={APPLICANT_ID} workflow={workflow({ status: "export_ready" })} serverEventCount={2} />);
+    expect(screen.getByText("Exportbereit", { exact: true })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
+
+    expect(await screen.findByText("Exportiert", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "An zvoove übertragen" })).not.toBeInTheDocument();
+    expect(screen.getByText("Der Bewerber wurde erfolgreich an Zvoove übertragen.")).toBeInTheDocument();
+    expect(screen.getByText(/Mindestens ein Dokument konnte nicht übertragen werden/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Exportverlauf" })).toBeInTheDocument();
+  });
+
+  test("a failed Zvoove export leaves the card at Exportbereit with the button available", async () => {
+    const user = userEvent.setup();
+    exportApplicantToZvooveActionMock.mockResolvedValue({ success: false, code: "write_uncertain", nextAction: "manual_review" });
+    render(<WorkflowStatusControls applicantId={APPLICANT_ID} workflow={workflow({ status: "export_ready" })} serverEventCount={2} />);
+
+    await user.click(screen.getByRole("button", { name: "An zvoove übertragen" }));
+
+    await screen.findByText(/Die Übertragung konnte nicht bestätigt werden/);
+    expect(screen.getByText("Exportbereit", { exact: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "An zvoove übertragen" })).toBeInTheDocument();
   });
 });

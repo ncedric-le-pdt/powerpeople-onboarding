@@ -38,8 +38,9 @@ export function ApplicantBatchExportPanel({ items, params }: ApplicantBatchExpor
   const eligibleIds = items.filter((item) => item.workflowStatus === "export_ready").map((item) => item.applicantId);
   const allEligibleSelected = eligibleIds.length > 0 && eligibleIds.every((id) => selectedApplicantIds.has(id));
   // Only applicants that are still export_ready on the current page are
-  // submitted — after a transfer + refresh, exported applicants drop
-  // out of the selection on their own, failed ones stay selected.
+  // submitted. Transferred applicants are removed from the selection
+  // explicitly (deselectApplicants) and leave export_ready on refresh;
+  // failed ones stay selected so they can be retried.
   const selectedApplicants = items
     .filter((item) => item.workflowStatus === "export_ready" && selectedApplicantIds.has(item.applicantId))
     .map((item) => ({ applicantId: item.applicantId, displayName: formatApplicantName(item.firstName, item.lastName) }));
@@ -51,6 +52,16 @@ export function ApplicantBatchExportPanel({ items, params }: ApplicantBatchExpor
         next.delete(applicantId);
       } else {
         next.add(applicantId);
+      }
+      return next;
+    });
+  }
+
+  function deselectApplicants(applicantIds: string[]) {
+    setSelectedApplicantIds((current) => {
+      const next = new Set(current);
+      for (const id of applicantIds) {
+        next.delete(id);
       }
       return next;
     });
@@ -72,7 +83,7 @@ export function ApplicantBatchExportPanel({ items, params }: ApplicantBatchExpor
   return (
     <div className="flex flex-col gap-3">
       <div className="flex justify-end">
-        <BatchExportButton selectedApplicants={selectedApplicants} />
+        <BatchExportButton selectedApplicants={selectedApplicants} onTransferred={deselectApplicants} />
       </div>
       <ApplicantTable
         items={items}

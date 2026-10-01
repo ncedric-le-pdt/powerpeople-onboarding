@@ -26,12 +26,12 @@ describe("DashboardExportReadySection", () => {
     expect(screen.getByText("Anna Muster")).toBeInTheDocument();
   });
 
-  test("each row links to the applicant detail page", () => {
+  test("each row links to the applicant detail page, carrying the section for Previous/Next", () => {
     render(<DashboardExportReadySection items={[ITEM]} />);
 
     expect(screen.getByRole("link", { name: /Anna Muster/ })).toHaveAttribute(
       "href",
-      `/office/applicants/${APPLICANT_ID}`,
+      `/office/applicants/${APPLICANT_ID}?from=dashboard-export-ready&pos=0`,
     );
   });
 

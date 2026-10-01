@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { DashboardSection } from "@/components/office/dashboard-section";
+import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { OfficeExportedItem } from "@/lib/office/dashboard-service";
 
@@ -20,10 +21,10 @@ export function DashboardExportedSection({ items }: DashboardExportedSectionProp
       emptyMessage="Noch keine exportierten Bewerber:innen."
       isEmpty={items.length === 0}
     >
-      {items.map((item) => (
+      {items.map((item, index) => (
         <Link
           key={item.applicantId}
-          href={`/office/applicants/${item.applicantId}`}
+          href={buildApplicantDetailHref(item.applicantId, { source: "dashboard-exported", position: index })}
           className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 outline-none transition hover:bg-brand-bg-secondary/60 focus-visible:bg-brand-bg-secondary/60 sm:px-5"
         >
           <span className="font-medium text-brand-charcoal">

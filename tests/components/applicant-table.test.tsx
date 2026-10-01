@@ -120,11 +120,29 @@ describe("ApplicantTable", () => {
     expect(screen.getByText("Noch nicht angegeben")).toBeInTheDocument();
   });
 
-  test("the row link targets /office/applicants/[applicantId]", () => {
+  test("the row link targets /office/applicants/[applicantId], carrying the list context for Previous/Next", () => {
     renderTable();
 
     const link = screen.getByRole("link", { name: "Anna Muster öffnen" });
-    expect(link).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111");
+    expect(link).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111?from=list&pos=0");
+  });
+
+  test("the detail link keeps the list's filters, sort and page", () => {
+    const second: OfficeApplicantListItem = {
+      ...FULL_ITEM,
+      applicantId: "22222222-2222-2222-2222-222222222222",
+      firstName: "Bernd",
+      lastName: "Zwei",
+    };
+    renderTable({
+      items: [FULL_ITEM, second],
+      params: { ...BASE_PARAMS, workflowStatus: ["new"], search: "an", page: 3, sortBy: "name", sortDir: "asc" },
+    });
+
+    expect(screen.getByRole("link", { name: "Bernd Zwei öffnen" })).toHaveAttribute(
+      "href",
+      "/office/applicants/22222222-2222-2222-2222-222222222222?from=list&pos=1&search=an&workflowStatus=new&page=3&sort=name&dir=asc",
+    );
   });
 
   test("each row's Öffnen link has its own distinct href, not a shared/repeated one", () => {
@@ -144,15 +162,15 @@ describe("ApplicantTable", () => {
 
     expect(screen.getByRole("link", { name: "Anna Muster öffnen" })).toHaveAttribute(
       "href",
-      "/office/applicants/11111111-1111-1111-1111-111111111111",
+      "/office/applicants/11111111-1111-1111-1111-111111111111?from=list&pos=0",
     );
     expect(screen.getByRole("link", { name: "Bernd Zwei öffnen" })).toHaveAttribute(
       "href",
-      "/office/applicants/22222222-2222-2222-2222-222222222222",
+      "/office/applicants/22222222-2222-2222-2222-222222222222?from=list&pos=1",
     );
     expect(screen.getByRole("link", { name: "Clara Drei öffnen" })).toHaveAttribute(
       "href",
-      "/office/applicants/33333333-3333-3333-3333-333333333333",
+      "/office/applicants/33333333-3333-3333-3333-333333333333?from=list&pos=2",
     );
 
     const allHrefs = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
@@ -171,7 +189,7 @@ describe("ApplicantTable", () => {
 
     await user.click(screen.getByText("anna@example.invalid"));
 
-    expect(routerPush).toHaveBeenCalledWith("/office/applicants/11111111-1111-1111-1111-111111111111");
+    expect(routerPush).toHaveBeenCalledWith("/office/applicants/11111111-1111-1111-1111-111111111111?from=list&pos=0");
     expect(routerPush).toHaveBeenCalledTimes(1);
   });
 
@@ -187,10 +205,10 @@ describe("ApplicantTable", () => {
     renderTable({ items: [FULL_ITEM, second] });
 
     await user.click(screen.getByText("bernd@example.invalid"));
-    expect(routerPush).toHaveBeenCalledWith("/office/applicants/22222222-2222-2222-2222-222222222222");
+    expect(routerPush).toHaveBeenCalledWith("/office/applicants/22222222-2222-2222-2222-222222222222?from=list&pos=1");
 
     await user.click(screen.getByText("anna@example.invalid"));
-    expect(routerPush).toHaveBeenCalledWith("/office/applicants/11111111-1111-1111-1111-111111111111");
+    expect(routerPush).toHaveBeenCalledWith("/office/applicants/11111111-1111-1111-1111-111111111111?from=list&pos=0");
 
     expect(routerPush).toHaveBeenCalledTimes(2);
   });

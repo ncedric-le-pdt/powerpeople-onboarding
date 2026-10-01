@@ -73,7 +73,7 @@ describe("ReviewableDocumentRow", () => {
 
   test("reject: status and the returned rejection reason are shown immediately", async () => {
     const user = userEvent.setup();
-    mockedReject.mockResolvedValue({ success: true, document: { status: "rejected", rejectionReason: "Dokument ist unleserlich" } });
+    mockedReject.mockResolvedValue({ success: true, document: { status: "rejected", rejectionReason: "Dokument ist unleserlich" }, notification: "sent" });
     renderRow(UPLOADED);
 
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));

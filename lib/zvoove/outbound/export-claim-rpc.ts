@@ -20,6 +20,10 @@ export type AcquiredExportClaim = {
   personalnummerSource: PersonalnummerSource;
 };
 
+// "full": applicant/profile export (workflow export_ready). "documents_only":
+// later, explicit document transfer for an already exported applicant.
+export type ExportScope = "full" | "documents_only";
+
 export type AcquireExportClaimResult =
   | { outcome: "acquired"; claim: AcquiredExportClaim }
   | { outcome: "concurrent_export" }
@@ -46,7 +50,7 @@ type AcquireClaimRow = {
  * know which of the three protected conditions applied (a code like
  * "applicant_not_found" would overstate that — it specifically implies
  * non-existence, which may not be the true condition). P0003
- * (export_ready check) maps to "applicant_not_exportable". Anything else
+ * (workflow not export_ready for a full export / not exported for a documents-only export) maps to "applicant_not_exportable". Anything else
  * (P0004 invalid input, P0005 internal invariant violation, or a raw FK
  * violation on a malformed p_office_user_id) is a genuine caller/
  * internal bug, not a normal business rejection — mapped to
@@ -56,12 +60,14 @@ export async function acquireExportClaim(
   applicantId: string,
   officeBranch: string,
   officeUserId: string,
+  scope: ExportScope = "full",
 ): Promise<AcquireExportClaimResult> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("zvoove_export_acquire_claim", {
     p_applicant_id: applicantId,
     p_office_branch: officeBranch,
     p_office_user_id: officeUserId,
+    p_scope: scope,
   });
 
   if (error) {
@@ -70,9 +76,6 @@ export async function acquireExportClaim(
     }
     if (error.code === "P0003") {
       return { outcome: "denied", errorCode: "applicant_not_exportable" };
-    }
-    if (error.code === "P0006") {
-      return { outcome: "denied", errorCode: "required_documents_not_verified" };
     }
     console.error("zvoove_export_acquire_claim_failed", { code: error.code ?? "UNKNOWN" });
     return { outcome: "denied", errorCode: "unexpected_error" };

@@ -13,91 +13,71 @@ function doc(overrides: Partial<ExportableDocument>): ExportableDocument {
   };
 }
 
-describe("evaluateDocumentEligibility — Ticket T11 final eligibility rules", () => {
-  test("required + current verified -> exported", () => {
-    const result = evaluateDocumentEligibility([doc({})]);
-    expect(result).toEqual({ eligible: true, toExport: [{ documentType: "infection_protection_instruction", documentId: "doc-1" }] });
+describe("evaluateDocumentEligibility — every document is judged on its own", () => {
+  test("a current verified document is exported", () => {
+    expect(evaluateDocumentEligibility([doc({})])).toEqual({
+      toExport: [{ documentType: "infection_protection_instruction", documentId: "doc-1" }],
+    });
   });
 
-  test("required + missing (no document row at all) -> blocks", () => {
-    const result = evaluateDocumentEligibility([doc({ documentId: null, status: null })]);
-    expect(result).toEqual({ eligible: false, blockedDocumentTypes: ["infection_protection_instruction"] });
+  test.each([
+    ["missing (no document row)", { documentId: null, status: null }],
+    ["pending_upload", { status: "pending_upload" }],
+    ["uploaded, not yet reviewed", { status: "uploaded" }],
+    ["rejected", { status: "rejected" }],
+  ] as const)("a required document that is %s is skipped — it never blocks", (_label, overrides) => {
+    expect(evaluateDocumentEligibility([doc(overrides)])).toEqual({ toExport: [] });
   });
 
-  test("required + uploaded/unverified -> blocks", () => {
-    const result = evaluateDocumentEligibility([doc({ status: "uploaded" })]);
-    expect(result).toEqual({ eligible: false, blockedDocumentTypes: ["infection_protection_instruction"] });
+  test.each([
+    ["missing", { documentId: null, status: null }],
+    ["uploaded", { status: "uploaded" }],
+    ["rejected", { status: "rejected" }],
+  ] as const)("an optional document that is %s is skipped", (_label, overrides) => {
+    expect(evaluateDocumentEligibility([doc({ isRequired: false, documentType: "residence_permit", ...overrides })])).toEqual({ toExport: [] });
   });
 
-  test("required + pending_upload -> blocks (counts as uploaded/unverified for gate purposes)", () => {
-    const result = evaluateDocumentEligibility([doc({ status: "pending_upload" })]);
-    expect(result).toEqual({ eligible: false, blockedDocumentTypes: ["infection_protection_instruction"] });
+  test("an optional verified document is exported", () => {
+    expect(evaluateDocumentEligibility([doc({ isRequired: false, documentType: "residence_permit" })])).toEqual({
+      toExport: [{ documentType: "residence_permit", documentId: "doc-1" }],
+    });
   });
 
-  test("required + rejected -> blocks", () => {
-    const result = evaluateDocumentEligibility([doc({ status: "rejected" })]);
-    expect(result).toEqual({ eligible: false, blockedDocumentTypes: ["infection_protection_instruction"] });
-  });
-
-  test("optional + current verified -> exported", () => {
-    const result = evaluateDocumentEligibility([doc({ isRequired: false, documentType: "residence_permit" })]);
-    expect(result).toEqual({ eligible: true, toExport: [{ documentType: "residence_permit", documentId: "doc-1" }] });
-  });
-
-  test("optional + absent -> ignored, never blocks", () => {
+  test("scenario B: verified A + rejected B + missing C -> only A is exported", () => {
     const result = evaluateDocumentEligibility([
-      doc({ isRequired: false, documentType: "residence_permit", documentId: null, status: null }),
+      doc({ documentType: "infection_protection_instruction", documentId: "doc-a", status: "verified" }),
+      doc({ documentType: "residence_permit", documentId: "doc-b", status: "rejected" }),
+      doc({ documentType: "university_enrollment_certificate", documentId: null, status: null }),
     ]);
-    expect(result).toEqual({ eligible: true, toExport: [] });
+    expect(result).toEqual({ toExport: [{ documentType: "infection_protection_instruction", documentId: "doc-a" }] });
   });
 
-  test("optional + uploaded/unverified -> ignored, never blocks", () => {
-    const result = evaluateDocumentEligibility([doc({ isRequired: false, documentType: "residence_permit", status: "uploaded" })]);
-    expect(result).toEqual({ eligible: true, toExport: [] });
-  });
-
-  test("optional + rejected -> ignored, never blocks", () => {
-    const result = evaluateDocumentEligibility([doc({ isRequired: false, documentType: "residence_permit", status: "rejected" })]);
-    expect(result).toEqual({ eligible: true, toExport: [] });
-  });
-
-  test("a superseded document never appears in the input at all (office_get_applicant_documents' own contract) — nothing to special-case here", () => {
-    // evaluateDocumentEligibility trusts its input is already filtered to
-    // non-superseded rows; this test documents that trust rather than
-    // re-implementing the filter.
-    const result = evaluateDocumentEligibility([doc({})]);
-    expect(result.eligible).toBe(true);
-  });
-
-  test("one blocked required document blocks the whole applicant even when every optional document is fine", () => {
+  test("scenario A: one of three requested documents available -> that one is exported, the missing ones do not matter", () => {
     const result = evaluateDocumentEligibility([
-      doc({ documentType: "infection_protection_instruction", status: "rejected" }),
-      doc({ isRequired: false, documentType: "residence_permit", documentId: "doc-2" }),
+      doc({ documentType: "infection_protection_instruction", documentId: "doc-a" }),
+      doc({ documentType: "residence_permit", documentId: null, status: null }),
+      doc({ documentType: "school_certificate", documentId: null, status: null }),
     ]);
-    expect(result).toEqual({ eligible: false, blockedDocumentTypes: ["infection_protection_instruction"] });
+    expect(result.toExport).toHaveLength(1);
   });
 
-  test("multiple blocked required documents are all reported", () => {
-    const result = evaluateDocumentEligibility([
-      doc({ documentType: "infection_protection_instruction", status: "rejected" }),
-      doc({ documentType: "future_required_document", documentId: null, status: null }),
-    ]);
-    expect(result).toEqual({ eligible: false, blockedDocumentTypes: ["infection_protection_instruction", "future_required_document"] });
+  test("no requirements at all -> nothing to export", () => {
+    expect(evaluateDocumentEligibility([])).toEqual({ toExport: [] });
   });
 
-  test("no requirements at all -> eligible with nothing to export", () => {
-    expect(evaluateDocumentEligibility([])).toEqual({ eligible: true, toExport: [] });
+  test("superseded rows never reach this function (office_get_applicant_documents' own contract); a verified row is always the current one", () => {
+    expect(evaluateDocumentEligibility([doc({})]).toExport).toHaveLength(1);
   });
 });
 
 describe("evaluateDocumentEligibility — Ticket P1 retired document types", () => {
   test.each(["verified", "uploaded", "pending_upload", "rejected", null] as const)(
-    "a historical required identity_document (%s) never blocks and is never exported",
+    "a historical required identity_document (%s) is never exported",
     (status) => {
       const result = evaluateDocumentEligibility([
         doc({ documentType: "identity_document", status, documentId: status === null ? null : "doc-id" }),
       ]);
-      expect(result).toEqual({ eligible: true, toExport: [] });
+      expect(result).toEqual({ toExport: [] });
     },
   );
 
@@ -106,7 +86,7 @@ describe("evaluateDocumentEligibility — Ticket P1 retired document types", () 
       doc({ documentType: "apprenticeship_document", documentId: null, status: null }),
       doc({ documentType: "driver_license", isRequired: false }),
     ]);
-    expect(result).toEqual({ eligible: true, toExport: [] });
+    expect(result).toEqual({ toExport: [] });
   });
 
   test("a retired row next to active documents leaves only the active ones", () => {
@@ -116,7 +96,6 @@ describe("evaluateDocumentEligibility — Ticket P1 retired document types", () 
       doc({ documentType: "university_enrollment_certificate", isRequired: false, documentId: "doc-is" }),
     ]);
     expect(result).toEqual({
-      eligible: true,
       toExport: [
         { documentType: "infection_protection_instruction", documentId: "doc-gb" },
         { documentType: "university_enrollment_certificate", documentId: "doc-is" },

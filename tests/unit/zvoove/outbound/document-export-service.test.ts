@@ -59,7 +59,7 @@ describe("runDocumentExportPhase — no eligible documents", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
     expect(mockExportCandidate).not.toHaveBeenCalled();
   });
 
@@ -70,19 +70,67 @@ describe("runDocumentExportPhase — no eligible documents", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
     expect(mockExportCandidate).not.toHaveBeenCalled();
   });
 });
 
-describe("runDocumentExportPhase — eligibility gate re-enforced (defense in depth)", () => {
-  test("a blocked required document (should be unreachable given the claim-acquire gate) still reports as an issue, never silently exported", async () => {
-    mockGetDocuments.mockResolvedValue([{ ...VERIFIED_GB_DOC, status: "rejected" }]);
+describe("runDocumentExportPhase — documents are judged independently, none blocks", () => {
+  test.each(["rejected", "uploaded", "pending_upload"] as const)("a required document that is %s is skipped: no issue, no export, no block", async (status) => {
+    mockGetDocuments.mockResolvedValue([{ ...VERIFIED_GB_DOC, status }]);
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }] });
+    expect(result).toEqual({ outcome: "clear", states: [], newlyExportedCount: 0 });
+    expect(mockLoadStored).not.toHaveBeenCalled();
     expect(mockExportCandidate).not.toHaveBeenCalled();
+  });
+
+  test("a required document that is missing entirely is skipped and does not block the others", async () => {
+    mockGetDocuments.mockResolvedValue([
+      { ...VERIFIED_GB_DOC, documentId: null, status: null },
+      { requirementId: "r2", documentType: "residence_permit", isRequired: false, documentId: "doc-2", status: "verified" as const },
+    ]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "clear", states: [{ documentId: "doc-2", state: "exported" }], newlyExportedCount: 1 });
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+  });
+
+  test("scenario B: verified + rejected + missing -> only the verified document is attempted", async () => {
+    mockGetDocuments.mockResolvedValue([
+      VERIFIED_GB_DOC,
+      { requirementId: "r2", documentType: "residence_permit", isRequired: true, documentId: "doc-2", status: "rejected" as const },
+      { requirementId: "r3", documentType: "school_certificate", isRequired: true, documentId: null, status: null },
+    ]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+    expect(mockRecord.mock.calls.map((call) => call[0].applicantDocumentId)).toEqual(["doc-1"]);
+  });
+
+  test("one failing document does not stop the next one, and each gets its own state", async () => {
+    const second = { requirementId: "r2", documentType: "residence_permit", isRequired: false, documentId: "doc-2", status: "verified" as const };
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC, second]);
+    mockExportCandidate
+      .mockResolvedValueOnce({ outcome: "failed", errorCode: "timeout" })
+      .mockResolvedValueOnce({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({
+      outcome: "issues",
+      issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }],
+      states: [
+        { documentId: "doc-1", state: "failed" },
+        { documentId: "doc-2", state: "exported" },
+      ],
+      newlyExportedCount: 1,
+    });
   });
 });
 
@@ -93,8 +141,9 @@ describe("runDocumentExportPhase — idempotency", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toEqual({ outcome: "clear", states: [{ documentId: "doc-1", state: "exported" }], newlyExportedCount: 0 });
     expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
   });
 
   test("a document already settled at reconciliation_required is skipped but still reported as an issue", async () => {
@@ -103,8 +152,24 @@ describe("runDocumentExportPhase — idempotency", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }] });
+    expect(result).toMatchObject({
+      outcome: "issues",
+      issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }],
+      states: [{ documentId: "doc-1", state: "reconciliation_required" }],
+    });
     expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  test("a clean previous failure is not settled, so the document is retried", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockFindSettled.mockResolvedValue(null);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
   });
 
   test("a replacement document (different checksum) is exported normally, not suppressed by the prior version's settled row", async () => {
@@ -118,7 +183,7 @@ describe("runDocumentExportPhase — idempotency", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
     expect(mockExportCandidate).toHaveBeenCalledTimes(1);
   });
 });
@@ -131,7 +196,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }] });
+    expect(result).toMatchObject({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }] });
   });
 
   test("a clean failed adapter outcome is recorded and reported as an issue", async () => {
@@ -140,7 +205,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }] });
+    expect(result).toMatchObject({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }] });
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
   });
 
@@ -159,7 +224,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }] });
+    expect(result).toMatchObject({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }] });
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", errorCode: "timeout" }));
   });
 
@@ -229,7 +294,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }] });
+    expect(result).toMatchObject({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }] });
     expect(mockExportCandidate).not.toHaveBeenCalled();
   });
 });
@@ -241,7 +306,7 @@ describe("runDocumentExportPhase — employee routing", () => {
 
     const result = await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
     expect(mockExportCandidate).not.toHaveBeenCalled();
     expect(mockExportEmployee).toHaveBeenCalledTimes(1);
     expect(mockRecord).toHaveBeenCalledWith(
@@ -272,7 +337,7 @@ describe("runDocumentExportPhase — AE shared by both permits", () => {
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
     expect(mockExportCandidate).toHaveBeenCalledTimes(2);
     expect(mockExportCandidate.mock.calls.every((call) => call[0].kontaktType === "AE")).toBe(true);
     const recordedDocIds = mockRecord.mock.calls.map((call) => call[0].applicantDocumentId);
@@ -301,7 +366,7 @@ describe("runDocumentExportPhase — Ticket P1: retired identity_document is nev
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
     expect(mockLoadStored).not.toHaveBeenCalled();
     expect(mockDownload).not.toHaveBeenCalled();
     expect(mockFindSettled).not.toHaveBeenCalled();
@@ -314,7 +379,7 @@ describe("runDocumentExportPhase — Ticket P1: retired identity_document is nev
 
     const result = await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
     expect(mockLoadStored).not.toHaveBeenCalled();
     expect(mockFindSettled).not.toHaveBeenCalled();
     expect(mockExportEmployee).not.toHaveBeenCalled();
@@ -329,7 +394,7 @@ describe("runDocumentExportPhase — Ticket P1: retired identity_document is nev
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
   });
 
   test("100007164 shape: identity_document with a historical reconciliation_required AE row + GB/IS already settled at success -> clear (no partial_success issue, no upload)", async () => {
@@ -343,7 +408,7 @@ describe("runDocumentExportPhase — Ticket P1: retired identity_document is nev
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear" });
+    expect(result).toMatchObject({ outcome: "clear" });
     expect(mockFindSettled.mock.calls.map((call) => call[0].documentRoute)).toEqual(["GB", "IS"]);
     expect(mockExportCandidate).not.toHaveBeenCalled();
     expectIdentityNeverTouched();

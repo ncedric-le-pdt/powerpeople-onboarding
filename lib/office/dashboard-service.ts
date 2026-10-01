@@ -149,3 +149,77 @@ export async function getOfficeDashboardSummary(officeBranch: Branch): Promise<O
     exportedApplicants: mapExported(row.exported_applicants),
   };
 }
+
+export type OfficeDocumentUpdateState = "waiting" | "submitted";
+
+export type OfficeDocumentUpdateDocument = {
+  documentType: string;
+  state: OfficeDocumentUpdateState;
+  notificationFailed: boolean;
+  since: string | null;
+};
+
+export type OfficeDocumentUpdateItem = {
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  needsReview: boolean;
+  notificationFailed: boolean;
+  lastActivityAt: string | null;
+  documents: OfficeDocumentUpdateDocument[];
+  /** Set only when Office manually put the applicant into In Nachreichung / Nachgereicht via the workflow card. */
+  manualWorkflowStatus: Extract<OfficeWorkflowStatus, "missing_info_requested" | "supplied"> | null;
+};
+
+type DocumentUpdateQueueRpcRow = {
+  applicant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  needs_review: boolean;
+  notification_failed: boolean;
+  last_activity_at: string | null;
+  documents: {
+    document_type: string;
+    state: OfficeDocumentUpdateState;
+    notification_failed: boolean;
+    since: string | null;
+  }[];
+  workflow_status: "missing_info_requested" | "supplied" | null;
+};
+
+/**
+ * The "Aktualisierung" work queue: one item per applicant with a document
+ * in Nachreichung ("waiting") or freshly re-uploaded and awaiting review
+ * ("submitted"), derived entirely from persisted document/reminder rows by
+ * office_get_document_update_queue (SECURITY DEFINER, service_role-only,
+ * branch passed in from the Office session). Independent of the applicant
+ * workflow status. Throws a generic Error on any failure, like
+ * getOfficeDashboardSummary — a broken queue must not look empty.
+ */
+export async function getOfficeDocumentUpdateQueue(officeBranch: Branch): Promise<OfficeDocumentUpdateItem[]> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_get_document_update_queue", {
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    console.error("Failed to load office document update queue", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to load office document update queue");
+  }
+
+  return ((data ?? []) as DocumentUpdateQueueRpcRow[]).map((row) => ({
+    applicantId: row.applicant_id,
+    firstName: row.first_name,
+    lastName: row.last_name,
+    needsReview: row.needs_review,
+    notificationFailed: row.notification_failed,
+    lastActivityAt: row.last_activity_at,
+    manualWorkflowStatus: row.workflow_status,
+    documents: row.documents.map((d) => ({
+      documentType: d.document_type,
+      state: d.state,
+      notificationFailed: d.notification_failed,
+      since: d.since,
+    })),
+  }));
+}

@@ -8,7 +8,7 @@ import {
   getZvooveExportHistoryAction,
 } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import type { OfficeExportHistoryEntry } from "@/lib/office/export-history-service";
-import { formatZvooveAttemptStatusLabel } from "@/lib/office/applicant-detail-labels";
+import { formatZvooveAttemptScopeLabel, formatZvooveAttemptStatusLabel } from "@/lib/office/applicant-detail-labels";
 import { ZvooveAttemptDetails } from "@/components/office/zvoove-attempt-details";
 import type { ZvooveExportAttemptEntry } from "@/lib/office/zvoove-export-history-service";
 
@@ -149,7 +149,9 @@ export function ExportHistoryDialog({ applicantId }: ExportHistoryDialogProps) {
                     {state.zvooveAttempts.map((attempt) => (
                       <li key={attempt.attemptId} className="rounded-lg border border-brand-border p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-medium text-brand-charcoal">{formatGermanDateTime(attempt.createdAt)}</span>
+                          <span className="font-medium text-brand-charcoal">
+                            {formatGermanDateTime(attempt.createdAt)} · {formatZvooveAttemptScopeLabel(attempt.scope)}
+                          </span>
                           <span className="text-xs font-medium text-brand-charcoal">
                             {formatZvooveAttemptStatusLabel(attempt.status)}
                           </span>

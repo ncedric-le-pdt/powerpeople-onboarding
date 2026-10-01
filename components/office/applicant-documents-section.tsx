@@ -3,8 +3,12 @@ import { DetailSection } from "@/components/office/detail-section";
 import { ReviewableDocumentRow } from "@/components/office/reviewable-document-row";
 import { MissingDocumentsRequestDialog } from "@/components/office/missing-documents-request-dialog";
 import { DocumentReminderHistoryDialog } from "@/components/office/document-reminder-history-dialog";
-import { displayValue } from "@/lib/office/applicant-detail-labels";
+import { DocumentExportControls } from "@/components/office/document-export-controls";
+import type { DocumentExportStates } from "@/lib/office/document-export-state";
+import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
+import { displayValue, formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
+import { outstandingDocumentRequirements } from "@/lib/onboarding/document-requirements";
 import type { OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
 import type { OfficeDocumentHistoryItem } from "@/lib/office/document-review-service";
 
@@ -12,6 +16,12 @@ type ApplicantDocumentsSectionProps = {
   applicantId: string;
   documents: OfficeApplicantDocumentItem[];
   history: OfficeDocumentHistoryItem[];
+  /** null when the per-document Zvoove export states could not be loaded. */
+  exportStates?: DocumentExportStates | null;
+  /** Server-rendered workflow status; null when the applicant has no workflow yet. */
+  workflowStatus?: OfficeWorkflowStatus | null;
+  /** Rejected documents whose rejection email still needs sending (failed/stale). */
+  unsentRejectionNotificationDocumentIds?: string[];
 };
 
 const TABLE_COLUMN_COUNT = 5;
@@ -25,6 +35,14 @@ const TABLE_COLUMN_COUNT = 5;
  * workflow actions) exists here; download is a short-lived signed URL
  * requested through DocumentActions, never a stored/rendered link.
  *
+ * The Status column shows ONE status per document: Geprüft until the
+ * document has been transferred to Zvoove, then Exportiert (or
+ * Übertragung fehlgeschlagen / Prüfung erforderlich) — a presentation
+ * rule over the unchanged review status and the per-document export
+ * evidence. For an already exported applicant with verified, not yet
+ * transferred documents, DocumentExportControls offers the single "Neue
+ * Dokumente an zvoove übertragen" action.
+ *
  * Every document_status_enum value is spelled out as text
  * (formatDocumentStatusLabel), never communicated by color/icon alone —
  * DocumentStatusIcon is a purely decorative (aria-hidden) accent placed
@@ -34,7 +52,14 @@ const TABLE_COLUMN_COUNT = 5;
  * for the same requirement, grouped by requirementId — read-only, no
  * actions, no storage internals.
  */
-export function ApplicantDocumentsSection({ applicantId, documents, history }: ApplicantDocumentsSectionProps) {
+export function ApplicantDocumentsSection({
+  applicantId,
+  documents,
+  history,
+  exportStates = null,
+  workflowStatus = null,
+  unsentRejectionNotificationDocumentIds = [],
+}: ApplicantDocumentsSectionProps) {
   const historyByRequirement = new Map<string, OfficeDocumentHistoryItem[]>();
   for (const item of history) {
     const existing = historyByRequirement.get(item.requirementId);
@@ -45,12 +70,48 @@ export function ApplicantDocumentsSection({ applicantId, documents, history }: A
     }
   }
 
+  // P1-B: one-line "complete vs. still missing" summary, so Office can
+  // tell "eingereicht, Dokumente vollständig" from "eingereicht, Dokumente
+  // fehlen noch" at a glance (submission status itself is in Übersicht).
+  // Same outstanding rule as the applicant's own pages and the reminder
+  // job (outstandingDocumentRequirements). Rows are one per document, or
+  // one per requirement without a document — regrouped by requirement.
+  const requirementsById = new Map(
+    documents.map((document) => [
+      document.requirementId,
+      { id: document.requirementId, documentType: document.documentType, isRequired: document.isRequired },
+    ]),
+  );
+  const outstanding = outstandingDocumentRequirements(
+    [...requirementsById.values()],
+    documents
+      .filter((document) => document.status !== null)
+      .map((document) => ({ requirementId: document.requirementId, status: document.status as string })),
+  );
+
   return (
     <DetailSection title="Dokumente">
+      {documents.length > 0 &&
+        (outstanding.length === 0 ? (
+          <p className="mb-4 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">
+            Alle erforderlichen Dokumente wurden hochgeladen.
+          </p>
+        ) : (
+          <p className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <span className="font-medium">Fehlende Dokumente: </span>
+            {outstanding.map((requirement) => formatDocumentTypeLabel(requirement.documentType)).join(", ")}
+          </p>
+        ))}
       <div className="mb-4 flex flex-wrap gap-3">
         <MissingDocumentsRequestDialog applicantId={applicantId} />
         <DocumentReminderHistoryDialog applicantId={applicantId} />
       </div>
+      <DocumentExportControls
+        applicantId={applicantId}
+        documents={documents}
+        exportStates={exportStates}
+        workflowStatus={workflowStatus}
+      />
       {documents.length === 0 ? (
         <p className="text-sm text-brand-muted">
           Für diese:n Bewerber:in liegen noch keine Dokumentanforderungen vor.
@@ -87,6 +148,12 @@ export function ApplicantDocumentsSection({ applicantId, documents, history }: A
                       applicantId={applicantId}
                       document={document}
                       columnCount={TABLE_COLUMN_COUNT}
+                      notificationUnsent={
+                        document.documentId !== null && unsentRejectionNotificationDocumentIds.includes(document.documentId)
+                      }
+                      exportState={
+                        exportStates && document.documentId ? (exportStates.states[document.documentId] ?? "not_exported") : null
+                      }
                     />
                     {requirementHistory.length > 0 && (
                       <tr>

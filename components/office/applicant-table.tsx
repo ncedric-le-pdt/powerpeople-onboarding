@@ -13,6 +13,7 @@ import {
   formatGermanDateTime,
 } from "@/lib/office/applicant-labels";
 import type { ApplicantListParams } from "@/lib/office/applicant-list-params";
+import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import type { OfficeApplicantListItem, OfficeApplicantSortBy } from "@/lib/office/applicants-list-service";
 
 type ApplicantTableProps = {
@@ -113,10 +114,16 @@ export function ApplicantTable({
   const eligibleItems = items.filter(isEligibleForBatchExport);
   const selectedEligibleCount = eligibleItems.filter((item) => selectedApplicantIds.has(item.applicantId)).length;
 
-  function handleRowClick(applicantId: string) {
+  // Detail links carry this list's filters/sort/page and the row's
+  // position, so the detail page's Previous/Next walks this same list.
+  function detailHref(applicantId: string, index: number) {
+    return buildApplicantDetailHref(applicantId, { source: "list", list: params, position: index });
+  }
+
+  function handleRowClick(href: string) {
     return (event: React.MouseEvent<HTMLTableRowElement>) => {
       if (isInteractiveElement(event.target)) return;
-      router.push(`/office/applicants/${applicantId}`);
+      router.push(href);
     };
   }
 
@@ -159,13 +166,14 @@ export function ApplicantTable({
           </tr>
         </thead>
         <tbody className="divide-y divide-brand-border">
-          {items.map((item) => {
+          {items.map((item, index) => {
             const applicantName = formatApplicantName(item.firstName, item.lastName);
+            const href = detailHref(item.applicantId, index);
             const eligible = isEligibleForBatchExport(item);
             return (
               <tr
                 key={item.applicantId}
-                onClick={handleRowClick(item.applicantId)}
+                onClick={handleRowClick(href)}
                 className="cursor-pointer hover:bg-brand-bg-secondary/60"
               >
                 <td className="px-4 py-3">
@@ -200,7 +208,7 @@ export function ApplicantTable({
                 <td className="px-4 py-3 text-brand-muted">{formatGermanDate(item.createdAt)}</td>
                 <td className="px-4 py-3 text-right">
                   <Link
-                    href={`/office/applicants/${item.applicantId}`}
+                    href={href}
                     aria-label={`${applicantName} öffnen`}
                     className="font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
                   >

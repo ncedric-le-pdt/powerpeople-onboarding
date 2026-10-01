@@ -3,7 +3,8 @@ import { DashboardKpiCards } from "@/components/office/dashboard-kpi-cards";
 import { DashboardRecentSubmittedSection } from "@/components/office/dashboard-recent-submitted-section";
 import { DashboardExportReadySection } from "@/components/office/dashboard-export-ready-section";
 import { DashboardExportedSection } from "@/components/office/dashboard-exported-section";
-import { getOfficeDashboardSummary } from "@/lib/office/dashboard-service";
+import { DashboardDocumentUpdatesSection } from "@/components/office/dashboard-document-updates-section";
+import { getOfficeDashboardSummary, getOfficeDocumentUpdateQueue } from "@/lib/office/dashboard-service";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
 // counts, by contrast, are normal data and render exactly like any
 // other count.
 //
-// Layout: three KPI cards, then three full-width stacked sections
+// Layout: three KPI cards, the Aktualisierung queue, then three full-width stacked sections
 // (Neu eingereicht -> Exportbereit -> Exportiert) — the same single-
 // column stacking the dashboard already used, kept unchanged rather
 // than introducing a new grid for this ticket.
@@ -34,7 +35,10 @@ export default async function OfficeDashboardPage() {
     return null;
   }
 
-  const summary = await getOfficeDashboardSummary(session.branch);
+  const [summary, documentUpdates] = await Promise.all([
+    getOfficeDashboardSummary(session.branch),
+    getOfficeDocumentUpdateQueue(session.branch),
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -43,7 +47,8 @@ export default async function OfficeDashboardPage() {
         <p className="mt-1 text-sm text-brand-muted">Woran sollte gerade gearbeitet werden?</p>
       </div>
 
-      <DashboardKpiCards counts={summary.counts} />
+      <DashboardKpiCards counts={summary.counts} aktualisierungCount={documentUpdates.length} />
+      <DashboardDocumentUpdatesSection items={documentUpdates} />
       <DashboardRecentSubmittedSection items={summary.recentlySubmitted} />
       <DashboardExportReadySection items={summary.exportReadyApplicants} />
       <DashboardExportedSection items={summary.exportedApplicants} />

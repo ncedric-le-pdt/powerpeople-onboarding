@@ -7,7 +7,6 @@
 export type ExportErrorCode =
   | "export_not_available"
   | "applicant_not_exportable"
-  | "required_documents_not_verified"
   | "personalnummer_mismatch"
   | "personalnummer_mismatch_after_fallback"
   | "zvoove_identity_reconciliation_required"
@@ -53,6 +52,20 @@ export type DocumentExportIssue = {
   outcome: "failed" | "reconciliation_required";
 };
 
+// Settled per-document state after an export run — one entry per document
+// the document phase actually looked at (attempted, or skipped because
+// this exact version/target/route was already settled). Carries the
+// document's own id (the applicant's own document, already visible to
+// the Office user on the same page) so the UI can update each row from
+// the action result. Never a filename, storage path, checksum or
+// Zvoove identifier.
+export type DocumentExportState = "exported" | "failed" | "reconciliation_required";
+
+export type DocumentExportStateEntry = {
+  documentId: string;
+  state: DocumentExportState;
+};
+
 // The single outcome shape every code path through the export
 // orchestrator produces (Ticket T9.2, extended by T11) — computed once,
 // then finalized exactly once. `finalizeFailed` is set only when the
@@ -61,16 +74,22 @@ export type DocumentExportIssue = {
 // above it is still the caller's honest best understanding of what
 // actually happened to the Zvoove-side data.
 //
-// `partial_success` (T11): the structured phase succeeded (or was
-// already current), but at least one eligible document did not. Never
-// produced by a `success`/`already_current` finalize status (see
-// zvoove_export_finalize_attempt) — so it can never move the workflow to
-// 'exported'.
+// `partial_success`: the structured phase succeeded (or was already
+// current), but at least one eligible document did not settle. For a
+// `full` export it still moves the workflow to 'exported'
+// (zvoove_export_finalize_attempt): the applicant/profile reached Zvoove,
+// and document outcomes are tracked per document, independently.
 export type ExportOutcome =
   | { status: "concurrent_export" }
   | { status: "claim_denied"; errorCode: ExportErrorCode }
-  | { status: "success"; attemptedFields: ExportFieldName[]; finalizeFailed?: boolean }
-  | { status: "already_current"; finalizeFailed?: boolean }
-  | { status: "partial_success"; attemptedFields: ExportFieldName[]; documentIssues: DocumentExportIssue[]; finalizeFailed?: boolean }
+  | { status: "success"; attemptedFields: ExportFieldName[]; documentStates?: DocumentExportStateEntry[]; finalizeFailed?: boolean }
+  | { status: "already_current"; documentStates?: DocumentExportStateEntry[]; finalizeFailed?: boolean }
+  | {
+      status: "partial_success";
+      attemptedFields: ExportFieldName[];
+      documentIssues: DocumentExportIssue[];
+      documentStates?: DocumentExportStateEntry[];
+      finalizeFailed?: boolean;
+    }
   | { status: "verification_failed"; attemptedFields: ExportFieldName[]; finalizeFailed?: boolean }
   | { status: "failed"; errorCode: ExportErrorCode; finalizeFailed?: boolean };

@@ -99,7 +99,7 @@ test.describe("Office applicant detail", () => {
     await page.goto(`/office/applicants?search=${marker}`);
     await page.getByRole("link", { name: "Öffnen" }).click();
 
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}\\?from=list&`));
 
     // Correct applicant identity + every section heading renders.
     await expect(page.getByRole("heading", { name: `${marker}Anna Muster` })).toBeVisible();
@@ -219,8 +219,10 @@ test.describe("Office applicant detail", () => {
 
     // No Ausweis requirement appears for the now-EU applicant.
     await expect(page.getByText(/Ausweis/)).toHaveCount(0);
-    // Always applicable, required, still missing — visible.
-    await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
+    // Always applicable, required, still missing — visible (as a table
+    // cell; the P1-B "Fehlende Dokumente" summary names it too).
+    await expect(page.getByRole("cell", { name: "Infektionsschutzbelehrung" })).toBeVisible();
+    await expect(page.getByText("Fehlende Dokumente: Infektionsschutzbelehrung")).toBeVisible();
 
     // Stale, was uploaded before going stale — stays visible, and its
     // review action (Öffnen) is still present.

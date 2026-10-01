@@ -75,6 +75,9 @@ export function ZvooveAttemptDetails({ attempt }: ZvooveAttemptDetailsProps) {
           ))}
         </ul>
       )}
+      {attempt.documents.length === 0 && attempt.scope === "documents_only" && attempt.status === "success" && (
+        <p className="mt-1 text-xs text-brand-muted">Keine neuen Dokumente zur Übertragung.</p>
+      )}
       {attempt.documents.length === 0 && attempt.status === "partial_success" && (
         <p className="mt-1 text-xs text-brand-muted">
           In dieser Übertragung wurden keine Dokumente erneut gesendet. Offene Dokumente stammen aus einer früheren

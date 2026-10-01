@@ -4,9 +4,12 @@ import { verifyOfficeSession } from "@/lib/office/session";
 import {
   getOfficeDocumentDownloadUrl,
   rejectOfficeDocument,
+  retryRejectionNotification,
   verifyOfficeDocument,
   type OfficeDocumentDownloadResult,
   type OfficeDocumentMutationResult,
+  type OfficeRejectDocumentResult,
+  type OfficeRetryRejectionNotificationResult,
 } from "@/lib/office/document-review-service";
 import {
   transitionOfficeApplicantWorkflow,
@@ -26,7 +29,12 @@ import {
 } from "@/lib/office/document-reminder-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import type { MissingDocument } from "@/lib/applicants/reminder-service";
-import { requestZvooveExport, type OfficeZvooveExportResult } from "@/lib/office/zvoove-export-service";
+import {
+  requestZvooveDocumentExport,
+  requestZvooveExport,
+  type OfficeZvooveDocumentExportResult,
+  type OfficeZvooveExportResult,
+} from "@/lib/office/zvoove-export-service";
 
 const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
 const EXPORT_HISTORY_ERROR_MESSAGE = "Der Exportverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
@@ -56,13 +64,25 @@ export async function rejectDocumentAction(
   applicantId: string,
   documentId: string,
   rejectionReason: string,
-): Promise<OfficeDocumentMutationResult> {
+): Promise<OfficeRejectDocumentResult> {
   const session = await verifyOfficeSession();
   if (!session.valid) {
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
   return rejectOfficeDocument(applicantId, documentId, session.userId, rejectionReason, session.branch);
+}
+
+export async function retryRejectionNotificationAction(
+  applicantId: string,
+  documentId: string,
+): Promise<OfficeRetryRejectionNotificationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  return retryRejectionNotification(applicantId, documentId, session.branch);
 }
 
 export async function requestDocumentDownloadAction(
@@ -240,4 +260,21 @@ export async function exportApplicantToZvooveAction(applicantId: string): Promis
   }
 
   return requestZvooveExport(applicantId, session.userId, session.branch);
+}
+
+/**
+ * Later, explicit transfer of newly verified documents for an already
+ * exported applicant ("Neue Dokumente an zvoove übertragen"). Same
+ * session-only identity rules as exportApplicantToZvooveAction: branch
+ * and Office user come exclusively from the verified session, never from
+ * the browser. The claim inside requestZvooveDocumentExport is what
+ * enforces that the applicant belongs to this branch and is 'exported'.
+ */
+export async function exportApplicantDocumentsToZvooveAction(applicantId: string): Promise<OfficeZvooveDocumentExportResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, code: "not_authorized", nextAction: "none" };
+  }
+
+  return requestZvooveDocumentExport(applicantId, session.userId, session.branch);
 }

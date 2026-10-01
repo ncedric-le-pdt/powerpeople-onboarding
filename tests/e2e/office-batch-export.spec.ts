@@ -259,7 +259,7 @@ test.describe("Batch Export + Export History", () => {
     const row = page.getByRole("row", { name: new RegExp(`${applicant.firstName} ${applicant.lastName}`) });
     await row.getByRole("link", { name: new RegExp(`${applicant.firstName} ${applicant.lastName} öffnen`) }).click();
 
-    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+    await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}\\?from=list&`));
   });
 
   // Regression test: a reported bug where every row's stretched-link
@@ -301,7 +301,7 @@ test.describe("Batch Export + Export History", () => {
       // doesn't just duplicate that one's click target.
       await row.getByText("Beschäftigt", { exact: true }).click({ force: true });
 
-      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}\\?from=list&`));
     }
   });
 
@@ -352,7 +352,7 @@ test.describe("Batch Export + Export History", () => {
       // coordinates still being correct at dispatch time.
       await link.dispatchEvent("click");
 
-      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}$`));
+      await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicant.applicantId}\\?from=list&`));
 
       await page.goBack();
       await expect(page).toHaveURL(new RegExp(`/office/applicants\\?search=${marker}`));

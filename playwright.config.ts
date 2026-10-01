@@ -54,6 +54,11 @@ const webServerEnv: Record<string, string> = {
   SUPABASE_SECRET_KEY: localTestConfig.serviceRoleKey,
   NEXT_PUBLIC_APP_URL: baseURL,
   RESEND_API_KEY: "",
+  // Same guarantee for Zvoove: an empty key makes every Zvoove request fail
+  // closed before any network call, so no E2E flow can ever reach the real
+  // Zvoove API, even if a real key is exported in the launching shell or
+  // present in an .env file next to the app.
+  ZVOOVE_API_KEY: "",
   RECOVERY_EMAIL_FROM: "PowerPeople E2E <e2e@example.invalid>",
 };
 

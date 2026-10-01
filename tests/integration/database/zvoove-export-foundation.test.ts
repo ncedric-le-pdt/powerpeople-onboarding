@@ -182,14 +182,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
       expectRpcError(await acquireClaim("00000000-0000-0000-0000-000000000000"), "P0002");
     });
 
-    test("Ticket T11: an export_ready applicant with an unverified required document cannot acquire a claim (P0006), even if export_ready was reached by some means other than the (also-gated) transition RPC", async () => {
+    test("an export_ready applicant with a rejected required document CAN acquire a full claim — document state no longer gates the applicant export", async () => {
       const { applicantId } = await exportReadyApplicant("Mannheim");
-      // Reject the already-verified infection_protection_instruction post-hoc — no RPC
-      // can ever produce this exact combination (export_ready +
-      // unverified required doc) anymore, since office_transition_
-      // applicant_workflow's own gate would refuse it; this directly
-      // simulates the defense-in-depth scenario the acquire-claim gate
-      // exists for regardless (e.g. a legacy row, or a future bypass).
       const { data: doc } = await client
         .from("applicant_documents")
         .select("id")
@@ -207,10 +201,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
         }),
       );
 
-      expectRpcError(await acquireClaim(applicantId), "P0006");
-
-      const { data: link } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();
-      expect(link!.export_claim_token).toBeNull();
+      const rows = expectRpcSuccess(await acquireClaim(applicantId)) as Array<Record<string, unknown>>;
+      expect(rows).toHaveLength(1);
     });
   });
 

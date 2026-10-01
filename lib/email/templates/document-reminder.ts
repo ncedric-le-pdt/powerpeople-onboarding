@@ -23,8 +23,10 @@ const SUBJECT = "Erinnerung zu Ihrem Bewerberbogen";
  * posture as buildApplicantRecoveryEmail: takes only a pre-built resume
  * URL and already-resolved document display labels — never an
  * applicant id, email, or any other identifying detail, so the email
- * itself reveals nothing beyond "you have an onboarding in progress
- * with PowerPeople and some documents are still missing."
+ * itself reveals nothing beyond "you have a PowerPeople onboarding and
+ * some documents are still missing." P1-B: sent to submitted applicants
+ * too (Nachreichung), so the wording no longer assumes the form is
+ * still unfinished.
  * missingDocumentLabels must be non-empty — this email is never sent
  * with nothing to ask for (the caller only sends it when there is at
  * least one missing/rejected required document).
@@ -39,38 +41,38 @@ export function buildDocumentReminderEmail(
                   Guten Tag,
                 </p>
                 <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">
-                  vor Kurzem haben Sie mit Ihrem PowerPeople-Bewerberbogen begonnen. Für den weiteren Verlauf benötigen wir noch die folgenden Unterlagen:
+                  für Ihren PowerPeople-Bewerberbogen benötigen wir noch die folgenden Unterlagen:
                 </p>
                 ${renderMissingDocumentsHtml(missingDocumentLabels)}
                 <p style="margin:0 0 24px;font-size:15px;line-height:1.5;">
-                  Bitte laden Sie diese Dokumente hoch, um mit Ihrem Onboarding fortzufahren.
+                  Bitte laden Sie diese Dokumente über den folgenden Link hoch. Falls Sie Ihren Bewerberbogen bereits abgesendet haben, bleiben Ihre übrigen Angaben dabei unverändert.
                 </p>`;
 
   const footerHtml = `
                 <p style="margin:0;font-size:13px;line-height:1.5;color:#6b6b74;">
-                  Falls Sie Ihren Bewerberbogen bereits vervollständigt haben, können Sie diese E-Mail ignorieren.
+                  Falls Sie diese Dokumente inzwischen bereits hochgeladen haben, können Sie diese E-Mail ignorieren.
                 </p>`;
 
   const html = renderButtonEmailHtml({
     bodyHtml,
     buttonUrl: resumeUrl,
-    buttonLabel: "Onboarding fortsetzen",
+    buttonLabel: "Dokumente hochladen",
     footerHtml,
   });
 
   const text = [
     "Guten Tag,",
     "",
-    "vor Kurzem haben Sie mit Ihrem PowerPeople-Bewerberbogen begonnen. Für den weiteren Verlauf benötigen wir noch die folgenden Unterlagen:",
+    "für Ihren PowerPeople-Bewerberbogen benötigen wir noch die folgenden Unterlagen:",
     "",
     renderMissingDocumentsText(missingDocumentLabels),
     "",
-    "Bitte laden Sie diese Dokumente hoch, um mit Ihrem Onboarding fortzufahren.",
+    "Bitte laden Sie diese Dokumente über den folgenden Link hoch. Falls Sie Ihren Bewerberbogen bereits abgesendet haben, bleiben Ihre übrigen Angaben dabei unverändert.",
     "",
-    "Onboarding fortsetzen:",
+    "Dokumente hochladen:",
     resumeUrl,
     "",
-    "Falls Sie Ihren Bewerberbogen bereits vervollständigt haben, können Sie diese E-Mail ignorieren.",
+    "Falls Sie diese Dokumente inzwischen bereits hochgeladen haben, können Sie diese E-Mail ignorieren.",
   ].join("\n");
 
   return { subject: SUBJECT, html, text };
