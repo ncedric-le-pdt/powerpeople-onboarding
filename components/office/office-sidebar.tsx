@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
-import { History, LayoutDashboard, MessageSquare, Users, X } from "lucide-react";
+import { History, LayoutDashboard, Mail, MessageSquare, Users, X } from "lucide-react";
 import type { ComponentType } from "react";
 
 type OfficeNavItem = {
@@ -21,10 +21,12 @@ type OfficeNavItem = {
 // global/per-applicant split, this time for reminder and Nachreichung
 // history. The active-highlighting logic below already generalizes to
 // any number of items, so future tickets only need to extend this
-// array.
+// array. Ticket P1-C adds Einladungen (Zvoove import -> invitation ->
+// onboarding status).
 const NAV_ITEMS: OfficeNavItem[] = [
   { label: "Dashboard", href: "/office", icon: LayoutDashboard },
   { label: "Bewerber:innen", href: "/office/applicants", icon: Users },
+  { label: "Einladungen", href: "/office/invitations", icon: Mail },
   { label: "Exportverlauf", href: "/office/export-history", icon: History },
   { label: "Kommunikationsverlauf", href: "/office/communication-history", icon: MessageSquare },
 ];

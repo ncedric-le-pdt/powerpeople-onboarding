@@ -137,7 +137,23 @@ export async function processZvooveInboundCandidate(
   // longer blocks (Ticket 2–5); a missing/invalid email is its own
   // distinct, retryable outcome, never lumped in with a genuine data
   // problem.
-  const validation = validateZvooveImportFields(candidate);
+  let validation = validateZvooveImportFields(candidate);
+
+  // A Zvoove email always wins. Only when Zvoove still has no usable
+  // email is an Office-entered correction (Ticket P1-C) applied — read
+  // through a claim-fenced RPC, and validated by exactly the same rules
+  // as a Zvoove-sourced email. The import RPC's own
+  // applicants_email_normalized_key check still decides duplicates.
+  if (!validation.valid && validation.reason === "email_missing") {
+    const correction = await lookupEmailCorrection(supabase, claimed.id, claimed.claim_token);
+    if (correction === "claim_lost") {
+      return { outcome: "claim_lost" };
+    }
+    if (correction !== null) {
+      validation = validateZvooveImportFields({ ...candidate, email: correction });
+    }
+  }
+
   if (!validation.valid) {
     if (validation.reason === "email_missing") {
       const finalized = await finalize(supabase, claimed.id, claimed.claim_token, "email_missing", officeId, "email_missing");
@@ -230,6 +246,35 @@ async function finalize(
     return false;
   }
   return true;
+}
+
+/**
+ * The newest Office email correction for this claimed candidate, or null
+ * when there is none. "claim_lost" when the fencing check fails. Any
+ * other RPC error is logged (code only, never the email) and treated as
+ * "no correction" — the candidate then stays email_missing, exactly as
+ * before this lookup existed.
+ */
+async function lookupEmailCorrection(
+  supabase: ReturnType<typeof createAdminClient>,
+  id: string,
+  claimToken: string,
+): Promise<string | null | "claim_lost"> {
+  const { data, error } = await supabase.rpc("zvoove_inbound_claimed_email_correction", {
+    p_id: id,
+    p_claim_token: claimToken,
+  });
+
+  if (error) {
+    if (error.code === "P0002") {
+      return "claim_lost";
+    }
+    console.error("zvoove_inbound_claimed_email_correction_failed", { code: error.code ?? "UNKNOWN" });
+    return null;
+  }
+
+  const row = (data as { email: string }[] | null)?.[0];
+  return row?.email ?? null;
 }
 
 /**
