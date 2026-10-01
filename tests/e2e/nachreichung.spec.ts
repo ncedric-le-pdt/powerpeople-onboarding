@@ -127,8 +127,15 @@ test.describe("Nachreichung of missing documents after submission", () => {
     });
     await expect(page.getByText("belehrung-nachgereicht.png")).toBeVisible({ timeout: 15_000 });
 
-    // 7. Clear completion confirmation.
-    await expect(page.getByText("Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.")).toBeVisible();
+    // 7. Uploading alone does not finish the visit; the applicant ends it with "Fertig".
+    await expect(page.getByText(/Vielen Dank/)).toHaveCount(0);
+    await page.getByRole("button", { name: "Fertig" }).click();
+    await expect(page.getByText("Vielen Dank! Wir haben Ihre hochgeladenen Dokumente erhalten.")).toBeVisible();
+    await expect(page.getByText(/Noch ausstehend/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Fertig" })).toHaveCount(0);
+    // A refresh keeps the confirmation.
+    await page.reload();
+    await expect(page.getByText("Vielen Dank! Wir haben Ihre hochgeladenen Dokumente erhalten.")).toBeVisible();
 
     // Unrelated submitted data stays locked.
     await page.goto(`/onboarding/${page.url().split("/onboarding/")[1].split("/")[0]}/review`);

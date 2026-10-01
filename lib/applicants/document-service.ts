@@ -433,6 +433,50 @@ export async function completeDocumentsStep(
   return { success: true };
 }
 
+export type NachreichungState = {
+  /** The applicant clicked "Fertig" after the newest Nachreichung activity. */
+  finished: boolean;
+};
+
+/**
+ * Whether the applicant may/has finished the current Nachreichung visit
+ * (get_applicant_nachreichung_state). Null on an infrastructure failure —
+ * the page then simply offers no Fertig button rather than guessing.
+ */
+export async function loadNachreichungState(applicantId: string): Promise<NachreichungState | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("get_applicant_nachreichung_state", {
+    p_applicant_id: applicantId,
+  });
+
+  if (error) {
+    console.error("Failed to load Nachreichung state", { code: error.code ?? "UNKNOWN" });
+    return null;
+  }
+
+  const row = (data as { finished: boolean }[] | null)?.[0];
+  return row ? { finished: row.finished } : null;
+}
+
+/**
+ * Records the explicit "Fertig" of a Nachreichung visit
+ * (complete_applicant_nachreichung). Idempotent. Only a state marker:
+ * it never verifies, exports, emails, or closes any document request.
+ */
+export async function completeNachreichung(applicantId: string): Promise<SimpleDocumentMutationResult> {
+  const supabase = createAdminClient();
+  const { error } = await supabase.rpc("complete_applicant_nachreichung", {
+    p_applicant_id: applicantId,
+  });
+
+  if (error) {
+    console.error("Failed to complete Nachreichung", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true };
+}
+
 function storageErrorCode(error: { statusCode?: string; name?: string } | null): string {
   return error?.statusCode ?? error?.name ?? "UNKNOWN";
 }

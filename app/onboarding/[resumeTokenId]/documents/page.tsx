@@ -3,7 +3,7 @@ import { getVerifiedApplicantSession } from "@/lib/applicants/session-verificati
 import { OnboardingShell } from "@/components/onboarding/onboarding-shell";
 import { DocumentsForm } from "@/components/onboarding/documents-form";
 import { getStepById } from "@/lib/onboarding/steps";
-import { loadApplicantDocumentsDraft } from "@/lib/applicants/document-service";
+import { loadApplicantDocumentsDraft, loadNachreichungState } from "@/lib/applicants/document-service";
 import {
   INLINE_MANAGED_DOCUMENT_TYPES,
   isActiveDocumentType,
@@ -114,12 +114,20 @@ export default async function DocumentsPage({
       rejectionReason: document.rejectionReason,
     }));
 
+  // Only a submitted applicant with an open request has a Nachreichung
+  // visit that can be finished; everyone else never needs this lookup.
+  const nachreichung =
+    result.status === "submitted" && openRequirementIds.size > 0
+      ? await loadNachreichungState(result.applicantId)
+      : null;
+
   return (
     <OnboardingShell
       currentStep={activeStep}
       furthestReachedStepNumber={result.currentStep}
     >
       <DocumentsForm
+        nachreichung={nachreichung}
         resumeTokenId={resumeTokenId}
         applicantStatus={result.status}
         initialRequirements={visibleRequirements}

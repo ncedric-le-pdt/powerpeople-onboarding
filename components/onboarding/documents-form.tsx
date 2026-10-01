@@ -7,10 +7,17 @@ import type {
   DocumentRequirementRecord,
   DocumentCompletion,
 } from "@/lib/applicants/document-service";
-import { completeDocumentsStepAction } from "@/app/onboarding/[resumeTokenId]/documents/actions";
+import {
+  completeDocumentsStepAction,
+  completeNachreichungAction,
+} from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import { DocumentUploadRow } from "@/components/onboarding/document-upload-row";
 import { Button } from "@/components/ui/button";
-import { outstandingDocumentRequirements } from "@/lib/onboarding/document-requirements";
+import {
+  DOCUMENT_REQUIREMENT_DEFINITIONS,
+  outstandingDocumentRequirements,
+} from "@/lib/onboarding/document-requirements";
+import type { NachreichungState } from "@/lib/applicants/document-service";
 
 // Client-facing document shape: identical to ApplicantDocumentRecord
 // minus storagePath. storagePath is never sent to the browser on page
@@ -36,7 +43,13 @@ type DocumentsFormProps = {
   initialRequirements: DocumentRequirementRecord[];
   initialDocuments: ClientDocumentRecord[];
   initialCompletion: DocumentCompletion;
+  /** Submitted applicant with an open request only; null otherwise (or if it could not be loaded). */
+  nachreichung?: NachreichungState | null;
 };
+
+const DOCUMENT_LABELS = new Map(
+  DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition.label]),
+);
 
 // pending_upload/uploaded/verified/rejected are shown in the ordinary
 // active list; superseded is deliberately excluded (Ticket 5.8.6 §13).
@@ -54,6 +67,7 @@ export function DocumentsForm({
   initialRequirements,
   initialDocuments,
   initialCompletion,
+  nachreichung = null,
 }: DocumentsFormProps) {
   const router = useRouter();
   const isReadOnly = READ_ONLY_STATUSES.has(applicantStatus);
@@ -92,19 +106,45 @@ export function DocumentsForm({
     );
   }
 
-  // P1-B: a submitted applicant who came back to supply requested
-  // documents gets an explicit "done" confirmation once every requested
-  // requirement on this page is satisfied (uploaded or verified). The
-  // requested rows stay visible (Office has not verified them yet), so
-  // without this the page would look unchanged after a successful upload.
+  // Nachreichung visit (submitted applicant with requested documents).
+  // Uploading a file never ends the visit: the applicant ends it
+  // explicitly with "Fertig", which is allowed with only some of the
+  // requested documents supplied. Whether the visit is finished comes
+  // from the database (nachreichung.finished), never from the mere
+  // presence of uploaded files — so the thank-you state does not appear
+  // after an upload or on a plain page load.
   const requestedRequirements = requirements.filter((requirement) => requirement.openForPostSubmissionReupload);
   const hasRequestedRequirements = isReadOnly && requestedRequirements.length > 0;
-  const allRequestedSupplied =
-    hasRequestedRequirements &&
-    outstandingDocumentRequirements(
-      requestedRequirements.map((requirement) => ({ ...requirement, isRequired: true })),
-      documents,
-    ).length === 0;
+  const stillOutstanding = hasRequestedRequirements
+    ? outstandingDocumentRequirements(
+        requestedRequirements.map((requirement) => ({ ...requirement, isRequired: true })),
+        documents,
+      )
+    : [];
+  const isFinished = hasRequestedRequirements && nachreichung?.finished === true;
+  // Fertig is valid with 0, some or all requested documents uploaded.
+  const canFinish = hasRequestedRequirements && nachreichung !== null && !isFinished;
+  const suppliedNothing = stillOutstanding.length === requestedRequirements.length;
+
+  const [isFinishing, setIsFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+
+  async function handleFinish() {
+    if (isFinishing) {
+      return;
+    }
+    setFinishError(null);
+    setIsFinishing(true);
+    const result = await completeNachreichungAction(resumeTokenId);
+    if (!result.success) {
+      setIsFinishing(false);
+      setFinishError(result.error);
+      return;
+    }
+    // The server-rendered state (finished) becomes the source of truth.
+    router.refresh();
+    setIsFinishing(false);
+  }
 
   async function handleComplete() {
     setFooterError(null);
@@ -124,16 +164,30 @@ export function DocumentsForm({
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">Dokumente</h1>
 
-      {allRequestedSupplied && (
+      {isFinished && (
         <div role="status" className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">
-          <p className="font-medium">Vielen Dank! Ihre Dokumente wurden erfolgreich nachgereicht.</p>
-          <p className="mt-1">
-            Sie müssen nichts weiter tun. Das PowerPeople-Team prüft Ihre Dokumente und meldet sich bei Ihnen, falls
-            noch etwas benötigt wird.
+          <p className="font-medium">
+            {suppliedNothing
+              ? "Vielen Dank! Wir haben Ihre Rückmeldung erhalten."
+              : "Vielen Dank! Wir haben Ihre hochgeladenen Dokumente erhalten."}
           </p>
+          {stillOutstanding.length === 0 ? (
+            <p className="mt-1">
+              Das PowerPeople-Team prüft Ihre Dokumente und meldet sich bei Ihnen, falls noch etwas benötigt wird.
+            </p>
+          ) : (
+            <p className="mt-1">
+              Noch ausstehend:{" "}
+              {stillOutstanding
+                .map((requirement) => DOCUMENT_LABELS.get(requirement.documentType) ?? requirement.documentType)
+                .join(", ")}
+              . Sie können {stillOutstanding.length === 1 ? "dieses Dokument" : "diese Dokumente"} später nachreichen;
+              PowerPeople meldet sich bei Bedarf erneut bei Ihnen.
+            </p>
+          )}
         </div>
       )}
-      {hasRequestedRequirements && !allRequestedSupplied && (
+      {hasRequestedRequirements && !isFinished && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
           Diese Bewerbung wurde bereits eingereicht. Sie können nur die unten gekennzeichneten, angeforderten
           Dokumente hochladen — alle anderen Angaben bleiben unverändert.
@@ -164,6 +218,23 @@ export function DocumentsForm({
           />
         ))}
       </section>
+
+      {canFinish && (
+        <div className="flex flex-col gap-2 rounded-lg border border-brand-border bg-white p-4">
+          <p className="text-sm text-brand-muted">
+            Sie müssen nicht alle angeforderten Dokumente hochladen. Klicken Sie auf „Fertig“, wenn Sie alle
+            Dokumente hochgeladen haben, die Sie jetzt einreichen möchten — auch wenn das noch keines ist.
+          </p>
+          {finishError && (
+            <p role="alert" className="text-sm text-red-600">
+              {finishError}
+            </p>
+          )}
+          <Button type="button" onClick={handleFinish} disabled={isFinishing} className="w-full sm:w-auto sm:self-end">
+            Fertig
+          </Button>
+        </div>
+      )}
 
       {!isReadOnly && (
         <>
