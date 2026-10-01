@@ -152,8 +152,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office Einladungen (Ticket P1-C)",
       applicant_id: string;
     }[];
     trackedApplicantIds.push(imported[0].applicant_id);
+    const applicantId = imported[0].applicant_id;
 
-    expectRpcSuccess(await client.rpc("zvoove_invitation_reconcile"));
+    // Same row zvoove_invitation_reconcile() would create, but only for this
+    // candidate: the global reconcile would also create rows for other test
+    // files' candidates running in parallel and race their assertions.
+    await dbPool.query(
+      `insert into public.applicant_invitations (zvoove_inbound_candidate_id, applicant_id, status)
+       values ($1, $2, 'pending') on conflict (zvoove_inbound_candidate_id) do nothing`,
+      [inboundId, applicantId],
+    );
     const { rows: invitationRows } = await dbPool.query<{ id: string }>(
       "select id from public.applicant_invitations where zvoove_inbound_candidate_id = $1",
       [inboundId],

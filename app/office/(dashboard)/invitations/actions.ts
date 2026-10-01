@@ -2,7 +2,11 @@
 
 import { z } from "zod";
 import { verifyOfficeSession } from "@/lib/office/session";
-import { recordInboundEmailCorrection } from "@/lib/office/invitations-service";
+import {
+  recordApplicantEmailCorrection,
+  recordInboundEmailCorrection,
+  requestInvitationResend,
+} from "@/lib/office/invitations-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import { processZvooveInboundCandidate } from "@/lib/zvoove/inbound/processing-service";
 import { processInvitationForApplicant } from "@/lib/zvoove/invitation/targeted-processing-service";
@@ -206,4 +210,111 @@ export async function sendInvitationAction(applicantId: string): Promise<SendInv
   return outcome === "sent" || outcome === "already_sent"
     ? { success: true, message }
     : { success: false, error: message };
+}
+
+export type CorrectApplicantEmailActionResult =
+  | { success: true; message: string; email: string; resendAvailable: boolean }
+  | { success: false; error: string };
+
+const APPLICANT_EMAIL_MESSAGES: Record<string, string> = {
+  email_in_use: EMAIL_IN_USE_MESSAGE,
+  onboarding_started:
+    "Die E-Mail-Adresse kann hier nicht mehr geändert werden: Das Onboarding wurde bereits über die bisherige Adresse begonnen. Bitte den Support informieren.",
+  invitation_in_flight: "Die Einladung wird gerade versendet. Bitte in einem Moment erneut versuchen.",
+  not_correctable: "Für diesen Kandidaten kann die E-Mail-Adresse hier nicht geändert werden.",
+  not_found: "Die E-Mail-Adresse konnte nicht geändert werden. Bitte versuchen Sie es erneut.",
+};
+
+/**
+ * "E-Mail korrigieren" for an imported applicant whose email is wrong.
+ *
+ * Re-verifies the Office session (user and branch come only from it),
+ * validates/normalizes the email, and delegates every eligibility rule
+ * to office_correct_applicant_email (imported, onboarding never opened,
+ * invitation not in flight, address not used by another applicant or
+ * pending for another candidate). On success, links already sent to the
+ * previous address are invalidated and the change is audited.
+ *
+ * Never sends an invitation. If one had already been sent to the old
+ * address, the result says so and offers the explicit resend instead.
+ * The email is never logged.
+ */
+export async function correctApplicantEmailAction(
+  inboundCandidateId: string,
+  email: string,
+): Promise<CorrectApplicantEmailActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  if (typeof inboundCandidateId !== "string" || !UUID_PATTERN.test(inboundCandidateId)) {
+    return { success: false, error: APPLICANT_EMAIL_MESSAGES.not_found };
+  }
+
+  const parsed = correctionEmailSchema.safeParse(typeof email === "string" ? email : "");
+  if (!parsed.success) {
+    return { success: false, error: INVALID_EMAIL_MESSAGE };
+  }
+
+  let result;
+  try {
+    result = await recordApplicantEmailCorrection(inboundCandidateId, parsed.data, session.userId, session.branch);
+  } catch {
+    return { success: false, error: APPLICANT_EMAIL_MESSAGES.not_found };
+  }
+
+  if (result.outcome === "unchanged") {
+    return {
+      success: true,
+      message: "Die E-Mail-Adresse ist bereits hinterlegt – es wurde nichts geändert.",
+      email: parsed.data,
+      resendAvailable: false,
+    };
+  }
+  if (result.outcome !== "recorded") {
+    return { success: false, error: APPLICANT_EMAIL_MESSAGES[result.outcome] ?? APPLICANT_EMAIL_MESSAGES.not_found };
+  }
+
+  return {
+    success: true,
+    email: parsed.data,
+    resendAvailable: result.invitationWasSent,
+    message: result.invitationWasSent
+      ? "E-Mail-Adresse korrigiert. Die bisherige Einladung ging an die alte Adresse; ihr Link ist jetzt ungültig. Es wurde keine neue Einladung versendet – bitte „Neue Einladung senden“ verwenden."
+      : "E-Mail-Adresse korrigiert. Es wurde keine Einladung versendet – bitte „Einladung senden“ verwenden, wenn die Einladung jetzt rausgehen soll.",
+  };
+}
+
+/**
+ * "Neue Einladung senden" after the email was corrected following an
+ * already-sent invitation. office_request_zvoove_invitation_resend checks
+ * branch and every condition under row locks and makes the invitation
+ * sendable once; the send itself goes through the existing invitation
+ * service (new attempt, new token, corrected address). A second click
+ * finds the conditions no longer met and sends nothing.
+ */
+export async function resendInvitationAction(inboundCandidateId: string): Promise<SendInvitationActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  if (typeof inboundCandidateId !== "string" || !UUID_PATTERN.test(inboundCandidateId)) {
+    return { success: false, error: SEND_NOT_AVAILABLE_MESSAGE };
+  }
+
+  let applicantId: string | null;
+  try {
+    applicantId = await requestInvitationResend(inboundCandidateId, session.userId, session.branch);
+  } catch {
+    return { success: false, error: SEND_NOT_AVAILABLE_MESSAGE };
+  }
+  if (applicantId === null) {
+    return { success: false, error: SEND_NOT_AVAILABLE_MESSAGE };
+  }
+
+  const outcome = await sendInvitation(applicantId);
+  const message = invitationOutcomeMessage(outcome);
+  return outcome === "sent" ? { success: true, message } : { success: false, error: message };
 }

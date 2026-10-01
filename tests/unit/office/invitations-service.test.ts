@@ -7,7 +7,12 @@ vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({ rpc: rpcMock }),
 }));
 
-import { listOfficeInvitations, recordInboundEmailCorrection } from "@/lib/office/invitations-service";
+import {
+  listOfficeInvitations,
+  recordApplicantEmailCorrection,
+  recordInboundEmailCorrection,
+  requestInvitationResend,
+} from "@/lib/office/invitations-service";
 import { buildOfficeInvitationListHref, parseOfficeInvitationListParams } from "@/lib/office/invitation-list-params";
 
 beforeEach(() => {
@@ -41,6 +46,9 @@ const RPC_ITEM = {
   corrected_email: null,
   corrected_at: null,
   corrected_by_name: null,
+  correction_kind: null,
+  onboarding_started: false,
+  email_corrected_after_sent: false,
   category: "sent",
 };
 
@@ -125,5 +133,55 @@ describe("parseOfficeInvitationListParams / buildOfficeInvitationListHref", () =
       "/office/invitations?q=a+b&category=sent&page=2",
     );
     expect(buildOfficeInvitationListHref({ page: 1 })).toBe("/office/invitations");
+  });
+});
+
+describe("recordApplicantEmailCorrection", () => {
+  test("passes ids/branch to the RPC and maps the outcome", async () => {
+    rpcMock.mockResolvedValue({ data: [{ outcome: "recorded", invitation_was_sent: true }], error: null });
+    await expect(recordApplicantEmailCorrection("c1", "x@example.invalid", "u1", "Mannheim")).resolves.toEqual({
+      outcome: "recorded",
+      invitationWasSent: true,
+    });
+    expect(rpcMock).toHaveBeenCalledWith("office_correct_applicant_email", {
+      p_inbound_candidate_id: "c1",
+      p_email: "x@example.invalid",
+      p_office_user_id: "u1",
+      p_office_branch: "Mannheim",
+    });
+  });
+
+  test("P0002 maps to not_found; other errors throw without logging the email", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock.mockResolvedValueOnce({ data: null, error: { code: "P0002" } });
+    await expect(recordApplicantEmailCorrection("c1", "x@example.invalid", "u1", "Mannheim")).resolves.toEqual({
+      outcome: "not_found",
+      invitationWasSent: false,
+    });
+    rpcMock.mockResolvedValueOnce({ data: null, error: { code: "P0004", message: "invalid email" } });
+    await expect(recordApplicantEmailCorrection("c1", "x@example.invalid", "u1", "Mannheim")).rejects.toThrow();
+    expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain("x@example.invalid");
+  });
+
+  test("an unexpected outcome throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock.mockResolvedValue({ data: [{ outcome: "merged" }], error: null });
+    await expect(recordApplicantEmailCorrection("c1", "x@example.invalid", "u1", "Mannheim")).rejects.toThrow();
+  });
+});
+
+describe("requestInvitationResend", () => {
+  test("returns the applicant id when available, null otherwise", async () => {
+    rpcMock.mockResolvedValueOnce({ data: [{ applicant_id: "a1" }], error: null });
+    await expect(requestInvitationResend("c1", "u1", "Mannheim")).resolves.toBe("a1");
+    expect(rpcMock).toHaveBeenCalledWith("office_request_zvoove_invitation_resend", {
+      p_inbound_candidate_id: "c1",
+      p_office_user_id: "u1",
+      p_office_branch: "Mannheim",
+    });
+    rpcMock.mockResolvedValueOnce({ data: [], error: null });
+    await expect(requestInvitationResend("c1", "u1", "Mannheim")).resolves.toBeNull();
+    rpcMock.mockResolvedValueOnce({ data: null, error: { code: "P0002" } });
+    await expect(requestInvitationResend("c1", "u1", "Mannheim")).resolves.toBeNull();
   });
 });

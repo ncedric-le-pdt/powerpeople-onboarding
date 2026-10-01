@@ -2,7 +2,17 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { mockVerifyOfficeSession, mockRecordCorrection, mockProcessCandidate, mockSendInvitation, mockGetDetail } = vi.hoisted(() => ({
+const {
+  mockVerifyOfficeSession,
+  mockRecordCorrection,
+  mockProcessCandidate,
+  mockSendInvitation,
+  mockGetDetail,
+  mockRecordApplicantCorrection,
+  mockRequestResend,
+} = vi.hoisted(() => ({
+  mockRecordApplicantCorrection: vi.fn(),
+  mockRequestResend: vi.fn(),
   mockVerifyOfficeSession: vi.fn(),
   mockRecordCorrection: vi.fn(),
   mockProcessCandidate: vi.fn(),
@@ -15,6 +25,8 @@ vi.mock("@/lib/office/session", () => ({
 }));
 vi.mock("@/lib/office/invitations-service", () => ({
   recordInboundEmailCorrection: mockRecordCorrection,
+  recordApplicantEmailCorrection: mockRecordApplicantCorrection,
+  requestInvitationResend: mockRequestResend,
 }));
 vi.mock("@/lib/zvoove/inbound/processing-service", () => ({
   processZvooveInboundCandidate: mockProcessCandidate,
@@ -26,7 +38,12 @@ vi.mock("@/lib/office/applicant-detail-service", () => ({
   getOfficeApplicantDetail: mockGetDetail,
 }));
 
-import { correctInboundEmailAction, sendInvitationAction } from "@/app/office/(dashboard)/invitations/actions";
+import {
+  correctApplicantEmailAction,
+  correctInboundEmailAction,
+  resendInvitationAction,
+  sendInvitationAction,
+} from "@/app/office/(dashboard)/invitations/actions";
 
 const CANDIDATE_ID = "aaaaaaaa-1111-1111-1111-111111111111";
 const SESSION = { valid: true, userId: "office-user-1", email: "office@example.invalid", fullName: "Office", branch: "Mannheim" };
@@ -37,6 +54,8 @@ beforeEach(() => {
   mockProcessCandidate.mockReset();
   mockSendInvitation.mockReset();
   mockGetDetail.mockReset();
+  mockRecordApplicantCorrection.mockReset();
+  mockRequestResend.mockReset();
 });
 
 describe("correctInboundEmailAction (Ticket P1-C)", () => {
@@ -223,5 +242,121 @@ describe("sendInvitationAction", () => {
     expect(mockSendInvitation).toHaveBeenCalledWith(APPLICANT_ID);
     expect(result.success).toBe(success);
     expect(JSON.stringify(result)).toContain(text);
+  });
+});
+
+describe("correctApplicantEmailAction", () => {
+  test("Office authorization: an invalid session changes nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ valid: false });
+    const result = await correctApplicantEmailAction(CANDIDATE_ID, "new@example.invalid");
+    expect(result.success).toBe(false);
+    expect(mockRecordApplicantCorrection).not.toHaveBeenCalled();
+  });
+
+  test.each(["", "no-at-sign", "a@"])("invalid email %j is rejected before any write", async (email) => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    const result = await correctApplicantEmailAction(CANDIDATE_ID, email);
+    expect(result).toEqual({ success: false, error: "Bitte geben Sie eine gültige E-Mail-Adresse ein." });
+    expect(mockRecordApplicantCorrection).not.toHaveBeenCalled();
+  });
+
+  test("a malformed candidate id is rejected before any write", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    expect((await correctApplicantEmailAction("x", "new@example.invalid")).success).toBe(false);
+    expect(mockRecordApplicantCorrection).not.toHaveBeenCalled();
+  });
+
+  test("normalizes and records with the session's own user/branch, and never sends an invitation", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ ...SESSION, branch: "Hannover" });
+    mockRecordApplicantCorrection.mockResolvedValue({ outcome: "recorded", invitationWasSent: false });
+
+    const result = await correctApplicantEmailAction(CANDIDATE_ID, "  New@Example.INVALID ");
+
+    expect(mockRecordApplicantCorrection).toHaveBeenCalledWith(CANDIDATE_ID, "new@example.invalid", "office-user-1", "Hannover");
+    expect(result).toEqual({
+      success: true,
+      email: "new@example.invalid",
+      resendAvailable: false,
+      message: expect.stringContaining("keine Einladung versendet"),
+    });
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+    expect(mockRequestResend).not.toHaveBeenCalled();
+  });
+
+  test("after an already-sent invitation: no resend, but the explicit resend is offered", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockRecordApplicantCorrection.mockResolvedValue({ outcome: "recorded", invitationWasSent: true });
+
+    const result = await correctApplicantEmailAction(CANDIDATE_ID, "new@example.invalid");
+
+    expect(result).toMatchObject({ success: true, resendAvailable: true, message: expect.stringContaining("Link ist jetzt ungültig") });
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+  });
+
+  test("the same email is reported as unchanged", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockRecordApplicantCorrection.mockResolvedValue({ outcome: "unchanged", invitationWasSent: false });
+    expect(await correctApplicantEmailAction(CANDIDATE_ID, "same@example.invalid")).toMatchObject({
+      success: true,
+      resendAvailable: false,
+      message: expect.stringContaining("nichts geändert"),
+    });
+  });
+
+  test.each([
+    ["email_in_use", "bereits einer anderen Bewerbung zugeordnet"],
+    ["onboarding_started", "Onboarding wurde bereits"],
+    ["invitation_in_flight", "gerade versendet"],
+    ["not_correctable", "nicht geändert werden"],
+    ["not_found", "nicht geändert werden"],
+  ])("%s is refused with a clear message", async (outcome, text) => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockRecordApplicantCorrection.mockResolvedValue({ outcome, invitationWasSent: false });
+    const result = await correctApplicantEmailAction(CANDIDATE_ID, "new@example.invalid");
+    expect(result).toEqual({ success: false, error: expect.stringContaining(text) });
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+  });
+
+  test("never logs the email on failure", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockRecordApplicantCorrection.mockRejectedValue(new Error("secret@example.invalid boom"));
+    const result = await correctApplicantEmailAction(CANDIDATE_ID, "secret@example.invalid");
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain("secret@example.invalid");
+  });
+});
+
+describe("resendInvitationAction", () => {
+  test("Office authorization: an invalid session sends nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ valid: false });
+    expect((await resendInvitationAction(CANDIDATE_ID)).success).toBe(false);
+    expect(mockRequestResend).not.toHaveBeenCalled();
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+  });
+
+  test("not available (conditions not met / other branch / unknown) sends nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ ...SESSION, branch: "Hannover" });
+    mockRequestResend.mockResolvedValue(null);
+    expect((await resendInvitationAction(CANDIDATE_ID)).success).toBe(false);
+    expect(mockRequestResend).toHaveBeenCalledWith(CANDIDATE_ID, "office-user-1", "Hannover");
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+  });
+
+  test("available: prepares once and sends exactly one invitation through the existing service", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockRequestResend.mockResolvedValue("applicant-9");
+    mockSendInvitation.mockResolvedValue({ outcome: "sent" });
+
+    expect(await resendInvitationAction(CANDIDATE_ID)).toEqual({ success: true, message: "Die Einladung wurde versendet." });
+    expect(mockSendInvitation).toHaveBeenCalledTimes(1);
+    expect(mockSendInvitation).toHaveBeenCalledWith("applicant-9");
+  });
+
+  test("a failed send after preparing is reported", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockRequestResend.mockResolvedValue("applicant-9");
+    mockSendInvitation.mockResolvedValue({ outcome: "failed" });
+    expect(await resendInvitationAction(CANDIDATE_ID)).toEqual({ success: false, error: expect.stringContaining("fehlgeschlagen") });
   });
 });

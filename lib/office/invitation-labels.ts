@@ -189,3 +189,50 @@ export function canSendInvitation(item: OfficeInvitationListItem): boolean {
   }
   return item.invitationStatus === "failed" && item.invitationErrorCode !== "applicant_no_longer_eligible";
 }
+
+/**
+ * "E-Mail korrigieren" for an imported applicant: only while nobody has
+ * opened the onboarding yet and no send is in flight. The RPC enforces
+ * the same rules server-side; this only decides what Office is offered.
+ * Not-yet-imported candidates are not editable here (the Zvoove email is
+ * used at import; email_missing has its own form), and identity_conflict
+ * is never resolved here.
+ */
+export function canEditApplicantEmail(item: OfficeInvitationListItem): boolean {
+  return (
+    item.inboundStatus === "imported" &&
+    item.applicantId !== null &&
+    item.applicantStatus === "in_progress" &&
+    !item.onboardingStarted &&
+    item.invitationStatus !== "claimed"
+  );
+}
+
+/**
+ * "Neue Einladung senden": the email was corrected after the invitation
+ * had already gone to the previous address, and the onboarding has not
+ * been opened. Server-side, office_request_zvoove_invitation_resend
+ * re-checks every condition and allows it once.
+ */
+export function canResendInvitation(item: OfficeInvitationListItem): boolean {
+  return (
+    item.invitationStatus === "sent" &&
+    item.emailCorrectedAfterSent &&
+    item.applicantStatus === "in_progress" &&
+    !item.onboardingStarted
+  );
+}
+
+/** Why an imported applicant's email cannot be edited here, or null. */
+export function emailCorrectionBlockedReason(item: OfficeInvitationListItem): string | null {
+  if (item.inboundStatus !== "imported" || item.applicantId === null || canEditApplicantEmail(item)) {
+    return null;
+  }
+  if (item.onboardingStarted || item.applicantStatus !== "in_progress") {
+    return "E-Mail-Korrektur nur über den Support: das Onboarding wurde bereits begonnen.";
+  }
+  if (item.invitationStatus === "claimed") {
+    return "Die Einladung wird gerade versendet.";
+  }
+  return null;
+}

@@ -32,6 +32,12 @@ export type OfficeInvitationListItem = {
   correctedAt: string | null;
   /** office_users.full_name, resolved by the RPC — never a raw id. */
   correctedByName: string | null;
+  /** Which kind the newest correction was: import-time override or applicant email correction. */
+  correctionKind: "inbound_missing_email" | "applicant_email" | null;
+  /** Someone already opened the onboarding (a link was used) or progressed past step 1. */
+  onboardingStarted: boolean;
+  /** The applicant email was corrected after the invitation had been sent to the previous address. */
+  emailCorrectedAfterSent: boolean;
   category: InvitationCategory;
 };
 
@@ -69,6 +75,9 @@ type RpcItem = {
   corrected_email: string | null;
   corrected_at: string | null;
   corrected_by_name: string | null;
+  correction_kind: "inbound_missing_email" | "applicant_email" | null;
+  onboarding_started: boolean | null;
+  email_corrected_after_sent: boolean | null;
   category: InvitationCategory;
 };
 
@@ -138,6 +147,9 @@ export async function listOfficeInvitations(
       correctedEmail: item.corrected_email,
       correctedAt: item.corrected_at,
       correctedByName: item.corrected_by_name,
+      correctionKind: item.correction_kind ?? null,
+      onboardingStarted: item.onboarding_started === true,
+      emailCorrectedAfterSent: item.email_corrected_after_sent === true,
       category: item.category,
     })),
     totalCount: Number(row.total_count),
@@ -183,4 +195,89 @@ export async function recordInboundEmailCorrection(
 
   console.error("Failed to record inbound email correction", { code: "UNEXPECTED_RESPONSE_SHAPE" });
   throw new Error("Failed to record inbound email correction");
+}
+
+export type ApplicantEmailCorrectionOutcome =
+  | "recorded"
+  | "unchanged"
+  | "email_in_use"
+  | "onboarding_started"
+  | "invitation_in_flight"
+  | "not_correctable"
+  | "not_found";
+
+const APPLICANT_CORRECTION_OUTCOMES = new Set<string>([
+  "recorded",
+  "unchanged",
+  "email_in_use",
+  "onboarding_started",
+  "invitation_in_flight",
+  "not_correctable",
+]);
+
+/**
+ * Corrects an imported applicant's email via office_correct_applicant_email.
+ * The RPC decides eligibility (imported, in_progress, onboarding never
+ * opened, invitation not in flight), refuses addresses in use, invalidates
+ * outstanding links and audits the change. It never sends anything.
+ * invitationWasSent reports that a previous invitation had already been
+ * sent to the old address and was not resent. Never logs the email.
+ */
+export async function recordApplicantEmailCorrection(
+  inboundCandidateId: string,
+  normalizedEmail: string,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<{ outcome: ApplicantEmailCorrectionOutcome; invitationWasSent: boolean }> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_correct_applicant_email", {
+    p_inbound_candidate_id: inboundCandidateId,
+    p_email: normalizedEmail,
+    p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    if (error.code === "P0002") {
+      return { outcome: "not_found", invitationWasSent: false };
+    }
+    console.error("Failed to record applicant email correction", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to record applicant email correction");
+  }
+
+  const row = (data as { outcome: string; invitation_was_sent: boolean | null }[] | null)?.[0];
+  if (!row || !APPLICANT_CORRECTION_OUTCOMES.has(row.outcome)) {
+    console.error("Failed to record applicant email correction", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to record applicant email correction");
+  }
+  return { outcome: row.outcome as ApplicantEmailCorrectionOutcome, invitationWasSent: row.invitation_was_sent === true };
+}
+
+/**
+ * Prepares a new invitation after the applicant email was corrected
+ * following an already-sent invitation (office_request_zvoove_invitation_resend).
+ * Returns the applicant id to send to, or null when a resend is not
+ * available (conditions not met, other branch, unknown candidate).
+ */
+export async function requestInvitationResend(
+  inboundCandidateId: string,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<string | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_request_zvoove_invitation_resend", {
+    p_inbound_candidate_id: inboundCandidateId,
+    p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    if (error.code === "P0002") {
+      return null;
+    }
+    console.error("Failed to request invitation resend", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to request invitation resend");
+  }
+
+  return (data as { applicant_id: string }[] | null)?.[0]?.applicant_id ?? null;
 }
