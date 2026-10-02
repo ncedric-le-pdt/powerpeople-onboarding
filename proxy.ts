@@ -8,14 +8,19 @@ import { getSupabaseInternalUrl } from "@/lib/supabase/urls";
 // mechanism, same execution model, new file name and export name.
 
 const OFFICE_LOGIN_PATH = "/office/login";
+const LOHN_LOGIN_PATH = "/lohn/login";
 
 function isProtectedOfficePath(pathname: string): boolean {
   return pathname.startsWith("/office") && pathname !== OFFICE_LOGIN_PATH;
 }
 
+function isProtectedLohnPath(pathname: string): boolean {
+  return pathname.startsWith("/lohn") && pathname !== LOHN_LOGIN_PATH;
+}
+
 /**
  * Optimistic check only: redirects an unauthenticated visitor away from
- * a protected /office/* route before it renders. This is NOT the
+ * a protected /office/* or /lohn/* route before it renders. This is NOT the
  * authorization check — it never looks at office_users, only "is there a
  * valid (refreshed) Supabase session at all". lib/office/session.ts's
  * verifyOfficeSession() is the authoritative gate, called independently
@@ -74,9 +79,16 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(OFFICE_LOGIN_PATH, request.url));
   }
 
+  // The same optimistic redirect for the separate Lohn area. Whether a
+  // signed-in visitor is actually a Lohn user is decided by
+  // verifyLohnSession() (lib/lohn/session.ts), never here.
+  if (!user && isProtectedLohnPath(request.nextUrl.pathname)) {
+    return NextResponse.redirect(new URL(LOHN_LOGIN_PATH, request.url));
+  }
+
   return response;
 }
 
 export const config = {
-  matcher: ["/office/:path*"],
+  matcher: ["/office/:path*", "/lohn/:path*"],
 };

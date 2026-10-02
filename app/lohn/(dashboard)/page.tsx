@@ -1,0 +1,71 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Card } from "@/components/ui/card";
+import { LohnKpiCards } from "@/components/lohn/lohn-kpi-cards";
+import { LohnReviewRows } from "@/components/lohn/lohn-review-rows";
+import { DashboardSection } from "@/components/office/dashboard-section";
+import {
+  getLohnReviewCounts,
+  listLohnReviews,
+  LOHN_DASHBOARD_LIST_SIZE,
+} from "@/lib/lohn/review-service";
+import { resolveLohnUser } from "@/lib/lohn/session";
+
+export const metadata: Metadata = {
+  title: "Lohn Dashboard | PowerPeople",
+};
+
+// Server Component only. Counts and both lists come from branch-scoped
+// lohn_* RPCs; a failed load throws to app/lohn/error.tsx instead of
+// rendering as quiet zeros.
+export default async function LohnDashboardPage() {
+  const user = await resolveLohnUser();
+  if (!user.valid) {
+    return null;
+  }
+
+  const [counts, exported, completed] = await Promise.all([
+    getLohnReviewCounts(user.userId),
+    listLohnReviews(user.userId, "exported", 1, LOHN_DASHBOARD_LIST_SIZE),
+    listLohnReviews(user.userId, "completed", 1, LOHN_DASHBOARD_LIST_SIZE),
+  ]);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <h1 className="text-xl font-semibold text-brand-charcoal">Lohn Dashboard</h1>
+        <p className="mt-1 text-sm text-brand-muted">
+          Prüfen Sie die nach Zvoove exportierten Daten und Dokumente.
+        </p>
+      </div>
+
+      <LohnKpiCards counts={counts} />
+
+      <DashboardSection
+        title="Exportiert"
+        emptyMessage="Keine Bewerber:innen zur Prüfung."
+        isEmpty={exported.items.length === 0}
+      >
+        <LohnReviewRows items={exported.items} />
+      </DashboardSection>
+
+      <DashboardSection
+        title="Erledigt"
+        emptyMessage="Noch keine erledigten Bewerber:innen."
+        isEmpty={completed.items.length === 0}
+      >
+        <LohnReviewRows items={completed.items} />
+      </DashboardSection>
+      {counts.recent > 0 && (
+        <Card className="p-4 text-sm text-brand-charcoal sm:p-5">
+          {counts.recent === 1
+            ? "Bei 1 bereits erledigten Bewerber:in wurde seitdem ein weiteres Dokument exportiert."
+            : `Bei ${counts.recent} bereits erledigten Bewerber:innen wurde seitdem ein weiteres Dokument exportiert.`}{" "}
+          <Link href="/lohn/recent" className="font-semibold text-brand-pink underline-offset-2 hover:underline">
+            Zu „Zuletzt“
+          </Link>
+        </Card>
+      )}
+    </div>
+  );
+}
