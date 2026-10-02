@@ -22,6 +22,12 @@ type ReviewableDocumentRowProps = {
   exportState?: DocumentExportState | null;
   /** This rejected document's rejection email failed or went stale and can be retried. */
   notificationUnsent?: boolean;
+  /**
+   * Lohn rejected this (Office-verified, exported) version; its Office
+   * status stays "Geprüft"/"Exportiert" for the history and this marker
+   * shows the additional fact. Null/undefined when Lohn did not reject it.
+   */
+  lohnRejectionReason?: string | null;
 };
 
 const OVERRIDE_TONE_STYLES = {
@@ -58,6 +64,7 @@ export function ReviewableDocumentRow({
   columnCount,
   exportState = null,
   notificationUnsent = false,
+  lohnRejectionReason = null,
 }: ReviewableDocumentRowProps) {
   const [override, setOverride] = useState<ReviewedOverride | null>(null);
   const { reportReviewed, exportStates } = useApplicantExportState();
@@ -102,6 +109,14 @@ export function ReviewableDocumentRow({
           />
         </td>
       </tr>
+      {lohnRejectionReason !== null && (
+        <tr>
+          <td colSpan={columnCount} className="pb-2 pl-0 pr-4 text-sm">
+            <span className="font-medium text-red-700">Von Lohn abgelehnt: </span>
+            <span className="text-brand-charcoal">{displayValue(lohnRejectionReason)}</span>
+          </td>
+        </tr>
+      )}
       {status === "rejected" && rejectionReason && (
         <tr>
           <td colSpan={columnCount} className="pb-2 pl-0 pr-4 text-sm">

@@ -16,6 +16,7 @@ import {
   getOfficeApplicantDocumentHistory,
   listUnsentRejectionNotificationDocumentIds,
 } from "@/lib/office/document-review-service";
+import { listLohnRejectedDocuments } from "@/lib/office/lohn-rejection-service";
 import { getOfficeDocumentExportStates } from "@/lib/office/document-export-state-service";
 import { ApplicantExportStateProvider } from "@/components/office/applicant-export-state";
 import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
@@ -106,12 +107,13 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
   const { detail } = result;
   const history = await getOfficeApplicantDocumentHistory(applicantId, session.branch);
   const navigationContext = parseApplicantNavigationContext(await searchParams);
-  const [workflow, workflowHistory, navigation, documentExportStates, unsentRejectionNotifications] = await Promise.all([
+  const [workflow, workflowHistory, navigation, documentExportStates, unsentRejectionNotifications, lohnRejections] = await Promise.all([
     getOfficeApplicantWorkflow(applicantId, session.branch),
     getOfficeApplicantWorkflowHistory(applicantId, session.branch),
     loadNavigation(applicantId, session.branch, navigationContext),
     getOfficeDocumentExportStates(applicantId, session.branch),
     listUnsentRejectionNotificationDocumentIds(applicantId, session.branch),
+    listLohnRejectedDocuments(applicantId),
   ]);
 
   return (
@@ -136,6 +138,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           exportStates={documentExportStates}
           workflowStatus={workflow?.status ?? null}
           unsentRejectionNotificationDocumentIds={unsentRejectionNotifications}
+          lohnRejections={lohnRejections}
         />
         <ApplicantSubmissionSection detail={detail} />
       </div>

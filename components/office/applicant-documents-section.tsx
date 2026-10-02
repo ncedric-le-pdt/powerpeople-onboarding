@@ -22,6 +22,8 @@ type ApplicantDocumentsSectionProps = {
   workflowStatus?: OfficeWorkflowStatus | null;
   /** Rejected documents whose rejection email still needs sending (failed/stale). */
   unsentRejectionNotificationDocumentIds?: string[];
+  /** Document id -> Lohn's rejection reason, for versions Lohn rejected after Office verified them. */
+  lohnRejections?: Record<string, string>;
 };
 
 const TABLE_COLUMN_COUNT = 5;
@@ -59,6 +61,7 @@ export function ApplicantDocumentsSection({
   exportStates = null,
   workflowStatus = null,
   unsentRejectionNotificationDocumentIds = [],
+  lohnRejections = {},
 }: ApplicantDocumentsSectionProps) {
   const historyByRequirement = new Map<string, OfficeDocumentHistoryItem[]>();
   for (const item of history) {
@@ -148,6 +151,7 @@ export function ApplicantDocumentsSection({
                       applicantId={applicantId}
                       document={document}
                       columnCount={TABLE_COLUMN_COUNT}
+                      lohnRejectionReason={document.documentId ? (lohnRejections[document.documentId] ?? null) : null}
                       notificationUnsent={
                         document.documentId !== null && unsentRejectionNotificationDocumentIds.includes(document.documentId)
                       }
@@ -184,6 +188,12 @@ export function ApplicantDocumentsSection({
                                         </span>
                                       )}
                                     </>
+                                  )}
+                                  {lohnRejections[entry.documentId] !== undefined && (
+                                    <span className="text-red-700">
+                                      {" "}
+                                      · Von Lohn abgelehnt ({displayValue(lohnRejections[entry.documentId])})
+                                    </span>
                                   )}
                                   {entry.verifiedAt && !entry.rejectedAt && (
                                     <span className="text-brand-muted">

@@ -1,0 +1,496 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { toPublicStorageUrl } from "@/lib/supabase/urls";
+import {
+  deliverRejectionNotification,
+  type RejectionNotificationStatus,
+  type RejectRpcRow,
+} from "@/lib/office/document-review-service";
+
+// Every function takes the Lohn user's id from the verified session
+// (lib/lohn/session.ts). It is never combined with a caller-supplied
+// branch: the lohn_* RPCs resolve the branch from lohn_users themselves
+// and fail closed (42501) for an id that is not a Lohn user.
+
+const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
+const STALE_STATE_ERROR_MESSAGE =
+  "Dieses Dokument befindet sich nicht mehr in einem prüfbaren Zustand. Bitte laden Sie die Seite neu.";
+const EXPORT_RUNNING_ERROR_MESSAGE =
+  "Für diese Person läuft gerade ein Zvoove-Export. Bitte versuchen Sie es in einigen Minuten erneut.";
+const INVALID_REASON_ERROR_MESSAGE = "Bitte geben Sie einen gültigen Ablehnungsgrund an.";
+const NOT_AVAILABLE_ERROR_MESSAGE = "Diese Bewerber:in steht nicht mehr zur Prüfung an. Bitte laden Sie die Seite neu.";
+
+const DOCUMENT_BUCKET = "applicant-documents";
+const DOWNLOAD_URL_EXPIRY_SECONDS = 300;
+const MAX_REJECTION_REASON_LENGTH = 1000;
+
+export const LOHN_LIST_PAGE_SIZE = 25;
+export const LOHN_DASHBOARD_LIST_SIZE = 5;
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidLohnUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+export type LohnReviewState = "exported" | "recent" | "completed";
+
+export function isLohnReviewState(value: string): value is LohnReviewState {
+  return value === "exported" || value === "recent" || value === "completed";
+}
+
+export type LohnReviewCounts = { exported: number; recent: number; completed: number };
+
+export type LohnReviewListItem = {
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  state: LohnReviewState;
+  exportedAt: string | null;
+  lastCompletedAt: string | null;
+  lastDocumentExportAt: string | null;
+  newDocumentCount: number;
+  activityAt: string | null;
+};
+
+export type LohnReviewList = {
+  items: LohnReviewListItem[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+};
+
+type ListRpcItem = {
+  applicant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  state: LohnReviewState;
+  exported_at: string | null;
+  last_completed_at: string | null;
+  last_document_export_at: string | null;
+  new_document_count: number;
+  activity_at: string | null;
+};
+
+export function parseLohnListPage(raw: string | string[] | undefined): number {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (!value || !/^\d{1,6}$/.test(value)) return 1;
+  const page = Number.parseInt(value, 10);
+  return page >= 1 ? page : 1;
+}
+
+export async function getLohnReviewCounts(lohnUserId: string): Promise<LohnReviewCounts> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_get_review_counts", { p_lohn_user_id: lohnUserId });
+
+  if (error) {
+    console.error("Failed to load lohn review counts", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to load lohn review counts");
+  }
+
+  const row = ((data ?? []) as { exported_count: number | string; recent_count: number | string; completed_count: number | string }[])[0];
+  if (!row) {
+    throw new Error("Failed to load lohn review counts");
+  }
+
+  return {
+    exported: Number(row.exported_count),
+    recent: Number(row.recent_count),
+    completed: Number(row.completed_count),
+  };
+}
+
+export async function listLohnReviews(
+  lohnUserId: string,
+  state: LohnReviewState,
+  page: number,
+  pageSize: number = LOHN_LIST_PAGE_SIZE,
+): Promise<LohnReviewList> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_list_reviews", {
+    p_lohn_user_id: lohnUserId,
+    p_state: state,
+    p_page: page,
+    p_page_size: pageSize,
+  });
+
+  if (error) {
+    console.error("Failed to list lohn reviews", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to list lohn reviews");
+  }
+
+  const row = ((data ?? []) as { items: unknown; total_count: number | string }[])[0];
+  if (!row) {
+    throw new Error("Failed to list lohn reviews");
+  }
+
+  const items = ((row.items ?? []) as ListRpcItem[]).map((item) => ({
+    applicantId: item.applicant_id,
+    firstName: item.first_name,
+    lastName: item.last_name,
+    state: item.state,
+    exportedAt: item.exported_at,
+    lastCompletedAt: item.last_completed_at,
+    lastDocumentExportAt: item.last_document_export_at,
+    newDocumentCount: item.new_document_count,
+    activityAt: item.activity_at,
+  }));
+
+  return { items, totalCount: Number(row.total_count), page, pageSize };
+}
+
+export type LohnApplicantReview = {
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  email: string;
+  personalnummer: string | null;
+  zvooveResourceType: "candidate" | "employee" | null;
+  state: LohnReviewState;
+  exportedAt: string | null;
+  lastCompletedAt: string | null;
+  lastCompletedByName: string | null;
+  newDocumentCount: number;
+};
+
+export type GetLohnApplicantReviewResult =
+  | { status: "found"; review: LohnApplicantReview }
+  | { status: "not_found" };
+
+/**
+ * `not_found` covers a missing applicant, an applicant in another
+ * branch and an applicant that is not (or no longer) a Lohn work item —
+ * the database deliberately does not distinguish them. Anything else
+ * (including 42501 for a non-Lohn caller) throws.
+ */
+export async function getLohnApplicantReview(
+  lohnUserId: string,
+  applicantId: string,
+): Promise<GetLohnApplicantReviewResult> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_get_applicant_review", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+  });
+
+  if (error) {
+    if (error.code === "P0002") {
+      return { status: "not_found" };
+    }
+    console.error("Failed to load lohn applicant review", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to load lohn applicant review");
+  }
+
+  const row = ((data ?? []) as {
+    applicant_id: string;
+    first_name: string | null;
+    last_name: string | null;
+    email: string;
+    personalnummer: string | null;
+    zvoove_resource_type: "candidate" | "employee" | null;
+    state: LohnReviewState;
+    exported_at: string | null;
+    last_completed_at: string | null;
+    last_completed_by_name: string | null;
+    new_document_count: number;
+  }[])[0];
+
+  if (!row) {
+    return { status: "not_found" };
+  }
+
+  return {
+    status: "found",
+    review: {
+      applicantId: row.applicant_id,
+      firstName: row.first_name,
+      lastName: row.last_name,
+      email: row.email,
+      personalnummer: row.personalnummer,
+      zvooveResourceType: row.zvoove_resource_type,
+      state: row.state,
+      exportedAt: row.exported_at,
+      lastCompletedAt: row.last_completed_at,
+      lastCompletedByName: row.last_completed_by_name,
+      newDocumentCount: row.new_document_count,
+    },
+  };
+}
+
+export type LohnDecision = "accepted" | "rejected";
+
+export type LohnReviewDocument = {
+  documentId: string;
+  requirementId: string | null;
+  documentType: string;
+  status: "uploaded" | "verified" | "rejected" | "superseded";
+  isCurrent: boolean;
+  originalFilename: string | null;
+  uploadedAt: string;
+  verifiedAt: string | null;
+  rejectionReason: string | null;
+  exportedAt: string | null;
+  zvooveContactId: number | null;
+  zvooveContactDbId: number | null;
+  /** Lohn already acknowledged this exact exported version at an earlier completion. */
+  isAcknowledged: boolean;
+  lohnDecision: LohnDecision | null;
+  lohnDecisionReason: string | null;
+  lohnDecisionAt: string | null;
+  lohnDecisionByName: string | null;
+  notificationUnsent: boolean;
+};
+
+type DocumentsRpcRow = {
+  document_id: string;
+  requirement_id: string | null;
+  document_type: string;
+  status: LohnReviewDocument["status"];
+  is_current: boolean;
+  original_filename: string | null;
+  uploaded_at: string;
+  verified_at: string | null;
+  rejection_reason: string | null;
+  exported_at: string | null;
+  zvoove_contact_id: number | null;
+  zvoove_contact_db_id: number | null;
+  is_acknowledged: boolean;
+  lohn_decision: LohnDecision | null;
+  lohn_decision_reason: string | null;
+  lohn_decision_at: string | null;
+  lohn_decision_by_name: string | null;
+  notification_unsent: boolean;
+};
+
+export async function getLohnReviewDocuments(lohnUserId: string, applicantId: string): Promise<LohnReviewDocument[]> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_get_review_documents", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+  });
+
+  if (error) {
+    console.error("Failed to load lohn review documents", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to load lohn review documents");
+  }
+
+  return ((data ?? []) as DocumentsRpcRow[]).map((row) => ({
+    documentId: row.document_id,
+    requirementId: row.requirement_id,
+    documentType: row.document_type,
+    status: row.status,
+    isCurrent: row.is_current,
+    originalFilename: row.original_filename,
+    uploadedAt: row.uploaded_at,
+    verifiedAt: row.verified_at,
+    rejectionReason: row.rejection_reason,
+    exportedAt: row.exported_at,
+    zvooveContactId: row.zvoove_contact_id,
+    zvooveContactDbId: row.zvoove_contact_db_id,
+    isAcknowledged: row.is_acknowledged,
+    lohnDecision: row.lohn_decision,
+    lohnDecisionReason: row.lohn_decision_reason,
+    lohnDecisionAt: row.lohn_decision_at,
+    lohnDecisionByName: row.lohn_decision_by_name,
+    notificationUnsent: row.notification_unsent,
+  }));
+}
+
+function mapMutationError(code: string | undefined): string {
+  if (code === "P0003") return STALE_STATE_ERROR_MESSAGE;
+  if (code === "P0002") return NOT_AVAILABLE_ERROR_MESSAGE;
+  if (code === "P0005") return EXPORT_RUNNING_ERROR_MESSAGE;
+  return GENERIC_ERROR_MESSAGE;
+}
+
+export type LohnCompleteReviewResult =
+  | { success: true; changed: boolean }
+  | { success: false; error: string };
+
+/**
+ * "Als erledigt markieren". `seenDocumentIds` are the exported document
+ * versions the page showed; only those are acknowledged (see
+ * lohn_complete_applicant_review). Repeated calls are harmless.
+ */
+export async function completeLohnReview(
+  lohnUserId: string,
+  applicantId: string,
+  seenDocumentIds: string[],
+): Promise<LohnCompleteReviewResult> {
+  if (!isValidLohnUuid(applicantId) || !seenDocumentIds.every(isValidLohnUuid)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_complete_applicant_review", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_acknowledged_document_ids: seenDocumentIds,
+  });
+
+  if (error) {
+    console.error("Failed to complete lohn review", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: mapMutationError(error.code) };
+  }
+
+  const row = ((data ?? []) as { completion_id: string; changed: boolean }[])[0];
+  if (!row) {
+    console.error("Failed to complete lohn review", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true, changed: row.changed };
+}
+
+export type LohnCheckDocumentResult = { success: true } | { success: false; error: string };
+
+export async function checkLohnDocument(
+  lohnUserId: string,
+  applicantId: string,
+  documentId: string,
+): Promise<LohnCheckDocumentResult> {
+  if (!isValidLohnUuid(applicantId) || !isValidLohnUuid(documentId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const supabase = createAdminClient();
+  const { error } = await supabase.rpc("lohn_check_document", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_document_id: documentId,
+  });
+
+  if (error) {
+    console.error("Failed to check lohn document", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: mapMutationError(error.code) };
+  }
+
+  return { success: true };
+}
+
+export type LohnRejectDocumentResult =
+  | { success: true; notification: RejectionNotificationStatus; rejectionReason: string }
+  | { success: false; error: string };
+
+/**
+ * Lohn rejection of an exported document. The database commits the
+ * rejection, the Lohn decision and the Nachreichung-opening reminder in
+ * one transaction; the applicant email (secure hashed token, expiry,
+ * escaped reason) is then sent by the same code path Office rejections
+ * use. A send failure never undoes the rejection and stays retryable.
+ */
+export async function rejectLohnDocument(
+  lohnUserId: string,
+  applicantId: string,
+  documentId: string,
+  rejectionReason: string,
+): Promise<LohnRejectDocumentResult> {
+  if (!isValidLohnUuid(applicantId) || !isValidLohnUuid(documentId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const trimmedReason = rejectionReason.trim();
+  if (trimmedReason === "" || trimmedReason.length > MAX_REJECTION_REASON_LENGTH) {
+    return { success: false, error: INVALID_REASON_ERROR_MESSAGE };
+  }
+
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_reject_document_and_request_replacement", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_document_id: documentId,
+    p_rejection_reason: trimmedReason,
+  });
+
+  if (error) {
+    console.error("Failed to reject lohn document", { code: error.code ?? "UNKNOWN" });
+    if (error.code === "P0004") {
+      return { success: false, error: INVALID_REASON_ERROR_MESSAGE };
+    }
+    return { success: false, error: mapMutationError(error.code) };
+  }
+
+  const row = ((data ?? []) as RejectRpcRow[])[0];
+  if (!row) {
+    console.error("Failed to reject lohn document", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const notification = await deliverRejectionNotification(applicantId, row);
+  return { success: true, notification, rejectionReason: row.rejection_reason };
+}
+
+export type LohnRetryNotificationResult =
+  | { success: true; notification: RejectionNotificationStatus }
+  | { success: false; error: string };
+
+export async function retryLohnRejectionNotification(
+  lohnUserId: string,
+  applicantId: string,
+  documentId: string,
+): Promise<LohnRetryNotificationResult> {
+  if (!isValidLohnUuid(applicantId) || !isValidLohnUuid(documentId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_retry_rejection_notification", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_document_id: documentId,
+  });
+
+  if (error) {
+    console.error("Failed to retry lohn rejection notification", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: mapMutationError(error.code) };
+  }
+
+  const row = ((data ?? []) as RejectRpcRow[])[0];
+  if (!row) {
+    console.error("Failed to retry lohn rejection notification", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true, notification: await deliverRejectionNotification(applicantId, row) };
+}
+
+export type LohnDocumentDownloadResult =
+  | { success: true; signedUrl: string }
+  | { success: false; error: string };
+
+/**
+ * Short-lived signed URL for a document of an applicant in the caller's
+ * branch (authorized by lohn_get_document_storage_path, which also
+ * requires the applicant to be a Lohn work item). The storage path never
+ * leaves the server.
+ */
+export async function getLohnDocumentDownloadUrl(
+  lohnUserId: string,
+  applicantId: string,
+  documentId: string,
+): Promise<LohnDocumentDownloadResult> {
+  if (!isValidLohnUuid(applicantId) || !isValidLohnUuid(documentId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const supabase = createAdminClient();
+  const { data: path, error: pathError } = await supabase.rpc("lohn_get_document_storage_path", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_document_id: documentId,
+  });
+
+  if (pathError || typeof path !== "string") {
+    console.error("Failed to authorize lohn document download", { code: pathError?.code ?? "UNKNOWN" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const { data, error } = await supabase.storage.from(DOCUMENT_BUCKET).createSignedUrl(path, DOWNLOAD_URL_EXPIRY_SECONDS);
+
+  if (error || !data) {
+    console.error("Failed to create lohn document download URL", { code: error?.name ?? "UNKNOWN" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true, signedUrl: toPublicStorageUrl(data.signedUrl) };
+}

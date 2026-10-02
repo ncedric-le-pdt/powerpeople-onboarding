@@ -6,7 +6,12 @@ import { runDocumentExportPhase } from "@/lib/zvoove/outbound/document-export-se
 import { downloadDocumentBytes, loadStoredDocument } from "@/lib/zvoove/outbound/document-bytes";
 import { exportDocumentToCandidate } from "@/lib/zvoove/outbound/candidate-document-adapter";
 import { exportDocumentToEmployee } from "@/lib/zvoove/outbound/employee-document-adapter";
-import { findSettledDocumentExport, getApplicantDocumentsForExport, recordDocumentExportResult } from "@/lib/zvoove/outbound/document-export-rpc";
+import {
+  findSettledDocumentExport,
+  getApplicantDocumentsForExport,
+  getLohnRejectedDocumentIds,
+  recordDocumentExportResult,
+} from "@/lib/zvoove/outbound/document-export-rpc";
 
 vi.mock("@/lib/zvoove/outbound/document-bytes", () => ({
   downloadDocumentBytes: vi.fn(),
@@ -18,6 +23,7 @@ vi.mock("@/lib/zvoove/outbound/employee-document-adapter", () => ({ exportDocume
 vi.mock("@/lib/zvoove/outbound/document-export-rpc", () => ({
   findSettledDocumentExport: vi.fn(),
   getApplicantDocumentsForExport: vi.fn(),
+  getLohnRejectedDocumentIds: vi.fn(),
   recordDocumentExportResult: vi.fn(),
 }));
 
@@ -28,6 +34,7 @@ const mockExportEmployee = vi.mocked(exportDocumentToEmployee);
 const mockFindSettled = vi.mocked(findSettledDocumentExport);
 const mockGetDocuments = vi.mocked(getApplicantDocumentsForExport);
 const mockRecord = vi.mocked(recordDocumentExportResult);
+const mockLohnRejected = vi.mocked(getLohnRejectedDocumentIds);
 
 const PARAMS = {
   claimToken: "claim-1",
@@ -50,6 +57,7 @@ beforeEach(() => {
   mockLoadStored.mockResolvedValue({ storagePath: "path/1", mimeType: "application/pdf", originalFilename: "belehrung.pdf" });
   mockDownload.mockResolvedValue(Buffer.from("bytes"));
   mockFindSettled.mockResolvedValue(null);
+  mockLohnRejected.mockResolvedValue(new Set());
   mockRecord.mockResolvedValue({ recorded: true, id: "export-1" });
 });
 
@@ -412,5 +420,42 @@ describe("runDocumentExportPhase — Ticket P1: retired identity_document is nev
     expect(mockFindSettled.mock.calls.map((call) => call[0].documentRoute)).toEqual(["GB", "IS"]);
     expect(mockExportCandidate).not.toHaveBeenCalled();
     expectIdentityNeverTouched();
+  });
+});
+
+describe("runDocumentExportPhase — Lohn-rejected versions", () => {
+  test("a verified version with a persisted Lohn rejection is never exported (even to a new target)", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockLohnRejected.mockResolvedValue(new Set(["doc-1"]));
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 0 });
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockExportEmployee).not.toHaveBeenCalled();
+    expect(mockFindSettled).not.toHaveBeenCalled();
+  });
+
+  test("only the rejected version is skipped; its verified replacement is still exported", async () => {
+    mockGetDocuments.mockResolvedValue([
+      VERIFIED_GB_DOC,
+      { ...VERIFIED_GB_DOC, requirementId: "req-2", documentType: "residence_permit", documentId: "doc-2" },
+    ]);
+    mockLohnRejected.mockResolvedValue(new Set(["doc-1"]));
+
+    await runDocumentExportPhase(PARAMS);
+
+    const loadedIds = mockLoadStored.mock.calls.map((call) => call[0]);
+    expect(loadedIds).not.toContain("doc-1");
+  });
+
+  test("a failed Lohn-rejection lookup exports nothing (fail closed)", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockLohnRejected.mockResolvedValue(null);
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "phase_error" });
+    expect(mockExportCandidate).not.toHaveBeenCalled();
   });
 });

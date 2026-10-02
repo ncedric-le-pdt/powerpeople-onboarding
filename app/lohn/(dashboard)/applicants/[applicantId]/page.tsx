@@ -1,0 +1,81 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { LohnApplicantHeader } from "@/components/lohn/lohn-applicant-header";
+import { LohnCompleteButton } from "@/components/lohn/lohn-complete-button";
+import { LohnCrossCheck } from "@/components/lohn/lohn-cross-check";
+import { LohnDocumentsSection } from "@/components/lohn/lohn-documents-section";
+import { Card } from "@/components/ui/card";
+import { buildCrossCheck } from "@/lib/lohn/cross-check";
+import { getLohnApplicantReview, getLohnReviewDocuments, isValidLohnUuid } from "@/lib/lohn/review-service";
+import { resolveLohnUser } from "@/lib/lohn/session";
+import { fetchPpExportFields } from "@/lib/zvoove/outbound/pp-fields";
+
+export const metadata: Metadata = {
+  title: "Bewerber:in | PowerPeople Lohn",
+};
+
+type LohnApplicantPageProps = {
+  params: Promise<{ applicantId: string }>;
+};
+
+// Server Component only. An invalid UUID never reaches the database. The
+// review RPC is the authorization boundary: it resolves the caller's
+// branch from lohn_users and answers "not found" identically for a
+// missing applicant, another branch's applicant and an applicant that is
+// not (or no longer) a Lohn work item. The export fields are only read
+// after that check succeeded.
+export default async function LohnApplicantPage({ params }: LohnApplicantPageProps) {
+  const { applicantId } = await params;
+
+  if (!isValidLohnUuid(applicantId)) {
+    notFound();
+  }
+
+  const user = await resolveLohnUser();
+  if (!user.valid) {
+    return null;
+  }
+
+  const result = await getLohnApplicantReview(user.userId, applicantId);
+  if (result.status === "not_found") {
+    notFound();
+  }
+  const { review } = result;
+
+  const [documents, ppFields] = await Promise.all([
+    getLohnReviewDocuments(user.userId, applicantId),
+    fetchPpExportFields(applicantId),
+  ]);
+
+  const seenDocumentIds = documents.filter((doc) => doc.exportedAt !== null).map((doc) => doc.documentId);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <LohnApplicantHeader
+        review={review}
+        action={
+          <LohnCompleteButton
+            applicantId={applicantId}
+            seenDocumentIds={seenDocumentIds}
+            alreadyCompletedBefore={review.lastCompletedAt !== null}
+          />
+        }
+      />
+
+      <section className="flex flex-col gap-3" aria-labelledby="lohn-crosscheck-heading">
+        <h2 id="lohn-crosscheck-heading" className="text-base font-semibold text-brand-charcoal">
+          Exportierte Daten
+        </h2>
+        {ppFields ? (
+          <LohnCrossCheck result={buildCrossCheck(ppFields, review.zvooveResourceType)} />
+        ) : (
+          <Card role="alert" className="p-4 text-sm text-red-600">
+            Die Daten dieser Person konnten nicht geladen werden. Bitte versuchen Sie es erneut.
+          </Card>
+        )}
+      </section>
+
+      <LohnDocumentsSection applicantId={applicantId} documents={documents} />
+    </div>
+  );
+}

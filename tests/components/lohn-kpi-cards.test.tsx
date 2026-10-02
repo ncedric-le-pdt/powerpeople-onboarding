@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import { describe, expect, test } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { LohnKpiCards } from "@/components/lohn/lohn-kpi-cards";
+import { LohnReviewRows } from "@/components/lohn/lohn-review-rows";
+import type { LohnReviewListItem } from "@/lib/lohn/review-service";
+
+describe("LohnKpiCards", () => {
+  test("shows Exportiert, Zuletzt and Erledigt with their counts, each linking to its list", () => {
+    render(<LohnKpiCards counts={{ exported: 4, recent: 2, completed: 9 }} />);
+
+    expect(screen.getByRole("link", { name: /Exportiert/ })).toHaveAttribute("href", "/lohn/exported");
+    expect(screen.getByRole("link", { name: /Zuletzt/ })).toHaveAttribute("href", "/lohn/recent");
+    expect(screen.getByRole("link", { name: /Erledigt/ })).toHaveAttribute("href", "/lohn/completed");
+    expect(screen.getByRole("link", { name: /Exportiert/ })).toHaveTextContent("4");
+    expect(screen.getByRole("link", { name: /Zuletzt/ })).toHaveTextContent("2");
+    expect(screen.getByRole("link", { name: /Erledigt/ })).toHaveTextContent("9");
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+  });
+});
+
+const BASE: LohnReviewListItem = {
+  applicantId: "app-1",
+  firstName: "Anna",
+  lastName: "Beispiel",
+  state: "exported",
+  exportedAt: "2026-10-01T10:00:00Z",
+  lastCompletedAt: null,
+  lastDocumentExportAt: null,
+  newDocumentCount: 0,
+  activityAt: "2026-10-01T10:00:00Z",
+};
+
+describe("LohnReviewRows", () => {
+  test("links each row to the Lohn applicant page, not the Office one", () => {
+    render(<LohnReviewRows items={[BASE]} />);
+    expect(screen.getByRole("link", { name: /Anna Beispiel/ })).toHaveAttribute("href", "/lohn/applicants/app-1");
+  });
+
+  test("describes each state differently, and counts new documents for Zuletzt", () => {
+    render(
+      <LohnReviewRows
+        items={[
+          BASE,
+          { ...BASE, applicantId: "app-2", state: "recent", newDocumentCount: 1 },
+          { ...BASE, applicantId: "app-3", state: "recent", newDocumentCount: 3 },
+          { ...BASE, applicantId: "app-4", state: "completed" },
+        ]}
+      />,
+    );
+    expect(screen.getByText(/^Exportiert /)).toBeInTheDocument();
+    expect(screen.getByText(/1 neues Dokument/)).toBeInTheDocument();
+    expect(screen.getByText(/3 neue Dokumente/)).toBeInTheDocument();
+    expect(screen.getByText(/^Erledigt /)).toBeInTheDocument();
+  });
+});

@@ -100,7 +100,7 @@ export type OfficeRejectDocumentResult =
   | { success: true; document: OfficeReviewedDocumentState; notification: RejectionNotificationStatus }
   | { success: false; error: string };
 
-type RejectRpcRow = {
+export type RejectRpcRow = {
   reminder_id: string | null;
   recipient_email: string | null;
   document_type: string;
@@ -108,7 +108,7 @@ type RejectRpcRow = {
   should_notify: boolean;
 };
 
-async function deliverRejectionNotification(
+export async function deliverRejectionNotification(
   applicantId: string,
   row: RejectRpcRow,
 ): Promise<RejectionNotificationStatus> {

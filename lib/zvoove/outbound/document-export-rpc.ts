@@ -176,3 +176,31 @@ export async function getApplicantDocumentsForExport(
     status: row.status,
   }));
 }
+
+/**
+ * Ids of this applicant's document versions that Lohn has rejected
+ * (lohn_document_checks). Such a version keeps its Office status
+ * 'verified' for the history, so the export must never infer
+ * eligibility from that status alone. Returns null on any lookup failure
+ * — the caller treats that as "cannot prove eligibility" and exports
+ * nothing (fail closed).
+ *
+ * Race safety lives in the database: lohn_reject_document_and_request_
+ * replacement refuses while a live export claim exists for the
+ * applicant, and this lookup runs only while the export holds its claim.
+ */
+export async function getLohnRejectedDocumentIds(applicantId: string): Promise<Set<string> | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("lohn_document_checks")
+    .select("applicant_document_id")
+    .eq("applicant_id", applicantId)
+    .eq("decision", "rejected");
+
+  if (error) {
+    console.error("lohn_document_checks_lookup_failed", { code: error.code ?? "UNKNOWN" });
+    return null;
+  }
+
+  return new Set((data ?? []).map((row: { applicant_document_id: string }) => row.applicant_document_id));
+}
