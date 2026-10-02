@@ -53,12 +53,14 @@ export type PersonalDataInput = {
   placeOfBirth: string;
   countryOfBirth: string;
   nationality: string;
+  salutation: string;
   gender: string;
   maritalStatus: string;
   branch: string;
 };
 
 export async function fillPersonalDataStep(page: Page, input: PersonalDataInput): Promise<void> {
+  await page.getByLabel("Anrede", { exact: false }).selectOption({ label: input.salutation });
   await page.getByLabel("Vorname", { exact: false }).fill(input.firstName);
   await page.getByLabel("Nachname", { exact: false }).fill(input.lastName);
   await fillDateOfBirth(page, input.dateOfBirth);

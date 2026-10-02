@@ -74,6 +74,7 @@ const PP_FIELDS = {
   workPermitValidUntil: null,
   countryOfBirth: null,
   nationality: null,
+  salutation: null,
   gender: null,
   maritalStatus: null,
 };

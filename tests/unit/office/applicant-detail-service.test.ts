@@ -32,6 +32,7 @@ const FULL_DETAIL_ROW = {
   place_of_birth: "Berlin",
   country_of_birth: "Deutschland",
   nationality: "Deutschland",
+  salutation: "Frau",
   gender: "Weiblich",
   marital_status: "Ledig",
 
@@ -104,11 +105,23 @@ describe("getOfficeApplicantDetail", () => {
     expect(result.detail.applicantId).toBe(APPLICANT_ID);
     expect(result.detail.firstName).toBe("Anna");
     expect(result.detail.lastName).toBe("Muster");
+    expect(result.detail.salutation).toBe("Frau");
     expect(result.detail.contactPhone).toBe("+49 151 23456789");
     expect(result.detail.currentStatus).toBe("employed");
     expect(result.detail.accountHolder).toBe("Anna Muster");
     expect(result.detail.weeklyHours).toBe("40");
     expect(result.detail.insuranceType).toBe("gesetzlich");
+  });
+
+  test("a historical row without salutation maps to null", async () => {
+    mockRpcResponses({ detail: { data: [{ ...FULL_DETAIL_ROW, salutation: null }] }, documents: { data: [] } });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.salutation).toBeNull();
+    expect(result.detail.firstName).toBe("Anna");
   });
 
   test("null values throughout the row are mapped as null, not coerced or dropped", async () => {

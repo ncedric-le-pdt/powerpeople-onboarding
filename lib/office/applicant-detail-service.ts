@@ -42,6 +42,7 @@ export type OfficeApplicantDetail = {
   placeOfBirth: string | null;
   countryOfBirth: string | null;
   nationality: string | null;
+  salutation: string | null;
   gender: string | null;
   maritalStatus: string | null;
 
@@ -114,6 +115,7 @@ type OfficeGetApplicantDetailRpcRow = {
   place_of_birth: string | null;
   country_of_birth: string | null;
   nationality: string | null;
+  salutation: string | null;
   gender: string | null;
   marital_status: string | null;
 
@@ -198,6 +200,7 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     placeOfBirth: row.place_of_birth,
     countryOfBirth: row.country_of_birth,
     nationality: row.nationality,
+    salutation: row.salutation,
     gender: row.gender,
     maritalStatus: row.marital_status,
 

@@ -45,6 +45,7 @@ export default async function PersonalDataPage({
     placeOfBirth: draft?.placeOfBirth ?? "",
     countryOfBirth: draft?.countryOfBirth ?? "",
     nationality: draft?.nationality ?? "",
+    salutation: draft?.salutation ?? "",
     gender: resolveLegacyGenderValue(draft?.gender ?? ""),
     maritalStatus: resolveLegacyMaritalStatusValue(draft?.maritalStatus ?? ""),
     branch: draft?.branch ?? "",

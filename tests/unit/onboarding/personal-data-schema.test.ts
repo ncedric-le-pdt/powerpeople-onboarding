@@ -16,6 +16,7 @@ const validPayload = {
   placeOfBirth: "Berlin",
   countryOfBirth: "Deutschland",
   nationality: "Deutschland",
+  salutation: "Herr",
   gender: "Männlich",
   maritalStatus: "Ledig",
   branch: "Mannheim",
@@ -43,6 +44,7 @@ describe("personalDataSchema — required fields", () => {
     "placeOfBirth",
     "countryOfBirth",
     "nationality",
+    "salutation",
     "gender",
     "maritalStatus",
     "branch",
@@ -54,6 +56,25 @@ describe("personalDataSchema — required fields", () => {
   test("accepts the full payload when every field is filled", () => {
     expect(personalDataSchema.safeParse(validPayload).success).toBe(true);
   });
+});
+
+describe("personalDataSchema — salutation (Anrede)", () => {
+  test.each(["Herr", "Frau"])("accepts %s", (salutation) => {
+    expect(personalDataSchema.safeParse({ ...validPayload, salutation }).success).toBe(true);
+  });
+
+  test("rejects a missing salutation", () => {
+    const { salutation: _omitted, ...withoutSalutation } = validPayload;
+    void _omitted;
+    expect(personalDataSchema.safeParse(withoutSalutation).success).toBe(false);
+  });
+
+  test.each(["", "Divers", "herr", "FRAU", "Mr", "Mrs", "Keine Angabe", "Dr.", "Herr; drop table"])(
+    "rejects the invalid value %j",
+    (salutation) => {
+      expect(personalDataSchema.safeParse({ ...validPayload, salutation }).success).toBe(false);
+    },
+  );
 });
 
 describe("personalDataSchema — branch", () => {
@@ -277,6 +298,7 @@ describe("toPersonalDataPayload", () => {
     placeOfBirth: "Berlin",
     countryOfBirth: "Deutschland",
     nationality: "Deutschland",
+    salutation: "Herr",
     gender: "Männlich",
     maritalStatus: "Ledig",
     branch: "Mannheim",
@@ -290,6 +312,7 @@ describe("toPersonalDataPayload", () => {
       placeOfBirth: "Berlin",
       countryOfBirth: "Deutschland",
       nationality: "Deutschland",
+      salutation: "Herr",
       gender: "Männlich",
       maritalStatus: "Ledig",
       branch: "Mannheim",

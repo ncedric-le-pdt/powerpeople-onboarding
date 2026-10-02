@@ -6,8 +6,9 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 // masking) is exercised.
 vi.mock("server-only", () => ({}));
 
-const { loadBankDetailsDraftMock, allNullDraft } = vi.hoisted(() => ({
+const { loadBankDetailsDraftMock, loadPersonalDataDraftMock, allNullDraft } = vi.hoisted(() => ({
   loadBankDetailsDraftMock: vi.fn(),
+  loadPersonalDataDraftMock: vi.fn(),
   // Every other section's fields are irrelevant here — an "all fields
   // NULL" draft, exactly like a freshly created applicant's.
   allNullDraft: (overrides: Record<string, unknown> = {}) =>
@@ -17,7 +18,7 @@ const { loadBankDetailsDraftMock, allNullDraft } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/applicants/profile-service", () => ({
-  loadPersonalDataDraft: vi.fn(async () => allNullDraft()),
+  loadPersonalDataDraft: loadPersonalDataDraftMock,
   loadAddressDraft: vi.fn(async () => allNullDraft()),
   loadEmploymentDraft: vi.fn(async () => allNullDraft()),
   loadBankDetailsDraft: loadBankDetailsDraftMock,
@@ -72,6 +73,7 @@ async function loadBankTaxRows() {
 describe("loadReviewDraft — Sozialversicherungsnummer (Ticket P1-A2)", () => {
   beforeEach(() => {
     loadBankDetailsDraftMock.mockReset();
+    loadPersonalDataDraftMock.mockResolvedValue(allNullDraft());
   });
 
   test("a supplied value is shown masked, directly after Steuer-ID", async () => {
@@ -105,5 +107,26 @@ describe("loadReviewDraft — Sozialversicherungsnummer (Ticket P1-A2)", () => {
     const { rows } = await loadBankTaxRows();
 
     expect(rows.find((row) => row.label === "Sozialversicherungsnummer")?.value).toBe("–");
+  });
+});
+
+describe("loadReviewDraft — Anrede (Ticket #79)", () => {
+  async function personalRows(salutation: string | null) {
+    loadPersonalDataDraftMock.mockResolvedValue(allNullDraft({ salutation }));
+    const draft = await loadReviewDraft(APPLICANT_ID, RESUME_TOKEN_ID);
+    if (!draft) throw new Error("expected a review draft");
+    const section = draft.sections.find((candidate) => candidate.id === "personal-data");
+    if (!section) throw new Error("expected a personal-data section");
+    return section.rows;
+  }
+
+  test.each(["Herr", "Frau"])("shows the stored Anrede %s", async (value) => {
+    const rows = await personalRows(value);
+    expect(rows).toContainEqual({ label: "Anrede", value });
+  });
+
+  test("an applicant without Anrede (pre-feature) renders the placeholder, not an invented value", async () => {
+    const rows = await personalRows(null);
+    expect(rows).toContainEqual({ label: "Anrede", value: "–" });
   });
 });

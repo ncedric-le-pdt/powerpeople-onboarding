@@ -51,6 +51,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
       p_place_of_birth: "Berlin",
       p_country_of_birth: "Deutschland",
       p_nationality: "Deutschland",
+      p_salutation: "Herr",
       p_gender: "Weiblich",
       p_marital_status: "Ledig",
       p_branch: "Mannheim",

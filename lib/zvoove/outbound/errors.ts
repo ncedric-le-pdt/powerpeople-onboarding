@@ -33,6 +33,7 @@ export const EXPORT_FIELD_NAMES = [
   "workPermitDate",
   "birthCountryCode",
   "citizenshipCountryCode",
+  "salutation",
   "gender",
   "maritalStatus",
   "address.phone1",

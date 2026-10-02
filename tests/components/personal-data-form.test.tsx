@@ -26,6 +26,7 @@ const EMPTY_INITIAL_VALUES: PersonalDataFormValues = {
   placeOfBirth: "",
   countryOfBirth: "",
   nationality: "",
+  salutation: "",
   gender: "",
   maritalStatus: "",
   branch: "Mannheim",
@@ -81,6 +82,7 @@ async function fillDateOfBirth(
 }
 
 async function fillMinimumValidFields(user: ReturnType<typeof userEvent.setup>) {
+  await user.selectOptions(screen.getByLabelText("Anrede", { exact: false }), "Herr");
   await user.type(screen.getByLabelText("Vorname", { exact: false }), "Anaïs");
   await user.type(screen.getByLabelText("Nachname", { exact: false }), "Testperson");
   await fillDateOfBirth(user, "15", "05", "1990");
@@ -102,6 +104,7 @@ describe("PersonalDataForm", () => {
   test("renders all active fields", () => {
     renderForm();
 
+    expect(screen.getByLabelText("Anrede", { exact: false })).toBeInTheDocument();
     expect(screen.getByLabelText("Vorname", { exact: false })).toBeInTheDocument();
     expect(screen.getByLabelText("Nachname", { exact: false })).toBeInTheDocument();
     expect(dateOfBirthGroup()).toBeInTheDocument();
@@ -238,6 +241,7 @@ describe("PersonalDataForm", () => {
       placeOfBirth: "Berlin",
       countryOfBirth: "Deutschland",
       nationality: "Deutschland",
+      salutation: "Herr",
       gender: "Männlich",
       maritalStatus: "Verwitwet",
       branch: "Mannheim",
@@ -256,6 +260,7 @@ describe("PersonalDataForm", () => {
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm();
 
+    await user.selectOptions(screen.getByLabelText("Anrede", { exact: false }), "Herr");
     await user.type(screen.getByLabelText("Vorname", { exact: false }), "Anaïs");
     await user.type(screen.getByLabelText("Nachname", { exact: false }), "Testperson");
     await fillDateOfBirth(user, "15", "05", "1990");
@@ -282,6 +287,7 @@ describe("PersonalDataForm", () => {
       placeOfBirth: "Berlin",
       countryOfBirth: "Deutschland",
       nationality: "Atlantis",
+      salutation: "Herr",
       gender: "Männlich",
       maritalStatus: "Ledig",
       branch: "Mannheim",
@@ -385,6 +391,7 @@ describe("PersonalDataForm", () => {
       placeOfBirth: "Berlin",
       countryOfBirth: "Deutschland",
       nationality: "Deutschland",
+      salutation: "Herr",
       gender: "Männlich",
       maritalStatus: "Ledig",
       branch: "Mannheim",
@@ -429,6 +436,7 @@ describe("PersonalDataForm", () => {
       placeOfBirth: "München",
       countryOfBirth: "Deutschland",
       nationality: "Deutschland",
+      salutation: "Frau",
       gender: "Weiblich",
       maritalStatus: "Verheiratet",
       branch: "Mannheim",
@@ -443,13 +451,60 @@ describe("PersonalDataForm", () => {
     expect(screen.getByLabelText("Geburtsort", { exact: false })).toHaveValue("München");
     expect(screen.getByLabelText("Geburtsland", { exact: false })).toHaveValue("🇩🇪 Deutschland");
     expect(screen.getByLabelText("Staatsangehörigkeit", { exact: false })).toHaveValue("🇩🇪 Deutsch");
+    expect(screen.getByLabelText("Anrede", { exact: false })).toHaveValue("Frau");
     expect(screen.getByLabelText("Geschlecht", { exact: false })).toHaveValue("Weiblich");
     expect(screen.getByLabelText("Familienstand", { exact: false })).toHaveValue("Verheiratet");
+  });
+
+  // Ticket #79 — Anrede (Herr/Frau).
+  test("Anrede offers exactly Herr and Frau", () => {
+    renderForm();
+
+    const select = screen.getByLabelText("Anrede", { exact: false }) as HTMLSelectElement;
+    const labels = Array.from(select.options)
+      .filter((option) => option.value !== "")
+      .map((option) => option.value);
+    expect(labels).toEqual(["Herr", "Frau"]);
+  });
+
+  test("Anrede is required — submitting without it shows the error and blocks the action", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Vorname", { exact: false }), "Anaïs");
+    await user.type(screen.getByLabelText("Nachname", { exact: false }), "Testperson");
+    await fillDateOfBirth(user, "15", "05", "1990");
+    await selectFromCombobox(user, "Staatsangehörigkeit", "Deutschland");
+    await user.type(screen.getByLabelText("Geburtsort", { exact: false }), "Berlin");
+    await selectFromCombobox(user, "Geburtsland", "Deutschland");
+    await user.selectOptions(screen.getByLabelText("Geschlecht", { exact: false }), "Männlich");
+    await user.selectOptions(screen.getByLabelText("Familienstand", { exact: false }), "Ledig");
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    expect(await screen.findByText("Bitte wählen Sie eine Anrede aus.")).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test.each(["Herr", "Frau"])("Anrede %s is submitted to the save action", async (value) => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm();
+
+    await fillAllRequiredFields(user);
+    await user.selectOptions(screen.getByLabelText("Anrede", { exact: false }), value);
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ salutation: value }),
+    );
   });
 
   test("required markers: every field on this step is required", () => {
     renderForm();
 
+    expect(screen.getByLabelText("Anrede", { exact: false })).toHaveAttribute("aria-required", "true");
     expect(screen.getByLabelText("Vorname", { exact: false })).toHaveAttribute("aria-required", "true");
     expect(screen.getByLabelText("Nachname", { exact: false })).toHaveAttribute("aria-required", "true");
     const group = dateOfBirthGroup();

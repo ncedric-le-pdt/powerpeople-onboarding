@@ -12,6 +12,7 @@ type ApplicantPersonalDataSectionProps = {
 export function ApplicantPersonalDataSection({ detail }: ApplicantPersonalDataSectionProps) {
   return (
     <DetailSection title="Persönliche Daten">
+      <DetailRow label="Anrede" value={displayValue(detail.salutation)} />
       <DetailRow label="Vorname" value={displayValue(detail.firstName)} />
       <DetailRow label="Nachname" value={displayValue(detail.lastName)} />
       <DetailRow label="Geburtsdatum" value={formatGermanDateOnly(detail.dateOfBirth)} />

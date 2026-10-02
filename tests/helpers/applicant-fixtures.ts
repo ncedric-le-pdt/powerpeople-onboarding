@@ -51,6 +51,7 @@ export type PersonalDataOverrides = Partial<{
   placeOfBirth: string | null;
   countryOfBirth: string | null;
   nationality: string;
+  salutation: string | null;
   gender: string | null;
   maritalStatus: string | null;
   branch: Branch;
@@ -63,6 +64,7 @@ const DEFAULT_EU_PERSONAL_DATA: Required<PersonalDataOverrides> = {
   placeOfBirth: "Berlin",
   countryOfBirth: "Deutschland",
   nationality: "Deutschland",
+  salutation: "Herr",
   gender: "Männlich",
   maritalStatus: "Ledig",
   branch: "Mannheim",
@@ -82,6 +84,7 @@ export async function saveValidPersonalData(
     p_place_of_birth: values.placeOfBirth,
     p_country_of_birth: values.countryOfBirth,
     p_nationality: values.nationality,
+    p_salutation: values.salutation,
     p_gender: values.gender,
     p_marital_status: values.maritalStatus,
     p_branch: values.branch,

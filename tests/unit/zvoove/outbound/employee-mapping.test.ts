@@ -196,3 +196,44 @@ describe("mapEmployeeToUpdateRequest — personal field overlays", () => {
     }
   });
 });
+
+describe("mapEmployeeToUpdateRequest — salutation (Anrede, Ticket #79)", () => {
+  test("Herr target writes salutation Mr and leaves letterSalutation and gender untouched", () => {
+    const result = mapEmployeeToUpdateRequest(
+      employee({ salutation: "Mrs", letterSalutation: "Sehr geehrte Frau Musterfrau", gender: "Female" }),
+      { salutation: "Mr" },
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.request).toMatchObject({
+        salutation: "Mr",
+        letterSalutation: "Sehr geehrte Frau Musterfrau",
+        gender: "Female",
+      });
+    }
+  });
+
+  test("Frau target writes salutation Mrs", () => {
+    const result = mapEmployeeToUpdateRequest(employee({ salutation: null }), { salutation: "Mrs" });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.request).toMatchObject({ salutation: "Mrs" });
+  });
+
+  test("no salutation target (historical NULL Anrede) preserves the existing Zvoove salutation", () => {
+    const result = mapEmployeeToUpdateRequest(employee({ salutation: "Mrs" }), {});
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.request).toMatchObject({ salutation: "Mrs" });
+  });
+
+  test("no salutation target and none in Zvoove: nothing is invented", () => {
+    const result = mapEmployeeToUpdateRequest(employee({ salutation: null }), {});
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.request).not.toHaveProperty("salutation");
+  });
+
+  test("current values expose the existing salutation for verification", () => {
+    const result = mapEmployeeToUpdateRequest(employee({ salutation: "Mr" }), {});
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.current).toMatchObject({ salutation: "Mr" });
+  });
+});

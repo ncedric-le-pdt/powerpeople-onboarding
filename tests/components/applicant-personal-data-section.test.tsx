@@ -8,6 +8,8 @@ describe("ApplicantPersonalDataSection", () => {
   test("renders every field with German-formatted date and enum labels", () => {
     render(<ApplicantPersonalDataSection detail={buildOfficeApplicantDetail()} />);
 
+    expect(screen.getByText("Anrede")).toBeInTheDocument();
+    expect(screen.getByText("Frau")).toBeInTheDocument();
     expect(screen.getByText("Anna")).toBeInTheDocument();
     expect(screen.getByText("Muster")).toBeInTheDocument();
     expect(screen.getByText("15.05.1990")).toBeInTheDocument();
@@ -23,6 +25,14 @@ describe("ApplicantPersonalDataSection", () => {
     expect(screen.getByText("Verheiratet")).toBeInTheDocument();
   });
 
+  test("a historical applicant without Anrede stays readable with the placeholder", () => {
+    render(<ApplicantPersonalDataSection detail={buildOfficeApplicantDetail({ salutation: null })} />);
+
+    expect(screen.getByText("Anrede")).toBeInTheDocument();
+    expect(screen.getAllByText("Nicht angegeben")).toHaveLength(1);
+    expect(screen.getByText("Anna")).toBeInTheDocument();
+  });
+
   test("missing fields render the not-specified placeholder, never a raw null or empty cell", () => {
     render(
       <ApplicantPersonalDataSection
@@ -33,12 +43,13 @@ describe("ApplicantPersonalDataSection", () => {
           placeOfBirth: null,
           countryOfBirth: null,
           nationality: null,
+          salutation: null,
           gender: null,
           maritalStatus: null,
         })}
       />,
     );
 
-    expect(screen.getAllByText("Nicht angegeben")).toHaveLength(8);
+    expect(screen.getAllByText("Nicht angegeben")).toHaveLength(9);
   });
 });

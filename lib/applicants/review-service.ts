@@ -19,6 +19,7 @@ import {
 } from "@/lib/applicants/document-service";
 import {
   GENDER_OPTIONS,
+  SALUTATION_OPTIONS,
   MARITAL_STATUS_OPTIONS,
   resolveLegacyGenderValue,
   resolveLegacyMaritalStatusValue,
@@ -167,6 +168,7 @@ function buildPersonalDataSection(
     title: "Persönliche Angaben",
     editHref: `/onboarding/${resumeTokenId}/personal-data`,
     rows: [
+      { label: "Anrede", value: controlledLabel(draft.salutation ?? "", SALUTATION_OPTIONS) },
       { label: "Vorname", value: displayValue(draft.firstName) },
       { label: "Nachname", value: displayValue(draft.lastName) },
       { label: "Geburtsdatum", value: formatGermanDate(draft.dateOfBirth) },

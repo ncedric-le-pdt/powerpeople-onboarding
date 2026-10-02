@@ -21,6 +21,7 @@ export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDet
     placeOfBirth: "Berlin",
     countryOfBirth: "Deutschland",
     nationality: "Deutschland",
+    salutation: "Frau",
     gender: "Weiblich",
     maritalStatus: "Ledig",
 

@@ -317,6 +317,7 @@ describe("mapCandidateToUpdateRequest — production-shaped regression (candidat
     workPermitValidUntil: null,
     countryOfBirth: "Deutschland",
     nationality: "Deutschland",
+    salutation: null,
     gender: "Männlich",
     maritalStatus: "Ledig",
   };
@@ -350,5 +351,46 @@ describe("mapCandidateToUpdateRequest — production-shaped regression (candidat
       expect(result.current).not.toHaveProperty("citizenshipCountryCode");
       expect(result.current).not.toHaveProperty("maritalStatus");
     }
+  });
+});
+
+describe("mapCandidateToUpdateRequest — salutation (Anrede, Ticket #79)", () => {
+  test("Herr target writes salutation Mr and leaves letterSalutation and gender untouched", () => {
+    const result = mapCandidateToUpdateRequest(
+      candidate({ salutation: "Mrs", letterSalutation: "Sehr geehrte Frau Musterfrau", gender: "Female" }),
+      { salutation: "Mr" },
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.request).toMatchObject({
+        salutation: "Mr",
+        letterSalutation: "Sehr geehrte Frau Musterfrau",
+        gender: "Female",
+      });
+    }
+  });
+
+  test("Frau target writes salutation Mrs", () => {
+    const result = mapCandidateToUpdateRequest(candidate({ salutation: null }), { salutation: "Mrs" });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.request).toMatchObject({ salutation: "Mrs" });
+  });
+
+  test("no salutation target (historical NULL Anrede) preserves the existing Zvoove salutation", () => {
+    const result = mapCandidateToUpdateRequest(candidate({ salutation: "Mrs" }), {});
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.request).toMatchObject({ salutation: "Mrs" });
+  });
+
+  test("no salutation target and none in Zvoove: nothing is invented", () => {
+    const result = mapCandidateToUpdateRequest(candidate({ salutation: null }), {});
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.request).not.toHaveProperty("salutation");
+  });
+
+  test("current values expose the existing salutation for verification", () => {
+    const result = mapCandidateToUpdateRequest(candidate({ salutation: "Mr" }), {});
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.current).toMatchObject({ salutation: "Mr" });
   });
 });

@@ -4,6 +4,7 @@ import {
   BRANCH_VALUES_SET,
   GENDER_VALUES,
   MARITAL_STATUS_VALUES,
+  SALUTATION_VALUES,
 } from "@/lib/onboarding/personal-data-options";
 import { optionalFromSet, requiredText } from "@/lib/onboarding/form-validators";
 import { calculateAge } from "@/lib/utils/age";
@@ -102,6 +103,14 @@ export const personalDataSchema = z.object({
     COUNTRY_NAMES,
     "Bitte wählen Sie eine Staatsangehörigkeit aus der Liste aus.",
   ).refine((value) => value !== "", "Bitte wählen Sie eine Staatsangehörigkeit aus der Liste aus."),
+  // Required (Ticket #79): only Herr/Frau. This schema also runs inside
+  // savePersonalDataAction, so it is the server-side validation too; the
+  // database CHECK constraint and submit_applicant_onboarding enforce the
+  // same set independently.
+  salutation: optionalFromSet(SALUTATION_VALUES, "Bitte wählen Sie eine Anrede aus.").refine(
+    (value) => value !== "",
+    "Bitte wählen Sie eine Anrede aus.",
+  ),
   gender: optionalFromSet(GENDER_VALUES, "Bitte wählen Sie eine gültige Option aus.").refine(
     (value) => value !== "",
     "Bitte wählen Sie eine gültige Option aus.",
@@ -141,6 +150,7 @@ export type PersonalDataPayload = {
   placeOfBirth: string;
   countryOfBirth: string;
   nationality: string;
+  salutation: string;
   gender: string;
   maritalStatus: string;
   branch: string;
@@ -156,6 +166,7 @@ export function toPersonalDataPayload(
     placeOfBirth: values.placeOfBirth,
     countryOfBirth: values.countryOfBirth,
     nationality: values.nationality,
+    salutation: values.salutation,
     gender: values.gender,
     maritalStatus: values.maritalStatus,
     branch: values.branch,

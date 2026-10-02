@@ -202,6 +202,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     test.each([
       ["place_of_birth"],
       ["country_of_birth"],
+      ["salutation"],
       ["gender"],
       ["marital_status"],
       ["branch"],

@@ -29,7 +29,7 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     name: "update_personal_data",
     args: {
       p_applicant_id: ZERO_UUID, p_first_name: "x", p_last_name: "x", p_date_of_birth: "1990-01-01",
-      p_place_of_birth: null, p_country_of_birth: null, p_nationality: "Deutschland", p_gender: null, p_marital_status: null,
+      p_place_of_birth: null, p_country_of_birth: null, p_nationality: "Deutschland", p_salutation: null, p_gender: null, p_marital_status: null,
       p_branch: "Mannheim",
     },
   },

@@ -31,6 +31,15 @@ export const BRANCH_OPTIONS: PersonalDataOption[] = BRANCH_VALUES.map((value) =>
 
 export const BRANCH_VALUES_SET = new Set<string>(BRANCH_VALUES);
 
+// Anrede (Ticket #79): exactly Herr/Frau, value === label. Deliberately a
+// separate field from gender above — no other options are offered.
+export const SALUTATION_OPTIONS: PersonalDataOption[] = [
+  { value: "Herr", label: "Herr" },
+  { value: "Frau", label: "Frau" },
+];
+
+export const SALUTATION_VALUES = new Set(SALUTATION_OPTIONS.map((option) => option.value));
+
 export const GENDER_OPTIONS: PersonalDataOption[] = [
   { value: "Männlich", label: "Männlich" },
   { value: "Weiblich", label: "Weiblich" },

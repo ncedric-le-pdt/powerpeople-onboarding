@@ -183,6 +183,7 @@ function scopeTargetsToResourceType(
     iban: targets.iban,
     birthCountryCode: targets.birthCountryCode,
     citizenshipCountryCode: targets.citizenshipCountryCode,
+    salutation: targets.salutation,
     gender: targets.gender,
     maritalStatus: targets.maritalStatus,
     address: targets.address,
