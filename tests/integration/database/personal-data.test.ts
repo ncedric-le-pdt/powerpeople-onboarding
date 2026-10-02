@@ -32,6 +32,35 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_personal_data", () => {
     return applicantId;
   }
 
+  test.each(["Herr", "Frau"])("persists the salutation %s", async (salutation) => {
+    const applicantId = await freshApplicant();
+    expectRpcSuccess(await saveValidPersonalData(client, applicantId, { salutation }));
+
+    const { data } = await client
+      .from("applicant_profiles")
+      .select("salutation")
+      .eq("applicant_id", applicantId)
+      .single();
+    expect(data?.salutation).toBe(salutation);
+  });
+
+  test.each(["Divers", "herr", "Mr", ""])("rejects the invalid salutation %j at the database level", async (salutation) => {
+    const applicantId = await freshApplicant();
+    const result = await saveValidPersonalData(client, applicantId, { salutation });
+    expect(result.error).not.toBeNull();
+    expect(result.error?.code).toBe("23514");
+  });
+
+  test("a new applicant has no salutation until one is saved (never defaulted)", async () => {
+    const applicantId = await freshApplicant();
+    const { data } = await client
+      .from("applicant_profiles")
+      .select("salutation")
+      .eq("applicant_id", applicantId)
+      .single();
+    expect(data?.salutation).toBeNull();
+  });
+
   test("accepts a valid EU nationality and derives is_eu_citizen=true", async () => {
     const applicantId = await freshApplicant();
     expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" }));

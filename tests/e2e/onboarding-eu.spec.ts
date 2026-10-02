@@ -45,6 +45,7 @@ test.describe("EU applicant journey (Deutschland)", () => {
       placeOfBirth: "Berlin",
       countryOfBirth: "Deutschland",
       nationality: "Deutschland",
+      salutation: "Frau",
       gender: "Männlich",
       maritalStatus: "Ledig",
       branch: "Mannheim",
@@ -128,6 +129,8 @@ test.describe("EU applicant journey (Deutschland)", () => {
 
     // --- Review ----------------------------------------------------------
     await expect(page.getByRole("heading", { name: "Persönliche Angaben" })).toBeVisible();
+    await expect(page.getByText("Anrede", { exact: true })).toBeVisible();
+    await expect(page.getByText("Frau", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Adresse und Kontakt" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Beschäftigungsangaben" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Bank- und Steuerangaben" })).toBeVisible();

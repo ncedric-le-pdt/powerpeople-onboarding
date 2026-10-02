@@ -13,6 +13,7 @@ import {
   BRANCH_OPTIONS,
   GENDER_OPTIONS,
   MARITAL_STATUS_OPTIONS,
+  SALUTATION_OPTIONS,
 } from "@/lib/onboarding/personal-data-options";
 import { buildCountryOptions, buildNationalityOptions } from "@/lib/data/country-utils";
 import { savePersonalDataAction } from "@/app/onboarding/[resumeTokenId]/personal-data/actions";
@@ -61,6 +62,11 @@ export function PersonalDataForm({
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
 
+  const salutationOptions = useMemo(
+    () =>
+      withUnknownValueFallback(SALUTATION_OPTIONS, initialValues.salutation, fallbackSelectOption),
+    [initialValues.salutation],
+  );
   const genderOptions = useMemo(
     () => withUnknownValueFallback(GENDER_OPTIONS, initialValues.gender, fallbackSelectOption),
     [initialValues.gender],
@@ -122,6 +128,22 @@ export function PersonalDataForm({
       <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">
         Persönliche Angaben
       </h1>
+
+      <Controller
+        control={control}
+        name="salutation"
+        render={({ field, fieldState }) => (
+          <Select
+            label="Anrede"
+            required
+            placeholder="Bitte wählen"
+            options={salutationOptions}
+            error={fieldState.error?.message}
+            disabled={isSubmitting}
+            {...field}
+          />
+        )}
+      />
 
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <Input

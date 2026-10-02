@@ -43,6 +43,7 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
       placeOfBirth: "Douala",
       countryOfBirth: "Kamerun",
       nationality: "Kamerun",
+      salutation: "Frau",
       gender: "Männlich",
       maritalStatus: "Ledig",
       branch: "Mannheim",

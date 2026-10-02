@@ -65,6 +65,27 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_detail", () =
     return rows[0];
   }
 
+  test("returns the stored salutation (Anrede)", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    expectRpcSuccess(await saveValidPersonalData(client, applicantId, { salutation: "Frau" }));
+
+    expect((await getDetail(applicantId)).salutation).toBe("Frau");
+  });
+
+  test("a historical applicant without salutation is still returned, with salutation null", async () => {
+    const { applicantId } = await createSyntheticApplicant(client);
+    tracker.track(applicantId);
+    await completeEuApplicantProfile(client, applicantId);
+    await dbPool.query("update public.applicant_profiles set salutation = null where applicant_id = $1", [
+      applicantId,
+    ]);
+
+    const row = await getDetail(applicantId);
+    expect(row.salutation).toBeNull();
+    expect(row.first_name).not.toBeNull();
+  });
+
   test("returns the correct applicant with correct profile fields round-tripped", async () => {
     const { applicantId, email } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
