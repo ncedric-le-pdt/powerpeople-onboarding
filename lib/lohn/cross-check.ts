@@ -96,6 +96,14 @@ export function buildCrossCheck(
           sent: targets.citizenshipCountryCode ? `${clean(pp.nationality)} (${targets.citizenshipCountryCode})` : null,
         },
         {
+          // PP "Herr"/"Frau" -> Zvoove "Mr"/"Mrs" (targets.salutation, from
+          // the export's own mapping). NULL (historical applicants) shows
+          // empty on both sides; no value is invented.
+          label: "Anrede",
+          powerpeople: clean(pp.salutation),
+          sent: targets.salutation ?? null,
+        },
+        {
           label: "Geschlecht",
           powerpeople: gender ? formatGenderLabel(gender) : null,
           sent: targets.gender ? (ZVOOVE_GENDER_LABELS[targets.gender] ?? targets.gender) : null,

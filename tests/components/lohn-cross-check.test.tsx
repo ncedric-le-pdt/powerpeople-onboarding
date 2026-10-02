@@ -19,6 +19,7 @@ const FIELDS = {
   workPermitValidUntil: null,
   countryOfBirth: "Deutschland",
   nationality: "Deutschland",
+  salutation: "Herr",
   gender: "Keine Angabe",
   maritalStatus: "Ledig",
 };
@@ -33,6 +34,19 @@ describe("LohnCrossCheck", () => {
     expect(screen.getAllByText("An Zvoove übertragen").length).toBe(5);
     expect(screen.getAllByText("Hauptstraße 12", { selector: "td" })).toHaveLength(2);
     expect(screen.getByText("DE89 3704 0044 0532 0130 00", { selector: "td.font-medium" })).toBeInTheDocument();
+  });
+
+  test("shows Anrede as PowerPeople Herr next to the transferred Mr", () => {
+    render(<LohnCrossCheck result={buildCrossCheck(FIELDS, "candidate")} />);
+    const row = screen.getByRole("row", { name: /Anrede/ });
+    expect(row).toHaveTextContent("Herr");
+    expect(row).toHaveTextContent("Mr");
+  });
+
+  test("a historical applicant without Anrede renders empty cells", () => {
+    render(<LohnCrossCheck result={buildCrossCheck({ ...FIELDS, salutation: null }, "candidate")} />);
+    const row = screen.getByRole("row", { name: /Anrede/ });
+    expect(row).not.toHaveTextContent(/Herr|Frau|Mr|Mrs/);
   });
 
   test("explains a value that is held but not transferred", () => {
