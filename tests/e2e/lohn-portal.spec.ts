@@ -129,6 +129,8 @@ test.describe("Lohn portal", () => {
     // Cross-check page: only exported fields, comparison columns, documents.
     await expect(page.getByRole("heading", { name: "Exportierte Daten" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Persönliche Daten" })).toBeVisible();
+    // Anrede is part of the export: PowerPeople "Herr" is transferred as Zvoove "Mr".
+    await expect(page.getByRole("row", { name: /Anrede/ })).toContainText(/Herr.*Mr/);
     await expect(page.getByRole("heading", { name: "Bankverbindung" })).toBeVisible();
     await expect(page.getByText("An Zvoove übertragen").first()).toBeVisible();
     await expect(page.getByRole("heading", { name: "Dokumente" })).toBeVisible();
