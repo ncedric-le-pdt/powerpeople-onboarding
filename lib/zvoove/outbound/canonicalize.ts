@@ -2,7 +2,7 @@ import { normalizeIban, isValidIban } from "@/lib/utils/iban";
 import { getCountryCodeByName } from "@/lib/data/country-utils";
 import { resolveLegacyGenderValue, resolveLegacyMaritalStatusValue } from "@/lib/onboarding/personal-data-options";
 import { ZVOOVE_ISO2_CODES, type ZvooveIso2Code } from "./schemas/iso2-code";
-import type { ZvooveGender, ZvooveMaritalStatus } from "./schemas/person-enums";
+import type { ZvooveGender, ZvooveMaritalStatus, ZvooveSalutation } from "./schemas/person-enums";
 import type { ZvooveCandidateFull } from "./schemas/candidate-full";
 import type { ZvooveEmployeeFull } from "./schemas/employee-full";
 import type { ExportFieldName } from "./errors";
@@ -67,6 +67,24 @@ export function mapGenderToZvoove(value: string | null | undefined): ZvooveGende
   return trimmed ? lookupOwn(ZVOOVE_GENDER_BY_PP_VALUE, resolveLegacyGenderValue(trimmed)) : undefined;
 }
 
+// Anrede (Ticket #79). Proven read-only against the production candidate
+// API: an existing female candidate carries `salutation: "Mrs"` (with
+// `gender: "Female"`), so Zvoove's `salutation` is the English
+// "Mr"/"Mrs" form. Deliberately independent of gender, and
+// `letterSalutation` is never written. Anything other than PP's two
+// canonical values (including NULL for pre-feature applicants) is not a
+// target, so the existing Zvoove salutation is preserved.
+const ZVOOVE_SALUTATION_BY_PP_VALUE: Record<string, ZvooveSalutation> = {
+  Herr: "Mr",
+  Frau: "Mrs",
+};
+
+/** PP Anrede -> Zvoove salutation, or undefined (preserve Zvoove's value). */
+export function mapSalutationToZvoove(value: string | null | undefined): ZvooveSalutation | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? lookupOwn(ZVOOVE_SALUTATION_BY_PP_VALUE, trimmed) : undefined;
+}
+
 /** PP marital status -> Zvoove MaritalStatus, or undefined (preserve Zvoove's value). */
 export function mapMaritalStatusToZvoove(value: string | null | undefined): ZvooveMaritalStatus | undefined {
   const trimmed = value?.trim();
@@ -92,6 +110,7 @@ export type PpExportFields = {
   workPermitValidUntil: string | null;
   countryOfBirth: string | null;
   nationality: string | null;
+  salutation: string | null;
   gender: string | null;
   maritalStatus: string | null;
 };
@@ -115,6 +134,7 @@ export type CanonicalTargets = {
   workPermitDate?: string;
   birthCountryCode?: ZvooveIso2Code;
   citizenshipCountryCode?: ZvooveIso2Code;
+  salutation?: ZvooveSalutation;
   gender?: ZvooveGender;
   maritalStatus?: ZvooveMaritalStatus;
   address?: CanonicalAddressTargets;
@@ -205,6 +225,12 @@ export function buildCanonicalTargets(pp: PpExportFields): BuildCanonicalTargets
     fieldNames.push("citizenshipCountryCode");
   }
 
+  const salutation = mapSalutationToZvoove(pp.salutation);
+  if (salutation) {
+    targets.salutation = salutation;
+    fieldNames.push("salutation");
+  }
+
   const gender = mapGenderToZvoove(pp.gender);
   if (gender) {
     targets.gender = gender;
@@ -276,6 +302,7 @@ export type CanonicalCurrentValues = {
   workPermitDate?: string;
   birthCountryCode?: string;
   citizenshipCountryCode?: string;
+  salutation?: string;
   gender?: string;
   maritalStatus?: string;
   address?: CanonicalAddressTargets;
@@ -289,6 +316,7 @@ export function canonicalizeCurrent(current: {
   workPermitDate?: string | null;
   birthCountryCode?: string | null;
   citizenshipCountryCode?: string | null;
+  salutation?: string | null;
   gender?: string | null;
   maritalStatus?: string | null;
   address?: {
@@ -314,6 +342,8 @@ export function canonicalizeCurrent(current: {
   if (birthCountryCode) result.birthCountryCode = birthCountryCode;
   const citizenshipCountryCode = nonEmpty(current.citizenshipCountryCode);
   if (citizenshipCountryCode) result.citizenshipCountryCode = citizenshipCountryCode;
+  const salutation = nonEmpty(current.salutation);
+  if (salutation) result.salutation = salutation;
   const gender = nonEmpty(current.gender);
   if (gender) result.gender = gender;
   const maritalStatus = nonEmpty(current.maritalStatus);
@@ -353,6 +383,7 @@ export function candidateCurrentValues(candidate: ZvooveCandidateFull): Canonica
     workPermitDate: candidate.workPermitDate,
     birthCountryCode: candidate.birthCountryCode,
     citizenshipCountryCode: candidate.citizenshipCountryCode,
+    salutation: candidate.salutation,
     gender: candidate.gender,
     maritalStatus: candidate.maritalStatus,
     address: candidate.address
@@ -381,6 +412,7 @@ export function employeeCurrentValues(employee: ZvooveEmployeeFull): CanonicalCu
     iban: employee.iban,
     birthCountryCode: employee.birthCountryCode,
     citizenshipCountryCode: employee.citizenshipCountryCode,
+    salutation: employee.salutation,
     gender: employee.gender,
     maritalStatus: employee.maritalStatus,
     address: employee.address
@@ -470,6 +502,7 @@ export function targetsAlreadyCurrent(targets: CanonicalTargets, current: Canoni
   if (targets.birthCountryCode !== undefined && targets.birthCountryCode !== current.birthCountryCode) return false;
   if (targets.citizenshipCountryCode !== undefined && targets.citizenshipCountryCode !== current.citizenshipCountryCode)
     return false;
+  if (targets.salutation !== undefined && targets.salutation !== current.salutation) return false;
   if (targets.gender !== undefined && targets.gender !== current.gender) return false;
   if (targets.maritalStatus !== undefined && targets.maritalStatus !== current.maritalStatus) return false;
 

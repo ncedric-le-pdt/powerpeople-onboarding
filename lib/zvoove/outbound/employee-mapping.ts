@@ -52,7 +52,6 @@ export function mapEmployeeToUpdateRequest(fresh: ZvooveEmployeeFull, targets: C
   assignIfPresent(request, "birthName", fresh.birthName);
   assignIfPresent(request, "title", fresh.title);
   assignIfPresent(request, "letterSalutation", fresh.letterSalutation);
-  assignIfPresent(request, "salutation", fresh.salutation);
   assignIfPresent(request, "dispatcherId", fresh.dispatcherId);
   assignIfPresent(request, "externalPayrollEmployeeNumber", fresh.externalPayrollEmployeeNumber);
   assignIfPresent(request, "entryDate", fresh.entryDate);
@@ -66,6 +65,7 @@ export function mapEmployeeToUpdateRequest(fresh: ZvooveEmployeeFull, targets: C
   assignIfPresent(request, "iban", targets.iban ?? fresh.iban);
   assignIfPresent(request, "birthCountryCode", targets.birthCountryCode ?? fresh.birthCountryCode);
   assignIfPresent(request, "citizenshipCountryCode", targets.citizenshipCountryCode ?? fresh.citizenshipCountryCode);
+  assignIfPresent(request, "salutation", targets.salutation ?? fresh.salutation);
   assignIfPresent(request, "maritalStatus", targets.maritalStatus ?? fresh.maritalStatus);
 
   const address = buildAddressRequest(fresh.address, targets.address);

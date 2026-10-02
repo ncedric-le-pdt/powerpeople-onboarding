@@ -7,6 +7,7 @@ import {
   candidateCurrentValues,
   employeeCurrentValues,
   mapGenderToZvoove,
+  mapSalutationToZvoove,
   mapMaritalStatusToZvoove,
   resolveZvooveCountryCode,
   targetsAlreadyCurrent,
@@ -31,6 +32,7 @@ function pp(overrides: Partial<PpExportFields> = {}): PpExportFields {
     workPermitValidUntil: null,
     countryOfBirth: null,
     nationality: null,
+    salutation: null,
     gender: null,
     maritalStatus: null,
     ...overrides,
@@ -500,5 +502,64 @@ describe("production-shaped regression (candidate 100007164)", () => {
     if (!result.success) throw new Error("expected success");
     expect(targetsAlreadyCurrent({ birthDate: result.targets.birthDate }, zvooveBefore)).toBe(true);
     expect(targetsAlreadyCurrent(result.targets, zvooveBefore)).toBe(false);
+  });
+});
+
+describe("mapSalutationToZvoove (Anrede, Ticket #79)", () => {
+  test.each([
+    ["Herr", "Mr"],
+    ["Frau", "Mrs"],
+  ])("%s -> %s", (value, expected) => {
+    expect(mapSalutationToZvoove(value)).toBe(expected);
+  });
+
+  test.each([null, undefined, "", "   ", "Divers", "herr", "Mr", "Mrs", "constructor", "toString"])(
+    "empty/unrecognized value %s is not mapped (preserve Zvoove)",
+    (value) => {
+      expect(mapSalutationToZvoove(value)).toBeUndefined();
+    },
+  );
+});
+
+describe("buildCanonicalTargets — salutation", () => {
+  test("Herr/Frau become a salutation target and are reported as attempted", () => {
+    const herr = buildCanonicalTargets(pp({ salutation: "Herr" }));
+    expect(herr).toMatchObject({ success: true, targets: { salutation: "Mr" } });
+    if (herr.success) expect(herr.fieldNames).toContain("salutation");
+    const frau = buildCanonicalTargets(pp({ salutation: "Frau" }));
+    expect(frau).toMatchObject({ success: true, targets: { salutation: "Mrs" } });
+  });
+
+  test("a historical NULL Anrede yields no salutation target and no attempted field", () => {
+    const result = buildCanonicalTargets(pp({ salutation: null }));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.targets).not.toHaveProperty("salutation");
+      expect(result.fieldNames).not.toContain("salutation");
+    }
+  });
+
+  test("salutation and gender are independent", () => {
+    const result = buildCanonicalTargets(pp({ salutation: "Herr", gender: "Weiblich" }));
+    expect(result).toMatchObject({ success: true, targets: { salutation: "Mr", gender: "Female" } });
+  });
+});
+
+describe("canonicalizeCurrent — salutation", () => {
+  test("carries the existing Zvoove salutation for the no-op comparison and read-back", () => {
+    expect(canonicalizeCurrent({ salutation: "Mrs" })).toEqual({ salutation: "Mrs" });
+    expect(canonicalizeCurrent({ salutation: " " })).toEqual({});
+  });
+});
+
+describe("targetsAlreadyCurrent — salutation", () => {
+  test("a differing salutation is not current (so the write happens even if nothing else changed)", () => {
+    expect(targetsAlreadyCurrent({ salutation: "Mr" }, canonicalizeCurrent({ salutation: "Mrs" }))).toBe(false);
+    expect(targetsAlreadyCurrent({ salutation: "Mr" }, canonicalizeCurrent({ salutation: null }))).toBe(false);
+  });
+
+  test("an identical salutation is current, and no target is always current", () => {
+    expect(targetsAlreadyCurrent({ salutation: "Mrs" }, canonicalizeCurrent({ salutation: "Mrs" }))).toBe(true);
+    expect(targetsAlreadyCurrent({}, canonicalizeCurrent({ salutation: "Mrs" }))).toBe(true);
   });
 });

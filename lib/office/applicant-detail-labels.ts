@@ -177,6 +177,7 @@ const ZVOOVE_EXPORT_FIELD_LABELS: Record<ExportFieldName, string> = {
   workPermitDate: "Arbeitserlaubnis gültig bis",
   birthCountryCode: "Geburtsland",
   citizenshipCountryCode: "Staatsangehörigkeit",
+  salutation: "Anrede",
   gender: "Geschlecht",
   maritalStatus: "Familienstand",
   "address.phone1": "Telefon",
