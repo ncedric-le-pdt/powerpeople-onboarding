@@ -238,7 +238,35 @@ export async function loadApplicantDocumentsDraft(
       return null;
     }
 
+    // A version Lohn rejected after Office verified (and exported) it keeps
+    // status 'verified' in the database for the history. For the
+    // applicant it is simply a rejected document that must be replaced, so
+    // it is presented as such — the same state the replace flow, the
+    // missing-document computation and the reminders already handle.
+    const { data: lohnRejectionRows, error: lohnRejectionsError } = await supabase
+      .from("lohn_document_checks")
+      .select("applicant_document_id, rejection_reason, checked_at")
+      .eq("applicant_id", applicantId)
+      .eq("decision", "rejected");
+
+    if (lohnRejectionsError) {
+      console.error("Failed to load applicant document rejections", {
+        code: lohnRejectionsError.code ?? "UNKNOWN",
+      });
+      return null;
+    }
+
+    const lohnRejections = new Map(
+      (lohnRejectionRows ?? []).map((row) => [row.applicant_document_id as string, row]),
+    );
+
     documents = (documentRows ?? [])
+      .map((row) => {
+        const lohnRejection = row.status === "verified" ? lohnRejections.get(row.id) : undefined;
+        return lohnRejection
+          ? { ...row, status: "rejected", rejected_at: lohnRejection.checked_at, rejection_reason: lohnRejection.rejection_reason }
+          : row;
+      })
       .map((row) => ({
         id: row.id,
         requirementId: row.requirement_id,

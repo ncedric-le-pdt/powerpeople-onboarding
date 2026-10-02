@@ -4,7 +4,12 @@ import { candidateKontaktTypeFor, employeeDocumentRouteFor, type CandidateKontak
 import { downloadDocumentBytes, loadStoredDocument, sha256Hex } from "./document-bytes";
 import { exportDocumentToCandidate } from "./candidate-document-adapter";
 import { exportDocumentToEmployee } from "./employee-document-adapter";
-import { findSettledDocumentExport, getApplicantDocumentsForExport, recordDocumentExportResult } from "./document-export-rpc";
+import {
+  findSettledDocumentExport,
+  getApplicantDocumentsForExport,
+  getLohnRejectedDocumentIds,
+  recordDocumentExportResult,
+} from "./document-export-rpc";
 import type { DocumentExportIssue, DocumentExportState, DocumentExportStateEntry } from "./errors";
 
 /**
@@ -125,7 +130,19 @@ async function runDocumentExportPhaseUnsafe(params: {
     return { outcome: "phase_error" };
   }
 
-  const eligibility = evaluateDocumentEligibility(documents);
+  // A version Lohn rejected stays 'verified' in the database (history), so
+  // it is judged as rejected here: never exported again, not even to a
+  // different Zvoove target. A failed lookup exports nothing.
+  const lohnRejected = await getLohnRejectedDocumentIds(params.applicantId);
+  if (lohnRejected === null) {
+    return { outcome: "phase_error" };
+  }
+
+  const eligibility = evaluateDocumentEligibility(
+    documents.map((doc) =>
+      doc.documentId !== null && lohnRejected.has(doc.documentId) ? { ...doc, status: "rejected" as const } : doc,
+    ),
+  );
 
   const issues: DocumentExportIssue[] = [];
   const states: DocumentExportStateEntry[] = [];
