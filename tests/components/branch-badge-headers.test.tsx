@@ -43,6 +43,12 @@ describe.each(cases)("%s header branch badge", (portal, renderHeader) => {
     },
   );
 
+  test("shows Berlin for a Berlin user and never Bremen", () => {
+    render(renderHeader("Berlin"));
+    expect(screen.getByTestId("branch-badge")).toHaveTextContent("Berlin");
+    expect(screen.queryByText("Bremen")).not.toBeInTheDocument();
+  });
+
   test("a non-Mannheim user does not see Mannheim (not hard-coded)", () => {
     render(renderHeader("Hannover"));
     expect(screen.queryByText("Mannheim")).not.toBeInTheDocument();

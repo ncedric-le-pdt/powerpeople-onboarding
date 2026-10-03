@@ -6,7 +6,7 @@
 // public.branch_enum exactly; a value added here without a matching
 // migration (or vice versa) is a bug.
 
-export const BRANCH_VALUES = ["Mannheim", "Hannover", "Stuttgart", "Frankfurt", "Bremen"] as const;
+export const BRANCH_VALUES = ["Mannheim", "Hannover", "Stuttgart", "Frankfurt", "Berlin"] as const;
 
 export type Branch = (typeof BRANCH_VALUES)[number];
 

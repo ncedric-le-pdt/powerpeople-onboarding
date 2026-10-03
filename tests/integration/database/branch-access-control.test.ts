@@ -11,6 +11,7 @@ import {
 } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
+import { BRANCH_VALUES } from "@/lib/data/branches";
 import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
@@ -480,6 +481,50 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
     });
   });
 
+  describe("branch_enum / BRANCH_VALUES parity", () => {
+    test("the database enum labels, in order, are exactly BRANCH_VALUES (Berlin present, Bremen absent)", async () => {
+      const { rows } = await dbPool.query<{ label: string }>(
+        `select e.enumlabel as label
+           from pg_enum e
+           join pg_type t on t.oid = e.enumtypid
+           join pg_namespace n on n.oid = t.typnamespace
+          where n.nspname = 'public' and t.typname = 'branch_enum'
+          order by e.enumsortorder`,
+      );
+      const labels = rows.map((r) => r.label);
+      expect(labels).toEqual([...BRANCH_VALUES]);
+      expect(labels).toContain("Berlin");
+      expect(labels).not.toContain("Bremen");
+    });
+
+    test("every BRANCH_VALUES entry is accepted as p_office_branch, and Bremen is rejected (22P02)", async () => {
+      for (const branch of BRANCH_VALUES) {
+        expectRpcSuccess(await client.rpc("office_list_applicants", { p_office_branch: branch }));
+      }
+      const result = await client.rpc("office_list_applicants", { p_office_branch: "Bremen" });
+      expect(result.error).not.toBeNull();
+      expect(result.error!.code).toBe("22P02");
+    });
+
+    test("a Berlin applicant is visible to Berlin and never to Mannheim", async () => {
+      const marker = `branch-berlin-${Date.now()}`;
+      const berlinId = await submittedApplicantInBranch("Berlin", { firstName: marker });
+      const mannheimId = await submittedApplicantInBranch("Mannheim", { firstName: marker });
+
+      const berlin = expectRpcSuccess(
+        await client.rpc("office_list_applicants", { p_search: marker, p_office_branch: "Berlin" }),
+      ) as { items: { applicant_id: string }[] }[];
+      const ids = berlin[0].items.map((item) => item.applicant_id);
+      expect(ids).toContain(berlinId);
+      expect(ids).not.toContain(mannheimId);
+
+      expectRpcError(
+        await client.rpc("office_get_applicant_detail", { p_applicant_id: berlinId, p_office_branch: "Mannheim" }),
+        "P0002",
+      );
+    });
+  });
+
   describe("branch is a closed 5-value enum — no arbitrary values possible", () => {
     test("update_personal_data rejects an arbitrary p_branch value at the database level", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
@@ -518,7 +563,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
       await dbPool.query("create temp table backfill_probe (id serial primary key, branch public.branch_enum)");
       try {
         await dbPool.query(
-          "insert into backfill_probe (branch) values (null), ('Hannover'), (null), ('Bremen')",
+          "insert into backfill_probe (branch) values (null), ('Hannover'), (null), ('Berlin')",
         );
 
         // The exact backfill statement shape used by both
@@ -529,7 +574,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
         const { rows } = await dbPool.query<{ branch: string }>(
           "select branch from backfill_probe order by id",
         );
-        expect(rows.map((r) => r.branch)).toEqual(["Mannheim", "Hannover", "Mannheim", "Bremen"]);
+        expect(rows.map((r) => r.branch)).toEqual(["Mannheim", "Hannover", "Mannheim", "Berlin"]);
       } finally {
         await dbPool.query("drop table backfill_probe");
       }

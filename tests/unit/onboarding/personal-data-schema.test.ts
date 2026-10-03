@@ -78,7 +78,7 @@ describe("personalDataSchema — salutation (Anrede)", () => {
 });
 
 describe("personalDataSchema — branch", () => {
-  test.each(["Mannheim", "Hannover", "Stuttgart", "Frankfurt", "Bremen"])(
+  test.each(["Mannheim", "Hannover", "Stuttgart", "Frankfurt", "Berlin"])(
     "accepts the canonical branch %s",
     (branch) => {
       expect(personalDataSchema.safeParse({ ...validPayload, branch }).success).toBe(true);
@@ -86,7 +86,11 @@ describe("personalDataSchema — branch", () => {
   );
 
   test("rejects an arbitrary branch string", () => {
-    expect(personalDataSchema.safeParse({ ...validPayload, branch: "Berlin" }).success).toBe(false);
+    expect(personalDataSchema.safeParse({ ...validPayload, branch: "Nichtexistente Stadt" }).success).toBe(false);
+  });
+
+  test("rejects Bremen, which is no longer a PowerPeople branch", () => {
+    expect(personalDataSchema.safeParse({ ...validPayload, branch: "Bremen" }).success).toBe(false);
   });
 
   test("rejects an empty branch", () => {
