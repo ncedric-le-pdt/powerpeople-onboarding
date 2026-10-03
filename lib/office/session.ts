@@ -32,7 +32,7 @@ export type VerifyOfficeSessionResult =
  * to refresh cookies and redirect early).
  */
 export const verifyOfficeSession = cache(async (): Promise<VerifyOfficeSessionResult> => {
-  const supabase = await createClient();
+  const supabase = await createClient("office");
 
   const {
     data: { user },
@@ -117,7 +117,7 @@ export type ResolveOfficeBranchResult = { valid: true; branch: Branch } | { vali
  * this function returns.
  */
 export const resolveOfficeBranch = cache(async (): Promise<ResolveOfficeBranchResult> => {
-  const supabase = await createClient();
+  const supabase = await createClient("office");
 
   const {
     data: { session },

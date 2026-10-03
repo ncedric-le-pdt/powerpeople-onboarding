@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { isAuthSessionMissingError } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { portalCookieOptions, portalForPathname } from "@/lib/supabase/portal";
 import { getSupabaseInternalUrl } from "@/lib/supabase/urls";
 
 // This fork renames middleware.ts to proxy.ts (no middleware.md exists
@@ -36,10 +37,19 @@ function isProtectedLohnPath(pathname: string): boolean {
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
 
+  // Office and Lohn keep their sessions in separate cookies (see
+  // lib/supabase/portal.ts), so this request only ever looks at, and only
+  // ever refreshes, the cookie of the portal it is addressed to.
+  const portal = portalForPathname(request.nextUrl.pathname);
+  if (!portal) {
+    return response;
+  }
+
   const supabase = createServerClient(
     getSupabaseInternalUrl(),
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     {
+      cookieOptions: portalCookieOptions(portal),
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -75,14 +85,14 @@ export async function proxy(request: NextRequest) {
     console.error("Proxy: Supabase auth.getUser() failed, code:", error.code);
   }
 
-  if (!user && isProtectedOfficePath(request.nextUrl.pathname)) {
+  if (!user && portal === "office" && isProtectedOfficePath(request.nextUrl.pathname)) {
     return NextResponse.redirect(new URL(OFFICE_LOGIN_PATH, request.url));
   }
 
   // The same optimistic redirect for the separate Lohn area. Whether a
   // signed-in visitor is actually a Lohn user is decided by
   // verifyLohnSession() (lib/lohn/session.ts), never here.
-  if (!user && isProtectedLohnPath(request.nextUrl.pathname)) {
+  if (!user && portal === "lohn" && isProtectedLohnPath(request.nextUrl.pathname)) {
     return NextResponse.redirect(new URL(LOHN_LOGIN_PATH, request.url));
   }
 

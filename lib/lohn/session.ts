@@ -23,7 +23,7 @@ export type VerifyLohnSessionResult =
  * fresh lohn_users read, never from the JWT or the browser.
  */
 export const verifyLohnSession = cache(async (): Promise<VerifyLohnSessionResult> => {
-  const supabase = await createClient();
+  const supabase = await createClient("lohn");
 
   const {
     data: { user },
@@ -71,7 +71,7 @@ export type ResolveLohnUserResult = { valid: true; userId: string } | { valid: f
  * anyone who is not a Lohn user.
  */
 export const resolveLohnUser = cache(async (): Promise<ResolveLohnUserResult> => {
-  const supabase = await createClient();
+  const supabase = await createClient("lohn");
 
   const {
     data: { session },

@@ -26,7 +26,7 @@ export async function signInOfficeUser(
   email: string,
   password: string,
 ): Promise<SignInOfficeUserResult> {
-  const supabase = await createClient();
+  const supabase = await createClient("office");
 
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
@@ -50,7 +50,7 @@ export async function signInOfficeUser(
     // Still attempt to close the session, with the same explicit,
     // checked handling as the unauthorized branch below.
     console.error("Office authorization check failed during sign-in:", err);
-    const { error: signOutError } = await supabase.auth.signOut();
+    const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
     if (signOutError) {
       console.error(
         "Office sign-out failed after authorization error, code:",
@@ -61,7 +61,7 @@ export async function signInOfficeUser(
   }
 
   if (authz.status === "unauthorized") {
-    const { error: signOutError } = await supabase.auth.signOut();
+    const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
     if (signOutError) {
       // A session for an unauthorized account may still be live — a
       // security failure, not an ordinary "not an office user" denial.
@@ -82,7 +82,7 @@ export async function signInOfficeUser(
 export type SignOutOfficeUserResult = { status: "success" } | { status: "error" };
 
 export async function signOutOfficeUser(): Promise<SignOutOfficeUserResult> {
-  const supabase = await createClient();
+  const supabase = await createClient("office");
 
   const { error } = await supabase.auth.signOut();
   if (error) {
