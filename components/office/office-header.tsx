@@ -3,13 +3,16 @@
 import { useState } from "react";
 import { Menu, LogOut } from "lucide-react";
 import { officeSignOutAction } from "@/app/office/(dashboard)/actions";
+import { BranchBadge } from "@/components/ui/branch-badge";
+import type { Branch } from "@/lib/data/branches";
 
 type OfficeHeaderProps = {
   fullName: string;
+  branch: Branch;
   onMenuClick: () => void;
 };
 
-export function OfficeHeader({ fullName, onMenuClick }: OfficeHeaderProps) {
+export function OfficeHeader({ fullName, branch, onMenuClick }: OfficeHeaderProps) {
   const [error, setError] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
@@ -38,6 +41,7 @@ export function OfficeHeader({ fullName, onMenuClick }: OfficeHeaderProps) {
             <Menu className="size-5" aria-hidden="true" />
           </button>
           <span className="font-semibold text-brand-charcoal">PowerPeople Office</span>
+          <BranchBadge branch={branch} />
         </div>
 
         <div className="flex items-center gap-4">

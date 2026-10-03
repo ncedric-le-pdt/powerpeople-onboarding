@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { Menu, LogOut } from "lucide-react";
 import { lohnSignOutAction } from "@/app/lohn/(dashboard)/actions";
+import { BranchBadge } from "@/components/ui/branch-badge";
+import type { Branch } from "@/lib/data/branches";
 
 type LohnHeaderProps = {
   fullName: string;
-  branch: string;
+  branch: Branch;
   onMenuClick: () => void;
 };
 
@@ -38,9 +40,7 @@ export function LohnHeader({ fullName, branch, onMenuClick }: LohnHeaderProps) {
             <Menu className="size-5" aria-hidden="true" />
           </button>
           <span className="font-semibold text-brand-charcoal">PowerPeople Lohn</span>
-          <span className="rounded-full bg-brand-bg-secondary px-2.5 py-0.5 text-xs font-medium text-brand-muted">
-            {branch}
-          </span>
+          <BranchBadge branch={branch} />
         </div>
 
         <div className="flex items-center gap-4">
