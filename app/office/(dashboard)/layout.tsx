@@ -26,5 +26,7 @@ export default async function OfficeDashboardLayout({
     redirect("/office/login");
   }
 
-  return <OfficeShell fullName={session.fullName}>{children}</OfficeShell>;
+  return <OfficeShell fullName={session.fullName} branch={session.branch}>
+      {children}
+    </OfficeShell>;
 }

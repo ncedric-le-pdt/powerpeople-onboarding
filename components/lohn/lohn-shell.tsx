@@ -3,10 +3,11 @@
 import { useState, type ReactNode } from "react";
 import { LohnHeader } from "@/components/lohn/lohn-header";
 import { LohnSidebar } from "@/components/lohn/lohn-sidebar";
+import type { Branch } from "@/lib/data/branches";
 
 type LohnShellProps = {
   fullName: string;
-  branch: string;
+  branch: Branch;
   children: ReactNode;
 };
 
