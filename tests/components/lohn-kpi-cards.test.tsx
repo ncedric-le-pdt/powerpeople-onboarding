@@ -49,8 +49,18 @@ describe("LohnReviewRows", () => {
       />,
     );
     expect(screen.getByText(/^Exportiert /)).toBeInTheDocument();
-    expect(screen.getByText(/1 neues Dokument/)).toBeInTheDocument();
-    expect(screen.getByText(/3 neue Dokumente/)).toBeInTheDocument();
+    expect(screen.getByText("1 neues Dokument")).toBeInTheDocument();
+    expect(screen.getByText("3 neue Dokumente")).toBeInTheDocument();
     expect(screen.getByText(/^Erledigt /)).toBeInTheDocument();
+  });
+
+  test("Zuletzt rows show the new-document count as a badge, with the date as plain metadata", () => {
+    render(<LohnReviewRows items={[{ ...BASE, state: "recent", newDocumentCount: 2 }, { ...BASE, applicantId: "app-5" }]} />);
+    const badge = screen.getByTestId("lohn-new-documents-badge");
+    expect(badge).toHaveTextContent(/^2 neue Dokumente$/);
+    expect(badge.className).toContain("bg-brand-pink/10");
+    // Only the count is badged: the date is a sibling, not part of the badge, and other states have no badge.
+    expect(badge.nextElementSibling?.nextElementSibling?.textContent).toMatch(/\d{2}\.\d{2}\.\d{4}/);
+    expect(screen.getAllByTestId("lohn-new-documents-badge")).toHaveLength(1);
   });
 });
