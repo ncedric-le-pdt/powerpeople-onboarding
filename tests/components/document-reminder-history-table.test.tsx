@@ -60,6 +60,29 @@ describe("DocumentReminderHistoryTable", () => {
     expect(within(row).getByText("Arbeitserlaubnis, Aufenthaltstitel")).toBeInTheDocument();
   });
 
+  test("each communication type has its own distinct badge color, labels unchanged, status badge unaffected", () => {
+    const invitation = { ...MANUAL_ITEM, reminderId: "rrrrrrrr-3333-3333-3333-333333333333", firstName: "Cora", lastName: "Drei", reminderType: "invitation_reminder" as const, missingDocumentLabels: [] };
+    render(<DocumentReminderHistoryTable items={[AUTOMATIC_ITEM, MANUAL_ITEM, invitation]} />);
+
+    const nachreichung = within(screen.getByRole("row", { name: /Bernd Zwei/ })).getByText("Nachreichung");
+    const automatic = within(screen.getByRole("row", { name: /Anna Muster/ })).getByText("Automatische Erinnerung");
+    const invite = within(screen.getByRole("row", { name: /Cora Drei/ })).getByText("Einladungs-Erinnerung");
+
+    const colorOf = (el: HTMLElement) => el.className.split(" ").find((c) => c.startsWith("bg-"));
+    for (const badge of [nachreichung, automatic, invite]) {
+      expect(badge.className).toContain("rounded-full");
+      expect(colorOf(badge)).toBeDefined();
+    }
+    expect(new Set([colorOf(nachreichung), colorOf(automatic), colorOf(invite)]).size).toBe(3);
+
+    // Status badge is separate and keeps its own styling.
+    const status = within(screen.getByRole("row", { name: /Anna Muster/ })).getByText("Gesendet");
+    expect(status.className).toContain("bg-emerald-50");
+    // Document column behavior unchanged.
+    expect(within(screen.getByRole("row", { name: /Cora Drei/ })).getByText("–")).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(7);
+  });
+
   test("a manual entry whose office account no longer resolves falls back to a placeholder, never a raw id", () => {
     render(<DocumentReminderHistoryTable items={[{ ...MANUAL_ITEM, sentByName: null }]} />);
 
@@ -123,16 +146,17 @@ describe("DocumentReminderHistoryTable", () => {
     expect(within(row).queryByText("Gesendet")).not.toBeInTheDocument();
   });
 
-  test("Nachreichung and Automatische Erinnerung keep their plain-text rendering (no badge)", () => {
+  test("Nachreichung and Automatische Erinnerung render as pills of their own colors, not the Einladungs-Erinnerung blue", () => {
     render(<DocumentReminderHistoryTable items={[AUTOMATIC_ITEM, MANUAL_ITEM]} />);
 
-    for (const [name, label] of [
-      [/Anna Muster/, "Automatische Erinnerung"],
-      [/Bernd Zwei/, "Nachreichung"],
+    for (const [name, label, color] of [
+      [/Anna Muster/, "Automatische Erinnerung", "bg-amber-50"],
+      [/Bernd Zwei/, "Nachreichung", "bg-violet-50"],
     ] as const) {
-      const cell = within(screen.getByRole("row", { name })).getByText(label);
-      expect(cell.tagName).toBe("TD");
-      expect(cell.className).not.toContain("bg-sky-50");
+      const badge = within(screen.getByRole("row", { name })).getByText(label);
+      expect(badge.tagName).toBe("SPAN");
+      expect(badge.className).toContain(color);
+      expect(badge.className).not.toContain("bg-sky-50");
     }
   });
 });

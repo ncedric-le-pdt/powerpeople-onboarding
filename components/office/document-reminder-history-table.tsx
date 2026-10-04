@@ -15,8 +15,12 @@ type DocumentReminderHistoryTableProps = {
   page?: number;
 };
 
-/** Einladungs-Erinnerung gets a small pill so it stands out when scanning; the other types stay plain text. */
-const INVITATION_REMINDER_BADGE_CLASSNAME = "inline-flex rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-700";
+/** Every communication type gets its own pill color so the three can be told apart at a glance. */
+const TYPE_BADGE_CLASSNAMES: Record<OfficeDocumentReminderHistoryListItem["reminderType"], string> = {
+  office_missing_documents_request: "bg-violet-50 text-violet-700",
+  automatic_reminder: "bg-amber-50 text-amber-800",
+  invitation_reminder: "bg-sky-50 text-sky-700",
+};
 
 const STATUS_BADGE_CLASSNAMES: Record<OfficeDocumentReminderHistoryListItem["status"], string> = {
   sent: "bg-emerald-50 text-emerald-700",
@@ -82,13 +86,11 @@ export function DocumentReminderHistoryTable({ items, page = 1 }: DocumentRemind
                   </Link>
                 </td>
                 <td className="px-4 py-3 text-brand-muted">
-                  {item.reminderType === "invitation_reminder" ? (
-                    <span className={INVITATION_REMINDER_BADGE_CLASSNAME}>
-                      {formatDocumentReminderTypeLabel(item.reminderType)}
-                    </span>
-                  ) : (
-                    formatDocumentReminderTypeLabel(item.reminderType)
-                  )}
+                  <span
+                    className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${TYPE_BADGE_CLASSNAMES[item.reminderType]}`}
+                  >
+                    {formatDocumentReminderTypeLabel(item.reminderType)}
+                  </span>
                 </td>
                 <td className="px-4 py-3 text-brand-muted">{item.recipientEmail}</td>
                 <td className="px-4 py-3">

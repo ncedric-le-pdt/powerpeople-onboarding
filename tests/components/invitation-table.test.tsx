@@ -314,12 +314,63 @@ describe("InvitationTable (Ticket P1-C)", () => {
 
     test.each([
       ["onboarding started", { onboardingStarted: true }, /nur über den Support/],
-      ["submitted", { applicantStatus: "submitted" }, /nur über den Support/],
       ["invitation being sent", { invitationStatus: "claimed" }, /gerade versendet/],
     ] as const)("%s: no correction offered, reason shown", (_label, overrides, reason) => {
       render(<InvitationTable items={[item(overrides as Partial<OfficeInvitationListItem>)]} />);
       expect(screen.queryByRole("button", { name: "E-Mail korrigieren" })).not.toBeInTheDocument();
       expect(screen.getAllByText(reason).length).toBeGreaterThan(0);
+    });
+
+    const SUPPORT_MESSAGE = "E-Mail-Korrektur nur über den Support: das Onboarding wurde bereits begonnen.";
+
+    test("not started: correction offered, no support message, Onboarding says not started", () => {
+      render(<InvitationTable items={[item({})]} />);
+      const row = rowFor("Eva Muster");
+      expect(within(row).getByRole("button", { name: "E-Mail korrigieren" })).toBeInTheDocument();
+      expect(within(row).queryByText(SUPPORT_MESSAGE)).not.toBeInTheDocument();
+      expect(within(row).getByText("Onboarding noch nicht begonnen")).toBeInTheDocument();
+    });
+
+    test("started via consumed resume link at step 1: support message and 'Onboarding begonnen', never 'noch nicht begonnen'", () => {
+      render(<InvitationTable items={[item({ onboardingStarted: true, applicantCurrentStep: 1 })]} />);
+      const row = rowFor("Eva Muster");
+      expect(within(row).queryByRole("button", { name: "E-Mail korrigieren" })).not.toBeInTheDocument();
+      expect(within(row).getByText(SUPPORT_MESSAGE)).toBeInTheDocument();
+      expect(within(row).getByText("Onboarding begonnen")).toBeInTheDocument();
+      expect(within(row).queryByText("Onboarding noch nicht begonnen")).not.toBeInTheDocument();
+    });
+
+    test("started via step > 1: support message and 'Onboarding begonnen'", () => {
+      render(<InvitationTable items={[item({ onboardingStarted: true, applicantCurrentStep: 4 })]} />);
+      const row = rowFor("Eva Muster");
+      expect(within(row).getByText(SUPPORT_MESSAGE)).toBeInTheDocument();
+      expect(within(row).getByText("Onboarding begonnen")).toBeInTheDocument();
+    });
+
+    test.each([
+      ["submitted", "Eingereicht"],
+      ["completed", "Abgeschlossen"],
+      ["archived", "Archiviert"],
+    ] as const)("%s: no correction action, no support message, Onboarding shows the status", (applicantStatus, label) => {
+      render(<InvitationTable items={[item({ applicantStatus, onboardingStarted: true, applicantCurrentStep: 6 })]} />);
+      const row = rowFor("Eva Muster");
+      expect(within(row).queryByRole("button", { name: "E-Mail korrigieren" })).not.toBeInTheDocument();
+      expect(within(row).queryByText(/nur über den Support/)).not.toBeInTheDocument();
+      expect(within(row).getByText(label)).toBeInTheDocument();
+      expect(within(row).getByText("eva@example.invalid")).toBeInTheDocument();
+    });
+
+    test.each([
+      ["not started", {}],
+      ["started at step 1", { onboardingStarted: true, applicantCurrentStep: 1 }],
+      ["started at step 3", { onboardingStarted: true, applicantCurrentStep: 3 }],
+      ["step 3 without server flag", { onboardingStarted: false, applicantCurrentStep: 3 }],
+      ["submitted", { applicantStatus: "submitted", onboardingStarted: true }],
+      ["invitation being sent", { invitationStatus: "claimed" }],
+    ] as const)("regression (%s): a row never shows both 'noch nicht begonnen' and 'bereits begonnen'", (_label, overrides) => {
+      render(<InvitationTable items={[item(overrides as Partial<OfficeInvitationListItem>)]} />);
+      const text = rowFor("Eva Muster").textContent ?? "";
+      expect(text.includes("Onboarding noch nicht begonnen") && text.includes("das Onboarding wurde bereits begonnen")).toBe(false);
     });
 
     test("identity_conflict and email_missing are not edited through this form", () => {

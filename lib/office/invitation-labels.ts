@@ -155,17 +155,35 @@ export function formatInvitationTechnicalState(item: OfficeInvitationListItem): 
   return parts.join(" · ");
 }
 
+export type OnboardingPhase = "not_created" | "not_started" | "started" | "terminal";
+
+/**
+ * The single interpretation of onboarding state for an Einladungen row,
+ * shared by the Onboarding column and the email-correction messaging.
+ * "Started" is the server's definition (onboarding_started in
+ * office_list_zvoove_invitations, the same rule office_correct_applicant_email
+ * enforces): the applicant consumed a resume link OR progressed beyond step 1.
+ * Any applicant status other than in_progress (submitted, completed,
+ * archived) is terminal.
+ */
+export function getOnboardingPhase(item: OfficeInvitationListItem): OnboardingPhase {
+  if (!item.applicantId || !item.applicantStatus) return "not_created";
+  if (item.applicantStatus !== "in_progress") return "terminal";
+  return item.onboardingStarted || (item.applicantCurrentStep ?? 1) > 1 ? "started" : "not_started";
+}
+
 /** Applicant/onboarding column. null applicantId means no applicant exists yet. */
 export function describeApplicantProgress(item: OfficeInvitationListItem): string {
-  if (!item.applicantId || !item.applicantStatus) {
-    return "Noch nicht angelegt";
+  switch (getOnboardingPhase(item)) {
+    case "not_created":
+      return "Noch nicht angelegt";
+    case "terminal":
+      return APPLICANT_STATUS_LABELS[item.applicantStatus as OfficeApplicantStatus] ?? (item.applicantStatus as string);
+    case "started":
+      return "Onboarding begonnen";
+    case "not_started":
+      return "Onboarding noch nicht begonnen";
   }
-  const statusLabel =
-    APPLICANT_STATUS_LABELS[item.applicantStatus as OfficeApplicantStatus] ?? item.applicantStatus;
-  if (item.applicantStatus !== "in_progress") {
-    return statusLabel;
-  }
-  return (item.applicantCurrentStep ?? 1) > 1 ? "Onboarding begonnen" : "Onboarding noch nicht begonnen";
 }
 
 /** The only row state in which Office may enter an email. */
@@ -203,7 +221,7 @@ export function canEditApplicantEmail(item: OfficeInvitationListItem): boolean {
     item.inboundStatus === "imported" &&
     item.applicantId !== null &&
     item.applicantStatus === "in_progress" &&
-    !item.onboardingStarted &&
+    getOnboardingPhase(item) === "not_started" &&
     item.invitationStatus !== "claimed"
   );
 }
@@ -218,8 +236,7 @@ export function canResendInvitation(item: OfficeInvitationListItem): boolean {
   return (
     item.invitationStatus === "sent" &&
     item.emailCorrectedAfterSent &&
-    item.applicantStatus === "in_progress" &&
-    !item.onboardingStarted
+    getOnboardingPhase(item) === "not_started"
   );
 }
 
@@ -244,7 +261,12 @@ export function emailCorrectionBlockedReason(item: OfficeInvitationListItem): st
   if (item.inboundStatus !== "imported" || item.applicantId === null || canEditApplicantEmail(item)) {
     return null;
   }
-  if (item.onboardingStarted || item.applicantStatus !== "in_progress") {
+  // Only an applicant who started but has not submitted needs this
+  // explanation; submitted/completed/archived rows show nothing.
+  if (getOnboardingPhase(item) === "terminal") {
+    return null;
+  }
+  if (getOnboardingPhase(item) === "started") {
     return "E-Mail-Korrektur nur über den Support: das Onboarding wurde bereits begonnen.";
   }
   if (item.invitationStatus === "claimed") {
