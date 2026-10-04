@@ -15,6 +15,9 @@ type DocumentReminderHistoryTableProps = {
   page?: number;
 };
 
+/** Einladungs-Erinnerung gets a small pill so it stands out when scanning; the other types stay plain text. */
+const INVITATION_REMINDER_BADGE_CLASSNAME = "inline-flex rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-700";
+
 const STATUS_BADGE_CLASSNAMES: Record<OfficeDocumentReminderHistoryListItem["status"], string> = {
   sent: "bg-emerald-50 text-emerald-700",
   claimed: "bg-brand-bg-secondary text-brand-muted",
@@ -78,7 +81,15 @@ export function DocumentReminderHistoryTable({ items, page = 1 }: DocumentRemind
                     {applicantName}
                   </Link>
                 </td>
-                <td className="px-4 py-3 text-brand-muted">{formatDocumentReminderTypeLabel(item.reminderType)}</td>
+                <td className="px-4 py-3 text-brand-muted">
+                  {item.reminderType === "invitation_reminder" ? (
+                    <span className={INVITATION_REMINDER_BADGE_CLASSNAME}>
+                      {formatDocumentReminderTypeLabel(item.reminderType)}
+                    </span>
+                  ) : (
+                    formatDocumentReminderTypeLabel(item.reminderType)
+                  )}
+                </td>
                 <td className="px-4 py-3 text-brand-muted">{item.recipientEmail}</td>
                 <td className="px-4 py-3">
                   <span
@@ -87,7 +98,9 @@ export function DocumentReminderHistoryTable({ items, page = 1 }: DocumentRemind
                     {formatDocumentReminderStatusLabel(item.status)}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-brand-muted">{item.missingDocumentLabels.join(", ")}</td>
+                <td className="px-4 py-3 text-brand-muted">
+                  {item.reminderType === "invitation_reminder" ? "–" : item.missingDocumentLabels.join(", ")}
+                </td>
                 <td className="px-4 py-3 text-brand-muted">
                   {formatDocumentReminderTriggeredBy(item.reminderType, item.sentByName)}
                 </td>

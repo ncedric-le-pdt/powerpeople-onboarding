@@ -223,6 +223,22 @@ export function canResendInvitation(item: OfficeInvitationListItem): boolean {
   );
 }
 
+/**
+ * "Erinnern": the invitation has gone out and onboarding has not been
+ * submitted. No waiting period. Only decides what Office is offered;
+ * office_claim_invitation_reminder re-checks everything server-side.
+ */
+export function canSendInvitationReminder(item: OfficeInvitationListItem): boolean {
+  return (
+    item.inboundStatus === "imported" &&
+    item.applicantId !== null &&
+    item.invitationStatus === "sent" &&
+    // Corrected after the send: the new address has not received its invitation yet.
+    !item.emailCorrectedAfterSent &&
+    item.applicantStatus === "in_progress"
+  );
+}
+
 /** Why an imported applicant's email cannot be edited here, or null. */
 export function emailCorrectionBlockedReason(item: OfficeInvitationListItem): string | null {
   if (item.inboundStatus !== "imported" || item.applicantId === null || canEditApplicantEmail(item)) {

@@ -46,7 +46,7 @@ export default async function OfficeCommunicationHistoryPage({ searchParams }: O
       <div>
         <h1 className="text-xl font-semibold text-brand-charcoal">Kommunikationsverlauf</h1>
         <p className="mt-1 text-sm text-brand-muted">
-          Alle automatischen Erinnerungen und Nachreichungsanfragen über sämtliche Bewerber:innen hinweg, neueste
+          Alle automatischen Erinnerungen, Nachreichungsanfragen und Einladungs-Erinnerungen über sämtliche Bewerber:innen hinweg, neueste
           zuerst.
         </p>
       </div>
