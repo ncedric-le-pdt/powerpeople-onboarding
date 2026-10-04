@@ -328,7 +328,7 @@ const REMINDER_MESSAGES: Record<InvitationReminderOutcome, string> = {
   not_eligible: "Für diese Bewerbung kann keine Erinnerung gesendet werden.",
   invitation_not_sent: "Die Einladung wurde noch nicht versendet. Bitte zuerst die Einladung senden.",
   invalid_email: "Die E-Mail-Adresse der Bewerbung ist ungültig. Bitte den Support informieren.",
-  duplicate: "Es wurde gerade erst eine Erinnerung gesendet oder sie wird noch versendet. Bitte kurz warten.",
+  duplicate: "Es wird gerade bereits eine Erinnerung versendet. Bitte einen Moment warten.",
   not_found: "Für diese Bewerbung kann keine Erinnerung gesendet werden.",
   send_failed: "Der Versand der Erinnerung ist fehlgeschlagen. Es wurde nichts im Kommunikationsverlauf vermerkt.",
   error: "Die Erinnerung konnte nicht versendet werden. Bitte später erneut versuchen.",

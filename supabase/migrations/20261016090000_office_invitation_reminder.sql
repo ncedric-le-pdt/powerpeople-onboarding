@@ -63,8 +63,8 @@ alter table public.applicant_document_reminders
 --   not_eligible            not an imported candidate with an applicant
 --   invitation_not_sent     the invitation has not been sent (yet)
 --   invalid_email           stored applicant email is unusable
---   duplicate               a reminder for this applicant is in flight or
---                           was sent seconds ago (double click / race)
+--   duplicate               a reminder for this applicant is still in flight
+--                           (double click / concurrent request)
 -- variant:
 --   start_existing  never started, an unconsumed unexpired invitation
 --                   link exists: the new link keeps that invitation's
@@ -180,14 +180,16 @@ begin
     and r.status = 'claimed'
     and r.created_at < now() - interval '10 minutes';
 
+  -- Technical duplicate protection only (double click, concurrent
+  -- requests): a reminder still in flight blocks another. There is
+  -- deliberately NO cooldown after a finished reminder — Office may send
+  -- another whenever it chooses. The applicant row lock above serializes
+  -- concurrent claims, so exactly one of them sees no in-flight row.
   if exists (
     select 1 from public.applicant_document_reminders r
     where r.applicant_id = v_applicant_id
       and r.reminder_type = 'invitation_reminder'
-      and (
-        r.status = 'claimed'
-        or (r.status = 'sent' and r.sent_at > now() - interval '60 seconds')
-      )
+      and r.status = 'claimed'
   ) then
     outcome := 'duplicate';
     return next;

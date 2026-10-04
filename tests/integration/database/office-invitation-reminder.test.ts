@@ -200,6 +200,18 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office invitation reminder", () =>
       expectRpcSuccess(await consume(c.rawToken as string));
     });
 
+    test("a reminder late in the window is capped at the original expiry — it never restarts the 3-day window", async () => {
+      const c = await invited({ send: true, lifetimeMs: 15 * 3_600_000 });
+      const hash = sha256(randomUUID());
+
+      const [row] = expectRpcSuccess(await claim(c.inboundId, { hash, expiresAt: new Date(Date.now() + 3 * DAY_MS) })) as ClaimRow[];
+
+      expect(row.variant).toBe("start_existing");
+      const stored = await tokenRow(hash);
+      expect(new Date(stored.expires_at).getTime()).toBe(new Date(c.originalExpiry as string).getTime());
+      expect(new Date(stored.expires_at).getTime()).toBeLessThan(Date.now() + DAY_MS);
+    });
+
     test("expired unused invitation: a fresh token with the requested 3-day expiry, still no duplicate applicant", async () => {
       const c = await invited({ send: true });
       await dbPool.query(
@@ -282,8 +294,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office invitation reminder", () =>
       expect(await counts(c.applicantId)).toEqual(before);
     });
 
-    test("invitation not sent yet: rejected without writing anything", async () => {
+    test.each(["pending", "failed"])("invitation %s: rejected without writing anything", async (state) => {
       const c = await invited();
+      if (state === "failed") {
+        await dbPool.query("update public.applicant_invitations set status = 'failed' where id = $1", [c.invitationId]);
+      }
       const before = await counts(c.applicantId);
 
       const [row] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
@@ -417,23 +432,68 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office invitation reminder", () =>
       expect((await counts(c.applicantId)).reminders).toBe(1);
     });
 
-    test("right after a successful send it is refused; later it is allowed again; a stale claim never blocks forever", async () => {
+    test("no cooldown: right after a completed reminder (sent or failed) Office can send another immediately", async () => {
       const c = await invited({ send: true });
       const [first] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
       expectRpcSuccess(await finalize(first.reminder_id as string, "sent"));
 
-      expect(((expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[])[0]).outcome).toBe("duplicate");
-
-      await dbPool.query("update public.applicant_document_reminders set sent_at = now() - interval '5 minutes' where id = $1", [first.reminder_id]);
       const [second] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
       expect(second.outcome).toBe("claimed");
+      expectRpcSuccess(await finalize(second.reminder_id as string, "failed"));
 
-      // Process died before finalizing: after 10 minutes the claim no longer blocks and is shown as failed.
-      await dbPool.query("update public.applicant_document_reminders set created_at = now() - interval '11 minutes' where id = $1", [second.reminder_id]);
       const [third] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
       expect(third.outcome).toBe("claimed");
-      const reaped = (await dbPool.query<{ status: string }>("select status from public.applicant_document_reminders where id = $1", [second.reminder_id])).rows[0];
+      expectRpcSuccess(await finalize(third.reminder_id as string, "sent"));
+
+      const sent = (
+        await dbPool.query("select 1 from public.applicant_document_reminders where applicant_id = $1 and status = 'sent'", [c.applicantId])
+      ).rowCount;
+      expect(sent).toBe(2);
+    });
+
+    test("a stale in-flight claim (process died) never blocks forever and is shown as failed", async () => {
+      const c = await invited({ send: true });
+      const [first] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
+      await dbPool.query("update public.applicant_document_reminders set created_at = now() - interval '11 minutes' where id = $1", [first.reminder_id]);
+
+      const [second] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
+
+      expect(second.outcome).toBe("claimed");
+      const reaped = (await dbPool.query<{ status: string }>("select status from public.applicant_document_reminders where id = $1", [first.reminder_id])).rows[0];
       expect(reaped.status).toBe("failed");
+    });
+  });
+
+  describe("interplay with the Office email correction", () => {
+    test("correcting the email retires reminder links too, and nothing is sent by the correction; the next reminder goes to the new address", async () => {
+      const c = await invited({ send: true });
+      const raw = randomUUID();
+      const [row] = expectRpcSuccess(await claim(c.inboundId, { hash: sha256(raw) })) as ClaimRow[];
+      expectRpcSuccess(await finalize(row.reminder_id as string, "sent"));
+      const before = await counts(c.applicantId);
+      const corrected = `ir-${randomUUID()}@example.invalid`;
+
+      const result = expectRpcSuccess(
+        await client.rpc("office_correct_applicant_email", {
+          p_inbound_candidate_id: c.inboundId,
+          p_email: `  ${corrected.toUpperCase()} `,
+          p_office_user_id: officeUserId,
+          p_office_branch: "Mannheim",
+        }),
+      ) as { outcome: string }[];
+      expect(result[0].outcome).toBe("recorded");
+
+      // Old recipient's reminder link and the original invitation link are both dead; no row was added.
+      expect((await consume(raw)).error).not.toBeNull();
+      expect((await consume(c.rawToken as string)).error).not.toBeNull();
+      const after = await counts(c.applicantId);
+      expect(after.reminders).toBe(before.reminders);
+      expect(after.applicants).toBe(before.applicants);
+
+      const [next] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
+      expect(next.outcome).toBe("claimed");
+      expect(next.variant).toBe("start_fresh");
+      expect(next.recipient_email).toBe(corrected);
     });
   });
 
