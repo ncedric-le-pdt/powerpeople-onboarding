@@ -107,7 +107,12 @@ export function InvitationTable({ items }: InvitationTableProps) {
             const override = emailOverrides[serverItem.inboundCandidateId];
             const overrideActive = override !== undefined && override.baseEmail === serverItem.email;
             const item: OfficeInvitationListItem = overrideActive
-              ? { ...serverItem, email: override.email, invitationStatus: override.invitationStatus }
+              ? {
+                  ...serverItem,
+                  email: override.email,
+                  invitationStatus: override.invitationStatus,
+                  emailCorrectedAfterSent: serverItem.emailCorrectedAfterSent || override.resendAvailable,
+                }
               : serverItem;
             const status = describeInvitationStatus(item);
             const correctable = canCorrectEmail(item);

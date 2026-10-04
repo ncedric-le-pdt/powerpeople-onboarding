@@ -233,6 +233,8 @@ export function canSendInvitationReminder(item: OfficeInvitationListItem): boole
     item.inboundStatus === "imported" &&
     item.applicantId !== null &&
     item.invitationStatus === "sent" &&
+    // Corrected after the send: the new address has not received its invitation yet.
+    !item.emailCorrectedAfterSent &&
     item.applicantStatus === "in_progress"
   );
 }

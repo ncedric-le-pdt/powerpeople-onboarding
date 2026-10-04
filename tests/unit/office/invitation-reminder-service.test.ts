@@ -75,7 +75,7 @@ describe("sendInvitationReminder", () => {
     ]);
   });
 
-  test.each(["onboarding_completed", "not_eligible", "invitation_not_sent", "invalid_email", "duplicate"])(
+  test.each(["onboarding_completed", "not_eligible", "invitation_not_sent", "email_corrected_resend_needed", "invalid_email", "duplicate"])(
     "%s: nothing is emailed and nothing is finalized",
     async (rejected) => {
       rpcMock.mockResolvedValueOnce({ data: [{ outcome: rejected, reminder_id: null, variant: null, recipient_email: null, first_name: null, expires_at: null }], error: null });

@@ -465,12 +465,31 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office invitation reminder", () =>
   });
 
   describe("interplay with the Office email correction", () => {
-    test("correcting the email retires reminder links too, and nothing is sent by the correction; the next reminder goes to the new address", async () => {
+    async function sendAgain(invitationId: string, rawToken: string) {
+      const claimed = expectRpcSuccess(await client.rpc("claim_zvoove_invitation", { p_id: invitationId })) as { claim_token: string }[];
+      const attempt = expectRpcSuccess(
+        await client.rpc("create_zvoove_invitation_attempt", {
+          p_invitation_id: invitationId,
+          p_claim_token: claimed[0].claim_token,
+          p_token_hash: sha256(rawToken),
+          p_expires_at: new Date(Date.now() + 3 * DAY_MS).toISOString(),
+        }),
+      ) as { attempt_id: string }[];
+      expectRpcSuccess(
+        await client.rpc("finalize_zvoove_invitation_attempt", {
+          p_attempt_id: attempt[0].attempt_id,
+          p_claim_token: claimed[0].claim_token,
+          p_status: "sent",
+          p_error_code: null,
+        }),
+      );
+    }
+
+    test("after a correction the reminder is refused until the corrected address has received its invitation", async () => {
       const c = await invited({ send: true });
       const raw = randomUUID();
-      const [row] = expectRpcSuccess(await claim(c.inboundId, { hash: sha256(raw) })) as ClaimRow[];
-      expectRpcSuccess(await finalize(row.reminder_id as string, "sent"));
-      const before = await counts(c.applicantId);
+      const [first] = expectRpcSuccess(await claim(c.inboundId, { hash: sha256(raw) })) as ClaimRow[];
+      expectRpcSuccess(await finalize(first.reminder_id as string, "sent"));
       const corrected = `ir-${randomUUID()}@example.invalid`;
 
       const result = expectRpcSuccess(
@@ -483,17 +502,38 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office invitation reminder", () =>
       ) as { outcome: string }[];
       expect(result[0].outcome).toBe("recorded");
 
-      // Old recipient's reminder link and the original invitation link are both dead; no row was added.
+      // Old recipient's links are dead and the correction itself added nothing / sent nothing.
       expect((await consume(raw)).error).not.toBeNull();
       expect((await consume(c.rawToken as string)).error).not.toBeNull();
-      const after = await counts(c.applicantId);
-      expect(after.reminders).toBe(before.reminders);
-      expect(after.applicants).toBe(before.applicants);
+      const afterCorrection = await counts(c.applicantId);
 
-      const [next] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
-      expect(next.outcome).toBe("claimed");
-      expect(next.variant).toBe("start_fresh");
-      expect(next.recipient_email).toBe(corrected);
+      // Direct server-side attempt: refused, nothing written (no token, no history row).
+      const [refused] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
+      expect(refused.outcome).toBe("email_corrected_resend_needed");
+      expect(refused.reminder_id).toBeNull();
+      expect(await counts(c.applicantId)).toEqual(afterCorrection);
+      const sentRows = await dbPool.query("select 1 from public.applicant_document_reminders where applicant_id = $1 and status = 'sent'", [c.applicantId]);
+      expect(sentRows.rowCount).toBe(1); // only the pre-correction reminder
+
+      // The existing explicit resend stays available...
+      const resendRows = expectRpcSuccess(
+        await client.rpc("office_request_zvoove_invitation_resend", {
+          p_inbound_candidate_id: c.inboundId,
+          p_office_user_id: officeUserId,
+          p_office_branch: "Mannheim",
+        }),
+      ) as { applicant_id: string }[];
+      expect(resendRows[0].applicant_id).toBe(c.applicantId);
+      // ...and while that invitation is pending, still no reminder.
+      expect(((expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[])[0]).outcome).toBe("invitation_not_sent");
+
+      // Successful invitation to the corrected address: reminders are available again, to that address.
+      await sendAgain(c.invitationId, randomUUID());
+      const [again] = expectRpcSuccess(await claim(c.inboundId)) as ClaimRow[];
+      expect(again.outcome).toBe("claimed");
+      expect(again.variant).toBe("start_existing");
+      expect(again.recipient_email).toBe(corrected);
+      expect((await counts(c.applicantId)).applicants).toBe(afterCorrection.applicants);
     });
   });
 

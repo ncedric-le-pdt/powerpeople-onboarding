@@ -26,6 +26,11 @@ describe("canSendInvitationReminder", () => {
     expect(canSendInvitationReminder(item({ invitationStatus }))).toBe(false);
   });
 
+  test("never after the email was corrected following the send — until the corrected address got its invitation", () => {
+    expect(canSendInvitationReminder(item({ emailCorrectedAfterSent: true }))).toBe(false);
+    expect(canSendInvitationReminder(item({ emailCorrectedAfterSent: false }))).toBe(true);
+  });
+
   test("never without an imported applicant", () => {
     expect(canSendInvitationReminder(item({ applicantId: null }))).toBe(false);
     expect(canSendInvitationReminder(item({ inboundStatus: "email_missing" }))).toBe(false);

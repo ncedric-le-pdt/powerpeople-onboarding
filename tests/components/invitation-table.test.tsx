@@ -350,6 +350,13 @@ describe("InvitationTable: Erinnerung column", () => {
     expect(within(rowFor("Eva Muster")).getByRole("button", { name: "Erinnern" })).toBeInTheDocument();
   });
 
+  test("email corrected after the send: no Erinnern, 'Neue Einladung senden' offered instead", () => {
+    render(<InvitationTable items={[item({ emailCorrectedAfterSent: true, correctionKind: "applicant_email" })]} />);
+    const row = rowFor("Eva Muster");
+    expect(within(row).queryByRole("button", { name: "Erinnern" })).not.toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Neue Einladung senden" })).toBeInTheDocument();
+  });
+
   test("Erinnern is also available for an applicant who started but has not submitted", () => {
     render(<InvitationTable items={[item({ onboardingStarted: true, applicantCurrentStep: 3 })]} />);
     expect(within(rowFor("Eva Muster")).getByRole("button", { name: "Erinnern" })).toBeInTheDocument();

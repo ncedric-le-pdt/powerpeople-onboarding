@@ -327,6 +327,8 @@ const REMINDER_MESSAGES: Record<InvitationReminderOutcome, string> = {
   onboarding_completed: "Das Onboarding wurde bereits abgeschlossen – es wird keine Erinnerung gesendet.",
   not_eligible: "Für diese Bewerbung kann keine Erinnerung gesendet werden.",
   invitation_not_sent: "Die Einladung wurde noch nicht versendet. Bitte zuerst die Einladung senden.",
+  email_corrected_resend_needed:
+    "Die E-Mail-Adresse wurde nach dem Versand korrigiert. Bitte zuerst „Neue Einladung senden“ verwenden.",
   invalid_email: "Die E-Mail-Adresse der Bewerbung ist ungültig. Bitte den Support informieren.",
   duplicate: "Es wird gerade bereits eine Erinnerung versendet. Bitte einen Moment warten.",
   not_found: "Für diese Bewerbung kann keine Erinnerung gesendet werden.",

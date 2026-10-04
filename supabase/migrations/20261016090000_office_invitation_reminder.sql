@@ -62,6 +62,9 @@ alter table public.applicant_document_reminders
 --   onboarding_completed    applicant is no longer in_progress
 --   not_eligible            not an imported candidate with an applicant
 --   invitation_not_sent     the invitation has not been sent (yet)
+--   email_corrected_resend_needed  the email was corrected after the send;
+--                           the corrected address has not received its
+--                           invitation yet
 --   invalid_email           stored applicant email is unusable
 --   duplicate               a reminder for this applicant is still in flight
 --                           (double click / concurrent request)
@@ -101,6 +104,7 @@ declare
   v_current_step integer;
   v_first_name text;
   v_invitation_status text;
+  v_invitation_sent_at timestamptz;
   v_valid_expiry timestamptz;
   v_variant text;
   v_expiry timestamptz;
@@ -155,12 +159,27 @@ begin
     return;
   end if;
 
-  select ai.status into v_invitation_status
+  select ai.status, ai.sent_at into v_invitation_status, v_invitation_sent_at
   from public.applicant_invitations ai
   where ai.zvoove_inbound_candidate_id = p_inbound_candidate_id;
 
   if v_invitation_status is distinct from 'sent' then
     outcome := 'invitation_not_sent';
+    return next;
+    return;
+  end if;
+
+  -- "Sent" must mean the CURRENT address received the invitation. An
+  -- applicant_email correction newer than the send (the same test
+  -- office_request_zvoove_invitation_resend uses) means it did not: the
+  -- old tokens were retired and Office must use "Neue Einladung senden".
+  if exists (
+    select 1 from public.zvoove_inbound_email_corrections c
+    where c.applicant_id = v_applicant_id
+      and c.correction_kind = 'applicant_email'
+      and c.created_at > v_invitation_sent_at
+  ) then
+    outcome := 'email_corrected_resend_needed';
     return next;
     return;
   end if;

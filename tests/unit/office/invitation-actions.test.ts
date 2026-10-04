@@ -409,7 +409,7 @@ describe("sendInvitationReminderAction", () => {
     });
   });
 
-  test.each(["send_failed", "error", "duplicate", "not_found", "invitation_not_sent", "invalid_email", "not_eligible"])(
+  test.each(["send_failed", "error", "duplicate", "not_found", "invitation_not_sent", "email_corrected_resend_needed", "invalid_email", "not_eligible"])(
     "%s is shown as an error with a useful German message",
     async (outcome) => {
       mockVerifyOfficeSession.mockResolvedValue(SESSION);

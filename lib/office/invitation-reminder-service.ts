@@ -14,6 +14,7 @@ export type InvitationReminderOutcome =
   | "onboarding_completed"
   | "not_eligible"
   | "invitation_not_sent"
+  | "email_corrected_resend_needed"
   | "invalid_email"
   | "duplicate"
   | "not_found"
@@ -33,6 +34,7 @@ const REJECTION_OUTCOMES = new Set<InvitationReminderOutcome>([
   "onboarding_completed",
   "not_eligible",
   "invitation_not_sent",
+  "email_corrected_resend_needed",
   "invalid_email",
   "duplicate",
 ]);
