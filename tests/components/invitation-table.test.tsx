@@ -4,7 +4,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { OfficeInvitationListItem } from "@/lib/office/invitations-service";
 
-const { mockCorrectAction, mockSendAction, mockRefresh, mockCorrectApplicant, mockResend } = vi.hoisted(() => ({
+const { mockCorrectAction, mockSendAction, mockRefresh, mockCorrectApplicant, mockResend, mockReminder } = vi.hoisted(() => ({
+  mockReminder: vi.fn(),
   mockCorrectAction: vi.fn(),
   mockSendAction: vi.fn(),
   mockRefresh: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("@/app/office/(dashboard)/invitations/actions", () => ({
   sendInvitationAction: mockSendAction,
   correctApplicantEmailAction: mockCorrectApplicant,
   resendInvitationAction: mockResend,
+  sendInvitationReminderAction: mockReminder,
 }));
 
 import { InvitationTable } from "@/components/office/invitation-table";
@@ -92,6 +94,7 @@ beforeEach(() => {
   mockSendAction.mockReset();
   mockCorrectApplicant.mockReset();
   mockResend.mockReset();
+  mockReminder.mockReset();
   mockRefresh.mockReset();
 });
 
@@ -106,8 +109,9 @@ describe("InvitationTable (Ticket P1-C)", () => {
     expect(within(row).getByText("Einladung versendet")).toBeInTheDocument();
     expect(within(row).getByText(/^Versendet 29\.09\.2026/)).toBeInTheDocument();
     expect(within(row).getByText("Onboarding noch nicht begonnen")).toBeInTheDocument();
-    // A sent invitation is never offered for sending again; only the explicit email correction is available.
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["E-Mail korrigieren"]);
+    // A sent invitation is never offered for sending again; only the explicit email correction and the
+    // manual reminder (Erinnerung column) are available.
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["E-Mail korrigieren", "Erinnern"]);
   });
 
   test("a failed invitation explains the retry option, keeps the technical state visible and offers Einladung senden", () => {
@@ -330,5 +334,74 @@ describe("InvitationTable (Ticket P1-C)", () => {
       expect(screen.queryByRole("button", { name: "E-Mail korrigieren" })).not.toBeInTheDocument();
       expect(screen.getAllByRole("button", { name: "E-Mail-Adresse eintragen" })).toHaveLength(1);
     });
+  });
+});
+
+describe("InvitationTable: Erinnerung column", () => {
+  test("has the seventh column header 'Erinnerung'", () => {
+    render(<InvitationTable items={[item({})]} />);
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers).toHaveLength(7);
+    expect(headers[6]).toBe("Erinnerung");
+  });
+
+  test("Erinnern is available right after the invitation was sent, with no waiting period", () => {
+    render(<InvitationTable items={[item({ invitationSentAt: new Date().toISOString() })]} />);
+    expect(within(rowFor("Eva Muster")).getByRole("button", { name: "Erinnern" })).toBeInTheDocument();
+  });
+
+  test("Erinnern is also available for an applicant who started but has not submitted", () => {
+    render(<InvitationTable items={[item({ onboardingStarted: true, applicantCurrentStep: 3 })]} />);
+    expect(within(rowFor("Eva Muster")).getByRole("button", { name: "Erinnern" })).toBeInTheDocument();
+  });
+
+  test.each([
+    ["submitted", { applicantStatus: "submitted" }],
+    ["completed", { applicantStatus: "completed" }],
+    ["archived", { applicantStatus: "archived" }],
+    ["invitation pending", { invitationStatus: "pending", invitationSentAt: null }],
+    ["invitation failed", { invitationStatus: "failed" }],
+    ["not imported", { inboundStatus: "email_missing", applicantId: null }],
+  ] as const)("%s: no Erinnern action", (_label, overrides) => {
+    render(<InvitationTable items={[item(overrides as Partial<OfficeInvitationListItem>)]} />);
+    expect(screen.queryByRole("button", { name: "Erinnern" })).not.toBeInTheDocument();
+  });
+
+  test("clicking sends once for that candidate and shows the success notice on the row", async () => {
+    const user = userEvent.setup();
+    mockReminder.mockResolvedValue({ success: true, message: "Die Erinnerung wurde versendet." });
+    render(<InvitationTable items={[item({})]} />);
+
+    await user.click(screen.getByRole("button", { name: "Erinnern" }));
+
+    expect(mockReminder).toHaveBeenCalledTimes(1);
+    expect(mockReminder).toHaveBeenCalledWith("c-1");
+    expect(await screen.findByRole("status")).toHaveTextContent("Die Erinnerung wurde versendet.");
+    expect(mockRefresh).toHaveBeenCalled();
+  });
+
+  test("a failure is shown as an error alert, never as success", async () => {
+    const user = userEvent.setup();
+    mockReminder.mockResolvedValue({ success: false, error: "Der Versand der Erinnerung ist fehlgeschlagen." });
+    render(<InvitationTable items={[item({})]} />);
+
+    await user.click(screen.getByRole("button", { name: "Erinnern" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Versand der Erinnerung ist fehlgeschlagen.");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  test("a double click while the send runs triggers exactly one action and the button is disabled", async () => {
+    const user = userEvent.setup();
+    let resolve!: (value: unknown) => void;
+    mockReminder.mockReturnValue(new Promise((r) => (resolve = r)));
+    render(<InvitationTable items={[item({})]} />);
+
+    await user.dblClick(screen.getByRole("button", { name: "Erinnern" }));
+
+    expect(mockReminder).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Wird gesendet …" })).toBeDisabled();
+    resolve({ success: true, message: "ok" });
+    expect(await screen.findByRole("button", { name: "Erinnern" })).toBeEnabled();
   });
 });

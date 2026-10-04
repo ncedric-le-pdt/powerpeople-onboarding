@@ -23,6 +23,9 @@ function reminderTypeLabel(entry: OfficeDocumentReminderEntry): string {
   if (entry.reminderType === "automatic_reminder") {
     return "Automatische Erinnerung";
   }
+  if (entry.reminderType === "invitation_reminder") {
+    return `Einladungs-Erinnerung von ${formatDocumentReminderTriggeredBy(entry.reminderType, entry.sentByName)}`;
+  }
   return `Nachreichung angefordert von ${formatDocumentReminderTriggeredBy(entry.reminderType, entry.sentByName)}`;
 }
 
@@ -111,12 +114,22 @@ export function DocumentReminderHistoryDialog({ applicantId }: DocumentReminderH
                 <li key={entry.reminderId} className="rounded-lg border border-brand-border p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-brand-charcoal">{formatGermanDateTime(entry.createdAt)}</span>
-                    <span className="text-xs text-brand-muted">{reminderTypeLabel(entry)}</span>
+                    <span
+                      className={
+                        entry.reminderType === "invitation_reminder"
+                          ? "rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700"
+                          : "text-xs text-brand-muted"
+                      }
+                    >
+                      {reminderTypeLabel(entry)}
+                    </span>
                   </div>
                   <p className="mt-1 text-brand-muted">An: {entry.recipientEmail}</p>
-                  <p className="mt-1 text-xs text-brand-muted">
-                    Angeforderte Dokumente: {entry.missingDocumentLabels.join(", ")}
-                  </p>
+                  {entry.reminderType !== "invitation_reminder" && (
+                    <p className="mt-1 text-xs text-brand-muted">
+                      Angeforderte Dokumente: {entry.missingDocumentLabels.join(", ")}
+                    </p>
+                  )}
                   {entry.status !== "sent" && (
                     <p className="mt-1 text-xs font-medium text-amber-700">
                       Status: {formatDocumentReminderStatusLabel(entry.status)}

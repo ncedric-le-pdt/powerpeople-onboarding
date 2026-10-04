@@ -9,6 +9,7 @@ import {
   canEditApplicantEmail,
   canResendInvitation,
   canSendInvitation,
+  canSendInvitationReminder,
   emailCorrectionBlockedReason,
   describeApplicantProgress,
   describeInvitationStatus,
@@ -19,6 +20,7 @@ import type { OfficeInvitationListItem } from "@/lib/office/invitations-service"
 import { InvitationEmailCorrectionForm } from "@/components/office/invitation-email-correction-form";
 import { SendInvitationButton } from "@/components/office/send-invitation-button";
 import { ApplicantEmailCorrectionForm } from "@/components/office/applicant-email-correction-form";
+import { InvitationReminderButton } from "@/components/office/invitation-reminder-button";
 import { ResendInvitationButton } from "@/components/office/resend-invitation-button";
 
 type RowNotice = { tone: "success" | "error"; message: string };
@@ -41,7 +43,7 @@ type InvitationTableProps = {
   items: OfficeInvitationListItem[];
 };
 
-const COLUMN_COUNT = 6;
+const COLUMN_COUNT = 7;
 
 const TONE_STYLES: Record<InvitationStatusTone, string> = {
   success: "bg-emerald-50 text-emerald-700 ring-emerald-200",
@@ -62,8 +64,9 @@ function invitationTimestamp(item: OfficeInvitationListItem): string | null {
  * Einladungen list: one row per Zvoove candidate PowerPeople has seen,
  * in the order office_list_zvoove_invitations returns (newest first).
  * Rows in email_missing expand inline to the email correction form;
- * every other row only shows its state — there is deliberately no
- * "send again" control.
+ * every other row only shows its state. The "Erinnerung" column offers
+ * the manual reminder while an invited applicant has not submitted
+ * onboarding.
  */
 export function InvitationTable({ items }: InvitationTableProps) {
   const [expanded, setExpanded] = useState<Record<string, ExpandedForm | undefined>>({});
@@ -73,7 +76,7 @@ export function InvitationTable({ items }: InvitationTableProps) {
 
   return (
     <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
-      <table className="w-full min-w-[960px] text-left text-sm">
+      <table className="w-full min-w-[1040px] text-left text-sm">
         <thead className="border-b border-brand-border bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
             <th scope="col" className="px-4 py-3">
@@ -93,6 +96,9 @@ export function InvitationTable({ items }: InvitationTableProps) {
             </th>
             <th scope="col" className="px-4 py-3">
               Onboarding
+            </th>
+            <th scope="col" className="px-4 py-3">
+              Erinnerung
             </th>
           </tr>
         </thead>
@@ -240,6 +246,23 @@ export function InvitationTable({ items }: InvitationTableProps) {
                     )}
                   </td>
                   <td className="px-4 py-3 text-brand-charcoal">{describeApplicantProgress(item)}</td>
+                  <td className="px-4 py-3">
+                    {canSendInvitationReminder(item) ? (
+                      <InvitationReminderButton
+                        inboundCandidateId={item.inboundCandidateId}
+                        onResult={(result) =>
+                          setNotices((current) => ({
+                            ...current,
+                            [item.inboundCandidateId]: result.success
+                              ? { tone: "success", message: result.message }
+                              : { tone: "error", message: result.error },
+                          }))
+                        }
+                      />
+                    ) : (
+                      <span className="text-brand-muted">–</span>
+                    )}
+                  </td>
                 </tr>
                 {isExpanded && (
                   <tr id={detailsId} className="bg-brand-bg-secondary/40">

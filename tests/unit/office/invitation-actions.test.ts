@@ -10,7 +10,9 @@ const {
   mockGetDetail,
   mockRecordApplicantCorrection,
   mockRequestResend,
+  mockSendReminder,
 } = vi.hoisted(() => ({
+  mockSendReminder: vi.fn(),
   mockRecordApplicantCorrection: vi.fn(),
   mockRequestResend: vi.fn(),
   mockVerifyOfficeSession: vi.fn(),
@@ -34,6 +36,9 @@ vi.mock("@/lib/zvoove/inbound/processing-service", () => ({
 vi.mock("@/lib/zvoove/invitation/targeted-processing-service", () => ({
   processInvitationForApplicant: mockSendInvitation,
 }));
+vi.mock("@/lib/office/invitation-reminder-service", () => ({
+  sendInvitationReminder: mockSendReminder,
+}));
 vi.mock("@/lib/office/applicant-detail-service", () => ({
   getOfficeApplicantDetail: mockGetDetail,
 }));
@@ -43,6 +48,7 @@ import {
   correctInboundEmailAction,
   resendInvitationAction,
   sendInvitationAction,
+  sendInvitationReminderAction,
 } from "@/app/office/(dashboard)/invitations/actions";
 
 const CANDIDATE_ID = "aaaaaaaa-1111-1111-1111-111111111111";
@@ -56,6 +62,7 @@ beforeEach(() => {
   mockGetDetail.mockReset();
   mockRecordApplicantCorrection.mockReset();
   mockRequestResend.mockReset();
+  mockSendReminder.mockReset();
 });
 
 describe("correctInboundEmailAction (Ticket P1-C)", () => {
@@ -358,5 +365,78 @@ describe("resendInvitationAction", () => {
     mockRequestResend.mockResolvedValue("applicant-9");
     mockSendInvitation.mockResolvedValue({ outcome: "failed" });
     expect(await resendInvitationAction(CANDIDATE_ID)).toEqual({ success: false, error: expect.stringContaining("fehlgeschlagen") });
+  });
+});
+
+describe("sendInvitationReminderAction", () => {
+  test("an invalid session is rejected before anything is claimed or sent", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ valid: false });
+
+    const result = await sendInvitationReminderAction(CANDIDATE_ID);
+
+    expect(result).toEqual({ success: false, error: "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an." });
+    expect(mockSendReminder).not.toHaveBeenCalled();
+  });
+
+  test("a malformed id never reaches the service", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+
+    const result = await sendInvitationReminderAction("not-a-uuid");
+
+    expect(result.success).toBe(false);
+    expect(mockSendReminder).not.toHaveBeenCalled();
+  });
+
+  test("user and branch come only from the verified session", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSendReminder.mockResolvedValue("sent");
+
+    const result = await sendInvitationReminderAction(CANDIDATE_ID);
+
+    expect(mockSendReminder).toHaveBeenCalledWith(CANDIDATE_ID, "office-user-1", "Mannheim");
+    expect(result).toEqual({ success: true, message: "Die Erinnerung wurde versendet." });
+  });
+
+  test("a completed applicant gets a clear rejection, not a success", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSendReminder.mockResolvedValue("onboarding_completed");
+
+    const result = await sendInvitationReminderAction(CANDIDATE_ID);
+
+    expect(result).toEqual({
+      success: false,
+      error: "Das Onboarding wurde bereits abgeschlossen – es wird keine Erinnerung gesendet.",
+    });
+  });
+
+  test.each(["send_failed", "error", "duplicate", "not_found", "invitation_not_sent", "invalid_email", "not_eligible"])(
+    "%s is shown as an error with a useful German message",
+    async (outcome) => {
+      mockVerifyOfficeSession.mockResolvedValue(SESSION);
+      mockSendReminder.mockResolvedValue(outcome);
+
+      const result = await sendInvitationReminderAction(CANDIDATE_ID);
+
+      expect(result.success).toBe(false);
+      expect((result as { error: string }).error.length).toBeGreaterThan(20);
+    },
+  );
+
+  test("a send failure message says nothing was recorded", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSendReminder.mockResolvedValue("send_failed");
+
+    const result = await sendInvitationReminderAction(CANDIDATE_ID);
+
+    expect((result as { error: string }).error).toContain("nichts im Kommunikationsverlauf vermerkt");
+  });
+
+  test("an unexpected throw becomes a generic error", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSendReminder.mockRejectedValue(new Error("boom"));
+
+    const result = await sendInvitationReminderAction(CANDIDATE_ID);
+
+    expect(result.success).toBe(false);
   });
 });

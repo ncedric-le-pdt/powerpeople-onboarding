@@ -192,4 +192,67 @@ describe("DocumentReminderHistoryDialog", () => {
     await user.click(screen.getByRole("button", { name: "Schließen" }));
     expect(dialog).not.toHaveAttribute("open");
   });
+
+  test("an Einladungs-Erinnerung entry is badged, attributed to the sender, and lists no requested documents", async () => {
+    const user = userEvent.setup();
+    getDocumentReminderHistoryActionMock.mockResolvedValue({
+      success: true,
+      entries: [
+        {
+          reminderId: "rrrrrrrr-3333-3333-3333-333333333333",
+          reminderType: "invitation_reminder",
+          status: "sent",
+          sentByName: "Sabine Büro",
+          recipientEmail: "anna@example.invalid",
+          missingDocumentLabels: [],
+          createdAt: "2026-08-18T09:00:00Z",
+          sentAt: "2026-08-18T09:00:00Z",
+        },
+      ],
+    });
+
+    render(<DocumentReminderHistoryDialog applicantId={APPLICANT_ID} />);
+    await user.click(screen.getByRole("button", { name: "Kommunikationsverlauf" }));
+
+    const label = await screen.findByText("Einladungs-Erinnerung von Sabine Büro");
+    expect(label.className).toContain("bg-sky-50");
+    expect(screen.queryByText(/Angeforderte Dokumente/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Status:/)).not.toBeInTheDocument();
+  });
+
+  test("a failed Einladungs-Erinnerung shows its failed status instead of looking sent", async () => {
+    const user = userEvent.setup();
+    getDocumentReminderHistoryActionMock.mockResolvedValue({
+      success: true,
+      entries: [
+        {
+          reminderId: "rrrrrrrr-4444-4444-4444-444444444444",
+          reminderType: "invitation_reminder",
+          status: "failed",
+          sentByName: "Sabine Büro",
+          recipientEmail: "anna@example.invalid",
+          missingDocumentLabels: [],
+          createdAt: "2026-08-18T09:00:00Z",
+          sentAt: null,
+        },
+      ],
+    });
+
+    render(<DocumentReminderHistoryDialog applicantId={APPLICANT_ID} />);
+    await user.click(screen.getByRole("button", { name: "Kommunikationsverlauf" }));
+
+    expect(await screen.findByText("Status: Fehlgeschlagen")).toBeInTheDocument();
+  });
+
+  test("Nachreichung and Automatische Erinnerung entries keep their plain label (no badge)", async () => {
+    const user = userEvent.setup();
+    getDocumentReminderHistoryActionMock.mockResolvedValue({ success: true, entries: [AUTOMATIC_ENTRY, MANUAL_ENTRY] });
+
+    render(<DocumentReminderHistoryDialog applicantId={APPLICANT_ID} />);
+    await user.click(screen.getByRole("button", { name: "Kommunikationsverlauf" }));
+
+    expect((await screen.findByText("Automatische Erinnerung")).className).not.toContain("bg-sky-50");
+    expect(screen.getByText("Nachreichung angefordert von Sabine Büro").className).not.toContain("bg-sky-50");
+    expect(screen.getByText("Angeforderte Dokumente: Ausweisdokument")).toBeInTheDocument();
+  });
 });

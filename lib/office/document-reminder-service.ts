@@ -11,7 +11,7 @@ import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Failed to load office applicant document reminders";
 
-export type OfficeDocumentReminderType = "automatic_reminder" | "office_missing_documents_request";
+export type OfficeDocumentReminderType = "automatic_reminder" | "office_missing_documents_request" | "invitation_reminder";
 
 /** 'claimed' is a transient in-flight state (an automatic attempt reserved but not yet finalized) — expected to be rare/short-lived to actually observe, but a real, honest possibility to display rather than hide. */
 export type OfficeDocumentReminderStatus = "claimed" | "sent" | "failed";

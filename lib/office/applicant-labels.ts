@@ -106,6 +106,7 @@ export function formatGermanDate(iso: string): string {
 export const DOCUMENT_REMINDER_TYPE_LABELS: Record<OfficeDocumentReminderType, string> = {
   automatic_reminder: "Automatische Erinnerung",
   office_missing_documents_request: "Nachreichung",
+  invitation_reminder: "Einladungs-Erinnerung",
 };
 
 export const DOCUMENT_REMINDER_STATUS_LABELS: Record<OfficeDocumentReminderStatus, string> = {
