@@ -145,6 +145,30 @@ test.describe("EU applicant journey (Deutschland)", () => {
     await expect(page.getByText("1 von 1 erforderlichen Dokumenten hochgeladen.")).toBeVisible();
     await expect(page.getByText(/Ausweis|Reisepass/)).toHaveCount(0);
 
+    // --- Belehrungen (Ticket 3) — a clearly separate section from the
+    // Infektionsschutzbelehrung document row above, real end-to-end:
+    // real generation, real private Storage upload, real DB issuance,
+    // a real signed URL opened in a new tab. ------------------------
+    await expect(page.getByRole("heading", { name: "Belehrungen" })).toBeVisible();
+    await expect(page.getByText("Sicherheitsbelehrung")).toBeVisible();
+    await expect(page.getByText("Folgebelehrung")).toBeVisible();
+
+    const sicherheitsRow = page.getByRole("listitem").filter({ hasText: "Sicherheitsbelehrung" });
+    // The signed URL is opened in a new tab with Content-Disposition:
+    // attachment (application/pdf) — Chromium intercepts this as a
+    // download rather than a same-tab navigation, so the correct signal
+    // is the context's "download" event (same pattern this suite already
+    // uses for direct file downloads — see office-batch-export.spec.ts),
+    // not a URL change on the popup page itself.
+    const [download] = await Promise.all([
+      page.context().waitForEvent("download", { timeout: 15_000 }),
+      sicherheitsRow.getByRole("button", { name: "Erstellen" }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/\.pdf$/i);
+    await expect(sicherheitsRow.getByRole("button", { name: "PDF öffnen / herunterladen" })).toBeVisible({
+      timeout: 15_000,
+    });
+
     // Declarations block submission until accepted.
     const submitButton = page.getByRole("button", { name: "Angaben verbindlich absenden" });
     await submitButton.click();

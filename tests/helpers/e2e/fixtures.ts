@@ -63,6 +63,28 @@ export const test = base.extend<E2eTestFixtures, E2eWorkerFixtures>({
       for (const row of rows as { storage_path: string }[]) {
         tracker.trackStoragePath(row.storage_path);
       }
+
+      // Ticket 3: applicant_belehrungen has the same "browser-driven,
+      // server never reveals the path to the client" shape as documents
+      // above, plus a stricter one — its applicant_id FK is ON DELETE
+      // RESTRICT (Ticket 1, deliberately — see that migration's own
+      // header), not CASCADE, so tracker.cleanup()'s own
+      // `delete from applicants` would otherwise fail outright with a
+      // foreign_key_violation whenever a spec generates a Belehrung.
+      // Both the Storage object and the row itself must be removed here,
+      // before tracker.cleanup() ever runs — exactly like
+      // tests/integration/database/belehrung-data-model.test.ts's own
+      // afterEach already does for the (non-E2E) integration suite.
+      const belehrungRows = await dbPool.query(
+        "select generated_storage_path from public.applicant_belehrungen where applicant_id = any($1::uuid[])",
+        [applicantIds],
+      );
+      for (const row of belehrungRows.rows as { generated_storage_path: string }[]) {
+        tracker.trackStoragePath(row.generated_storage_path);
+      }
+      await dbPool.query("delete from public.applicant_belehrungen where applicant_id = any($1::uuid[])", [
+        applicantIds,
+      ]);
     }
 
     await tracker.cleanup(serviceClient, dbPool);

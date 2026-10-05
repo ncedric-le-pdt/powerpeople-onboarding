@@ -33,6 +33,8 @@ async function insertBelehrung(
     deliveryStatus: string;
     sentAt: string | null;
     returnStatus: string;
+    sourceFirstName: string;
+    sourceLastName: string;
   }> = {},
 ) {
   const values = {
@@ -44,12 +46,16 @@ async function insertBelehrung(
     deliveryStatus: overrides.deliveryStatus,
     sentAt: overrides.sentAt,
     returnStatus: overrides.returnStatus,
+    // Ticket 3: immutable issuance-time name snapshot, NOT NULL â€” every
+    // insert (including this test-only raw-SQL helper) must supply one.
+    sourceFirstName: overrides.sourceFirstName ?? "Test",
+    sourceLastName: overrides.sourceLastName ?? "Applicant",
   };
   const columns = ["applicant_id", "belehrung_type", "template_version", "instruction_date",
-    "generated_storage_path", "recipient_email"];
+    "generated_storage_path", "recipient_email", "source_first_name", "source_last_name"];
   const params: unknown[] = [
     applicantId, values.belehrungType, values.templateVersion, values.instructionDate,
-    values.generatedStoragePath, values.recipientEmail,
+    values.generatedStoragePath, values.recipientEmail, values.sourceFirstName, values.sourceLastName,
   ];
   if (values.deliveryStatus !== undefined) {
     columns.push("delivery_status");
@@ -274,7 +280,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen data model (Ticket 1 â
         sentAt: new Date().toISOString(),
       });
       expect(sent.delivery_status).toBe("sent");
-      const failed = await insertBelehrung(dbPool, applicantId, { deliveryStatus: "failed" });
+      // Distinct instructionDate: delivery_status/sent_at aren't part of
+      // the Ticket 3 issuance-identity uniqueness constraint, so a second
+      // row for the same applicant/type/version/name/date would collide
+      // with the first â€” this is two independent issuances, not the same
+      // request twice, so a different date is the correct differentiator.
+      const failed = await insertBelehrung(dbPool, applicantId, {
+        deliveryStatus: "failed",
+        instructionDate: "2026-09-08",
+      });
       expect(failed.delivery_status).toBe("failed");
     });
 
@@ -318,8 +332,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen data model (Ticket 1 â
 
     test("'returned', 'rejected', and 'verified' are all accepted", async () => {
       const applicantId = await trackedApplicant();
-      for (const status of ["returned", "rejected", "verified"]) {
-        const row = await insertBelehrung(dbPool, applicantId, { returnStatus: status });
+      // Each iteration is a separate issuance for the same applicant â€”
+      // return_status isn't part of the Ticket 3 issuance-identity
+      // uniqueness constraint, so a distinct instructionDate per
+      // iteration is required to avoid colliding with the previous one.
+      const statuses = ["returned", "rejected", "verified"];
+      for (const [index, status] of statuses.entries()) {
+        const row = await insertBelehrung(dbPool, applicantId, {
+          returnStatus: status,
+          instructionDate: `2026-09-0${7 + index}`,
+        });
         expect(row.return_status).toBe(status);
       }
     });
@@ -440,7 +462,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen data model (Ticket 1 â
   test("11. token_hash must be unique", async () => {
     const applicantId = await trackedApplicant();
     const belehrungA = await insertBelehrung(dbPool, applicantId);
-    const belehrungB = await insertBelehrung(dbPool, applicantId);
+    // Distinct instructionDate: this test needs two distinct issuance
+    // rows to attach tokens to, unrelated to Ticket 3's issuance-identity
+    // uniqueness constraint â€” a second default-identical insert for the
+    // same applicant would otherwise collide with belehrungA.
+    const belehrungB = await insertBelehrung(dbPool, applicantId, { instructionDate: "2026-09-08" });
     const sharedHash = randomUUID();
     await insertReturnToken(dbPool, belehrungA.id, { tokenHash: sharedHash });
     await expect(insertReturnToken(dbPool, belehrungB.id, { tokenHash: sharedHash })).rejects.toThrow(
