@@ -42,8 +42,8 @@ describe("document-reminder timer schedule", () => {
 describe("zvoove onboarding timer schedule", () => {
   const timer = read(ZVOOVE_TIMER_PATH);
 
-  test("uses a wall-clock OnCalendar schedule of every 5 minutes", () => {
-    expect(timer).toMatch(/OnCalendar=\*:0\/5\b/);
+  test("uses a wall-clock OnCalendar schedule of once per minute", () => {
+    expect(timer).toMatch(/OnCalendar=\*-\*-\* \*:\*:00/);
   });
 
   test("Persistent=true is set", () => {
