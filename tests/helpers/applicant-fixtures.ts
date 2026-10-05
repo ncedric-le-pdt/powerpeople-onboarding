@@ -167,6 +167,80 @@ export async function saveValidEmployment(
   });
 }
 
+/**
+ * Europe/Berlin civil date of "now", computed independently of the database
+ * (Intl) so integration tests can cross-check the SQL implementation.
+ */
+export function berlinTodayForTest(now: Date = new Date()): { iso: string; year: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Berlin",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((part) => part.type === type)!.value;
+  return { iso: `${get("year")}-${get("month")}-${get("day")}`, year: Number(get("year")) };
+}
+
+export type EmploymentV2Overrides = EmploymentOverrides &
+  Partial<{
+    currentEmployerName: string | null;
+    currentEmploymentType: string | null;
+    hadTempAgencyEmployment18m: boolean | null;
+    priorAgencyEmployerName: string | null;
+    priorAgencyFrom: string | null;
+    priorAgencyTo: string | null;
+    priorAgencyClientName: string | null;
+    hadShortTermEmploymentThisYear: boolean | null;
+    shortTermEmploymentDays: number | null;
+    shortTermEmploymentYear: number | null;
+  }>;
+
+const DEFAULT_EMPLOYMENT_V2 = {
+  currentEmployerName: "Beispiel GmbH" as string | null,
+  currentEmploymentType: "full_time" as string | null,
+  hadTempAgencyEmployment18m: false as boolean | null,
+  priorAgencyEmployerName: null as string | null,
+  priorAgencyFrom: null as string | null,
+  priorAgencyTo: null as string | null,
+  priorAgencyClientName: null as string | null,
+  hadShortTermEmploymentThisYear: false as boolean | null,
+  shortTermEmploymentDays: null as number | null,
+  // Resolved at call time (the current Berlin calendar year), never frozen.
+  shortTermEmploymentYear: undefined as number | null | undefined,
+};
+
+/** update_employment_v2 with valid defaults (Hauptbeschäftigung, Vollzeit, no prior agency, no short-term). */
+export async function saveValidEmploymentV2(
+  client: SupabaseClient,
+  applicantId: string,
+  overrides: EmploymentV2Overrides = {},
+) {
+  const values = { ...DEFAULT_EMPLOYMENT, ...DEFAULT_EMPLOYMENT_V2, ...overrides };
+  const year =
+    values.shortTermEmploymentYear === undefined ? berlinTodayForTest().year : values.shortTermEmploymentYear;
+  return client.rpc("update_employment_v2", {
+    p_applicant_id: applicantId,
+    p_current_status: values.currentStatus,
+    p_other_current_status: values.otherCurrentStatus,
+    p_desired_start_date: values.desiredStartDate,
+    p_has_secondary_employment: values.hasSecondaryEmployment,
+    p_secondary_employment_type: values.secondaryEmploymentType,
+    p_secondary_employment_other: values.secondaryEmploymentOther,
+    p_apprenticeship_company_name: values.apprenticeshipCompanyName,
+    p_current_employer_name: values.currentEmployerName,
+    p_current_employment_type: values.currentEmploymentType,
+    p_had_temp_agency_employment_18m: values.hadTempAgencyEmployment18m,
+    p_prior_agency_employer_name: values.priorAgencyEmployerName,
+    p_prior_agency_from: values.priorAgencyFrom,
+    p_prior_agency_to: values.priorAgencyTo,
+    p_prior_agency_client_name: values.priorAgencyClientName,
+    p_had_short_term_employment_this_year: values.hadShortTermEmploymentThisYear,
+    p_short_term_employment_days: values.shortTermEmploymentDays,
+    p_short_term_employment_year: year,
+  });
+}
+
 export type BankDetailsOverrides = Partial<{
   accountHolder: string;
   iban: string;

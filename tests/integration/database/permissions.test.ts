@@ -103,6 +103,24 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
   // to reach the grant check, never actual business logic.
   { name: "office_get_applicant_detail", args: { p_applicant_id: ZERO_UUID } },
   { name: "office_get_applicant_documents", args: { p_applicant_id: ZERO_UUID } },
+  // Employment/Lohn foundation (T1, 20261017110000) — same deliberately-
+  // invalid-argument convention; only the grant check is reached.
+  { name: "office_get_applicant_detail_v2", args: { p_applicant_id: ZERO_UUID } },
+  {
+    name: "update_employment_v2",
+    args: {
+      p_applicant_id: ZERO_UUID, p_current_status: "employed", p_other_current_status: null,
+      p_desired_start_date: null, p_has_secondary_employment: false, p_secondary_employment_type: null,
+      p_secondary_employment_other: null, p_apprenticeship_company_name: null,
+      p_current_employer_name: "x", p_current_employment_type: "full_time",
+      p_had_temp_agency_employment_18m: false, p_prior_agency_employer_name: null, p_prior_agency_from: null,
+      p_prior_agency_to: null, p_prior_agency_client_name: null,
+      p_had_short_term_employment_this_year: false, p_short_term_employment_days: null,
+      p_short_term_employment_year: 2026,
+    },
+  },
+  { name: "lohn_get_applicant_profile", args: { p_lohn_user_id: ZERO_UUID, p_applicant_id: ZERO_UUID } },
+  { name: "lohn_get_review_progress", args: { p_lohn_user_id: ZERO_UUID, p_applicant_id: ZERO_UUID } },
   // office_verify_applicant_document/office_reject_applicant_document/
   // office_get_applicant_document_history (Ticket 5.13.3) — same
   // deliberately-invalid-argument convention as every other entry here.
@@ -487,6 +505,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
   test.each([
     "public.update_bank_details(uuid, text, text, text, text)",
     "public.office_get_applicant_detail(uuid, public.branch_enum)",
+    "public.office_get_applicant_detail_v2(uuid, public.branch_enum)",
+    "public.update_employment(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text)",
+    "public.update_employment_v2(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text, text, text, boolean, text, date, date, text, boolean, integer, integer)",
+    "public.lohn_get_applicant_profile(uuid, uuid)",
+    "public.lohn_get_review_progress(uuid, uuid)",
   ])("recreated function %s: service_role-only EXECUTE, SECURITY DEFINER, empty search_path", async (signature) => {
     const { rows } = await dbPool.query(
       `select
@@ -513,6 +536,87 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
         public_can_execute: false,
       },
     ]);
+  });
+
+  // Employment/Lohn foundation (T1): internal helpers have NO grants at all —
+  // they are callable only from the SECURITY DEFINER functions above.
+  test.each([
+    "public.internal_berlin_date(timestamptz)",
+    "public.internal_berlin_today()",
+    "public.internal_prior_agency_window_start(date)",
+    "public.internal_employment_answers_complete(uuid, date)",
+    "public.internal_lohn_review_document_set(uuid)",
+  ])("internal helper %s: no EXECUTE for anon, authenticated, service_role or PUBLIC; SECURITY DEFINER; empty search_path", async (signature) => {
+    const { rows } = await dbPool.query(
+      `select
+         has_function_privilege('anon', $1::regprocedure, 'EXECUTE') as anon_can_execute,
+         has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') as authenticated_can_execute,
+         has_function_privilege('service_role', $1::regprocedure, 'EXECUTE') as service_role_can_execute,
+         p.prosecdef as security_definer,
+         p.proconfig as config,
+         exists (
+           select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+           where acl.grantee = 0 and acl.privilege_type = 'EXECUTE'
+         ) as public_can_execute
+       from pg_proc p
+       where p.oid = $1::regprocedure`,
+      [signature],
+    );
+    expect(rows).toEqual([
+      {
+        anon_can_execute: false,
+        authenticated_can_execute: false,
+        service_role_can_execute: false,
+        security_definer: true,
+        config: ['search_path=""'],
+        public_can_execute: false,
+      },
+    ]);
+  });
+
+  const EMPLOYMENT_FOUNDATION_COLUMNS = [
+    "current_employer_name",
+    "current_employment_type",
+    "had_temp_agency_employment_18m",
+    "prior_agency_employer_name",
+    "prior_agency_from",
+    "prior_agency_to",
+    "prior_agency_client_name",
+    "had_short_term_employment_this_year",
+    "short_term_employment_days",
+    "short_term_employment_year",
+  ];
+
+  test("every new employment column: service_role may SELECT only; anon/authenticated have no privilege of any kind", async () => {
+    for (const column of EMPLOYMENT_FOUNDATION_COLUMNS) {
+      const { rows } = await dbPool.query(
+        `select
+           has_column_privilege('service_role', 'public.applicant_profiles', $1, 'SELECT') as svc_select,
+           has_column_privilege('service_role', 'public.applicant_profiles', $1, 'INSERT') as svc_insert,
+           has_column_privilege('service_role', 'public.applicant_profiles', $1, 'UPDATE') as svc_update,
+           array(select p from unnest(array['SELECT','INSERT','UPDATE','REFERENCES']) p
+                 where has_column_privilege('anon', 'public.applicant_profiles', $1, p)) as anon_privileges,
+           array(select p from unnest(array['SELECT','INSERT','UPDATE','REFERENCES']) p
+                 where has_column_privilege('authenticated', 'public.applicant_profiles', $1, p)) as authenticated_privileges`,
+        [column],
+      );
+      expect({ column, ...rows[0] }).toEqual({
+        column,
+        svc_select: true,
+        svc_insert: false,
+        svc_update: false,
+        anon_privileges: [],
+        authenticated_privileges: [],
+      });
+    }
+  });
+
+  test.each(["anon", "authenticated"])("%s still has no table privileges on applicant_profiles after the employment columns", async (role) => {
+    const { rows } = await dbPool.query(
+      `select array(select p from unnest($2::text[]) p where has_table_privilege($1, 'public.applicant_profiles', p)) as t`,
+      [role, TABLE_PRIVILEGES],
+    );
+    expect(rows[0].t).toEqual([]);
   });
 
   test("service_role has column-level SELECT on applicant_profiles.social_security_number (Ticket P1-A2)", async () => {
