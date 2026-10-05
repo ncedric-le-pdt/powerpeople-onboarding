@@ -6,14 +6,20 @@ import { useRouter } from "next/navigation";
 import { useForm, useWatch, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  employmentSchema,
+  createEmploymentSchema,
+  formatIsoDateGerman,
+  type EmploymentDateContext,
   type EmploymentFormValues,
 } from "@/lib/onboarding/employment-schema";
 import {
+  CURRENT_EMPLOYMENT_TYPE_OPTIONS,
   CURRENT_STATUS_OPTIONS,
+  EMPLOYER_STATUSES,
   HAS_SECONDARY_EMPLOYMENT_OPTIONS,
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
+  YES_NO_OPTIONS,
 } from "@/lib/onboarding/employment-options";
+import { priorAgencyWindowStart } from "@/lib/utils/berlin-date";
 import { certificateDocumentTypeForStatus } from "@/lib/onboarding/document-requirements";
 import {
   saveEmploymentAction,
@@ -38,6 +44,16 @@ const CERTIFICATE_PREPARE_ERROR_MESSAGE =
 type EmploymentFormProps = {
   resumeTokenId: string;
   initialValues: EmploymentFormValues;
+  // T2: Berlin today/year from the server render (never the browser's
+  // clock). The year is the one the Kurzfristige-Beschäftigung question
+  // is asked for and is sent back with the save.
+  dateContext: EmploymentDateContext;
+  // T2: a saved short-term answer belonged to another calendar year and
+  // was therefore not prefilled.
+  shortTermAnswerStale: boolean;
+  // T2: a saved Vorbeschäftigung "Ja" period no longer overlaps the
+  // rolling 18-month window.
+  priorAgencyOutsideWindow: boolean;
   // Optional school/university certificate upload (Ticket 5.11.4) —
   // reuses the exact same secure document-upload architecture as the
   // Documents page (DocumentUploadRow itself, unmodified, plus the same
@@ -75,6 +91,9 @@ function fallbackSelectOption(value: string): SelectOption {
 export function EmploymentForm({
   resumeTokenId,
   initialValues,
+  dateContext,
+  shortTermAnswerStale,
+  priorAgencyOutsideWindow,
   certificateRequirement,
   certificateDocuments,
   certificateLoadFailed,
@@ -82,6 +101,17 @@ export function EmploymentForm({
 }: EmploymentFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
+  // T2: set when a save was refused because the calendar year changed
+  // while the form was open (P0006/year_changed). The short-term answer
+  // is cleared and the page refreshed, so the question re-renders for
+  // the new year and must be answered again.
+  const [shortTermYearChanged, setShortTermYearChanged] = useState(false);
+
+  // Rebuilt whenever the server-rendered date context changes (e.g. after
+  // router.refresh() at New Year); react-hook-form reads the latest
+  // resolver on every validation.
+  const employmentSchema = useMemo(() => createEmploymentSchema(dateContext), [dateContext]);
+  const windowStartLabel = formatIsoDateGerman(priorAgencyWindowStart(dateContext.today));
 
   const currentStatusOptions = useMemo(
     () =>
@@ -110,6 +140,15 @@ export function EmploymentForm({
       ),
     [initialValues.secondaryEmploymentType],
   );
+  const currentEmploymentTypeOptions = useMemo(
+    () =>
+      withUnknownValueFallback(
+        CURRENT_EMPLOYMENT_TYPE_OPTIONS,
+        initialValues.currentEmploymentType,
+        fallbackSelectOption,
+      ),
+    [initialValues.currentEmploymentType],
+  );
 
   const {
     register,
@@ -125,12 +164,21 @@ export function EmploymentForm({
   const currentStatus = useWatch({ control, name: "currentStatus" });
   const hasSecondaryEmployment = useWatch({ control, name: "hasSecondaryEmployment" });
   const secondaryEmploymentType = useWatch({ control, name: "secondaryEmploymentType" });
+  const hadTempAgencyEmployment18m = useWatch({ control, name: "hadTempAgencyEmployment18m" });
+  const hadShortTermEmploymentThisYear = useWatch({
+    control,
+    name: "hadShortTermEmploymentThisYear",
+  });
 
   const showOtherCurrentStatus = currentStatus === "other";
   const showApprenticeshipCompanyName = currentStatus === "apprentice";
   const showSecondaryEmploymentType = hasSecondaryEmployment === "yes";
   const showSecondaryEmploymentOther =
     showSecondaryEmploymentType && secondaryEmploymentType === "other";
+  const showCurrentEmployerName = EMPLOYER_STATUSES.has(currentStatus ?? "");
+  const showCurrentEmploymentType = currentStatus === "employed";
+  const showPriorAgencyDetails = hadTempAgencyEmployment18m === "yes";
+  const showShortTermEmploymentDays = hadShortTermEmploymentThisYear === "yes";
 
   // Derived from the form's *live* currentStatus selection, independent
   // of what was last saved. school_student/university_student only —
@@ -285,11 +333,51 @@ export function EmploymentForm({
     }
   }, [showSecondaryEmploymentOther, setValue]);
 
+  // T2 — same stale-value concern for the employer (only employed /
+  // working_student), the Beschäftigungsumfang (only employed), the
+  // Vorbeschäftigung details (only "Ja") and the short-term days (only
+  // "Ja"). "Nein" therefore always clears the conditional details.
+  useEffect(() => {
+    if (!showCurrentEmployerName) {
+      setValue("currentEmployerName", "", { shouldValidate: false });
+    }
+  }, [showCurrentEmployerName, setValue]);
+
+  useEffect(() => {
+    if (!showCurrentEmploymentType) {
+      setValue("currentEmploymentType", "", { shouldValidate: false });
+    }
+  }, [showCurrentEmploymentType, setValue]);
+
+  useEffect(() => {
+    if (!showPriorAgencyDetails) {
+      setValue("priorAgencyEmployerName", "", { shouldValidate: false });
+      setValue("priorAgencyFrom", "", { shouldValidate: false });
+      setValue("priorAgencyTo", "", { shouldValidate: false });
+      setValue("priorAgencyClientName", "", { shouldValidate: false });
+    }
+  }, [showPriorAgencyDetails, setValue]);
+
+  useEffect(() => {
+    if (!showShortTermEmploymentDays) {
+      setValue("shortTermEmploymentDays", "", { shouldValidate: false });
+    }
+  }, [showShortTermEmploymentDays, setValue]);
+
   const onSubmit = async (data: EmploymentFormValues) => {
     setServerError(null);
-    const result = await saveEmploymentAction(resumeTokenId, data);
+    const result = await saveEmploymentAction(resumeTokenId, data, dateContext.year);
     if (!result.success) {
       setServerError(result.error);
+      if (result.code === "year_changed") {
+        // Never carry the previous year's Ja/Nein over to the new year:
+        // clear it, and refresh so the question (and the date rules)
+        // re-render for the current Berlin year.
+        setValue("hadShortTermEmploymentThisYear", "", { shouldValidate: false });
+        setValue("shortTermEmploymentDays", "", { shouldValidate: false });
+        setShortTermYearChanged(true);
+        router.refresh();
+      }
       return;
     }
     router.push(`/onboarding/${resumeTokenId}/bank-tax`);
@@ -300,6 +388,11 @@ export function EmploymentForm({
       <h1 className="text-xl font-bold text-brand-charcoal sm:text-2xl">
         Beschäftigungsangaben
       </h1>
+
+      <p className="text-sm text-brand-muted">
+        Ihre aktuelle Haupttätigkeit – zum Beispiel Hauptbeschäftigung, Werkstudent, Studium oder
+        Ausbildung.
+      </p>
 
       <Controller
         control={control}
@@ -324,6 +417,34 @@ export function EmploymentForm({
           error={errors.otherCurrentStatus?.message}
           disabled={isSubmitting}
           {...register("otherCurrentStatus")}
+        />
+      )}
+
+      {showCurrentEmployerName && (
+        <Input
+          label="Name des Arbeitgebers"
+          required
+          error={errors.currentEmployerName?.message}
+          disabled={isSubmitting}
+          {...register("currentEmployerName")}
+        />
+      )}
+
+      {showCurrentEmploymentType && (
+        <Controller
+          control={control}
+          name="currentEmploymentType"
+          render={({ field, fieldState }) => (
+            <Select
+              label="Beschäftigungsumfang"
+              placeholder="Bitte wählen"
+              required
+              options={currentEmploymentTypeOptions}
+              error={fieldState.error?.message}
+              disabled={isSubmitting}
+              {...field}
+            />
+          )}
         />
       )}
 
@@ -381,6 +502,11 @@ export function EmploymentForm({
         {...register("desiredStartDate")}
       />
 
+      <h2 className="text-base font-semibold text-brand-charcoal">Nebenbeschäftigung</h2>
+      <p className="-mt-3 text-sm text-brand-muted">
+        Eine zusätzliche Beschäftigung, die Sie derzeit neben Ihrer aktuellen Tätigkeit ausüben.
+      </p>
+
       <Controller
         control={control}
         name="hasSecondaryEmployment"
@@ -422,6 +548,119 @@ export function EmploymentForm({
           error={errors.secondaryEmploymentOther?.message}
           disabled={isSubmitting}
           {...register("secondaryEmploymentOther")}
+        />
+      )}
+
+      <h2 className="text-base font-semibold text-brand-charcoal">
+        Vorbeschäftigung über einen Personaldienstleister
+      </h2>
+      <p className="-mt-3 text-sm text-brand-muted">
+        Maßgeblich ist der Zeitraum der letzten 18 Monate, also seit dem {windowStartLabel}.
+      </p>
+
+      <Controller
+        control={control}
+        name="hadTempAgencyEmployment18m"
+        render={({ field, fieldState }) => (
+          <Select
+            label="Waren Sie in den letzten 18 Monaten über ein Personaldienstleistungsunternehmen (Zeitarbeit) beschäftigt?"
+            placeholder="Bitte wählen"
+            required
+            options={YES_NO_OPTIONS}
+            error={fieldState.error?.message}
+            disabled={isSubmitting}
+            {...field}
+          />
+        )}
+      />
+
+      {showPriorAgencyDetails && (
+        <>
+          {priorAgencyOutsideWindow && (
+            <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Der maßgebliche Zeitraum der letzten 18 Monate hat sich seit Ihrer letzten Angabe
+              verschoben und beginnt jetzt am {windowStartLabel}. Ihr gespeicherter Zeitraum liegt
+              davor. Bitte prüfen und aktualisieren Sie Ihre Angabe.
+            </p>
+          )}
+
+          <Input
+            label="Name des Personaldienstleistungsunternehmens"
+            required
+            error={errors.priorAgencyEmployerName?.message}
+            disabled={isSubmitting}
+            {...register("priorAgencyEmployerName")}
+          />
+
+          <Input
+            label="Beschäftigt von"
+            type="date"
+            required
+            max={dateContext.today}
+            error={errors.priorAgencyFrom?.message}
+            disabled={isSubmitting}
+            {...register("priorAgencyFrom")}
+          />
+
+          <Input
+            label="Beschäftigt bis"
+            type="date"
+            required
+            max={dateContext.today}
+            error={errors.priorAgencyTo?.message}
+            disabled={isSubmitting}
+            {...register("priorAgencyTo")}
+          />
+
+          <Input
+            label="Kunde / Einsatzbetrieb"
+            required
+            error={errors.priorAgencyClientName?.message}
+            disabled={isSubmitting}
+            {...register("priorAgencyClientName")}
+          />
+        </>
+      )}
+
+      <h2 className="text-base font-semibold text-brand-charcoal">
+        Kurzfristige Beschäftigung im Jahr {dateContext.year}
+      </h2>
+      <p className="-mt-3 text-sm text-brand-muted">
+        Unabhängig von Ihrer Angabe zur Nebenbeschäftigung: Gemeint sind alle kurzfristigen
+        Beschäftigungen im Kalenderjahr {dateContext.year}, auch bereits beendete.
+      </p>
+
+      {(shortTermAnswerStale || shortTermYearChanged) && (
+        <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Ihre bisherige Angabe bezog sich auf ein vorheriges Kalenderjahr. Bitte beantworten Sie
+          die Frage für das Jahr {dateContext.year} neu.
+        </p>
+      )}
+
+      <Controller
+        control={control}
+        name="hadShortTermEmploymentThisYear"
+        render={({ field, fieldState }) => (
+          <Select
+            label={`Waren Sie im Jahr ${dateContext.year} bereits kurzfristig beschäftigt?`}
+            placeholder="Bitte wählen"
+            required
+            options={YES_NO_OPTIONS}
+            error={fieldState.error?.message}
+            disabled={isSubmitting}
+            {...field}
+          />
+        )}
+      />
+
+      {showShortTermEmploymentDays && (
+        <Input
+          label={`Anzahl der Tage im Jahr ${dateContext.year}`}
+          inputMode="numeric"
+          required
+          error={errors.shortTermEmploymentDays?.message}
+          disabled={isSubmitting}
+          {...register("shortTermEmploymentDays")}
         />
       )}
 

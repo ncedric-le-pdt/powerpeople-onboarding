@@ -67,9 +67,12 @@ test.describe("EU applicant journey (Deutschland)", () => {
 
     // --- Employment (normal, non-student status) ------------------------
     await fillEmploymentStep(page, {
-      currentStatus: "Beschäftigt",
+      currentStatus: "Hauptbeschäftigung",
+      currentEmployerName: "Beispiel GmbH",
+      currentEmploymentType: "Teilzeit",
       desiredStartDate: "2027-01-01",
       hasSecondaryEmployment: "Nein",
+      shortTermEmploymentDays: 12,
     });
     // No certificate upload block for a non-student status.
     await expect(page.getByText(/Schulbescheinigung|Immatrikulationsbescheinigung/)).toHaveCount(0);
@@ -133,6 +136,16 @@ test.describe("EU applicant journey (Deutschland)", () => {
     await expect(page.getByText("Frau", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Adresse und Kontakt" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Beschäftigungsangaben" })).toBeVisible();
+    // T2: the collected employment answers, no legacy rows.
+    await expect(page.getByText("Hauptbeschäftigung", { exact: true })).toBeVisible();
+    await expect(page.getByText("Beispiel GmbH", { exact: true })).toBeVisible();
+    await expect(page.getByText("Beschäftigungsumfang", { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Kurzfristige Beschäftigung im Jahr \d{4}$/)).toBeVisible();
+    await expect(page.getByText("Ja, 12 Tage", { exact: true })).toBeVisible();
+    await expect(page.getByText("Frühestmöglicher Eintrittstermin", { exact: true })).toBeVisible();
+    await expect(page.getByText("Gewünschte Wochenstunden")).toHaveCount(0);
+    await expect(page.getByText("Haupt- oder Nebenbeschäftigung")).toHaveCount(0);
+    await expect(page.getByText("Bitte ergänzen bzw. aktualisieren:")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Bank- und Steuerangaben" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Weitere Angaben" })).toBeVisible();
     // EU applicant: permit rows must be absent.

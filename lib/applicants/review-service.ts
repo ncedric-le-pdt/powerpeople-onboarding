@@ -25,10 +25,13 @@ import {
   resolveLegacyMaritalStatusValue,
 } from "@/lib/onboarding/personal-data-options";
 import {
+  CURRENT_EMPLOYMENT_TYPE_OPTIONS,
   CURRENT_STATUS_OPTIONS,
-  EMPLOYMENT_TYPE_OPTIONS,
-  EMPLOYMENT_PRIORITY_OPTIONS,
+  EMPLOYER_STATUSES,
+  SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
 } from "@/lib/onboarding/employment-options";
+import { employmentNeedsRevisitToday } from "@/lib/onboarding/employment-answers";
+import { berlinToday } from "@/lib/utils/berlin-date";
 import {
   INSURANCE_TYPE_OPTIONS,
   INSURANCE_STATUS_OPTIONS,
@@ -79,6 +82,18 @@ export type ReviewDraft = {
   documents: ApplicantDocumentsDraft;
   declarations: ReviewDeclarations;
   hasQualifyingDocument: boolean;
+  /**
+   * T2: true only for an IN-PROGRESS applicant who must revisit
+   * Beschäftigung today (employmentNeedsRevisitToday: persisted answers
+   * incomplete under the T1 contract, or a saved Vorbeschäftigung period
+   * that has drifted out of today's 18-month window) — drives Review's
+   * "Bitte ergänzen bzw. aktualisieren" notice and the client-side
+   * Absenden block. Always false for submitted/completed/archived
+   * applicants: they are never reopened, re-evaluated against the moving
+   * window, or asked for the new answers. Guidance only — authoritative
+   * submit enforcement is T6.
+   */
+  employmentNeedsAttention: boolean;
 };
 
 // ---------------------------------------------------------------------
@@ -209,39 +224,101 @@ function buildAddressSection(draft: AddressDraft, resumeTokenId: string): Review
   };
 }
 
+function yesNoLabel(value: boolean): string {
+  return value ? "Ja" : "Nein";
+}
+
+/**
+ * T2: shows what the Employment step actually collects. Conditional rows
+ * appear only where they apply, and the T2 rows only when answered — so
+ * historical submitted/completed/archived applicants (all T2 columns NULL)
+ * render exactly their existing answers, without "–" noise. The legacy
+ * preferred_employment_type / weekly_hours / employment_priority columns
+ * (no longer collected since Ticket 5.11.3) are not shown here; Office
+ * still displays them.
+ */
 function buildEmploymentSection(draft: EmploymentDraft, resumeTokenId: string): ReviewSection {
-  // "Sonstiger Status" only ever means something when currentStatus is
-  // literally "other" — otherwise it's shown as "–" regardless of
-  // whatever stray value the column might hold.
-  const otherStatusValue =
-    draft.currentStatus === "other" ? displayValue(draft.otherCurrentStatus) : "–";
+  const rows: ReviewDisplayRow[] = [
+    {
+      label: "Aktueller Status",
+      value: controlledLabel(draft.currentStatus ?? "", CURRENT_STATUS_OPTIONS),
+    },
+  ];
+
+  if (draft.currentStatus === "other") {
+    rows.push({ label: "Sonstiger Status", value: displayValue(draft.otherCurrentStatus) });
+  }
+
+  if (EMPLOYER_STATUSES.has(draft.currentStatus ?? "") && draft.currentEmployerName !== null) {
+    rows.push({ label: "Arbeitgeber", value: displayValue(draft.currentEmployerName) });
+  }
+
+  if (draft.currentStatus === "employed" && draft.currentEmploymentType !== null) {
+    rows.push({
+      label: "Beschäftigungsumfang",
+      value: controlledLabel(draft.currentEmploymentType, CURRENT_EMPLOYMENT_TYPE_OPTIONS),
+    });
+  }
+
+  if (draft.currentStatus === "apprentice") {
+    rows.push({ label: "Ausbildungsbetrieb", value: displayValue(draft.apprenticeshipCompanyName) });
+  }
+
+  if (draft.hasSecondaryEmployment !== null) {
+    rows.push({ label: "Nebenbeschäftigung", value: yesNoLabel(draft.hasSecondaryEmployment) });
+    if (draft.hasSecondaryEmployment) {
+      rows.push({
+        label: "Art der Nebenbeschäftigung",
+        value: controlledLabel(draft.secondaryEmploymentType ?? "", SECONDARY_EMPLOYMENT_TYPE_OPTIONS),
+      });
+      if (draft.secondaryEmploymentType === "other") {
+        rows.push({
+          label: "Sonstige Nebenbeschäftigung",
+          value: displayValue(draft.secondaryEmploymentOther),
+        });
+      }
+    }
+  }
+
+  if (draft.hadTempAgencyEmployment18m !== null) {
+    rows.push({
+      label: "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)",
+      value: yesNoLabel(draft.hadTempAgencyEmployment18m),
+    });
+    if (draft.hadTempAgencyEmployment18m) {
+      rows.push(
+        { label: "Personaldienstleister", value: displayValue(draft.priorAgencyEmployerName) },
+        {
+          label: "Zeitraum",
+          value: `${formatGermanDate(draft.priorAgencyFrom)} – ${formatGermanDate(draft.priorAgencyTo)}`,
+        },
+        { label: "Kunde / Einsatzbetrieb", value: displayValue(draft.priorAgencyClientName) },
+      );
+    }
+  }
+
+  // Always labelled with the STORED calendar year, so an answer given for
+  // a previous year reads correctly instead of looking like this year's.
+  if (draft.hadShortTermEmploymentThisYear !== null && draft.shortTermEmploymentYear !== null) {
+    rows.push({
+      label: `Kurzfristige Beschäftigung im Jahr ${draft.shortTermEmploymentYear}`,
+      value:
+        draft.hadShortTermEmploymentThisYear && draft.shortTermEmploymentDays !== null
+          ? `Ja, ${draft.shortTermEmploymentDays} ${draft.shortTermEmploymentDays === 1 ? "Tag" : "Tage"}`
+          : yesNoLabel(draft.hadShortTermEmploymentThisYear),
+    });
+  }
+
+  rows.push({
+    label: "Frühestmöglicher Eintrittstermin",
+    value: formatGermanDate(draft.desiredStartDate),
+  });
 
   return {
     id: "employment",
     title: "Beschäftigungsangaben",
     editHref: `/onboarding/${resumeTokenId}/employment`,
-    rows: [
-      {
-        label: "Aktueller Status",
-        value: controlledLabel(draft.currentStatus ?? "", CURRENT_STATUS_OPTIONS),
-      },
-      { label: "Sonstiger Status", value: otherStatusValue },
-      {
-        label: "Art der Beschäftigung",
-        value: controlledLabel(draft.preferredEmploymentType ?? "", EMPLOYMENT_TYPE_OPTIONS),
-      },
-      { label: "Gewünschter Eintrittstermin", value: formatGermanDate(draft.desiredStartDate) },
-      // Displayed exactly as stored — no unit suffix invented. No
-      // existing UI anywhere in this project displays a "X Stunden"
-      // value suffix (the only "Stunden" occurrence in the codebase is
-      // inside a validation error message, not a display convention),
-      // so none is added here either.
-      { label: "Gewünschte Wochenstunden", value: displayValue(draft.weeklyHours) },
-      {
-        label: "Haupt- oder Nebenbeschäftigung",
-        value: controlledLabel(draft.employmentPriority ?? "", EMPLOYMENT_PRIORITY_OPTIONS),
-      },
-    ],
+    rows,
   };
 }
 
@@ -469,6 +546,9 @@ export async function loadReviewDraft(
       declarationsConfirmedAt: applicantState.declarationsConfirmedAt,
     },
     hasQualifyingDocument: computeHasQualifyingDocument(documents),
+    employmentNeedsAttention:
+      applicantState.status === "in_progress" &&
+      employmentNeedsRevisitToday(employment, berlinToday()),
   };
 }
 

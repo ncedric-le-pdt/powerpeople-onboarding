@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
-  employmentSchema,
-  toEmploymentPayload,
+  createEmploymentSchema,
+  toEmploymentPayload as toEmploymentPayloadForYear,
   type EmploymentFormValues,
 } from "@/lib/onboarding/employment-schema";
 
-const basePayload = {
+// Pinned Berlin date context (T2): the schema never reads the clock for
+// the T2 rules, so every case below is deterministic.
+const CONTEXT = { today: "2026-08-06", year: 2026 };
+const employmentSchema = createEmploymentSchema(CONTEXT);
+const toEmploymentPayload = (values: EmploymentFormValues) =>
+  toEmploymentPayloadForYear(values, CONTEXT.year);
+
+const basePayload: EmploymentFormValues = {
   currentStatus: "employed",
   otherCurrentStatus: "",
   desiredStartDate: "",
@@ -13,10 +20,19 @@ const basePayload = {
   secondaryEmploymentType: "",
   secondaryEmploymentOther: "",
   apprenticeshipCompanyName: "",
+  currentEmployerName: "Beispiel GmbH",
+  currentEmploymentType: "full_time",
+  hadTempAgencyEmployment18m: "no",
+  priorAgencyEmployerName: "",
+  priorAgencyFrom: "",
+  priorAgencyTo: "",
+  priorAgencyClientName: "",
+  hadShortTermEmploymentThisYear: "no",
+  shortTermEmploymentDays: "",
 };
 
 describe("employmentSchema — every current status", () => {
-  test.each(["employed", "job_seeking", "school_student", "university_student", "other" /* apprentice covered separately */])(
+  test.each(["employed", "working_student", "job_seeking", "school_student", "university_student", "other" /* apprentice covered separately */])(
     "accepts a minimal valid payload for currentStatus=%s",
     (status) => {
       const payload = {
@@ -277,5 +293,231 @@ describe("toEmploymentPayload", () => {
     expect(
       toEmploymentPayload({ ...values, desiredStartDate: "2026-09-01" }).desiredStartDate,
     ).toBe("2026-09-01");
+  });
+});
+
+// ---------------------------------------------------------------------
+// T2
+// ---------------------------------------------------------------------
+
+function issuesFor(values: Partial<EmploymentFormValues>, context = CONTEXT) {
+  const result = createEmploymentSchema(context).safeParse({ ...basePayload, ...values });
+  if (result.success) return {};
+  return Object.fromEntries(result.error.issues.map((issue) => [issue.path.join("."), issue.message]));
+}
+
+describe("T2 — Hauptbeschäftigung / Werkstudent", () => {
+  test("employed requires the employer", () => {
+    expect(issuesFor({ currentEmployerName: "" }).currentEmployerName).toBe(
+      "Bitte geben Sie den Namen Ihres Arbeitgebers ein.",
+    );
+    expect(issuesFor({ currentEmployerName: "   " }).currentEmployerName).toBeDefined();
+  });
+
+  test("employed requires Beschäftigungsumfang Vollzeit/Teilzeit", () => {
+    expect(issuesFor({ currentEmploymentType: "" }).currentEmploymentType).toBe(
+      "Bitte wählen Sie den Beschäftigungsumfang aus.",
+    );
+    expect(issuesFor({ currentEmploymentType: "minijob" }).currentEmploymentType).toBeDefined();
+    expect(issuesFor({ currentEmploymentType: "part_time" })).toEqual({});
+  });
+
+  test("working_student requires the employer but no employment type", () => {
+    expect(
+      issuesFor({ currentStatus: "working_student", currentEmploymentType: "" }),
+    ).toEqual({});
+    expect(
+      issuesFor({ currentStatus: "working_student", currentEmployerName: "" }).currentEmployerName,
+    ).toBeDefined();
+  });
+
+  test("other statuses do not require an employer", () => {
+    expect(issuesFor({ currentStatus: "job_seeking", currentEmployerName: "", currentEmploymentType: "" })).toEqual({});
+  });
+
+  test("employer is limited to 100 characters", () => {
+    expect(issuesFor({ currentEmployerName: "x".repeat(100) })).toEqual({});
+    expect(issuesFor({ currentEmployerName: "x".repeat(101) }).currentEmployerName).toBeDefined();
+  });
+});
+
+describe("T2 — Vorbeschäftigung über Personaldienstleister", () => {
+  const ja = {
+    hadTempAgencyEmployment18m: "yes",
+    priorAgencyEmployerName: "Zeitarbeit AG",
+    priorAgencyFrom: "2025-09-01",
+    priorAgencyTo: "2026-03-31",
+    priorAgencyClientName: "Kunde GmbH",
+  };
+
+  test("the answer itself is required", () => {
+    expect(issuesFor({ hadTempAgencyEmployment18m: "" }).hadTempAgencyEmployment18m).toBeDefined();
+  });
+
+  test("Ja with complete details is valid", () => {
+    expect(issuesFor(ja)).toEqual({});
+  });
+
+  test.each(["priorAgencyEmployerName", "priorAgencyFrom", "priorAgencyTo", "priorAgencyClientName"])(
+    "Ja requires %s",
+    (field) => {
+      expect(issuesFor({ ...ja, [field]: "" })[field]).toBeDefined();
+    },
+  );
+
+  test("Nein ignores stale details (no validation of hidden fields)", () => {
+    expect(
+      issuesFor({ ...ja, hadTempAgencyEmployment18m: "no", priorAgencyTo: "2099-01-01" }),
+    ).toEqual({});
+  });
+
+  test("von after bis is rejected; von = bis is accepted", () => {
+    expect(issuesFor({ ...ja, priorAgencyFrom: "2026-04-01" }).priorAgencyFrom).toBe(
+      "Das Beginndatum darf nicht nach dem Enddatum liegen.",
+    );
+    expect(issuesFor({ ...ja, priorAgencyFrom: "2026-03-31" })).toEqual({});
+  });
+
+  test("bis = today (Berlin) is accepted; tomorrow is rejected", () => {
+    expect(issuesFor({ ...ja, priorAgencyTo: "2026-08-06" })).toEqual({});
+    expect(issuesFor({ ...ja, priorAgencyTo: "2026-08-07" }).priorAgencyTo).toBe(
+      "Das Enddatum darf nicht in der Zukunft liegen.",
+    );
+  });
+
+  test("exact 18-month boundary: bis on the window start is accepted, one day earlier is rejected", () => {
+    // today 2026-08-06 -> window start 2025-02-06
+    expect(
+      issuesFor({ ...ja, priorAgencyFrom: "2024-01-01", priorAgencyTo: "2025-02-06" }),
+    ).toEqual({});
+    expect(
+      issuesFor({ ...ja, priorAgencyFrom: "2024-01-01", priorAgencyTo: "2025-02-05" }).priorAgencyTo,
+    ).toBe(
+      "Der maßgebliche Zeitraum der letzten 18 Monate beginnt am 06.02.2025. Der angegebene Zeitraum liegt davor – bitte aktualisieren Sie Ihre Angabe.",
+    );
+  });
+
+  test("month-end clamped window start (today 2026-08-31 -> 2025-02-28)", () => {
+    const context = { today: "2026-08-31", year: 2026 };
+    expect(issuesFor({ ...ja, priorAgencyFrom: "2025-01-01", priorAgencyTo: "2025-02-28" }, context)).toEqual({});
+    expect(
+      issuesFor({ ...ja, priorAgencyFrom: "2025-01-01", priorAgencyTo: "2025-02-27" }, context).priorAgencyTo,
+    ).toBeDefined();
+  });
+
+  test("invalid calendar dates are rejected", () => {
+    expect(issuesFor({ ...ja, priorAgencyFrom: "2025-02-30" }).priorAgencyFrom).toBe(
+      "Bitte geben Sie ein gültiges Datum ein.",
+    );
+    expect(issuesFor({ ...ja, priorAgencyTo: "31.03.2026" }).priorAgencyTo).toBe(
+      "Bitte geben Sie ein gültiges Datum ein.",
+    );
+  });
+});
+
+describe("T2 — Kurzfristige Beschäftigung (year-bound)", () => {
+  test("the answer is required and the message names the year", () => {
+    expect(issuesFor({ hadShortTermEmploymentThisYear: "" }).hadShortTermEmploymentThisYear).toBe(
+      "Bitte geben Sie an, ob Sie im Jahr 2026 bereits kurzfristig beschäftigt waren.",
+    );
+    expect(
+      issuesFor({ hadShortTermEmploymentThisYear: "" }, { today: "2027-01-01", year: 2027 })
+        .hadShortTermEmploymentThisYear,
+    ).toContain("2027");
+  });
+
+  test("Ja requires 1..366 whole days", () => {
+    const ja = { hadShortTermEmploymentThisYear: "yes" };
+    expect(issuesFor({ ...ja, shortTermEmploymentDays: "" }).shortTermEmploymentDays).toBe(
+      "Bitte geben Sie die Anzahl der Tage ein.",
+    );
+    for (const bad of ["0", "367", "1.5", "-3", "abc", "1e2"]) {
+      expect(issuesFor({ ...ja, shortTermEmploymentDays: bad }).shortTermEmploymentDays).toBe(
+        "Bitte geben Sie eine ganze Zahl zwischen 1 und 366 ein.",
+      );
+    }
+    expect(issuesFor({ ...ja, shortTermEmploymentDays: "1" })).toEqual({});
+    expect(issuesFor({ ...ja, shortTermEmploymentDays: "366" })).toEqual({});
+  });
+
+  test("Nein ignores a stale days value", () => {
+    expect(issuesFor({ hadShortTermEmploymentThisYear: "no", shortTermEmploymentDays: "999" })).toEqual({});
+  });
+
+  test("the existing short_term Nebenbeschäftigung type does not answer the year-bound question", () => {
+    expect(
+      issuesFor({
+        hasSecondaryEmployment: "yes",
+        secondaryEmploymentType: "short_term",
+        hadShortTermEmploymentThisYear: "",
+      }).hadShortTermEmploymentThisYear,
+    ).toBeDefined();
+  });
+});
+
+describe("T2 — toEmploymentPayload", () => {
+  test("maps every T2 field and stores the asked-for year for both Ja and Nein", () => {
+    expect(
+      toEmploymentPayloadForYear(
+        {
+          ...basePayload,
+          hadTempAgencyEmployment18m: "yes",
+          priorAgencyEmployerName: "Zeitarbeit AG",
+          priorAgencyFrom: "2025-09-01",
+          priorAgencyTo: "2026-03-31",
+          priorAgencyClientName: "Kunde GmbH",
+          hadShortTermEmploymentThisYear: "yes",
+          shortTermEmploymentDays: "20",
+        },
+        2026,
+      ),
+    ).toMatchObject({
+      currentEmployerName: "Beispiel GmbH",
+      currentEmploymentType: "full_time",
+      hadTempAgencyEmployment18m: true,
+      priorAgencyEmployerName: "Zeitarbeit AG",
+      priorAgencyFrom: "2025-09-01",
+      priorAgencyTo: "2026-03-31",
+      priorAgencyClientName: "Kunde GmbH",
+      hadShortTermEmploymentThisYear: true,
+      shortTermEmploymentDays: 20,
+      shortTermEmploymentYear: 2026,
+    });
+    expect(toEmploymentPayloadForYear(basePayload, 2027)).toMatchObject({
+      hadShortTermEmploymentThisYear: false,
+      shortTermEmploymentDays: null,
+      shortTermEmploymentYear: 2027,
+    });
+  });
+
+  test("Nein clears the agency details and the short-term days", () => {
+    const payload = toEmploymentPayload({
+      ...basePayload,
+      hadTempAgencyEmployment18m: "no",
+      priorAgencyEmployerName: "stale",
+      priorAgencyFrom: "2025-01-01",
+      priorAgencyTo: "2025-02-01",
+      priorAgencyClientName: "stale",
+      hadShortTermEmploymentThisYear: "no",
+      shortTermEmploymentDays: "12",
+    });
+    expect(payload).toMatchObject({
+      hadTempAgencyEmployment18m: false,
+      priorAgencyEmployerName: null,
+      priorAgencyFrom: null,
+      priorAgencyTo: null,
+      priorAgencyClientName: null,
+      shortTermEmploymentDays: null,
+    });
+  });
+
+  test("working_student keeps the employer and drops the employment type; other statuses drop both", () => {
+    expect(
+      toEmploymentPayload({ ...basePayload, currentStatus: "working_student" }),
+    ).toMatchObject({ currentEmployerName: "Beispiel GmbH", currentEmploymentType: null });
+    expect(toEmploymentPayload({ ...basePayload, currentStatus: "job_seeking" })).toMatchObject({
+      currentEmployerName: null,
+      currentEmploymentType: null,
+    });
   });
 });

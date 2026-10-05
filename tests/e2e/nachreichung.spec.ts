@@ -5,7 +5,7 @@ import {
   saveValidAdditionalInfo,
   saveValidAddress,
   saveValidBankDetails,
-  saveValidEmployment,
+  saveValidEmploymentV2,
   saveValidPersonalData,
 } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
@@ -49,7 +49,7 @@ test.describe("Nachreichung of missing documents after submission", () => {
     tracker.track(applicant.applicantId);
     expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Deutschland" }));
     expectRpcSuccess(await saveValidAddress(serviceClient, applicant.applicantId));
-    expectRpcSuccess(await saveValidEmployment(serviceClient, applicant.applicantId, { desiredStartDate: "2027-01-01" }));
+    expectRpcSuccess(await saveValidEmploymentV2(serviceClient, applicant.applicantId, { desiredStartDate: "2027-01-01" }));
     expectRpcSuccess(await saveValidBankDetails(serviceClient, applicant.applicantId));
     expectRpcSuccess(await saveValidAdditionalInfo(serviceClient, applicant.applicantId));
 

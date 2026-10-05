@@ -47,7 +47,19 @@ const EMPTY_INITIAL_VALUES: EmploymentFormValues = {
   secondaryEmploymentType: "",
   secondaryEmploymentOther: "",
   apprenticeshipCompanyName: "",
+  currentEmployerName: "",
+  currentEmploymentType: "",
+  hadTempAgencyEmployment18m: "",
+  priorAgencyEmployerName: "",
+  priorAgencyFrom: "",
+  priorAgencyTo: "",
+  priorAgencyClientName: "",
+  hadShortTermEmploymentThisYear: "",
+  shortTermEmploymentDays: "",
 };
+
+// Pinned server-side Berlin date context (T2).
+const DATE_CONTEXT = { today: "2026-08-06", year: 2026 };
 
 function schoolCertificateRequirement(
   overrides: Partial<DocumentRequirementRecord> = {},
@@ -71,12 +83,18 @@ function renderForm(
     certificateRequirement: DocumentRequirementRecord | null;
     certificateLoadFailed: boolean;
     certificateReadOnly: boolean;
+    dateContext: { today: string; year: number };
+    shortTermAnswerStale: boolean;
+    priorAgencyOutsideWindow: boolean;
   }> = {},
 ) {
   return render(
     <EmploymentForm
       resumeTokenId={RESUME_TOKEN_ID}
       initialValues={overrides.initialValues ?? EMPTY_INITIAL_VALUES}
+      dateContext={overrides.dateContext ?? DATE_CONTEXT}
+      shortTermAnswerStale={overrides.shortTermAnswerStale ?? false}
+      priorAgencyOutsideWindow={overrides.priorAgencyOutsideWindow ?? false}
       certificateRequirement={overrides.certificateRequirement ?? null}
       certificateDocuments={[]}
       certificateLoadFailed={overrides.certificateLoadFailed ?? false}
@@ -89,11 +107,43 @@ function currentStatusSelect() {
   return screen.getByLabelText("Aktueller Status", { exact: false });
 }
 
+function secondaryEmploymentSelect() {
+  return screen.getByLabelText(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/);
+}
+
+function agencySelect() {
+  return screen.getByLabelText(/Personaldienstleistungsunternehmen \(Zeitarbeit\) beschäftigt/);
+}
+
+function shortTermSelect(year = DATE_CONTEXT.year) {
+  return screen.getByLabelText(`Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt?`, {
+    exact: false,
+  });
+}
+
+// T2: answers the questions every applicant must now answer (Hauptbeschäftigung
+// employer/Beschäftigungsumfang when shown, Vorbeschäftigung "Nein",
+// Kurzfristige Beschäftigung "Nein"), so the pre-T2 tests below keep
+// exercising exactly what they did before.
+async function answerT2Questions(user: ReturnType<typeof userEvent.setup>) {
+  const employer = screen.queryByLabelText("Name des Arbeitgebers", { exact: false });
+  if (employer && (employer as HTMLInputElement).value === "") {
+    await user.type(employer, "Beispiel GmbH");
+  }
+  const scope = screen.queryByLabelText("Beschäftigungsumfang", { exact: false });
+  if (scope && (scope as HTMLSelectElement).value === "") {
+    await user.selectOptions(scope, "Vollzeit");
+  }
+  await user.selectOptions(agencySelect(), "Nein");
+  await user.selectOptions(shortTermSelect(), "Nein");
+}
+
 describe("EmploymentForm — current status and its conditional fields", () => {
   test("current status is required", async () => {
     const user = userEvent.setup();
     renderForm();
 
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     expect(
@@ -103,7 +153,7 @@ describe("EmploymentForm — current status and its conditional fields", () => {
   });
 
   test.each([
-    ["employed", "Beschäftigt"],
+    ["employed", "Hauptbeschäftigung"],
     ["job_seeking", "Arbeitssuchend"],
     ["school_student", "Schüler/in"],
     ["university_student", "Student/in"],
@@ -113,10 +163,8 @@ describe("EmploymentForm — current status and its conditional fields", () => {
     renderForm();
 
     await user.selectOptions(currentStatusSelect(), label);
-    await user.selectOptions(
-      screen.getByLabelText("beschäftigt", { exact: false }),
-      "Nein",
-    );
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
@@ -131,7 +179,8 @@ describe("EmploymentForm — current status and its conditional fields", () => {
     await user.selectOptions(currentStatusSelect(), "Sonstiges");
     expect(screen.getByLabelText("Sonstiger Status", { exact: false })).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Nein");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     expect(await screen.findByText("Bitte beschreiben Sie Ihren aktuellen Status.")).toBeInTheDocument();
@@ -149,7 +198,8 @@ describe("EmploymentForm — current status and its conditional fields", () => {
     await user.selectOptions(currentStatusSelect(), "Auszubildende/r");
     expect(screen.getByLabelText("Name des Ausbildungsbetriebs", { exact: false })).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Nein");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     expect(
@@ -165,7 +215,7 @@ describe("EmploymentForm — current status and its conditional fields", () => {
     await user.selectOptions(currentStatusSelect(), "Sonstiges");
     await user.type(screen.getByLabelText("Sonstiger Status", { exact: false }), "Praktikant");
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
     expect(screen.queryByLabelText("Sonstiger Status", { exact: false })).not.toBeInTheDocument();
 
     // Switch back to "other" — the previously typed value must be gone,
@@ -184,7 +234,7 @@ describe("EmploymentForm — current status and its conditional fields", () => {
       "Acme GmbH",
     );
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
     expect(
       screen.queryByLabelText("Name des Ausbildungsbetriebs", { exact: false }),
     ).not.toBeInTheDocument();
@@ -198,14 +248,16 @@ describe("EmploymentForm — current status and its conditional fields", () => {
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Nein");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
     expect(mockedSaveAction).toHaveBeenCalledWith(
       RESUME_TOKEN_ID,
       expect.objectContaining({ desiredStartDate: "" }),
+      DATE_CONTEXT.year,
     );
   });
 
@@ -216,6 +268,7 @@ describe("EmploymentForm — current status and its conditional fields", () => {
     fireEvent.change(screen.getByLabelText("Frühestmöglicher Eintrittstermin", { exact: false }), {
       target: { value: "2020-01-01" },
     });
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     expect(
@@ -230,7 +283,8 @@ describe("EmploymentForm — secondary employment", () => {
     const user = userEvent.setup();
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     expect(
@@ -245,12 +299,12 @@ describe("EmploymentForm — secondary employment", () => {
     const user = userEvent.setup();
     renderForm();
 
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Ja");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
     expect(
       screen.getByLabelText("Art der bestehenden Beschäftigung", { exact: false }),
     ).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Nein");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
     expect(
       screen.queryByLabelText("Art der bestehenden Beschäftigung", { exact: false }),
     ).not.toBeInTheDocument();
@@ -260,8 +314,9 @@ describe("EmploymentForm — secondary employment", () => {
     const user = userEvent.setup();
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Ja");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     expect(
@@ -281,8 +336,8 @@ describe("EmploymentForm — secondary employment", () => {
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Ja");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
     await user.selectOptions(
       screen.getByLabelText("Art der bestehenden Beschäftigung", { exact: false }),
       label,
@@ -295,12 +350,14 @@ describe("EmploymentForm — secondary employment", () => {
       );
     }
 
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
     expect(mockedSaveAction).toHaveBeenCalledWith(
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: value }),
+      DATE_CONTEXT.year,
     );
   });
 
@@ -308,8 +365,8 @@ describe("EmploymentForm — secondary employment", () => {
     const user = userEvent.setup();
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Ja");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
     await user.selectOptions(
       screen.getByLabelText("Art der bestehenden Beschäftigung", { exact: false }),
       "Sonstiges",
@@ -318,6 +375,7 @@ describe("EmploymentForm — secondary employment", () => {
       screen.getByLabelText("Sonstige Beschäftigungsart", { exact: false }),
     ).toBeInTheDocument();
 
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     expect(
@@ -331,8 +389,8 @@ describe("EmploymentForm — secondary employment", () => {
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Ja");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
     await user.selectOptions(
       screen.getByLabelText("Art der bestehenden Beschäftigung", { exact: false }),
       "Sonstiges",
@@ -350,12 +408,14 @@ describe("EmploymentForm — secondary employment", () => {
       screen.queryByLabelText("Sonstige Beschäftigungsart", { exact: false }),
     ).not.toBeInTheDocument();
 
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
     expect(mockedSaveAction).toHaveBeenCalledWith(
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: "mini_job", secondaryEmploymentOther: "" }),
+      DATE_CONTEXT.year,
     );
   });
 });
@@ -367,8 +427,12 @@ describe("EmploymentForm — obsolete fields never render", () => {
     expect(screen.queryByLabelText(/Art der Beschäftigung/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Wochenstunden/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Haupt- oder Nebenbeschäftigung/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Vollzeit/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Hauptbeschäftigung/i)).not.toBeInTheDocument();
+    // T2: "Hauptbeschäftigung" is now a current-status option and
+    // Vollzeit/Teilzeit lives under the new "Beschäftigungsumfang" field
+    // (shown only for Hauptbeschäftigung) — neither revives the legacy
+    // preferred_employment_type/employment_priority questions.
+    expect(screen.queryByLabelText("Beschäftigungsumfang", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Minijob/i)).not.toBeInTheDocument();
   });
 });
 
@@ -658,8 +722,9 @@ describe("EmploymentForm — submission, errors, and navigation", () => {
     });
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Nein");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     const alert = await screen.findByRole("alert");
@@ -673,8 +738,9 @@ describe("EmploymentForm — submission, errors, and navigation", () => {
     mockedSaveAction.mockResolvedValue({ success: true });
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Nein");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     await waitFor(() =>
@@ -688,8 +754,9 @@ describe("EmploymentForm — submission, errors, and navigation", () => {
     mockedSaveAction.mockImplementation(() => new Promise((resolve) => { resolveAction = resolve; }));
     renderForm();
 
-    await user.selectOptions(currentStatusSelect(), "Beschäftigt");
-    await user.selectOptions(screen.getByLabelText("beschäftigt", { exact: false }), "Nein");
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
     const submitButton = screen.getByRole("button", { name: "Speichern und weiter" });
     await user.click(submitButton);
 
@@ -702,6 +769,7 @@ describe("EmploymentForm — submission, errors, and navigation", () => {
     const user = userEvent.setup();
     renderForm();
 
+    await answerT2Questions(user);
     await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
 
     const statusSelect = await screen.findByLabelText("Aktueller Status", { exact: false });
@@ -711,6 +779,400 @@ describe("EmploymentForm — submission, errors, and navigation", () => {
     expect(describedBy).toBeTruthy();
     expect(document.getElementById(describedBy!)).toHaveTextContent(
       "Bitte wählen Sie Ihren aktuellen Status aus.",
+    );
+  });
+});
+
+// ---------------------------------------------------------------------
+// T2 — Hauptbeschäftigung / Werkstudent, Vorbeschäftigung, Kurzfristige
+// Beschäftigung, resume and the year boundary
+// ---------------------------------------------------------------------
+
+const SAVE = { name: "Speichern und weiter" };
+
+describe("EmploymentForm (T2) — Hauptbeschäftigung and Werkstudent", () => {
+  test("status labels: employed is presented as Hauptbeschäftigung, working_student as Werkstudent", () => {
+    renderForm();
+    const options = Array.from(
+      (currentStatusSelect() as HTMLSelectElement).options,
+    ).map((option) => [option.value, option.textContent]);
+    expect(options).toEqual(
+      expect.arrayContaining([
+        ["employed", "Hauptbeschäftigung"],
+        ["working_student", "Werkstudent"],
+      ]),
+    );
+  });
+
+  test("Hauptbeschäftigung requires employer and Beschäftigungsumfang (Vollzeit/Teilzeit)", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    const scope = screen.getByLabelText("Beschäftigungsumfang", { exact: false }) as HTMLSelectElement;
+    expect(Array.from(scope.options).map((option) => option.textContent)).toEqual([
+      "Bitte wählen",
+      "Vollzeit",
+      "Teilzeit",
+    ]);
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await user.selectOptions(agencySelect(), "Nein");
+    await user.selectOptions(shortTermSelect(), "Nein");
+    await user.click(screen.getByRole("button", SAVE));
+
+    expect(await screen.findByText("Bitte geben Sie den Namen Ihres Arbeitgebers ein.")).toBeInTheDocument();
+    expect(screen.getByText("Bitte wählen Sie den Beschäftigungsumfang aus.")).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("Werkstudent requires the employer only — no Beschäftigungsumfang, no certificate upload", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Werkstudent");
+    expect(screen.getByLabelText("Name des Arbeitgebers", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Beschäftigungsumfang", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("document-upload-row")).not.toBeInTheDocument();
+    expect(screen.queryByText("Der Upload wird vorbereitet …")).not.toBeInTheDocument();
+    expect(mockedPersistCurrentStatusAction).not.toHaveBeenCalled();
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await user.type(screen.getByLabelText("Name des Arbeitgebers", { exact: false }), "Werk AG");
+    await user.selectOptions(agencySelect(), "Nein");
+    await user.selectOptions(shortTermSelect(), "Nein");
+    await user.click(screen.getByRole("button", SAVE));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({
+        currentStatus: "working_student",
+        currentEmployerName: "Werk AG",
+        currentEmploymentType: "",
+      }),
+      2026,
+    );
+  });
+
+  test("switching from Hauptbeschäftigung to another status clears employer and Beschäftigungsumfang", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.type(screen.getByLabelText("Name des Arbeitgebers", { exact: false }), "Alt GmbH");
+    await user.selectOptions(screen.getByLabelText("Beschäftigungsumfang", { exact: false }), "Teilzeit");
+
+    await user.selectOptions(currentStatusSelect(), "Arbeitssuchend");
+    expect(screen.queryByLabelText("Name des Arbeitgebers", { exact: false })).not.toBeInTheDocument();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    expect(screen.getByLabelText("Name des Arbeitgebers", { exact: false })).toHaveValue("");
+    expect(screen.getByLabelText("Beschäftigungsumfang", { exact: false })).toHaveValue("");
+  });
+});
+
+describe("EmploymentForm (T2) — Vorbeschäftigung über Personaldienstleister", () => {
+  async function fillBase(user: ReturnType<typeof userEvent.setup>) {
+    await user.selectOptions(currentStatusSelect(), "Arbeitssuchend");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await user.selectOptions(shortTermSelect(), "Nein");
+  }
+
+  test("the answer is required; the window start is shown", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    expect(screen.getByText(/seit dem 06\.02\.2025/)).toBeInTheDocument();
+
+    await user.selectOptions(currentStatusSelect(), "Arbeitssuchend");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await user.selectOptions(shortTermSelect(), "Nein");
+    await user.click(screen.getByRole("button", SAVE));
+
+    expect(
+      await screen.findByText(
+        "Bitte geben Sie an, ob Sie in den letzten 18 Monaten über ein Personaldienstleistungsunternehmen beschäftigt waren.",
+      ),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("Ja reveals and requires employer, von, bis and Kunde/Einsatzbetrieb", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await fillBase(user);
+
+    await user.selectOptions(agencySelect(), "Ja");
+    await user.click(screen.getByRole("button", SAVE));
+
+    expect(
+      await screen.findByText("Bitte geben Sie den Namen des Personaldienstleistungsunternehmens ein."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Bitte geben Sie an, seit wann Sie dort beschäftigt waren.")).toBeInTheDocument();
+    expect(screen.getByText("Bitte geben Sie an, bis wann Sie dort beschäftigt waren.")).toBeInTheDocument();
+    expect(screen.getByText("Bitte geben Sie den Kunden bzw. Einsatzbetrieb ein.")).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("bis in the future, von after bis, and a period before the window are rejected", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await fillBase(user);
+    await user.selectOptions(agencySelect(), "Ja");
+    await user.type(screen.getByLabelText("Name des Personaldienstleistungsunternehmens", { exact: false }), "ZA AG");
+    await user.type(screen.getByLabelText("Kunde / Einsatzbetrieb", { exact: false }), "Kunde GmbH");
+
+    const from = screen.getByLabelText("Beschäftigt von", { exact: false });
+    const to = screen.getByLabelText("Beschäftigt bis", { exact: false });
+    expect(to).toHaveAttribute("max", "2026-08-06");
+
+    fireEvent.change(from, { target: { value: "2026-01-01" } });
+    fireEvent.change(to, { target: { value: "2026-08-07" } });
+    await user.click(screen.getByRole("button", SAVE));
+    expect(await screen.findByText("Das Enddatum darf nicht in der Zukunft liegen.")).toBeInTheDocument();
+
+    fireEvent.change(from, { target: { value: "2026-05-01" } });
+    fireEvent.change(to, { target: { value: "2026-04-30" } });
+    await user.click(screen.getByRole("button", SAVE));
+    expect(await screen.findByText("Das Beginndatum darf nicht nach dem Enddatum liegen.")).toBeInTheDocument();
+
+    fireEvent.change(from, { target: { value: "2024-01-01" } });
+    fireEvent.change(to, { target: { value: "2025-02-05" } });
+    await user.click(screen.getByRole("button", SAVE));
+    expect(
+      await screen.findByText(/beginnt am 06\.02\.2025\. Der angegebene Zeitraum liegt davor/),
+    ).toBeInTheDocument();
+
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("a complete Ja period is saved", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm();
+    await fillBase(user);
+    await user.selectOptions(agencySelect(), "Ja");
+    await user.type(screen.getByLabelText("Name des Personaldienstleistungsunternehmens", { exact: false }), "ZA AG");
+    fireEvent.change(screen.getByLabelText("Beschäftigt von", { exact: false }), { target: { value: "2025-02-01" } });
+    fireEvent.change(screen.getByLabelText("Beschäftigt bis", { exact: false }), { target: { value: "2025-02-06" } });
+    await user.type(screen.getByLabelText("Kunde / Einsatzbetrieb", { exact: false }), "Kunde GmbH");
+    await user.click(screen.getByRole("button", SAVE));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({
+        hadTempAgencyEmployment18m: "yes",
+        priorAgencyEmployerName: "ZA AG",
+        priorAgencyFrom: "2025-02-01",
+        priorAgencyTo: "2025-02-06",
+        priorAgencyClientName: "Kunde GmbH",
+      }),
+      2026,
+    );
+  });
+
+  test("Nein hides and clears the details", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.selectOptions(agencySelect(), "Ja");
+    await user.type(screen.getByLabelText("Name des Personaldienstleistungsunternehmens", { exact: false }), "ZA AG");
+
+    await user.selectOptions(agencySelect(), "Nein");
+    expect(
+      screen.queryByLabelText("Name des Personaldienstleistungsunternehmens", { exact: false }),
+    ).not.toBeInTheDocument();
+
+    await user.selectOptions(agencySelect(), "Ja");
+    expect(screen.getByLabelText("Name des Personaldienstleistungsunternehmens", { exact: false })).toHaveValue("");
+  });
+
+  test("a saved Ja period that drifted out of the 18-month window is kept, explained, and must be updated", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      initialValues: {
+        ...EMPTY_INITIAL_VALUES,
+        currentStatus: "job_seeking",
+        hasSecondaryEmployment: "no",
+        hadTempAgencyEmployment18m: "yes",
+        priorAgencyEmployerName: "ZA AG",
+        priorAgencyFrom: "2024-06-01",
+        priorAgencyTo: "2025-01-31",
+        priorAgencyClientName: "Kunde GmbH",
+        hadShortTermEmploymentThisYear: "no",
+      },
+      priorAgencyOutsideWindow: true,
+    });
+
+    expect(agencySelect()).toHaveValue("yes");
+    expect(screen.getByText(/hat sich seit Ihrer letzten Angabe verschoben/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", SAVE));
+    expect(
+      await screen.findByText(/beginnt am 06\.02\.2025\. Der angegebene Zeitraum liegt davor/),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () => {
+  test("the question names the server-provided calendar year and is distinct from Nebenbeschäftigung", () => {
+    renderForm({ dateContext: { today: "2027-01-01", year: 2027 } });
+    expect(shortTermSelect(2027)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Kurzfristige Beschäftigung im Jahr 2027" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Nebenbeschäftigung" })).toBeInTheDocument();
+  });
+
+  test("Ja reveals and requires the number of days (1..366)", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.selectOptions(currentStatusSelect(), "Arbeitssuchend");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await user.selectOptions(agencySelect(), "Nein");
+    await user.selectOptions(shortTermSelect(), "Ja");
+
+    const days = screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false });
+    await user.click(screen.getByRole("button", SAVE));
+    expect(await screen.findByText("Bitte geben Sie die Anzahl der Tage ein.")).toBeInTheDocument();
+
+    await user.type(days, "367");
+    await user.click(screen.getByRole("button", SAVE));
+    expect(await screen.findByText("Bitte geben Sie eine ganze Zahl zwischen 1 und 366 ein.")).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+
+    mockedSaveAction.mockResolvedValue({ success: true });
+    await user.clear(days);
+    await user.type(days, "20");
+    await user.click(screen.getByRole("button", SAVE));
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ hadShortTermEmploymentThisYear: "yes", shortTermEmploymentDays: "20" }),
+      2026,
+    );
+  });
+
+  test("a stale previous-year answer shows a notice and must be answered again", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      initialValues: {
+        ...EMPTY_INITIAL_VALUES,
+        currentStatus: "job_seeking",
+        hasSecondaryEmployment: "no",
+        hadTempAgencyEmployment18m: "no",
+        // toEmploymentFormValues already blanked the stale answer.
+        hadShortTermEmploymentThisYear: "",
+      },
+      dateContext: { today: "2027-01-02", year: 2027 },
+      shortTermAnswerStale: true,
+    });
+
+    expect(
+      screen.getByText(/bezog sich auf ein vorheriges Kalenderjahr\. Bitte beantworten Sie die Frage für das Jahr 2027 neu\./),
+    ).toBeInTheDocument();
+    expect(shortTermSelect(2027)).toHaveValue("");
+
+    await user.click(screen.getByRole("button", SAVE));
+    expect(
+      await screen.findByText("Bitte geben Sie an, ob Sie im Jahr 2027 bereits kurzfristig beschäftigt waren."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("year_changed from the server clears the answer, refreshes, and requires a new answer", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({
+      success: false,
+      error: "Das Kalenderjahr hat gewechselt. Bitte beantworten Sie die Frage zur kurzfristigen Beschäftigung für das aktuelle Jahr erneut.",
+      code: "year_changed",
+    });
+    renderForm({ dateContext: { today: "2026-12-31", year: 2026 } });
+
+    await user.selectOptions(currentStatusSelect(), "Arbeitssuchend");
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await user.selectOptions(agencySelect(), "Nein");
+    await user.selectOptions(shortTermSelect(), "Ja");
+    await user.type(screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false }), "5");
+    await user.click(screen.getByRole("button", SAVE));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Das Kalenderjahr hat gewechselt.");
+    expect(refreshMock).toHaveBeenCalled();
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(shortTermSelect()).toHaveValue("");
+    expect(screen.queryByLabelText("Anzahl der Tage im Jahr 2026", { exact: false })).not.toBeInTheDocument();
+    expect(screen.getByText(/bezog sich auf ein vorheriges Kalenderjahr/)).toBeInTheDocument();
+  });
+});
+
+describe("EmploymentForm (T2) — resume restores saved answers", () => {
+  test("every saved T2 answer is shown again", () => {
+    renderForm({
+      initialValues: {
+        ...EMPTY_INITIAL_VALUES,
+        currentStatus: "employed",
+        currentEmployerName: "Beispiel GmbH",
+        currentEmploymentType: "part_time",
+        hasSecondaryEmployment: "no",
+        hadTempAgencyEmployment18m: "yes",
+        priorAgencyEmployerName: "ZA AG",
+        priorAgencyFrom: "2025-03-01",
+        priorAgencyTo: "2025-12-31",
+        priorAgencyClientName: "Kunde GmbH",
+        hadShortTermEmploymentThisYear: "yes",
+        shortTermEmploymentDays: "14",
+      },
+    });
+
+    expect(currentStatusSelect()).toHaveValue("employed");
+    expect(screen.getByLabelText("Name des Arbeitgebers", { exact: false })).toHaveValue("Beispiel GmbH");
+    expect(screen.getByLabelText("Beschäftigungsumfang", { exact: false })).toHaveValue("part_time");
+    expect(agencySelect()).toHaveValue("yes");
+    expect(screen.getByLabelText("Beschäftigt von", { exact: false })).toHaveValue("2025-03-01");
+    expect(screen.getByLabelText("Beschäftigt bis", { exact: false })).toHaveValue("2025-12-31");
+    expect(screen.getByLabelText("Kunde / Einsatzbetrieb", { exact: false })).toHaveValue("Kunde GmbH");
+    expect(shortTermSelect()).toHaveValue("yes");
+    expect(screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false })).toHaveValue("14");
+    expect(screen.queryByText(/vorheriges Kalenderjahr/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/hat sich seit Ihrer letzten Angabe verschoben/)).not.toBeInTheDocument();
+  });
+});
+
+describe("EmploymentForm (T2) — drifted Vorbeschäftigung period requires explicit correction", () => {
+  const drifted: EmploymentFormValues = {
+    ...EMPTY_INITIAL_VALUES,
+    currentStatus: "job_seeking",
+    hasSecondaryEmployment: "no",
+    hadTempAgencyEmployment18m: "yes",
+    priorAgencyEmployerName: "ZA AG",
+    priorAgencyFrom: "2024-06-01",
+    priorAgencyTo: "2025-01-31",
+    priorAgencyClientName: "Kunde GmbH",
+    hadShortTermEmploymentThisYear: "no",
+  };
+
+  test("the saved Ja and details stay visible; saving is refused until the period is updated, then succeeds as Ja", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm({ initialValues: drifted, priorAgencyOutsideWindow: true });
+
+    // Never silently converted to Nein.
+    expect(agencySelect()).toHaveValue("yes");
+    expect(screen.getByLabelText("Name des Personaldienstleistungsunternehmens", { exact: false })).toHaveValue("ZA AG");
+    expect(screen.getByLabelText("Beschäftigt bis", { exact: false })).toHaveValue("2025-01-31");
+
+    await user.click(screen.getByRole("button", SAVE));
+    expect(await screen.findByText(/Der angegebene Zeitraum liegt davor/)).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+
+    // Explicit update into the window (window start 06.02.2025).
+    fireEvent.change(screen.getByLabelText("Beschäftigt bis", { exact: false }), { target: { value: "2025-03-15" } });
+    await user.click(screen.getByRole("button", SAVE));
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ hadTempAgencyEmployment18m: "yes", priorAgencyTo: "2025-03-15" }),
+      2026,
     );
   });
 });

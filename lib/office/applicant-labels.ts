@@ -25,6 +25,8 @@ export const CURRENT_STATUS_LABELS: Record<OfficeApplicantCurrentStatus, string>
   university_student: "Student/in",
   apprentice: "Auszubildende/r",
   employed: "Beschäftigt",
+  // T2 compatibility: the applicant flow can now store this status.
+  working_student: "Werkstudent",
   job_seeking: "Arbeitssuchend",
   other: "Sonstiges",
 };

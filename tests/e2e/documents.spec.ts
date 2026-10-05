@@ -6,6 +6,7 @@ import {
   saveValidPersonalData,
   saveValidAddress,
   saveValidEmployment,
+  saveValidEmploymentV2,
   saveValidBankDetails,
   saveValidAdditionalInfo,
 } from "../helpers/applicant-fixtures";
@@ -30,7 +31,7 @@ async function seedToDocuments(
   expectRpcSuccess(await saveValidPersonalData(serviceClient, applicantId, { nationality: "Deutschland" }));
   expectRpcSuccess(await saveValidAddress(serviceClient, applicantId));
   expectRpcSuccess(
-    await saveValidEmployment(serviceClient, applicantId, {
+    await saveValidEmploymentV2(serviceClient, applicantId, {
       desiredStartDate: "2027-01-01",
       ...(currentStatus ? { currentStatus } : {}),
     }),

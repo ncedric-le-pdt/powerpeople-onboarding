@@ -18,6 +18,7 @@ const VALID_CURRENT_STATUSES: readonly OfficeApplicantCurrentStatus[] = [
   "university_student",
   "apprentice",
   "employed",
+  "working_student",
   "job_seeking",
   "other",
 ];

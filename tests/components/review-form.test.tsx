@@ -131,7 +131,7 @@ const DEFAULT_SECTIONS: ReviewFormDraft["sections"] = [
     id: "employment",
     title: "Beschäftigungsangaben",
     editHref: `/onboarding/${RESUME_TOKEN_ID}/employment`,
-    rows: [{ label: "Aktueller Status", value: "Beschäftigt" }],
+    rows: [{ label: "Aktueller Status", value: "Hauptbeschäftigung" }],
   },
   {
     id: "bank-tax",
@@ -179,6 +179,7 @@ function buildDraft(overrides: Partial<ReviewFormDraft> = {}): ReviewFormDraft {
       ...overrides.declarations,
     },
     hasQualifyingDocument: overrides.hasQualifyingDocument ?? false,
+    employmentNeedsAttention: overrides.employmentNeedsAttention ?? false,
   };
 }
 
@@ -1057,4 +1058,50 @@ describe("ReviewForm — security", () => {
     expect(document.body.textContent).not.toMatch(/storagePath/i);
     expect(document.body.textContent).not.toMatch(RESUME_TOKEN_ID);
   });
+});
+
+describe("ReviewForm — Beschäftigung needs attention (T2)", () => {
+  test("in progress + incomplete employment: notice with a link back, and Absenden is disabled", async () => {
+    const user = userEvent.setup();
+    renderReview(buildDraft({ employmentNeedsAttention: true }));
+
+    const employmentSection = screen
+      .getByRole("heading", { name: "Beschäftigungsangaben" })
+      .closest("section")!;
+    expect(within(employmentSection).getByText("Bitte ergänzen bzw. aktualisieren:")).toBeInTheDocument();
+    expect(
+      within(employmentSection).getByRole("link", { name: "Beschäftigungsangaben ergänzen" }),
+    ).toHaveAttribute("href", `/onboarding/${RESUME_TOKEN_ID}/employment`);
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
+
+    const submit = screen.getByRole("button", { name: "Angaben verbindlich absenden" });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/Absenden ist erst möglich, wenn Ihre/)).toBeInTheDocument();
+    await user.click(submit);
+    expect(mockedSubmitAction).not.toHaveBeenCalled();
+  });
+
+  test("complete employment: no notice, Absenden enabled", () => {
+    renderReview(buildDraft({ employmentNeedsAttention: false }));
+    expect(screen.queryByText("Bitte ergänzen bzw. aktualisieren:")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Angaben verbindlich absenden" })).toBeEnabled();
+  });
+
+  test.each(["submitted", "completed", "archived"])(
+    "%s applicants never see the notice (even if the flag were set)",
+    (status) => {
+      renderReview(
+        buildDraft({
+          employmentNeedsAttention: true,
+          applicant: { email: "applicant@example.invalid", status, submittedAt: null, completedAt: null },
+        }),
+      );
+      expect(screen.queryByText("Bitte ergänzen bzw. aktualisieren:")).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Beschäftigungsangaben ergänzen" })).not.toBeInTheDocument();
+    },
+  );
 });

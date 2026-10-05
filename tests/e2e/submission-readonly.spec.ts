@@ -5,7 +5,7 @@ import { uploadInputFor } from "../helpers/e2e/documents";
 import {
   saveValidPersonalData,
   saveValidAddress,
-  saveValidEmployment,
+  saveValidEmploymentV2,
   saveValidBankDetails,
   saveValidAdditionalInfo,
   createSyntheticApplicant,
@@ -26,7 +26,7 @@ async function seedCompleteEuProfile(
   expectRpcSuccess(await saveValidPersonalData(serviceClient, applicantId, { nationality: "Deutschland" }));
   expectRpcSuccess(await saveValidAddress(serviceClient, applicantId));
   expectRpcSuccess(
-    await saveValidEmployment(serviceClient, applicantId, {
+    await saveValidEmploymentV2(serviceClient, applicantId, {
       currentStatus,
       desiredStartDate: "2027-01-01",
     }),

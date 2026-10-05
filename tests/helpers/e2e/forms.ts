@@ -102,6 +102,13 @@ export type EmploymentInput = {
   hasSecondaryEmployment: "Ja" | "Nein";
   secondaryEmploymentType?: string;
   secondaryEmploymentOther?: string;
+  // T2 — Hauptbeschäftigung/Werkstudent employer, Beschäftigungsumfang.
+  currentEmployerName?: string;
+  currentEmploymentType?: "Vollzeit" | "Teilzeit";
+  // T2 — Vorbeschäftigung über Personaldienstleister: "Nein" by default.
+  priorAgency?: { employerName: string; from: string; to: string; clientName: string };
+  // T2 — Kurzfristige Beschäftigung im aktuellen Jahr: "Nein" by default.
+  shortTermEmploymentDays?: number;
 };
 
 export async function fillEmploymentStep(page: Page, input: EmploymentInput): Promise<void> {
@@ -131,6 +138,33 @@ export async function fillEmploymentStep(page: Page, input: EmploymentInput): Pr
     await page
       .getByLabel("Sonstige Beschäftigungsart", { exact: false })
       .fill(input.secondaryEmploymentOther);
+  }
+  if (input.currentEmployerName) {
+    await page.getByLabel("Name des Arbeitgebers", { exact: false }).fill(input.currentEmployerName);
+  }
+  if (input.currentEmploymentType) {
+    await page
+      .getByLabel("Beschäftigungsumfang", { exact: false })
+      .selectOption({ label: input.currentEmploymentType });
+  }
+  await page
+    .getByLabel(/Personaldienstleistungsunternehmen \(Zeitarbeit\) beschäftigt/)
+    .selectOption({ label: input.priorAgency ? "Ja" : "Nein" });
+  if (input.priorAgency) {
+    await page
+      .getByLabel("Name des Personaldienstleistungsunternehmens", { exact: false })
+      .fill(input.priorAgency.employerName);
+    await page.getByLabel("Beschäftigt von", { exact: false }).fill(input.priorAgency.from);
+    await page.getByLabel("Beschäftigt bis", { exact: false }).fill(input.priorAgency.to);
+    await page.getByLabel("Kunde / Einsatzbetrieb", { exact: false }).fill(input.priorAgency.clientName);
+  }
+  await page
+    .getByLabel(/Waren Sie im Jahr \d{4} bereits kurzfristig beschäftigt\?/)
+    .selectOption({ label: input.shortTermEmploymentDays !== undefined ? "Ja" : "Nein" });
+  if (input.shortTermEmploymentDays !== undefined) {
+    await page
+      .getByLabel(/Anzahl der Tage im Jahr \d{4}/)
+      .fill(String(input.shortTermEmploymentDays));
   }
 }
 

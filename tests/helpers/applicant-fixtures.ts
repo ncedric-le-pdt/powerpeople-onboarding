@@ -310,14 +310,34 @@ export async function saveValidAdditionalInfo(
  * throws immediately via expectRpcSuccess rather than deferring the
  * failure to a confusing downstream assertion. Every field is set
  * through a real RPC — no direct SQL writes.
+ *
+ * Employment is saved through the OLD update_employment by default (a
+ * pre-T2 applicant: every T2 column NULL — several T1/T2 tests rely on
+ * exactly that). Pass `{ employmentV2: true }` for an applicant who
+ * answered the T2 questionnaire (update_employment_v2), e.g. an E2E spec
+ * that submits through the Review UI, which blocks Absenden for
+ * in-progress applicants with incomplete T2 answers.
  */
+export type CompleteProfileOptions = { employmentV2?: boolean };
+
+async function saveCompleteEmployment(
+  client: SupabaseClient,
+  applicantId: string,
+  options: CompleteProfileOptions,
+) {
+  return options.employmentV2
+    ? saveValidEmploymentV2(client, applicantId, { desiredStartDate: "2027-01-01" })
+    : saveValidEmployment(client, applicantId, { desiredStartDate: "2027-01-01" });
+}
+
 export async function completeEuApplicantProfile(
   client: SupabaseClient,
   applicantId: string,
+  options: CompleteProfileOptions = {},
 ): Promise<void> {
   expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" }));
   expectRpcSuccess(await saveValidAddress(client, applicantId));
-  expectRpcSuccess(await saveValidEmployment(client, applicantId, { desiredStartDate: "2027-01-01" }));
+  expectRpcSuccess(await saveCompleteEmployment(client, applicantId, options));
   expectRpcSuccess(await saveValidBankDetails(client, applicantId));
   expectRpcSuccess(await saveValidAdditionalInfo(client, applicantId));
   expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
@@ -493,10 +513,11 @@ export async function completeNonEuApplicantProfile(
     residencePermitValidUntil: null,
     workPermitValidUntil: null,
   },
+  options: CompleteProfileOptions = {},
 ): Promise<void> {
   expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Kamerun" }));
   expectRpcSuccess(await saveValidAddress(client, applicantId));
-  expectRpcSuccess(await saveValidEmployment(client, applicantId, { desiredStartDate: "2027-01-01" }));
+  expectRpcSuccess(await saveCompleteEmployment(client, applicantId, options));
   expectRpcSuccess(await saveValidBankDetails(client, applicantId));
   expectRpcSuccess(
     await saveValidAdditionalInfo(client, applicantId, {

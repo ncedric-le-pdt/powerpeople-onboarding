@@ -14,10 +14,10 @@
 // EMPLOYMENT_TYPE_OPTIONS/EMPLOYMENT_PRIORITY_OPTIONS are no longer
 // used by the Employment form or schema as of Ticket 5.11.3 (the
 // preferredEmploymentType/employmentPriority questions were removed),
-// but stay exported unchanged — review-service.ts's buildEmploymentSection
-// still reads them to label the legacy preferred_employment_type/
-// employment_priority database columns, which continue to display in
-// Review until a future ticket addresses Review itself.
+// but stay exported unchanged — Office's applicant-detail-labels.ts still
+// reads them to label the legacy preferred_employment_type/
+// employment_priority database columns. Applicant Review stopped showing
+// those legacy columns in T2.
 
 export type EmploymentOption = {
   value: string;
@@ -28,7 +28,10 @@ export const CURRENT_STATUS_OPTIONS: EmploymentOption[] = [
   { value: "school_student", label: "Schüler/in" },
   { value: "university_student", label: "Student/in" },
   { value: "apprentice", label: "Auszubildende/r" },
-  { value: "employed", label: "Beschäftigt" },
+  // "employed" is presented to applicants as Hauptbeschäftigung (T2);
+  // the stored enum value is unchanged.
+  { value: "employed", label: "Hauptbeschäftigung" },
+  { value: "working_student", label: "Werkstudent" },
   { value: "job_seeking", label: "Arbeitssuchend" },
   { value: "other", label: "Sonstiges" },
 ];
@@ -71,6 +74,27 @@ export const SECONDARY_EMPLOYMENT_TYPE_OPTIONS: EmploymentOption[] = [
   { value: "other", label: "Sonstiges" },
 ];
 
+// T2: Vollzeit/Teilzeit of a Hauptbeschäftigung — matches
+// current_employment_type_enum (T1) exactly. Deliberately separate from
+// the legacy EMPLOYMENT_TYPE_OPTIONS above (which includes "minijob" and
+// labels the frozen preferred_employment_type column).
+export const CURRENT_EMPLOYMENT_TYPE_OPTIONS: EmploymentOption[] = [
+  { value: "full_time", label: "Vollzeit" },
+  { value: "part_time", label: "Teilzeit" },
+];
+
+// T2: Ja/Nein stand-ins for the two new boolean questions
+// (had_temp_agency_employment_18m, had_short_term_employment_this_year),
+// same "yes"/"no" strategy and display order as
+// HAS_SECONDARY_EMPLOYMENT_OPTIONS.
+export const YES_NO_OPTIONS: EmploymentOption[] = [
+  { value: "no", label: "Nein" },
+  { value: "yes", label: "Ja" },
+];
+
+// Statuses whose current employer is collected (T2).
+export const EMPLOYER_STATUSES = new Set(["employed", "working_student"]);
+
 export const CURRENT_STATUS_VALUES = new Set(
   CURRENT_STATUS_OPTIONS.map((option) => option.value),
 );
@@ -86,3 +110,7 @@ export const HAS_SECONDARY_EMPLOYMENT_VALUES = new Set(
 export const SECONDARY_EMPLOYMENT_TYPE_VALUES = new Set(
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS.map((option) => option.value),
 );
+export const CURRENT_EMPLOYMENT_TYPE_VALUES = new Set(
+  CURRENT_EMPLOYMENT_TYPE_OPTIONS.map((option) => option.value),
+);
+export const YES_NO_VALUES = new Set(YES_NO_OPTIONS.map((option) => option.value));
