@@ -50,7 +50,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
   async function exportReadyApplicant(branch: Branch = "Mannheim"): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     if (branch !== "Mannheim") {
       expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland", branch }));
     }
@@ -149,7 +149,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
     test("3. non-export_ready applicant cannot acquire a claim (P0003)", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       expectRpcSuccess(
         await client.rpc("submit_applicant_onboarding", {
           p_applicant_id: applicantId,

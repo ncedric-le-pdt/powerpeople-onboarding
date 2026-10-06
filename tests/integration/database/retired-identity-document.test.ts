@@ -80,7 +80,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Ticket P1 — retired identity_doc
   async function inProgressEuApplicant(): Promise<string> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     return applicantId;
   }
 

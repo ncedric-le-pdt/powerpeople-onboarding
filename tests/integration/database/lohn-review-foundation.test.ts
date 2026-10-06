@@ -831,6 +831,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn review foundation (profile + 
 
     test("an old applicant (new columns NULL) is returned with NULLs", async () => {
       const { applicantId } = await exportedApplicant();
+      // The fixture applicant must now pass the T6 employment gate, so it
+      // carries T2 answers. Model the historical (pre-T2) applicant the old
+      // submission RPC produced by clearing exactly those columns.
+      await dbPool.query(
+        `update public.applicant_profiles
+            set current_employer_name = null, current_employment_type = null,
+                had_temp_agency_employment_18m = null, prior_agency_employer_name = null,
+                prior_agency_from = null, prior_agency_to = null, prior_agency_client_name = null,
+                had_short_term_employment_this_year = null, short_term_employment_days = null,
+                short_term_employment_year = null
+          where applicant_id = $1`,
+        [applicantId],
+      );
       const result = expectRpcSuccess(
         await client.rpc("lohn_get_applicant_profile", { p_lohn_user_id: lohnUserId, p_applicant_id: applicantId }),
       ) as ProfileRow[];

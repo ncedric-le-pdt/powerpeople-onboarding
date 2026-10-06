@@ -123,7 +123,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard Aktualisierung qu
   }> {
     const { applicantId, email } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     const requirementId = await requirementIdFor(applicantId, DOC_TYPE);
     const documentId = await uploadAndConfirm(applicantId, requirementId);
     expectRpcSuccess(

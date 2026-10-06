@@ -95,10 +95,12 @@ export async function createExportedApplicantForTest(
 
   const { applicantId } = await fixtures.createSyntheticApplicant(client);
   tracker.track(applicantId);
-  await fixtures.completeNonEuApplicantProfile(client, applicantId, {
-    residencePermitValidUntil: "2030-01-01",
-    workPermitValidUntil: "2030-01-01",
-  });
+  await fixtures.completeNonEuApplicantProfile(
+    client,
+    applicantId,
+    { residencePermitValidUntil: "2030-01-01", workPermitValidUntil: "2030-01-01" },
+    { employmentV2: true },
+  );
 
   const uploaded = await fixtures.uploadRequiredDocumentsForTest(client, applicantId, tracker);
   uploaded.push({

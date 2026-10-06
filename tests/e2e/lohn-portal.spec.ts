@@ -214,9 +214,20 @@ test.describe("Lohn portal", () => {
   }) => {
     const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
     const seeded = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
-    // The fixture saves employment through the legacy update_employment, so
-    // its T2 columns stay NULL exactly like a pre-T2 applicant's.
+    // The fixture applicant now passes the T6 submission gate, so it carries
+    // T2 answers. Model the historical (pre-T2) applicant the old RPC left
+    // behind by clearing exactly those columns.
     const historical = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
+    await dbPool.query(
+      `update public.applicant_profiles set
+         current_employer_name = null, current_employment_type = null,
+         had_temp_agency_employment_18m = null, prior_agency_employer_name = null,
+         prior_agency_from = null, prior_agency_to = null, prior_agency_client_name = null,
+         had_short_term_employment_this_year = null, short_term_employment_days = null,
+         short_term_employment_year = null
+       where applicant_id = $1`,
+      [historical.applicantId],
+    );
     await dbPool.query(
       `update public.applicant_profiles set
          tax_id = '12345678903',

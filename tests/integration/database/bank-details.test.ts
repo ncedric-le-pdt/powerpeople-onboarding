@@ -140,7 +140,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_bank_details", () => {
 
   test("a submitted applicant cannot write social_security_number (P0003) and the stored value is unchanged", async () => {
     const applicantId = await freshApplicant();
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
@@ -189,7 +189,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_bank_details", () => {
 
   test("submitted applicant is rejected with the edit-lock error (P0003)", async () => {
     const applicantId = await freshApplicant();
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,

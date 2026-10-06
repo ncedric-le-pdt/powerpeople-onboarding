@@ -33,7 +33,7 @@ const baseReviewInputSchema = z.object({
 
 export type SubmitReviewActionResult =
   | { success: true; status: "submitted"; submittedAt: string | null }
-  | { success: false; error: string };
+  | { success: false; error: string; code?: "employment_needs_attention" };
 
 export async function submitReviewAction(
   resumeTokenId: string,
@@ -94,7 +94,11 @@ export async function submitReviewAction(
   const result = await submitApplicantOnboarding(session.applicantId, payload);
 
   if (!result.success) {
-    return { success: false, error: result.error };
+    // T6: the database is the only authority for the employment gate; the
+    // action just passes its stable recovery code through (no raw SQL error).
+    return result.code
+      ? { success: false, error: result.error, code: result.code }
+      : { success: false, error: result.error };
   }
 
   return {

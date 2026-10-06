@@ -26,7 +26,8 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 const { loadEmploymentDraft } = await import("@/lib/applicants/profile-service");
-const { isEmploymentAnswersComplete } = await import("@/lib/onboarding/employment-answers");
+const { isEmploymentAnswersComplete, employmentNeedsRevisitToday } = await import("@/lib/onboarding/employment-answers");
+const { priorAgencyWindowStart } = await import("@/lib/utils/berlin-date");
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
@@ -153,6 +154,80 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
       await sql(statement, [applicantId]);
       const results = await expectParity(applicantId, await pinnedTodays());
       expect(results[0]).toBe(false);
+    });
+
+    // T6: the third concept. The database submission-readiness helper
+    // internal_employment_submission_ready_today must equal the T2
+    // TypeScript revisit decision, negated, for the same stored row and the
+    // same pinned Berlin "today". Window dates come from the TypeScript and
+    // SQL helpers themselves (both are separately pinned by their own
+    // vectors), not re-derived here.
+    describe("T6 submission readiness vs !employmentNeedsRevisitToday", () => {
+      async function expectReadyParity(applicantId: string, pinnedTodays: string[]): Promise<boolean[]> {
+        const draft = await loadEmploymentDraft(applicantId);
+        expect(draft).not.toBeNull();
+        const results: boolean[] = [];
+        for (const pinned of pinnedTodays) {
+          const rows = await sql<{ ok: boolean }>(
+            "select public.internal_employment_submission_ready_today($1, $2::date) as ok",
+            [applicantId, pinned],
+          );
+          expect({ pinned, ts: !employmentNeedsRevisitToday(draft!, pinned) }).toEqual({
+            pinned,
+            ts: rows[0].ok,
+          });
+          results.push(rows[0].ok);
+        }
+        return results;
+      }
+
+      test("incomplete rows (fresh, legacy-complete) are never ready", async () => {
+        const fresh = await newApplicant();
+        expect(await expectReadyParity(fresh, [today.iso])).toEqual([false]);
+        const legacy = await newApplicant();
+        await completeEuApplicantProfile(testClient, legacy);
+        expect(await expectReadyParity(legacy, [today.iso])).toEqual([false]);
+      });
+
+      test("complete normal row; stale short-term year after New Year", async () => {
+        const id = await newApplicant();
+        expectRpcSuccess(await saveValidEmploymentV2(testClient, id, {}));
+        expect(await expectReadyParity(id, [today.iso, `${year}-12-31`, `${year + 1}-01-01`])).toEqual([true, true, false]);
+      });
+
+      test("Nein for the prior agency is never affected by the window", async () => {
+        const id = await newApplicant();
+        expectRpcSuccess(await saveValidEmploymentV2(testClient, id, { hadTempAgencyEmployment18m: false }));
+        expect(await expectReadyParity(id, [today.iso])).toEqual([true]);
+      });
+
+      test("Ja period: inside the window, exactly on the window start, one day outside", async () => {
+        const windowStart = priorAgencyWindowStart(today.iso);
+        const id = await newApplicant();
+        expectRpcSuccess(
+          await saveValidEmploymentV2(testClient, id, {
+            hadTempAgencyEmployment18m: true,
+            priorAgencyEmployerName: "ZA AG",
+            priorAgencyClientName: "Kunde",
+            priorAgencyFrom: await shift(windowStart, -30),
+            priorAgencyTo: today.iso,
+          }),
+        );
+        expect(await expectReadyParity(id, [today.iso])).toEqual([true]);
+
+        // `to` exactly on the window start: still inside.
+        await sql("update public.applicant_profiles set prior_agency_to = $2 where applicant_id = $1", [id, windowStart]);
+        expect(await expectReadyParity(id, [today.iso])).toEqual([true]);
+
+        // One day before the window start: drifted -> not ready, though still complete.
+        await sql("update public.applicant_profiles set prior_agency_to = $2 where applicant_id = $1", [
+          id,
+          await shift(windowStart, -1),
+        ]);
+        expect(await expectReadyParity(id, [today.iso])).toEqual([false]);
+        const [complete] = await sql<{ ok: boolean }>("select public.internal_employment_answers_complete($1, $2::date) as ok", [id, today.iso]);
+        expect(complete.ok).toBe(true);
+      });
     });
   },
 );

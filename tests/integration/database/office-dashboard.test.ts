@@ -66,7 +66,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
   async function submittedApplicant(withDocuments = false): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     if (withDocuments) {
       await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
     }

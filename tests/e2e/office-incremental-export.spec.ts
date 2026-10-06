@@ -56,7 +56,7 @@ async function submittedApplicant(
   const marker = `e2eincr${randomUUID().slice(0, 8)}`;
   const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
   tracker.track(applicantId);
-  await completeNonEuApplicantProfile(serviceClient, applicantId);
+  await completeNonEuApplicantProfile(serviceClient, applicantId, undefined, { employmentV2: true });
   if (branch !== "Mannheim") {
     expectRpcSuccess(await saveValidPersonalData(serviceClient, applicantId, { nationality: "Kamerun", branch }));
   }

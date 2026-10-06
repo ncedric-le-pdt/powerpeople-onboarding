@@ -67,7 +67,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
   async function exportReadyApplicant(): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
@@ -138,7 +138,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Batch export: office_record_batch_
       const { applicantId: eligible } = await exportReadyApplicant();
       const { applicantId: notEligible } = await createSyntheticApplicant(client);
       tracker.track(notEligible);
-      await completeEuApplicantProfile(client, notEligible);
+      await completeEuApplicantProfile(client, notEligible, { employmentV2: true });
       expectRpcSuccess(
         await client.rpc("submit_applicant_onboarding", {
           p_applicant_id: notEligible,
@@ -349,7 +349,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_export_histor
   async function exportReadyApplicant(): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {

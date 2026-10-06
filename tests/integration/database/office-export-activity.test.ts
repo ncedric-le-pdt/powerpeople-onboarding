@@ -106,7 +106,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
   async function exportReadyApplicant(branch: Branch = "Mannheim", actorId: string = officeUserId): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     if (branch !== "Mannheim") {
       expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland", branch }));
     }

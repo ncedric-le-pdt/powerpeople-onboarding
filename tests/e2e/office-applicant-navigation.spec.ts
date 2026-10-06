@@ -129,7 +129,7 @@ test.describe("Office applicant Previous/Next navigation", () => {
         email: `${marker}-${lastName.toLowerCase()}@example.invalid`,
       });
       tracker.track(applicantId);
-      await completeEuApplicantProfile(serviceClient, applicantId);
+      await completeEuApplicantProfile(serviceClient, applicantId, { employmentV2: true });
       const personal = await saveValidPersonalData(serviceClient, applicantId, { firstName: marker, lastName });
       expect(personal.error).toBeNull();
       const { error } = await serviceClient.rpc("submit_applicant_onboarding", {

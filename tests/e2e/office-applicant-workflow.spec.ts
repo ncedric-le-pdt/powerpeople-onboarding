@@ -50,7 +50,7 @@ test.describe("Office applicant review workflow", () => {
     const marker = `e2ewf${randomUUID().slice(0, 8)}`;
     const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
     tracker.track(applicantId);
-    await completeEuApplicantProfile(serviceClient, applicantId);
+    await completeEuApplicantProfile(serviceClient, applicantId, { employmentV2: true });
     // Ticket T11: the real production required-document gate now blocks
     // "Exportbereit markieren" (step 7 below) unless every required
     // document is already verified. Document upload/confirm requires

@@ -8,6 +8,7 @@ import {
   completeEuApplicantProfile,
   createSyntheticApplicant,
   saveValidEmployment,
+  saveValidEmploymentV2,
 } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
@@ -89,7 +90,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
   async function submittedWithMissingDocument(): Promise<{ applicantId: string; email: string }> {
     const { applicantId, email } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
@@ -232,7 +233,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
     test("a category already sent while in_progress is never sent again after submission (no duplicate)", async () => {
       const { applicantId, email } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       await automaticReminder(applicantId, email, "standard", ["residence_permit"], "sent");
       expectRpcSuccess(
         await client.rpc("submit_applicant_onboarding", {
@@ -296,7 +297,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
     test("a reminder sent while still in_progress keeps the named document open after submission", async () => {
       const { applicantId, email } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       await automaticReminder(applicantId, email, "infection_protection", ["infection_protection_instruction"], "sent");
       expectRpcSuccess(
         await client.rpc("submit_applicant_onboarding", {
@@ -326,8 +327,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
     test("only the document types named in the reminder are opened — any other requirement stays locked", async () => {
       const { applicantId, email } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
-      expectRpcSuccess(await saveValidEmployment(client, applicantId, { currentStatus: "university_student" }));
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
+      expectRpcSuccess(await saveValidEmploymentV2(client, applicantId, { currentStatus: "university_student" }));
       expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
       expectRpcSuccess(
         await client.rpc("submit_applicant_onboarding", {

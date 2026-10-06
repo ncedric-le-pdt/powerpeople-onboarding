@@ -219,7 +219,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_personal_data", () => {
   test("submitted applicant is rejected with the edit-lock error (P0003)", async () => {
     const applicantId = await freshApplicant();
     // Fill out everything so submit_applicant_onboarding can succeed.
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,

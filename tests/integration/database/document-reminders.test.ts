@@ -9,6 +9,7 @@ import {
   saveValidAdditionalInfo,
   saveValidBankDetails,
   saveValidEmployment,
+  saveValidEmploymentV2,
   saveValidPersonalData,
 } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
@@ -85,7 +86,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("document reminder workflow", () =>
 
   async function submitApplicant(applicantId: string) {
     expectRpcSuccess(await saveValidAddress(client, applicantId));
-    expectRpcSuccess(await saveValidEmployment(client, applicantId, { desiredStartDate: "2027-01-01" }));
+    expectRpcSuccess(await saveValidEmploymentV2(client, applicantId, { desiredStartDate: "2027-01-01" }));
     expectRpcSuccess(await saveValidBankDetails(client, applicantId));
     expectRpcSuccess(await saveValidAdditionalInfo(client, applicantId));
     await uploadAndConfirm(applicantId, await requirementIdFor(applicantId, "infection_protection_instruction"));

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
 import { createAndLoginApplicant, loginAsApplicant } from "../helpers/e2e/applicant";
-import { createSyntheticApplicant, saveValidPersonalData, saveValidAddress, saveValidEmployment, saveValidBankDetails, saveValidAdditionalInfo } from "../helpers/applicant-fixtures";
+import { createSyntheticApplicant, saveValidPersonalData, saveValidAddress, saveValidEmploymentV2, saveValidBankDetails, saveValidAdditionalInfo } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
 import { mintReminderRecoveryToken, recoveryUrlPath } from "../helpers/e2e/recovery";
 import { replaceInputFor } from "../helpers/e2e/documents";
@@ -117,7 +117,7 @@ test.describe("Restricted post-submission re-upload", () => {
     tracker.track(applicant.applicantId);
     expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Deutschland" }));
     expectRpcSuccess(await saveValidAddress(serviceClient, applicant.applicantId));
-    expectRpcSuccess(await saveValidEmployment(serviceClient, applicant.applicantId, { desiredStartDate: "2027-01-01" }));
+    expectRpcSuccess(await saveValidEmploymentV2(serviceClient, applicant.applicantId, { desiredStartDate: "2027-01-01" }));
     expectRpcSuccess(await saveValidBankDetails(serviceClient, applicant.applicantId));
     expectRpcSuccess(await saveValidAdditionalInfo(serviceClient, applicant.applicantId));
     expectRpcSuccess(await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: applicant.applicantId }));
@@ -254,7 +254,7 @@ test.describe("Office Nachreichung anfordern", () => {
     expectRpcSuccess(await saveValidPersonalData(serviceClient, applicant.applicantId, { nationality: "Deutschland" }));
     expectRpcSuccess(await saveValidAddress(serviceClient, applicant.applicantId));
     expectRpcSuccess(
-      await saveValidEmployment(serviceClient, applicant.applicantId, {
+      await saveValidEmploymentV2(serviceClient, applicant.applicantId, {
         currentStatus: "university_student",
         desiredStartDate: "2027-01-01",
       }),
