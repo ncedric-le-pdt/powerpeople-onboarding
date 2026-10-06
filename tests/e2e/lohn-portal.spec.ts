@@ -265,7 +265,7 @@ test.describe("Lohn portal", () => {
 
     const steuer = profile.getByRole("region", { name: "Steuer" });
     await expect(steuer).toContainText("12345678903"); // full, not masked
-    const sv = profile.getByRole("region", { name: "Sozialversicherung" });
+    const sv = profile.getByRole("region", { name: "Versicherung", exact: true });
     await expect(sv).toContainText("12010180A123"); // full
     const employment = profile.getByRole("region", { name: "Beschäftigung" });
     await expect(employment).toContainText("Hauptbeschäftigung");
@@ -278,6 +278,7 @@ test.describe("Lohn portal", () => {
     const residence = profile.getByRole("region", { name: "Aufenthalt" });
     await expect(residence).toContainText("Aufenthaltstitel gültig bis");
     await expect(residence).not.toContainText("Arbeitserlaubnis");
+    await expect(profile.getByText("EU-Bürger")).toHaveCount(0);
 
     await page.goto(`/lohn/applicants/${historical.applicantId}`);
     const historicalProfile = page.getByRole("region", { name: "Weitere Angaben aus PowerPeople" });

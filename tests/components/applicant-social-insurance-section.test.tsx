@@ -8,7 +8,7 @@ describe("ApplicantSocialInsuranceSection", () => {
   test("renders the full Sozialversicherungsnummer (deliberately unmasked for Office) and the insurance fields", () => {
     render(<ApplicantSocialInsuranceSection detail={buildOfficeApplicantDetail({ socialSecurityNumber: "65170839J003" })} />);
 
-    expect(screen.getByRole("heading", { name: "Sozialversicherung" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Versicherung" })).toBeInTheDocument();
     expect(screen.getByText("Sozialversicherungsnummer")).toBeInTheDocument();
     expect(screen.getByText("65170839J003")).toBeInTheDocument();
     expect(screen.getByText("Versicherungsart")).toBeInTheDocument();
@@ -17,6 +17,13 @@ describe("ApplicantSocialInsuranceSection", () => {
     expect(screen.getByText("Selbst versichert")).toBeInTheDocument();
     expect(screen.getByText("Krankenkasse")).toBeInTheDocument();
     expect(screen.getByText("AOK")).toBeInTheDocument();
+  });
+
+  test("the section is headed Versicherung, never Sozialversicherung, while the number keeps its own label", () => {
+    render(<ApplicantSocialInsuranceSection detail={buildOfficeApplicantDetail()} />);
+
+    expect(screen.queryByRole("heading", { name: "Sozialversicherung" })).not.toBeInTheDocument();
+    expect(screen.getByText("Sozialversicherungsnummer", { selector: "dt" })).toBeInTheDocument();
   });
 
   test("historical NULL values show 'Nicht angegeben'", () => {

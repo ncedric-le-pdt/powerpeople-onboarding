@@ -84,10 +84,19 @@ describe("LohnApplicantProfileSection — section", () => {
       screen.getByText("Zusätzliche Angaben aus PowerPeople, die nicht Teil der oben dargestellten Zvoove-Exportdaten sind."),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
+      "Beschäftigung",
+      "Steuer",
+      "Versicherung",
+    ]);
+  });
+
+  test("shows the Aufenthalt card (before Beschäftigung) only for a non-EU applicant with a permit date", () => {
+    render(<LohnApplicantProfileSection profile={profile({ isEuCitizen: false, residencePermitValidUntil: "2030-01-01" })} />);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
       "Aufenthalt",
       "Beschäftigung",
       "Steuer",
-      "Sozialversicherung",
+      "Versicherung",
     ]);
   });
 
@@ -110,29 +119,46 @@ describe("LohnApplicantProfileSection — section", () => {
 });
 
 describe("Aufenthalt", () => {
-  test("EU true: Ja, and a stale residence permit date is not shown", () => {
+  test("never renders an EU-Bürger row, whatever the derived EU status", () => {
+    for (const isEuCitizen of [true, false, null]) {
+      const { container, unmount } = render(
+        <LohnApplicantProfileSection profile={profile({ isEuCitizen, residencePermitValidUntil: "2030-01-01" })} />,
+      );
+      expect(container).not.toHaveTextContent("EU-Bürger");
+      unmount();
+    }
+  });
+
+  test("EU true: no Aufenthalt card, and a stale residence permit date is not shown", () => {
     render(<LohnApplicantProfileSection profile={profile({ isEuCitizen: true, residencePermitValidUntil: "2030-01-01" })} />);
-    expect(rowValue("Aufenthalt", "EU-Bürger")).toBe("Ja");
-    expect(hasRow("Aufenthalt", "Aufenthaltstitel gültig bis")).toBe(false);
+    expect(screen.queryByRole("region", { name: "Aufenthalt" })).toBeNull();
     expect(screen.queryByText("01.01.2030")).toBeNull();
   });
 
-  test("EU false with a stored date: Nein plus the German-formatted residence permit date", () => {
+  test("EU false with a stored date: the card shows the German-formatted residence permit date", () => {
     render(<LohnApplicantProfileSection profile={profile({ isEuCitizen: false, residencePermitValidUntil: "2030-01-01" })} />);
-    expect(rowValue("Aufenthalt", "EU-Bürger")).toBe("Nein");
     expect(rowValue("Aufenthalt", "Aufenthaltstitel gültig bis")).toBe("01.01.2030");
   });
 
-  test("EU false without a date: no residence permit row (optional, nothing invented)", () => {
+  test("EU false without a date: the card is still shown, reading Nicht angegeben", () => {
     render(<LohnApplicantProfileSection profile={profile({ isEuCitizen: false, residencePermitValidUntil: null })} />);
-    expect(rowValue("Aufenthalt", "EU-Bürger")).toBe("Nein");
-    expect(hasRow("Aufenthalt", "Aufenthaltstitel gültig bis")).toBe(false);
+    expect(rowValue("Aufenthalt", "Aufenthaltstitel gültig bis")).toBe("Nicht angegeben");
   });
 
-  test("EU NULL: Nicht angegeben, and a stale residence permit date is not shown", () => {
+  test("EU false: the card holds only the Aufenthaltstitel row, never the work permit", () => {
+    render(
+      <LohnApplicantProfileSection
+        profile={profile({ isEuCitizen: false, residencePermitValidUntil: null, workPermitValidUntil: "2029-06-30" })}
+      />,
+    );
+    expect(within(card("Aufenthalt")).getAllByText(/gültig bis/)).toHaveLength(1);
+    expect(within(card("Aufenthalt")).queryByText(/Arbeitserlaubnis/)).toBeNull();
+  });
+
+  test("EU NULL: no Aufenthalt card, and a stale residence permit date is not shown", () => {
     render(<LohnApplicantProfileSection profile={profile({ isEuCitizen: null, residencePermitValidUntil: "2030-01-01" })} />);
-    expect(rowValue("Aufenthalt", "EU-Bürger")).toBe("Nicht angegeben");
-    expect(hasRow("Aufenthalt", "Aufenthaltstitel gültig bis")).toBe(false);
+    expect(screen.queryByRole("region", { name: "Aufenthalt" })).toBeNull();
+    expect(screen.queryByText("01.01.2030")).toBeNull();
   });
 });
 
@@ -421,25 +447,31 @@ describe("Steuer", () => {
   });
 });
 
-describe("Sozialversicherung", () => {
+describe("Versicherung", () => {
+  test("the card is headed Versicherung while the SV-Nr row keeps its own label", () => {
+    render(<LohnApplicantProfileSection profile={profile()} />);
+    expect(screen.queryByRole("region", { name: "Sozialversicherung" })).toBeNull();
+    expect(hasRow("Versicherung", "Sozialversicherungsnummer")).toBe(true);
+  });
+
   test("renders the full SV-Nr and the controlled insurance labels", () => {
     render(<LohnApplicantProfileSection profile={profile({ insuranceType: "privat", insuranceStatus: "family" })} />);
-    expect(rowValue("Sozialversicherung", "Sozialversicherungsnummer")).toBe(SSN);
-    expect(rowValue("Sozialversicherung", "Versicherungsart")).toBe("Privat versichert");
-    expect(rowValue("Sozialversicherung", "Versicherungsstatus")).toBe("Familienversichert");
-    expect(rowValue("Sozialversicherung", "Krankenkasse")).toBe("AOK");
+    expect(rowValue("Versicherung", "Sozialversicherungsnummer")).toBe(SSN);
+    expect(rowValue("Versicherung", "Versicherungsart")).toBe("Privat versichert");
+    expect(rowValue("Versicherung", "Versicherungsstatus")).toBe("Familienversichert");
+    expect(rowValue("Versicherung", "Krankenkasse")).toBe("AOK");
   });
 
   test("gesetzlich / self labels", () => {
     render(<LohnApplicantProfileSection profile={profile()} />);
-    expect(rowValue("Sozialversicherung", "Versicherungsart")).toBe("Gesetzlich versichert");
-    expect(rowValue("Sozialversicherung", "Versicherungsstatus")).toBe("Selbst versichert");
+    expect(rowValue("Versicherung", "Versicherungsart")).toBe("Gesetzlich versichert");
+    expect(rowValue("Versicherung", "Versicherungsstatus")).toBe("Selbst versichert");
   });
 
   test("NULL: every row reads Nicht angegeben", () => {
     render(<LohnApplicantProfileSection profile={profile(HISTORICAL)} />);
     for (const row of ["Sozialversicherungsnummer", "Versicherungsart", "Versicherungsstatus", "Krankenkasse"]) {
-      expect(rowValue("Sozialversicherung", row)).toBe("Nicht angegeben");
+      expect(rowValue("Versicherung", row)).toBe("Nicht angegeben");
     }
   });
 });

@@ -86,15 +86,14 @@ export function LohnApplicantProfileSection({ profile }: LohnApplicantProfilePro
       </div>
 
       <div className="flex flex-col gap-4">
-        <ProfileCard id="residence" title="Aufenthalt">
-          <Row label="EU-Bürger" value={displayBoolean(profile.isEuCitizen)} />
-          {profile.isEuCitizen === false && profile.residencePermitValidUntil && (
+        {profile.isEuCitizen === false && (
+          <ProfileCard id="residence" title="Aufenthalt">
             <Row
               label="Aufenthaltstitel gültig bis"
               value={formatGermanDateOnly(profile.residencePermitValidUntil)}
             />
-          )}
-        </ProfileCard>
+          </ProfileCard>
+        )}
 
         <ProfileCard id="employment" title="Beschäftigung">
           <Row label="Aktueller Status" value={formatDetailCurrentStatusLabel(status)} />
@@ -139,7 +138,7 @@ export function LohnApplicantProfileSection({ profile }: LohnApplicantProfilePro
           <Row label="Steuer-ID" value={displayValue(profile.taxId)} />
         </ProfileCard>
 
-        <ProfileCard id="social-insurance" title="Sozialversicherung">
+        <ProfileCard id="social-insurance" title="Versicherung">
           <Row label="Sozialversicherungsnummer" value={displayValue(profile.socialSecurityNumber)} />
           <Row label="Versicherungsart" value={formatInsuranceTypeLabel(profile.insuranceType)} />
           <Row label="Versicherungsstatus" value={formatInsuranceStatusLabel(profile.insuranceStatus)} />
