@@ -86,7 +86,7 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
           Exportierte Daten
         </h2>
         {ppFields ? (
-          <LohnCrossCheck result={buildCrossCheck(ppFields, review.zvooveResourceType)} />
+          <LohnCrossCheck result={buildCrossCheck(ppFields, review.zvooveResourceType, profileResult.profile.isEuCitizen)} />
         ) : (
           <Card role="alert" className="p-4 text-sm text-red-600">
             Die Daten dieser Person konnten nicht geladen werden. Bitte versuchen Sie es erneut.

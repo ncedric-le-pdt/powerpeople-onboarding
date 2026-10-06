@@ -30,7 +30,7 @@ function row(result: ReturnType<typeof buildCrossCheck>, label: string) {
 
 describe("buildCrossCheck", () => {
   test("shows exactly the exported fields, grouped", () => {
-    const result = buildCrossCheck(FIELDS, "candidate");
+    const result = buildCrossCheck(FIELDS, "candidate", false);
     expect(result.groups.map((g) => g.key)).toEqual(["person", "contact", "address", "bank", "permit"]);
     const labels = result.groups.flatMap((g) => g.rows.map((r) => r.label));
     expect(labels).toEqual([
@@ -56,7 +56,7 @@ describe("buildCrossCheck", () => {
   });
 
   test("the transferred column mirrors the export's own canonical targets", () => {
-    const result = buildCrossCheck(FIELDS, "candidate");
+    const result = buildCrossCheck(FIELDS, "candidate", false);
     expect(row(result, "Geburtsdatum")).toMatchObject({ powerpeople: "17.05.1990", sent: "17.05.1990" });
     expect(row(result, "Straße und Hausnummer").sent).toBe("Hauptstraße 12a, Hinterhaus");
     expect(row(result, "IBAN")).toMatchObject({ powerpeople: "DE89 3704 0044 0532 0130 00", sent: "DE89 3704 0044 0532 0130 00" });
@@ -68,20 +68,20 @@ describe("buildCrossCheck", () => {
   });
 
   test("a value without a proven mapping is shown but not transferred", () => {
-    const result = buildCrossCheck({ ...FIELDS, gender: "Keine Angabe", maritalStatus: "Geschieden" }, "candidate");
+    const result = buildCrossCheck({ ...FIELDS, gender: "Keine Angabe", maritalStatus: "Geschieden" }, "candidate", false);
     expect(row(result, "Geschlecht")).toMatchObject({ powerpeople: "Keine Angabe", sent: null });
     expect(row(result, "Familienstand")).toMatchObject({ powerpeople: "Geschieden", sent: null });
   });
 
   test("Herr is transferred as Mr", () => {
-    expect(row(buildCrossCheck({ ...FIELDS, salutation: "Herr", gender: "Männlich" }, "candidate"), "Anrede")).toMatchObject({
+    expect(row(buildCrossCheck({ ...FIELDS, salutation: "Herr", gender: "Männlich" }, "candidate", false), "Anrede")).toMatchObject({
       powerpeople: "Herr",
       sent: "Mr",
     });
   });
 
   test("a historical NULL Anrede stays empty on both sides and does not block the export", () => {
-    const result = buildCrossCheck({ ...FIELDS, salutation: null }, "candidate");
+    const result = buildCrossCheck({ ...FIELDS, salutation: null }, "candidate", false);
     expect(row(result, "Anrede")).toMatchObject({ powerpeople: null, sent: null });
     expect(result.exportBlocked).toBe(false);
     // Gender behavior is independent of Anrede.
@@ -89,20 +89,20 @@ describe("buildCrossCheck", () => {
   });
 
   test("an Anrede without a proven mapping is shown but not transferred", () => {
-    expect(row(buildCrossCheck({ ...FIELDS, salutation: "Divers" }, "candidate"), "Anrede")).toMatchObject({
+    expect(row(buildCrossCheck({ ...FIELDS, salutation: "Divers" }, "candidate", false), "Anrede")).toMatchObject({
       powerpeople: "Divers",
       sent: null,
     });
   });
 
   test("street is transferred only when street AND house number exist", () => {
-    const result = buildCrossCheck({ ...FIELDS, houseNumber: null }, "candidate");
+    const result = buildCrossCheck({ ...FIELDS, houseNumber: null }, "candidate", false);
     expect(row(result, "Straße und Hausnummer").sent).toBeNull();
     expect(row(result, "Straße und Hausnummer").powerpeople).not.toBeNull();
   });
 
   test("the work permit date is never transferred for an employee", () => {
-    const result = buildCrossCheck(FIELDS, "employee");
+    const result = buildCrossCheck(FIELDS, "employee", false);
     expect(row(result, "Arbeitserlaubnis gültig bis")).toMatchObject({
       powerpeople: "31.01.2030",
       sent: null,
@@ -110,12 +110,40 @@ describe("buildCrossCheck", () => {
     });
   });
 
+  test("an explicitly non-EU applicant keeps the Aufenthalt group, even without a permit date", () => {
+    const withDate = buildCrossCheck(FIELDS, "candidate", false);
+    const permit = withDate.groups.find((g) => g.key === "permit");
+    expect(permit?.title).toBe("Aufenthalt");
+    expect(permit?.rows.map((r) => r.label)).toEqual(["Arbeitserlaubnis gültig bis"]);
+
+    const withoutDate = buildCrossCheck({ ...FIELDS, workPermitValidUntil: null }, "candidate", false);
+    expect(withoutDate.groups.find((g) => g.key === "permit")?.rows).toEqual([
+      { label: "Arbeitserlaubnis gültig bis", powerpeople: null, sent: null, note: undefined },
+    ]);
+  });
+
+  test.each([
+    ["EU (true)", true],
+    ["undetermined (null)", null],
+  ])("%s has no Aufenthalt group and no Arbeitserlaubnis row, other groups unchanged", (_name, isEuCitizen) => {
+    for (const resourceType of ["candidate", "employee", null] as const) {
+      const result = buildCrossCheck(FIELDS, resourceType, isEuCitizen);
+      const baseline = buildCrossCheck(FIELDS, resourceType, false);
+
+      expect(result.groups.map((g) => g.key)).toEqual(["person", "contact", "address", "bank"]);
+      expect(result.groups.map((g) => g.title)).not.toContain("Aufenthalt");
+      expect(result.groups.flatMap((g) => g.rows.map((r) => r.label))).not.toContain("Arbeitserlaubnis gültig bis");
+      expect(result.groups).toEqual(baseline.groups.filter((g) => g.key !== "permit"));
+      expect(result.exportBlocked).toBe(baseline.exportBlocked);
+    }
+  });
+
   test("an invalid IBAN or unmappable country marks the export as blocked and sends nothing", () => {
-    const badIban = buildCrossCheck({ ...FIELDS, iban: "DE00 0000" }, "candidate");
+    const badIban = buildCrossCheck({ ...FIELDS, iban: "DE00 0000" }, "candidate", false);
     expect(badIban.exportBlocked).toBe(true);
     expect(row(badIban, "IBAN").sent).toBeNull();
 
-    const badCountry = buildCrossCheck({ ...FIELDS, nationality: "Atlantis" }, "candidate");
+    const badCountry = buildCrossCheck({ ...FIELDS, nationality: "Atlantis" }, "candidate", false);
     expect(badCountry.exportBlocked).toBe(true);
   });
 
@@ -123,6 +151,7 @@ describe("buildCrossCheck", () => {
     const empty = buildCrossCheck(
       { ...FIELDS, placeOfBirth: null, contactPhone: "  ", iban: null, workPermitValidUntil: null },
       "candidate",
+      false,
     );
     expect(row(empty, "Geburtsort")).toMatchObject({ powerpeople: null, sent: null });
     expect(row(empty, "Telefon")).toMatchObject({ powerpeople: null, sent: null });

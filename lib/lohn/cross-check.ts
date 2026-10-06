@@ -19,6 +19,11 @@ import { formatGenderLabel, formatMaritalStatusLabel } from "@/lib/office/applic
  *   - null means "the export leaves the Zvoove value untouched" (field
  *     empty in PowerPeople, or no proven mapping, e.g. gender "Keine
  *     Angabe").
+ *
+ * The Aufenthalt (work permit) comparison only applies to explicitly
+ * non-EU applicants (isEuCitizen === false). For an EU applicant and for a
+ * still-undetermined (NULL) one the whole group is omitted, matching the
+ * Office Aufenthalt section and the Lohn Aufenthalt profile card.
  */
 export type CrossCheckRow = {
   label: string;
@@ -63,6 +68,7 @@ function groupIban(value: string | null): string | null {
 export function buildCrossCheck(
   pp: PpExportFields,
   resourceType: "candidate" | "employee" | null,
+  isEuCitizen: boolean | null,
 ): CrossCheckResult {
   const built = buildCanonicalTargets(pp);
   const targets: CanonicalTargets = built.success ? built.targets : {};
@@ -142,7 +148,10 @@ export function buildCrossCheck(
       title: "Bankverbindung",
       rows: [{ label: "IBAN", powerpeople: groupIban(clean(pp.iban)), sent: groupIban(targets.iban ?? null) }],
     },
-    {
+  ];
+
+  if (isEuCitizen === false) {
+    groups.push({
       key: "permit",
       title: "Aufenthalt",
       rows: [
@@ -155,8 +164,8 @@ export function buildCrossCheck(
           note: resourceType === "employee" ? "Wird für Mitarbeiter:innen nicht an Zvoove übertragen." : undefined,
         },
       ],
-    },
-  ];
+    });
+  }
 
   return { groups, exportBlocked: !built.success };
 }
