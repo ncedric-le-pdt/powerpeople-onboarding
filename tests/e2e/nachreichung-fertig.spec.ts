@@ -25,10 +25,12 @@ type Fixtures = {
 async function submittedWithThreeRequests({ context, baseURL, serviceClient, dbPool, tracker }: Fixtures) {
     const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
     tracker.track(applicant.applicantId);
-    await completeNonEuApplicantProfile(serviceClient, applicant.applicantId, {
-      residencePermitValidUntil: "2030-01-01",
-      workPermitValidUntil: "2030-01-01",
-    });
+    await completeNonEuApplicantProfile(
+      serviceClient,
+      applicant.applicantId,
+      { residencePermitValidUntil: "2030-01-01", workPermitValidUntil: "2030-01-01" },
+      { employmentV2: true },
+    );
     expectRpcSuccess(
       await serviceClient.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicant.applicantId,

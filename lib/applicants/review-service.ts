@@ -90,8 +90,8 @@ export type ReviewDraft = {
    * "Bitte ergänzen bzw. aktualisieren" notice and the client-side
    * Absenden block. Always false for submitted/completed/archived
    * applicants: they are never reopened, re-evaluated against the moving
-   * window, or asked for the new answers. Guidance only — authoritative
-   * submit enforcement is T6.
+   * window, or asked for the new answers. Guidance only — the authority is
+   * submit_applicant_onboarding (T6, P0008).
    */
   employmentNeedsAttention: boolean;
 };
@@ -558,7 +558,15 @@ export async function loadReviewDraft(
 
 export type SubmitApplicantOnboardingResult =
   | { success: true; status: string; submittedAt: string | null }
-  | { success: false; error: string };
+  | { success: false; error: string; code?: "employment_needs_attention" };
+
+// T6: submit_applicant_onboarding refuses a first submission with
+// P0008 (hint employment_incomplete | employment_revisit) when the stored
+// employment answers are incomplete or need a revisit today. Both hints
+// have the same applicant recovery (back to Beschäftigung), so they map
+// to one application code; the hint stays in the database/tests only.
+export const EMPLOYMENT_NEEDS_ATTENTION_MESSAGE =
+  "Bitte prüfen und aktualisieren Sie zuerst Ihre Angaben zur Beschäftigung.";
 
 /**
  * Calls the submit_applicant_onboarding RPC, which performs all
@@ -585,6 +593,16 @@ export async function submitApplicantOnboarding(
     console.error("Failed to submit applicant onboarding", {
       code: rpcError.code ?? "UNKNOWN",
     });
+    if (
+      rpcError.code === "P0008" &&
+      (rpcError.hint === "employment_incomplete" || rpcError.hint === "employment_revisit")
+    ) {
+      return {
+        success: false,
+        error: EMPLOYMENT_NEEDS_ATTENTION_MESSAGE,
+        code: "employment_needs_attention",
+      };
+    }
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 

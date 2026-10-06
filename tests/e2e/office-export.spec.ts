@@ -71,7 +71,7 @@ test.describe("Office Export v1", () => {
     marker: string,
   ): Promise<{ applicantId: string; firstName: string; lastName: string }> {
     const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
-    await completeEuApplicantProfile(serviceClient, applicantId);
+    await completeEuApplicantProfile(serviceClient, applicantId, { employmentV2: true });
     const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
 
     const fixture = tinyPngFixture();
@@ -247,7 +247,7 @@ test.describe("Office Export v1", () => {
     const marker = `e2oexp-notready${randomUUID().slice(0, 8)}`;
     const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
     tracker.track(applicantId);
-    await completeEuApplicantProfile(serviceClient, applicantId);
+    await completeEuApplicantProfile(serviceClient, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await serviceClient.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,

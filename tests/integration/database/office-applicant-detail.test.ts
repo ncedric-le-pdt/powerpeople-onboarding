@@ -137,7 +137,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_detail", () =
   test("reflects submitted status and submitted_at after a real submission", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
 
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {

@@ -8,6 +8,7 @@ import {
   completeNonEuApplicantProfile,
   createSyntheticApplicant,
   saveValidEmployment,
+  saveValidEmploymentV2,
 } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
@@ -105,7 +106,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung Fertig", () => {
       residencePermitValidUntil: "2030-01-01",
       workPermitValidUntil: "2030-01-01",
     });
-    expectRpcSuccess(await saveValidEmployment(client, applicantId, { currentStatus: "university_student" }));
+    expectRpcSuccess(await saveValidEmploymentV2(client, applicantId, { currentStatus: "university_student" }));
     expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {

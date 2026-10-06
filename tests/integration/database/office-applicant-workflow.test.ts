@@ -64,7 +64,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office applicant review workflow",
   async function submittedApplicant(beforeSubmit?: (applicantId: string) => Promise<void>): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     if (beforeSubmit) {
       await beforeSubmit(applicantId);
     }

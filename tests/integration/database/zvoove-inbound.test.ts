@@ -1868,7 +1868,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
    * onboarding after their invitation reconciles/claims/is created.
    */
   async function submitApplicant(applicantId: string): Promise<void> {
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
@@ -1987,7 +1987,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove inbound processing — chec
         // 'in_progress' — so profile completion and document upload must
         // both happen before submit_applicant_onboarding, unlike
         // submitApplicant()'s own bundled order.
-        await completeEuApplicantProfile(client, applicantId);
+        await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
         const docTracker = new TestApplicantTracker();
         const uploaded = await uploadRequiredDocumentsForTest(client, applicantId, docTracker);
 

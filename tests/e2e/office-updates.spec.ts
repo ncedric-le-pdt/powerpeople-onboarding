@@ -42,7 +42,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
       email: `${marker}@example.invalid`,
     });
     tracker.track(applicantId);
-    await completeEuApplicantProfile(serviceClient, applicantId);
+    await completeEuApplicantProfile(serviceClient, applicantId, { employmentV2: true });
     await serviceClient.rpc("update_personal_data", {
       p_applicant_id: applicantId,
       p_first_name: `${marker}Anna`,

@@ -67,7 +67,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
   ): Promise<string> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     if (branch !== "Mannheim" || personalDataOverrides.firstName) {
       expectRpcSuccess(
         await saveValidPersonalData(client, applicantId, {

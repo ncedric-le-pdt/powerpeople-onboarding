@@ -5,7 +5,7 @@ import {
   createSyntheticApplicant,
   saveValidPersonalData,
   saveValidAddress,
-  saveValidEmployment,
+  saveValidEmploymentV2,
   saveValidBankDetails,
   saveValidAdditionalInfo,
 } from "../helpers/applicant-fixtures";
@@ -64,7 +64,7 @@ test.describe("Batch Export + Export History", () => {
       await saveValidPersonalData(serviceClient, applicantId, { firstName, lastName, nationality: "Deutschland" }),
     );
     expectRpcSuccess(await saveValidAddress(serviceClient, applicantId));
-    expectRpcSuccess(await saveValidEmployment(serviceClient, applicantId, { desiredStartDate: "2027-01-01" }));
+    expectRpcSuccess(await saveValidEmploymentV2(serviceClient, applicantId, { desiredStartDate: "2027-01-01" }));
     expectRpcSuccess(await saveValidBankDetails(serviceClient, applicantId));
     expectRpcSuccess(await saveValidAdditionalInfo(serviceClient, applicantId));
     expectRpcSuccess(

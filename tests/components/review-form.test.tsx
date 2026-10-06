@@ -1105,3 +1105,60 @@ describe("ReviewForm — Beschäftigung needs attention (T2)", () => {
     },
   );
 });
+
+describe("ReviewForm — authoritative employment refusal (T6)", () => {
+  async function submitStaleReview() {
+    const user = userEvent.setup();
+    // The page loaded as submittable (employmentNeedsAttention: false), then
+    // the database refuses because the stored answers went stale meanwhile.
+    mockedSubmitAction.mockResolvedValue({
+      success: false,
+      error: "Bitte prüfen und aktualisieren Sie zuerst Ihre Angaben zur Beschäftigung.",
+      code: "employment_needs_attention",
+    });
+    renderReview(buildDraft({ employmentNeedsAttention: false }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+  }
+
+  test("shows the German employment message with a link back to Beschäftigung, not the generic error", async () => {
+    await submitStaleReview();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Bitte prüfen und aktualisieren Sie zuerst Ihre Angaben zur Beschäftigung.");
+    expect(within(alert).getByRole("link", { name: "Zur Beschäftigung" })).toHaveAttribute(
+      "href",
+      `/onboarding/${RESUME_TOKEN_ID}/employment`,
+    );
+    expect(screen.queryByText(/konnten nicht gespeichert werden/)).not.toBeInTheDocument();
+  });
+
+  test("refreshes so the server-derived employmentNeedsAttention is recomputed", async () => {
+    await submitStaleReview();
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
+
+  test("a later successful submission clears the employment message", async () => {
+    await submitStaleReview();
+    await screen.findByRole("alert");
+    mockedSubmitAction.mockResolvedValue({ success: true, status: "submitted", submittedAt: null });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  test("other server errors still use the generic message path", async () => {
+    const user = userEvent.setup();
+    mockedSubmitAction.mockResolvedValue({ success: false, error: "Die Angaben konnten nicht gespeichert werden. Bitte versuchen Sie es erneut." });
+    renderReview();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/konnten nicht gespeichert werden/);
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+});

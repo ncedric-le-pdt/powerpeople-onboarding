@@ -232,6 +232,11 @@ function DocumentRequirementSummary({
 export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
+  // T6: set when the database refused the submission because the stored
+  // employment answers need attention today (P0008), even though this page
+  // looked submittable when it was loaded (New Year, a moved 18-month
+  // window, another tab).
+  const [employmentRefused, setEmploymentRefused] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string | null>>({});
 
@@ -249,9 +254,10 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
 
   // T2: in-progress applicants who must revisit Beschäftigung (incomplete
   // answers, a previous year's short-term answer, or a drifted 18-month
-  // period) are sent back to Beschäftigung before they can submit. Client-side guidance only (review-service.ts never
-  // sets this for submitted/completed/archived applicants);
-  // authoritative server-side submit enforcement is T6.
+  // period) are sent back to Beschäftigung before they can submit. This
+  // flag is guidance only (review-service.ts never sets it for
+  // submitted/completed/archived applicants); the authority is
+  // submit_applicant_onboarding (T6), see employmentRefused below.
   const employmentBlocksSubmit = !isReadOnly && draft.employmentNeedsAttention;
   const employmentHref = `/onboarding/${resumeTokenId}/employment`;
 
@@ -278,8 +284,16 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   const onSubmit = async (values: ReviewFormValues) => {
     if (employmentBlocksSubmit) return;
     setServerError(null);
+    setEmploymentRefused(null);
     const result = await submitReviewAction(resumeTokenId, values);
     if (!result.success) {
+      if (result.code === "employment_needs_attention") {
+        setEmploymentRefused(result.error);
+        // Re-derive employmentNeedsAttention from the database so the page
+        // no longer claims everything is valid.
+        router.refresh();
+        return;
+      }
       setServerError(result.error || FALLBACK_ERROR_MESSAGE);
       return;
     }
@@ -596,7 +610,19 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
             </p>
           )}
 
-          {employmentBlocksSubmit && (
+          {employmentRefused !== null && (
+            <p role="alert" className="flex flex-col items-start gap-1 text-sm text-red-600">
+              <span>{employmentRefused}</span>
+              <Link
+                href={employmentHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Zur Beschäftigung
+              </Link>
+            </p>
+          )}
+
+          {employmentBlocksSubmit && employmentRefused === null && (
             <p className="text-sm text-amber-800">
               Absenden ist erst möglich, wenn Ihre{" "}
               <Link

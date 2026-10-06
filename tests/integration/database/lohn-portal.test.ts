@@ -132,10 +132,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     // Non-EU: several required document types (infection protection + permits).
-    await completeNonEuApplicantProfile(client, applicantId, {
-      residencePermitValidUntil: "2030-01-01",
-      workPermitValidUntil: "2030-01-01",
-    });
+    await completeNonEuApplicantProfile(
+      client,
+      applicantId,
+      { residencePermitValidUntil: "2030-01-01", workPermitValidUntil: "2030-01-01" },
+      { employmentV2: true },
+    );
     const uploaded = await uploadRequiredDocumentsForTest(client, applicantId, tracker);
     // One more Office-verified document of a routed (exportable) type, so a
     // later "additional export" is possible without replacing anything.

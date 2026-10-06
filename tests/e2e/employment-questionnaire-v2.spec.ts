@@ -263,19 +263,20 @@ test.describe("Employment questionnaire v2 (T2)", () => {
     context,
     baseURL,
     serviceClient,
+    dbPool,
     tracker,
   }) => {
     const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
     tracker.track(applicant.applicantId);
+    // Historical pre-T2 applicant exactly as the OLD submission RPC left
+    // them (legacy employment, every T2 column NULL, status submitted).
+    // The gated RPC (T6) can no longer create this state, so it is set up
+    // directly; the status is the only thing the old RPC changed that
+    // Review reads.
     await completeEuApplicantProfile(serviceClient, applicant.applicantId);
-    expectRpcSuccess(
-      await serviceClient.rpc("submit_applicant_onboarding", {
-        p_applicant_id: applicant.applicantId,
-        p_information_correct: true,
-        p_privacy_notice_acknowledged: true,
-        p_document_authenticity_confirmed: false,
-        p_privacy_notice_version: "v1",
-      }),
+    await dbPool.query(
+      "update public.applicants set status = 'submitted', submitted_at = now() where id = $1",
+      [applicant.applicantId],
     );
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
@@ -394,5 +395,49 @@ test.describe("Employment questionnaire v2 (T2)", () => {
     await expect(page.getByText("Personaldienstleister", { exact: true })).toBeVisible();
     await expect(page.getByText("Bitte ergänzen bzw. aktualisieren:")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Beschäftigungsangaben ergänzen" })).toHaveCount(0);
+  });
+  test("T6: a Review page that looked submittable is refused by the database when the stored answers went stale, and the applicant is guided back to Beschäftigung", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await completeEuApplicantProfile(serviceClient, applicant.applicantId, { employmentV2: true });
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
+    await expect(page.getByText("Bitte ergänzen bzw. aktualisieren:")).toHaveCount(0);
+    await expect(page.getByRole("button", SUBMIT)).toBeEnabled();
+
+    // While the page stays open the stored short-term answer goes stale
+    // (modelled as an answer for the previous Berlin year — the New Year
+    // case without depending on the wall clock). The page cannot know.
+    await dbPool.query(
+      "update public.applicant_profiles set short_term_employment_year = short_term_employment_year - 1 where applicant_id = $1",
+      [applicant.applicantId],
+    );
+
+    await page
+      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .check();
+    await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
+    await page.getByRole("button", SUBMIT).click();
+
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Bitte prüfen und aktualisieren Sie zuerst Ihre Angaben zur" }),
+    ).toBeVisible();
+    // Server-derived guidance is recomputed (router.refresh): the block appears.
+    await expect(page.getByText("Bitte ergänzen bzw. aktualisieren:")).toBeVisible();
+    await expect(page.getByRole("button", SUBMIT)).toBeDisabled();
+    await expect(page.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt.")).toHaveCount(0);
+
+    const { rows } = await dbPool.query("select status from public.applicants where id = $1", [applicant.applicantId]);
+    expect(rows[0].status).toBe("in_progress");
+
+    await page.getByRole("alert").getByRole("link", { name: "Zur Beschäftigung" }).click();
+    await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/employment$`));
   });
 });

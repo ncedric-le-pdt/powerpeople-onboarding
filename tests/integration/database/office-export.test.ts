@@ -58,7 +58,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
   async function exportReadyApplicant(): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     // Ticket T11: document upload/confirm requires applicants.status =
     // 'in_progress' — must happen before submit_applicant_onboarding.
     await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
@@ -91,7 +91,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
     test("a workflow not yet export_ready (e.g. submitted) is rejected with P0003", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       expectRpcSuccess(
         await client.rpc("submit_applicant_onboarding", {
           p_applicant_id: applicantId,
@@ -108,7 +108,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_record_applicant_export", (
     test("supplied (not yet export_ready) is rejected with P0003", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       expectRpcSuccess(
         await client.rpc("submit_applicant_onboarding", {
           p_applicant_id: applicantId,

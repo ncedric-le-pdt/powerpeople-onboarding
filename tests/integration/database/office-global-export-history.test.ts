@@ -40,7 +40,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_history", () =>
   async function exportReadyApplicant(): Promise<{ applicantId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {

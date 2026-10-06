@@ -58,7 +58,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound document export â€
   async function exportReadyLinkedApplicant(branch: Branch = "Mannheim"): Promise<{ applicantId: string; requiredDocumentId: string }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker, branch);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {

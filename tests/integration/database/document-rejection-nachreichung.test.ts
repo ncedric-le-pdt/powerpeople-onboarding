@@ -8,6 +8,7 @@ import {
   completeEuApplicantProfile,
   createSyntheticApplicant,
   saveValidEmployment,
+  saveValidEmploymentV2,
 } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
@@ -136,7 +137,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document rejection → Nach
   }> {
     const { applicantId, email } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     const requirementId = await requirementIdFor(applicantId, DOC_TYPE);
     const documentId = await uploadAndConfirm(applicantId, requirementId);
     expectRpcSuccess(
@@ -482,8 +483,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document rejection → Nach
       const { applicantId, email } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
       void email;
-      await completeEuApplicantProfile(client, applicantId);
-      expectRpcSuccess(await saveValidEmployment(client, applicantId, { currentStatus: "university_student" }));
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
+      expectRpcSuccess(await saveValidEmploymentV2(client, applicantId, { currentStatus: "university_student" }));
       expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
       const infectionReq = await requirementIdFor(applicantId, DOC_TYPE);
       const universityReq = await requirementIdFor(applicantId, "university_enrollment_certificate");
@@ -551,8 +552,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office document rejection → Nach
     async function submittedWithTwoDocuments() {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
-      expectRpcSuccess(await saveValidEmployment(client, applicantId, { currentStatus: "university_student" }));
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
+      expectRpcSuccess(await saveValidEmploymentV2(client, applicantId, { currentStatus: "university_student" }));
       expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
       const reqA = await requirementIdFor(applicantId, "university_enrollment_certificate");
       const reqB = await requirementIdFor(applicantId, DOC_TYPE);

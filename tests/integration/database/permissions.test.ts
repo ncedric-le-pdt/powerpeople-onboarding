@@ -545,6 +545,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
     "public.internal_berlin_today()",
     "public.internal_prior_agency_window_start(date)",
     "public.internal_employment_answers_complete(uuid, date)",
+    "public.internal_employment_submission_ready_today(uuid, date)",
     "public.internal_lohn_review_document_set(uuid)",
   ])("internal helper %s: no EXECUTE for anon, authenticated, service_role or PUBLIC; SECURITY DEFINER; empty search_path", async (signature) => {
     const { rows } = await dbPool.query(

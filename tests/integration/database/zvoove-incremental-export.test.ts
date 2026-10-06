@@ -60,7 +60,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove incremental export — scop
   async function linkedApplicant(mode: DocMode): Promise<{ applicantId: string; documents: { documentId: string; documentType: string }[] }> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     const documents = mode === "none" ? [] : await uploadRequiredDocumentsForTest(client, applicantId, tracker);
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
@@ -364,7 +364,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove incremental export — scop
     test("a replacement document has its own id: it is not_exported and the exported old version is no longer a current document", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       const uploaded = await uploadRequiredDocumentsForTest(client, applicantId, tracker);
       const original = uploaded[0];
 

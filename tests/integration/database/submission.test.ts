@@ -10,7 +10,7 @@ import {
   saveValidAddress,
   saveValidAdditionalInfo,
   saveValidBankDetails,
-  saveValidEmployment,
+  saveValidEmploymentV2,
   saveValidPersonalData,
 } from "../../helpers/applicant-fixtures";
 import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
@@ -42,7 +42,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
   test("complete EU applicant: submission succeeds", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
 
     const result = await client.rpc("submit_applicant_onboarding", {
       p_applicant_id: applicantId,
@@ -65,7 +65,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
   test("second submit is idempotent — submitted_at unchanged, no error", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", { p_applicant_id: applicantId, ...VALID_DECLARATIONS }),
     );
@@ -91,10 +91,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
   test("complete non-EU applicant: permit dates are optional, submission still succeeds", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeNonEuApplicantProfile(client, applicantId, {
-      residencePermitValidUntil: null,
-      workPermitValidUntil: null,
-    });
+    await completeNonEuApplicantProfile(client, applicantId, { residencePermitValidUntil: null, workPermitValidUntil: null }, { employmentV2: true });
 
     const result = await client.rpc("submit_applicant_onboarding", {
       p_applicant_id: applicantId,
@@ -106,10 +103,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
   test("complete non-EU applicant: submission also succeeds with both permit dates supplied", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeNonEuApplicantProfile(client, applicantId, {
-      residencePermitValidUntil: "2028-01-01",
-      workPermitValidUntil: "2028-06-15",
-    });
+    await completeNonEuApplicantProfile(client, applicantId, { residencePermitValidUntil: "2028-01-01", workPermitValidUntil: "2028-06-15" }, { employmentV2: true });
 
     const result = await client.rpc("submit_applicant_onboarding", {
       p_applicant_id: applicantId,
@@ -224,7 +218,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     test("Tax ID left null still allows a successful submission (Tax ID is optional)", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       const { data } = await client
         .from("applicant_profiles")
         .select("tax_id")
@@ -244,7 +238,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     test("Sozialversicherungsnummer left null still allows a successful submission (optional)", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       const { data } = await client
         .from("applicant_profiles")
         .select("social_security_number")
@@ -270,7 +264,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     test("a supplied Sozialversicherungsnummer also submits successfully and is kept", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       expectRpcSuccess(
         await saveValidBankDetails(client, applicantId, { socialSecurityNumber: "65170839J003" }),
       );
@@ -304,7 +298,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
       tracker.track(applicantId);
       await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" });
       await saveValidAddress(client, applicantId);
-      expectRpcSuccess(await saveValidEmployment(client, applicantId));
+      expectRpcSuccess(await saveValidEmploymentV2(client, applicantId));
       await saveValidBankDetails(client, applicantId);
       await saveValidAdditionalInfo(client, applicantId);
 
@@ -343,7 +337,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     test("missing declarations (false where true required) rejects with P0004", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       const result = await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
         ...VALID_DECLARATIONS,
@@ -355,7 +349,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     test("document authenticity required only when a qualifying document exists", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
 
       const { data: reqs } = await client
         .from("applicant_document_requirements")
@@ -399,7 +393,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
     test("missing documents remain non-blocking when no qualifying document exists", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
-      await completeEuApplicantProfile(client, applicantId);
+      await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
       // Zero documents uploaded at all — submission still succeeds.
       const result = await client.rpc("submit_applicant_onboarding", {
         p_applicant_id: applicantId,
@@ -438,7 +432,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
   test("every step-update RPC rejects mutation after submission", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", { p_applicant_id: applicantId, ...VALID_DECLARATIONS }),
     );
@@ -478,7 +472,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
   test("document mutation RPCs reject after submission", async () => {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", { p_applicant_id: applicantId, ...VALID_DECLARATIONS }),
     );
@@ -505,7 +499,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submit_applicant_onboarding", () =
   test("recovery still establishes a read-only session without changing status", async () => {
     const { applicantId, email } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    await completeEuApplicantProfile(client, applicantId);
+    await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", { p_applicant_id: applicantId, ...VALID_DECLARATIONS }),
     );
