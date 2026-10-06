@@ -504,6 +504,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
   // empty search_path.
   test.each([
     "public.update_bank_details(uuid, text, text, text, text)",
+    "public.assert_applicant_in_progress(uuid)",
     "public.office_get_applicant_detail(uuid, public.branch_enum)",
     "public.office_get_applicant_detail_v2(uuid, public.branch_enum)",
     "public.update_employment(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text)",
