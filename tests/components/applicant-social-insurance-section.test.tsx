@@ -19,6 +19,13 @@ describe("ApplicantSocialInsuranceSection", () => {
     expect(screen.getByText("AOK")).toBeInTheDocument();
   });
 
+  test("the section is headed Versicherung, never Sozialversicherung, while the number keeps its own label", () => {
+    render(<ApplicantSocialInsuranceSection detail={buildOfficeApplicantDetail()} />);
+
+    expect(screen.queryByRole("heading", { name: "Sozialversicherung" })).not.toBeInTheDocument();
+    expect(screen.getByText("Sozialversicherungsnummer", { selector: "dt" })).toBeInTheDocument();
+  });
+
   test("historical NULL values show 'Nicht angegeben'", () => {
     render(
       <ApplicantSocialInsuranceSection

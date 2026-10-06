@@ -135,14 +135,24 @@ describe("Aufenthalt", () => {
     expect(screen.queryByText("01.01.2030")).toBeNull();
   });
 
-  test("EU false with a stored date: the German-formatted residence permit date", () => {
+  test("EU false with a stored date: the card shows the German-formatted residence permit date", () => {
     render(<LohnApplicantProfileSection profile={profile({ isEuCitizen: false, residencePermitValidUntil: "2030-01-01" })} />);
     expect(rowValue("Aufenthalt", "Aufenthaltstitel gültig bis")).toBe("01.01.2030");
   });
 
-  test("EU false without a date: no Aufenthalt card (optional, nothing invented)", () => {
+  test("EU false without a date: the card is still shown, reading Nicht angegeben", () => {
     render(<LohnApplicantProfileSection profile={profile({ isEuCitizen: false, residencePermitValidUntil: null })} />);
-    expect(screen.queryByRole("region", { name: "Aufenthalt" })).toBeNull();
+    expect(rowValue("Aufenthalt", "Aufenthaltstitel gültig bis")).toBe("Nicht angegeben");
+  });
+
+  test("EU false: the card holds only the Aufenthaltstitel row, never the work permit", () => {
+    render(
+      <LohnApplicantProfileSection
+        profile={profile({ isEuCitizen: false, residencePermitValidUntil: null, workPermitValidUntil: "2029-06-30" })}
+      />,
+    );
+    expect(within(card("Aufenthalt")).getAllByText(/gültig bis/)).toHaveLength(1);
+    expect(within(card("Aufenthalt")).queryByText(/Arbeitserlaubnis/)).toBeNull();
   });
 
   test("EU NULL: no Aufenthalt card, and a stale residence permit date is not shown", () => {

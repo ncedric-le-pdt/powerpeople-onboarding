@@ -8,40 +8,29 @@ type ApplicantResidenceSectionProps = {
 };
 
 // The derived EU status itself is deliberately not displayed — it follows
-// from the nationality shown under Persönlich. Only the permit rows
-// remain, and the whole section is omitted when there is nothing to show
-// (EU, still-undetermined, or a non-EU applicant without any permit date).
+// from the nationality shown under Persönlich.
 //
-// Permit rows keep the existing rule (same as
-// lib/applicants/review-service.ts's buildAdditionalInfoSection): they
-// only ever apply to a confirmed non-EU applicant (isEuCitizen === false),
-// and each date row is shown only when it actually has a value — both
-// permits are optional/non-blocking, so a non-EU applicant may genuinely
-// have supplied neither, one, or both dates. Display only: no validity
-// or expiry evaluation.
+// The section only ever applies to a confirmed non-EU applicant
+// (isEuCitizen === false, same rule as lib/applicants/review-service.ts's
+// buildAdditionalInfoSection); it is omitted for an EU applicant and for a
+// still-undetermined (NULL) one. For a non-EU applicant it is always shown:
+// both permit dates are optional/non-blocking, so a missing one reads
+// "Nicht angegeben". Display only: no validity or expiry evaluation.
 export function ApplicantResidenceSection({ detail }: ApplicantResidenceSectionProps) {
-  if (detail.isEuCitizen !== false || (!detail.residencePermitValidUntil && !detail.workPermitValidUntil)) {
+  if (detail.isEuCitizen !== false) {
     return null;
   }
 
   return (
     <DetailSection title="Aufenthalt">
-      {detail.isEuCitizen === false && (
-        <>
-          {detail.residencePermitValidUntil && (
-            <DetailRow
-              label="Aufenthaltstitel gültig bis"
-              value={formatGermanDateOnly(detail.residencePermitValidUntil)}
-            />
-          )}
-          {detail.workPermitValidUntil && (
-            <DetailRow
-              label="Arbeitserlaubnis gültig bis"
-              value={formatGermanDateOnly(detail.workPermitValidUntil)}
-            />
-          )}
-        </>
-      )}
+      <DetailRow
+        label="Aufenthaltstitel gültig bis"
+        value={formatGermanDateOnly(detail.residencePermitValidUntil)}
+      />
+      <DetailRow
+        label="Arbeitserlaubnis gültig bis"
+        value={formatGermanDateOnly(detail.workPermitValidUntil)}
+      />
     </DetailSection>
   );
 }

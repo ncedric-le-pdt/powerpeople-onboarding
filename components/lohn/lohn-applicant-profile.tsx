@@ -86,7 +86,7 @@ export function LohnApplicantProfileSection({ profile }: LohnApplicantProfilePro
       </div>
 
       <div className="flex flex-col gap-4">
-        {profile.isEuCitizen === false && profile.residencePermitValidUntil && (
+        {profile.isEuCitizen === false && (
           <ProfileCard id="residence" title="Aufenthalt">
             <Row
               label="Aufenthaltstitel gültig bis"
