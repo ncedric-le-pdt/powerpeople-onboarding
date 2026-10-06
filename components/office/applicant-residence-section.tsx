@@ -1,13 +1,16 @@
 import { DetailSection } from "@/components/office/detail-section";
 import { DetailRow } from "@/components/office/detail-row";
-import { displayBoolean, formatGermanDateOnly } from "@/lib/office/applicant-detail-labels";
+import { formatGermanDateOnly } from "@/lib/office/applicant-detail-labels";
 import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 
 type ApplicantResidenceSectionProps = {
   detail: OfficeApplicantDetail;
 };
 
-// EU-Bürger: Ja / Nein / Nicht angegeben (NULL = not answered yet).
+// The derived EU status itself is deliberately not displayed — it follows
+// from the nationality shown under Persönlich. Only the permit rows
+// remain, and the whole section is omitted when there is nothing to show
+// (EU, still-undetermined, or a non-EU applicant without any permit date).
 //
 // Permit rows keep the existing rule (same as
 // lib/applicants/review-service.ts's buildAdditionalInfoSection): they
@@ -17,9 +20,12 @@ type ApplicantResidenceSectionProps = {
 // have supplied neither, one, or both dates. Display only: no validity
 // or expiry evaluation.
 export function ApplicantResidenceSection({ detail }: ApplicantResidenceSectionProps) {
+  if (detail.isEuCitizen !== false || (!detail.residencePermitValidUntil && !detail.workPermitValidUntil)) {
+    return null;
+  }
+
   return (
     <DetailSection title="Aufenthalt">
-      <DetailRow label="EU-Bürger" value={displayBoolean(detail.isEuCitizen)} />
       {detail.isEuCitizen === false && (
         <>
           {detail.residencePermitValidUntil && (

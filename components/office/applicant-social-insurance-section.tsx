@@ -16,7 +16,7 @@ type ApplicantSocialInsuranceSectionProps = {
 // processing. It is rendered only here — never exported or logged.
 export function ApplicantSocialInsuranceSection({ detail }: ApplicantSocialInsuranceSectionProps) {
   return (
-    <DetailSection title="Sozialversicherung">
+    <DetailSection title="Versicherung">
       <DetailRow label="Sozialversicherungsnummer" value={displayValue(detail.socialSecurityNumber)} />
       <DetailRow label="Versicherungsart" value={formatInsuranceTypeLabel(detail.insuranceType)} />
       <DetailRow label="Versicherungsstatus" value={formatInsuranceStatusLabel(detail.insuranceStatus)} />

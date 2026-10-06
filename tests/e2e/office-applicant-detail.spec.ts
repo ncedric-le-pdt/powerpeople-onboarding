@@ -119,15 +119,15 @@ test.describe("Office applicant detail", () => {
       "Persönlich",
       "Adresse",
       "Bank",
-      "Aufenthalt",
       "Beschäftigung",
       "Steuer",
-      "Sozialversicherung",
+      "Versicherung",
       "Dokumente",
       "Einreichung",
     ]);
     await expect(page.getByRole("heading", { name: "Bank & Steuer" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Zusätzliche Angaben" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Sozialversicherung", exact: true })).toHaveCount(0);
 
     // Masked IBAN (Bank) / Steuer-ID (Steuer) are shown in their own
     // sections; the raw values never appear anywhere in the rendered DOM.
@@ -139,9 +139,9 @@ test.describe("Office applicant detail", () => {
     expect(bodyText).not.toContain("DE89370400440532013000");
     expect(bodyText).not.toContain("12345678901");
     // The Sozialversicherungsnummer is deliberately shown in full to
-    // authorized Office users (Ticket P1-A2) — now under Sozialversicherung.
-    await expect(section("Sozialversicherung").getByText("Sozialversicherungsnummer")).toBeVisible();
-    await expect(section("Sozialversicherung").getByText("65170839J003", { exact: true })).toBeVisible();
+    // authorized Office users (Ticket P1-A2) — now under Versicherung.
+    await expect(section("Versicherung").getByText("Sozialversicherungsnummer")).toBeVisible();
+    await expect(section("Versicherung").getByText("65170839J003", { exact: true })).toBeVisible();
 
     // Document state is displayed, and no storage path leaks anywhere.
     await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
@@ -315,9 +315,10 @@ test.describe("Office applicant detail", () => {
     await expect(tax.getByText("•••••••8901")).toBeVisible();
     expect(await page.locator("body").innerText()).not.toContain("12345678901");
 
-    // Aufenthalt shows the EU status.
-    const residence = page.locator("section", { has: page.getByRole("heading", { name: "Aufenthalt", exact: true }) });
-    await expect(residence.locator("dd")).toHaveText(["Ja"]);
+    // The derived EU status is never shown, and an EU applicant has no
+    // permit rows, so there is no Aufenthalt section at all.
+    await expect(page.getByRole("heading", { name: "Aufenthalt", exact: true })).toHaveCount(0);
+    await expect(page.getByText("EU-Bürger")).toHaveCount(0);
   });
 
   // T3: a pre-T2 applicant (all T1/T2 employment columns NULL, saved via
