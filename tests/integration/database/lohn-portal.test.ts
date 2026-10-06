@@ -223,6 +223,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
       p_acknowledged_document_ids: seen,
     });
 
+  const accept = async (applicantId: string, ...documentIds: string[]) => {
+    for (const id of documentIds) {
+      expectRpcSuccess(
+        await client.rpc("lohn_check_document", { p_lohn_user_id: lohnUserId, p_applicant_id: applicantId, p_document_id: id }),
+      );
+    }
+  };
+
   const reject = (applicantId: string, documentId: string, reason = REASON, userId = lohnUserId) =>
     client.rpc("lohn_reject_document_and_request_replacement", {
       p_lohn_user_id: userId,
@@ -438,6 +446,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
       const { applicantId, docs } = await exportedApplicant();
       expect(await stateOf(applicantId)).toBe("exported");
 
+      // T5 gate: the one exported version must be reviewed before completing.
+      await accept(applicantId, docs[DOC_TYPE]);
       const first = (expectRpcSuccess(await complete(applicantId, [docs[DOC_TYPE]])) as Array<{ changed: boolean; completion_id: string }>)[0];
       expect(first.changed).toBe(true);
       expect(await stateOf(applicantId)).toBe("completed");
@@ -455,6 +465,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
 
     test("concurrent completions by several Lohn users write exactly one completion", async () => {
       const { applicantId, docs } = await exportedApplicant();
+      await accept(applicantId, docs[DOC_TYPE]);
       const results = await Promise.all(
         [lohnUserId, secondLohnUserId, lohnUserId, secondLohnUserId].map((u) => complete(applicantId, [docs[DOC_TYPE]], u)),
       );
@@ -487,7 +498,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
         [docs[DOC_TYPE], other![1]].sort(),
       );
 
-      // Completing with everything seen closes the cycle.
+      // Completing with everything seen AND reviewed closes the cycle.
+      await accept(applicantId, docs[DOC_TYPE], other![1]);
       expectRpcSuccess(await complete(applicantId, [docs[DOC_TYPE], other![1]]));
       expect(await stateOf(applicantId)).toBe("completed");
     });
@@ -495,6 +507,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
     test("after Erledigt, a newly exported document makes it Zuletzt; acknowledging it returns to Erledigt", async () => {
       const { applicantId, docs } = await exportedApplicant();
       const other = Object.entries(docs).find(([type]) => type !== DOC_TYPE)![1];
+      await accept(applicantId, docs[DOC_TYPE]);
       expectRpcSuccess(await complete(applicantId, [docs[DOC_TYPE]]));
       expect(await stateOf(applicantId)).toBe("completed");
 
@@ -505,7 +518,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
       ) as StateRow[])[0];
       expect(review.new_document_count).toBe(1);
 
-      // A stale page that did not show the new document cannot swallow it.
+      // A stale page that did not show the new document cannot swallow it:
+      // the unchecked new version blocks completion (T5 gate) ...
+      expectRpcError(await complete(applicantId, [docs[DOC_TYPE]]), "P0007");
+      expect(await stateOf(applicantId)).toBe("recent");
+
+      // ... and once it is reviewed, a page that still does not list it
+      // acknowledges nothing for it, so it stays new work until a fresh page completes.
+      await accept(applicantId, other);
       const stale = (expectRpcSuccess(await complete(applicantId, [docs[DOC_TYPE]])) as Array<{ changed: boolean }>)[0];
       expect(stale.changed).toBe(false);
       expect(await stateOf(applicantId)).toBe("recent");
@@ -519,6 +539,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
 
     test("re-exporting an already acknowledged version (retry / other target) does not start a new cycle", async () => {
       const { applicantId, docs } = await exportedApplicant();
+      await accept(applicantId, docs[DOC_TYPE]);
       expectRpcSuccess(await complete(applicantId, [docs[DOC_TYPE]]));
       const recentBefore = (await counts()).recent_count;
 
@@ -531,6 +552,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
     test("an acknowledgement of a document that belongs to another applicant is ignored", async () => {
       const a = await exportedApplicant();
       const b = await exportedApplicant();
+      await accept(a.applicantId, a.docs[DOC_TYPE]);
       expectRpcSuccess(await complete(a.applicantId, [a.docs[DOC_TYPE], b.docs[DOC_TYPE]]));
       expect(await stateOf(b.applicantId)).toBe("exported");
       const { rows } = await dbPool.query(
@@ -698,6 +720,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
       const { applicantId, docs, requirementIds } = await exportedApplicant();
       const x = docs[DOC_TYPE];
       const requirementId = requirementIds[DOC_TYPE];
+      await accept(applicantId, x); // reviewed first; Lohn then changes its mind below
       expectRpcSuccess(await complete(applicantId, [x]));
       await rejectOk(applicantId, x);
       expect(await stateOf(applicantId)).toBe("completed"); // rejecting is not new export activity
@@ -772,6 +795,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
     test("a racing export of the rejected version X (older evidence) never creates Zuletzt activity", async () => {
       const { applicantId, docs } = await exportedApplicant();
       const x = docs[DOC_TYPE];
+      await accept(applicantId, x);
       expectRpcSuccess(await complete(applicantId, [x]));
       await rejectOk(applicantId, x);
       // Worst case the guard missed: X is exported to another target after the rejection.

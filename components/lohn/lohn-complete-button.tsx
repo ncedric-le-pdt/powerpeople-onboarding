@@ -9,11 +9,18 @@ type LohnCompleteButtonProps = {
   applicantId: string;
   /** The exported document versions currently on screen — only these are acknowledged. */
   seenDocumentIds: string[];
+  /** Server-derived (lohn_get_review_progress): false while a current document is still unchecked. */
+  canComplete: boolean;
   /** True once Lohn has completed this applicant before (state Zuletzt): wording changes, behavior does not. */
   alreadyCompletedBefore: boolean;
 };
 
-export function LohnCompleteButton({ applicantId, seenDocumentIds, alreadyCompletedBefore }: LohnCompleteButtonProps) {
+export function LohnCompleteButton({
+  applicantId,
+  seenDocumentIds,
+  canComplete,
+  alreadyCompletedBefore,
+}: LohnCompleteButtonProps) {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,13 +49,23 @@ export function LohnCompleteButton({ applicantId, seenDocumentIds, alreadyComple
 
   return (
     <div className="flex flex-col items-start gap-1.5 sm:items-end">
-      <Button type="button" onClick={handleClick} disabled={isSubmitting}>
+      <Button
+        type="button"
+        onClick={handleClick}
+        disabled={isSubmitting || !canComplete}
+        aria-describedby={canComplete ? undefined : "lohn-complete-blocked"}
+      >
         {isSubmitting
           ? "Wird gespeichert…"
           : alreadyCompletedBefore
             ? "Neue Dokumente als erledigt markieren"
             : "Als erledigt markieren"}
       </Button>
+      {!canComplete && (
+        <p id="lohn-complete-blocked" className="text-sm text-brand-muted">
+          Bitte prüfen Sie zuerst alle aktuellen Dokumente.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-red-600">
           {error}

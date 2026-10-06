@@ -18,6 +18,8 @@ const STALE_STATE_ERROR_MESSAGE =
 const EXPORT_RUNNING_ERROR_MESSAGE =
   "Für diese Person läuft gerade ein Zvoove-Export. Bitte versuchen Sie es in einigen Minuten erneut.";
 const INVALID_REASON_ERROR_MESSAGE = "Bitte geben Sie einen gültigen Ablehnungsgrund an.";
+const UNCHECKED_DOCUMENTS_ERROR_MESSAGE =
+  "Es gibt noch Dokumente, die geprüft werden müssen. Bitte laden Sie die Seite neu und prüfen Sie alle aktuellen Dokumente.";
 const NOT_AVAILABLE_ERROR_MESSAGE = "Diese Bewerber:in steht nicht mehr zur Prüfung an. Bitte laden Sie die Seite neu.";
 
 const DOCUMENT_BUCKET = "applicant-documents";
@@ -296,10 +298,84 @@ export async function getLohnReviewDocuments(lohnUserId: string, applicantId: st
   }));
 }
 
+export type LohnReviewProgress = {
+  /** Current, Office-verified, successfully exported versions available to Lohn. */
+  total: number;
+  accepted: number;
+  /** Acknowledged by an earlier completion without an explicit decision. */
+  grandfathered: number;
+  /** The only state that blocks completion. */
+  unchecked: number;
+  /** Lohn-rejected current versions: reviewed, never blocking. */
+  lohnRejectedOpen: number;
+  canComplete: boolean;
+  blockingReason: "unchecked" | null;
+};
+
+export type GetLohnReviewProgressResult =
+  | { status: "found"; progress: LohnReviewProgress }
+  | { status: "not_found" };
+
+/**
+ * Authoritative review progress (lohn_get_review_progress); nothing is
+ * recomputed here. `not_found` is the database's P0002 (missing, other
+ * branch, or no longer a Lohn work item). Every other failure throws:
+ * progress decides whether completion is offered, so it is never
+ * defaulted to "can complete" or "cannot complete".
+ */
+export async function getLohnReviewProgress(
+  lohnUserId: string,
+  applicantId: string,
+): Promise<GetLohnReviewProgressResult> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_get_review_progress", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+  });
+
+  if (error) {
+    if (error.code === "P0002") {
+      return { status: "not_found" };
+    }
+    console.error("Failed to load lohn review progress", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to load lohn review progress");
+  }
+
+  const row = ((data ?? []) as {
+    total: number;
+    accepted: number;
+    grandfathered: number;
+    unchecked: number;
+    lohn_rejected_open: number;
+    can_complete: boolean;
+    blocking_reason: "unchecked" | null;
+  }[])[0];
+
+  if (!row) {
+    console.error("Failed to load lohn review progress", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to load lohn review progress");
+  }
+
+  return {
+    status: "found",
+    progress: {
+      total: row.total,
+      accepted: row.accepted,
+      grandfathered: row.grandfathered,
+      unchecked: row.unchecked,
+      lohnRejectedOpen: row.lohn_rejected_open,
+      canComplete: row.can_complete,
+      blockingReason: row.blocking_reason,
+    },
+  };
+}
+
 function mapMutationError(code: string | undefined): string {
   if (code === "P0003") return STALE_STATE_ERROR_MESSAGE;
   if (code === "P0002") return NOT_AVAILABLE_ERROR_MESSAGE;
   if (code === "P0005") return EXPORT_RUNNING_ERROR_MESSAGE;
+  // Completion gate (lohn_complete_applicant_review, hint 'unchecked_documents').
+  if (code === "P0007") return UNCHECKED_DOCUMENTS_ERROR_MESSAGE;
   return GENERIC_ERROR_MESSAGE;
 }
 

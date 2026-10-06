@@ -8,7 +8,12 @@ import { LohnDocumentsSection } from "@/components/lohn/lohn-documents-section";
 import { Card } from "@/components/ui/card";
 import { getLohnApplicantProfile } from "@/lib/lohn/applicant-profile-service";
 import { buildCrossCheck } from "@/lib/lohn/cross-check";
-import { getLohnApplicantReview, getLohnReviewDocuments, isValidLohnUuid } from "@/lib/lohn/review-service";
+import {
+  getLohnApplicantReview,
+  getLohnReviewDocuments,
+  getLohnReviewProgress,
+  isValidLohnUuid,
+} from "@/lib/lohn/review-service";
 import { resolveLohnUser } from "@/lib/lohn/session";
 import { fetchPpExportFields } from "@/lib/zvoove/outbound/pp-fields";
 
@@ -47,13 +52,16 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
   }
   const { review } = result;
 
-  const [documents, ppFields, profileResult] = await Promise.all([
+  const [documents, ppFields, profileResult, progressResult] = await Promise.all([
     getLohnReviewDocuments(user.userId, applicantId),
     fetchPpExportFields(applicantId),
     getLohnApplicantProfile(user.userId, applicantId),
+    getLohnReviewProgress(user.userId, applicantId),
   ]);
 
-  if (profileResult.status === "not_found") {
+  // Progress decides whether completion is offered; a failure throws to
+  // app/lohn/error.tsx instead of rendering the page without it.
+  if (profileResult.status === "not_found" || progressResult.status === "not_found") {
     notFound();
   }
 
@@ -67,6 +75,7 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
           <LohnCompleteButton
             applicantId={applicantId}
             seenDocumentIds={seenDocumentIds}
+            canComplete={progressResult.progress.canComplete}
             alreadyCompletedBefore={review.lastCompletedAt !== null}
           />
         }
@@ -87,7 +96,7 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
 
       <LohnApplicantProfileSection profile={profileResult.profile} />
 
-      <LohnDocumentsSection applicantId={applicantId} documents={documents} />
+      <LohnDocumentsSection applicantId={applicantId} documents={documents} progress={progressResult.progress} />
     </div>
   );
 }
