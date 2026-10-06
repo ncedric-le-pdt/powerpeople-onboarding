@@ -11,6 +11,7 @@ export type OfficeApplicantCurrentStatus =
   | "university_student"
   | "apprentice"
   | "employed"
+  | "working_student"
   | "job_seeking"
   | "other";
 

@@ -247,6 +247,14 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   const isFinalState = draft.applicant.status === "completed" || draft.applicant.status === "archived";
   const isReadOnly = isSubmittedState || isFinalState;
 
+  // T2: in-progress applicants who must revisit Beschäftigung (incomplete
+  // answers, a previous year's short-term answer, or a drifted 18-month
+  // period) are sent back to Beschäftigung before they can submit. Client-side guidance only (review-service.ts never
+  // sets this for submitted/completed/archived applicants);
+  // authoritative server-side submit enforcement is T6.
+  const employmentBlocksSubmit = !isReadOnly && draft.employmentNeedsAttention;
+  const employmentHref = `/onboarding/${resumeTokenId}/employment`;
+
   const reviewSchema = useMemo(
     () => createReviewSchema(draft.hasQualifyingDocument),
     [draft.hasQualifyingDocument],
@@ -268,6 +276,7 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   });
 
   const onSubmit = async (values: ReviewFormValues) => {
+    if (employmentBlocksSubmit) return;
     setServerError(null);
     const result = await submitReviewAction(resumeTokenId, values);
     if (!result.success) {
@@ -388,6 +397,24 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
           editHref={section.editHref}
           editable={!isReadOnly}
         >
+          {section.id === "employment" && employmentBlocksSubmit && (
+            <div
+              role="status"
+              className="flex flex-col items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"
+            >
+              <p>
+                <span className="font-medium">Bitte ergänzen bzw. aktualisieren:</span> Ihre
+                Beschäftigungsangaben sind unvollständig oder müssen aktualisiert werden. Bitte prüfen
+                Sie den Schritt Beschäftigung, bevor Sie Ihre Angaben absenden.
+              </p>
+              <Link
+                href={employmentHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Beschäftigungsangaben ergänzen
+              </Link>
+            </div>
+          )}
           <dl className="divide-y divide-brand-border">
             {section.rows.map((row) => (
               <ReviewRow key={row.label} label={row.label} value={row.value} />
@@ -569,6 +596,19 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
             </p>
           )}
 
+          {employmentBlocksSubmit && (
+            <p className="text-sm text-amber-800">
+              Absenden ist erst möglich, wenn Ihre{" "}
+              <Link
+                href={employmentHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Beschäftigungsangaben
+              </Link>{" "}
+              vollständig sind.
+            </p>
+          )}
+
           <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
             <Link
               href={`/onboarding/${resumeTokenId}/documents`}
@@ -576,7 +616,11 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
             >
               Zurück
             </Link>
-            <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
+            <Button
+              type="submit"
+              disabled={isSubmitting || employmentBlocksSubmit}
+              className="w-full sm:w-auto"
+            >
               {isSubmitting ? "Wird übermittelt …" : "Angaben verbindlich absenden"}
             </Button>
           </div>

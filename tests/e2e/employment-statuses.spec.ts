@@ -17,12 +17,21 @@ async function seedToEmployment(
   expectRpcSuccess(await saveValidAddress(serviceClient, applicantId));
 }
 
+// T2: every applicant now also answers the Vorbeschäftigung and the
+// Kurzfristige-Beschäftigung question. Answers both with "Nein" so the
+// pre-T2 branch tests below keep exercising exactly what they did.
+async function answerT2DefaultQuestions(page: import("@playwright/test").Page) {
+  await page.getByLabel(/Personaldienstleistungsunternehmen \(Zeitarbeit\) beschäftigt/).selectOption({ label: "Nein" });
+  await page.getByLabel(/Waren Sie im Jahr \d{4} bereits kurzfristig beschäftigt\?/).selectOption({ label: "Nein" });
+}
+
 const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 test.describe("Employment status branches", () => {
   const simpleStatuses: { value: string; label: string }[] = [
-    { value: "employed", label: "Beschäftigt" },
+    // employed (Hauptbeschäftigung) and working_student (Werkstudent)
+    // now require an employer — covered by the T2 tests below.
     { value: "job_seeking", label: "Arbeitssuchend" },
   ];
 
@@ -41,6 +50,7 @@ test.describe("Employment status branches", () => {
       await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
       await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: status.label });
       await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+      await answerT2DefaultQuestions(page);
       await page.getByRole("button", { name: "Speichern und weiter" }).click();
 
       await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
@@ -56,6 +66,7 @@ test.describe("Employment status branches", () => {
     await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Sonstiges" });
     await expect(page.getByLabel("Sonstiger Status", { exact: false })).toBeVisible();
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await answerT2DefaultQuestions(page);
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
 
     await expect(page.getByText("Bitte beschreiben Sie Ihren aktuellen Status.")).toBeVisible();
@@ -85,6 +96,7 @@ test.describe("Employment status branches", () => {
     await expect(page.getByLabel(/auswählen/)).toHaveCount(0);
 
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await answerT2DefaultQuestions(page);
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page.getByText("Bitte geben Sie den Namen des Ausbildungsbetriebs ein.")).toBeVisible();
 
@@ -125,6 +137,7 @@ test.describe("Employment status branches", () => {
 
     // Missing the certificate must still never block saving/advancing.
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await answerT2DefaultQuestions(page);
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
   });
@@ -154,6 +167,7 @@ test.describe("Employment status branches", () => {
     ).toBeVisible();
 
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await answerT2DefaultQuestions(page);
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
   });
@@ -184,7 +198,7 @@ test.describe("Employment status branches", () => {
     await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Auszubildende/r" });
     await page.getByLabel("Name des Ausbildungsbetriebs", { exact: false }).fill("Acme GmbH");
 
-    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Beschäftigt" });
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Hauptbeschäftigung" });
     await expect(page.getByLabel("Name des Ausbildungsbetriebs", { exact: false })).toHaveCount(0);
 
     await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Auszubildende/r" });
@@ -205,6 +219,7 @@ test.describe("Employment status branches", () => {
     await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
     await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Schüler/in" });
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await answerT2DefaultQuestions(page);
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
 
@@ -218,8 +233,9 @@ test.describe("Employment status branches", () => {
     await expect(page.getByText("e2e-school-certificate.png")).toBeVisible({ timeout: 15_000 });
 
     // Switch away and save.
-    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Beschäftigt" });
+    await page.getByLabel("Aktueller Status", { exact: false }).selectOption({ label: "Arbeitssuchend" });
     await page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/).selectOption({ label: "Nein" });
+    await answerT2DefaultQuestions(page);
     await page.getByRole("button", { name: "Speichern und weiter" }).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
 

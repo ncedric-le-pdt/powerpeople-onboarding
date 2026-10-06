@@ -63,7 +63,8 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/employment$`));
 
     await fillEmploymentStep(page, {
-      currentStatus: "Beschäftigt",
+      currentStatus: "Werkstudent",
+      currentEmployerName: "Werk AG",
       desiredStartDate: "2027-01-01",
       hasSecondaryEmployment: "Nein",
     });

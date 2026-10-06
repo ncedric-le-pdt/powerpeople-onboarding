@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // review-service.ts is "server-only" and reads through profile-service,
 // document-service and the admin client — all mocked here so only the
@@ -6,9 +6,16 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 // masking) is exercised.
 vi.mock("server-only", () => ({}));
 
-const { loadBankDetailsDraftMock, loadPersonalDataDraftMock, allNullDraft } = vi.hoisted(() => ({
+const { loadBankDetailsDraftMock, loadPersonalDataDraftMock, allNullDraft, state } = vi.hoisted(() => ({
   loadBankDetailsDraftMock: vi.fn(),
   loadPersonalDataDraftMock: vi.fn(),
+  // T2: per-test employment draft and applicant status (plain mutable
+  // state rather than mock implementations, so mock clearing between
+  // tests can't silently reset them).
+  state: {
+    employment: null as Record<string, unknown> | null,
+    status: "in_progress",
+  },
   // Every other section's fields are irrelevant here — an "all fields
   // NULL" draft, exactly like a freshly created applicant's.
   allNullDraft: (overrides: Record<string, unknown> = {}) =>
@@ -20,7 +27,7 @@ const { loadBankDetailsDraftMock, loadPersonalDataDraftMock, allNullDraft } = vi
 vi.mock("@/lib/applicants/profile-service", () => ({
   loadPersonalDataDraft: loadPersonalDataDraftMock,
   loadAddressDraft: vi.fn(async () => allNullDraft()),
-  loadEmploymentDraft: vi.fn(async () => allNullDraft()),
+  loadEmploymentDraft: vi.fn(async () => allNullDraft(state.employment ?? {})),
   loadBankDetailsDraft: loadBankDetailsDraftMock,
   loadAdditionalInfoDraft: vi.fn(async () => allNullDraft({ isEuCitizen: true })),
 }));
@@ -37,7 +44,7 @@ vi.mock("@/lib/supabase/admin", () => ({
           maybeSingle: async () =>
             table === "applicants"
               ? {
-                  data: { email: "applicant@example.invalid", status: "in_progress", submitted_at: null, completed_at: null },
+                  data: { email: "applicant@example.invalid", status: state.status, submitted_at: null, completed_at: null },
                   error: null,
                 }
               : {
@@ -129,4 +136,195 @@ describe("loadReviewDraft — Anrede (Ticket #79)", () => {
     const rows = await personalRows(null);
     expect(rows).toContainEqual({ label: "Anrede", value: "–" });
   });
+});
+
+describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
+  const year = Number(
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric" }).format(new Date()),
+  );
+
+  const t2Complete = {
+    currentStatus: "employed",
+    hasSecondaryEmployment: false,
+    currentEmployerName: "Beispiel GmbH",
+    currentEmploymentType: "part_time",
+    hadTempAgencyEmployment18m: false,
+    hadShortTermEmploymentThisYear: false,
+    shortTermEmploymentYear: year,
+    desiredStartDate: "2026-11-01",
+  };
+
+  async function employment(draft: Record<string, unknown> | null, status = "in_progress") {
+    state.employment = draft;
+    state.status = status;
+    loadPersonalDataDraftMock.mockResolvedValue(allNullDraft());
+    loadBankDetailsDraftMock.mockResolvedValue(allNullDraft());
+    const review = await loadReviewDraft(APPLICANT_ID, RESUME_TOKEN_ID);
+    if (!review) throw new Error("expected a review draft");
+    const section = review.sections.find((candidate) => candidate.id === "employment");
+    if (!section) throw new Error("expected an employment section");
+    return { review, rows: section.rows };
+  }
+
+  beforeEach(() => {
+    state.employment = null;
+    state.status = "in_progress";
+  });
+
+  test("a complete Hauptbeschäftigung shows the collected rows only, in order, without the legacy rows", async () => {
+    const { review, rows } = await employment(t2Complete);
+    expect(rows).toEqual([
+      { label: "Aktueller Status", value: "Hauptbeschäftigung" },
+      { label: "Arbeitgeber", value: "Beispiel GmbH" },
+      { label: "Beschäftigungsumfang", value: "Teilzeit" },
+      { label: "Nebenbeschäftigung", value: "Nein" },
+      { label: "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)", value: "Nein" },
+      { label: `Kurzfristige Beschäftigung im Jahr ${year}`, value: "Nein" },
+      { label: "Frühestmöglicher Eintrittstermin", value: "01.11.2026" },
+    ]);
+    expect(review.employmentNeedsAttention).toBe(false);
+  });
+
+  test("the three dead legacy rows are gone even when the legacy columns hold values", async () => {
+    const { rows } = await employment({
+      ...t2Complete,
+      preferredEmploymentType: "minijob",
+      weeklyHours: "20",
+      employmentPriority: "primary",
+    });
+    const labels = rows.map((row) => row.label);
+    expect(labels).not.toContain("Art der Beschäftigung");
+    expect(labels).not.toContain("Gewünschte Wochenstunden");
+    expect(labels).not.toContain("Haupt- oder Nebenbeschäftigung");
+    expect(labels).not.toContain("Gewünschter Eintrittstermin");
+  });
+
+  test("Werkstudent, Nebenbeschäftigung details, Vorbeschäftigung Ja and short-term days", async () => {
+    const { rows } = await employment({
+      ...t2Complete,
+      currentStatus: "working_student",
+      currentEmploymentType: null,
+      currentEmployerName: "Werk AG",
+      hasSecondaryEmployment: true,
+      secondaryEmploymentType: "other",
+      secondaryEmploymentOther: "Nachhilfe",
+      hadTempAgencyEmployment18m: true,
+      priorAgencyEmployerName: "ZA AG",
+      priorAgencyFrom: "2025-03-01",
+      priorAgencyTo: "2025-12-31",
+      priorAgencyClientName: "Kunde GmbH",
+      hadShortTermEmploymentThisYear: true,
+      shortTermEmploymentDays: 20,
+    });
+    expect(rows).toEqual([
+      { label: "Aktueller Status", value: "Werkstudent" },
+      { label: "Arbeitgeber", value: "Werk AG" },
+      { label: "Nebenbeschäftigung", value: "Ja" },
+      { label: "Art der Nebenbeschäftigung", value: "Sonstiges" },
+      { label: "Sonstige Nebenbeschäftigung", value: "Nachhilfe" },
+      { label: "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)", value: "Ja" },
+      { label: "Personaldienstleister", value: "ZA AG" },
+      { label: "Zeitraum", value: "01.03.2025 – 31.12.2025" },
+      { label: "Kunde / Einsatzbetrieb", value: "Kunde GmbH" },
+      { label: `Kurzfristige Beschäftigung im Jahr ${year}`, value: "Ja, 20 Tage" },
+      { label: "Frühestmöglicher Eintrittstermin", value: "01.11.2026" },
+    ]);
+  });
+
+  test("apprentice shows Ausbildungsbetrieb; other shows Sonstiger Status", async () => {
+    expect(
+      (await employment({ ...t2Complete, currentStatus: "apprentice", apprenticeshipCompanyName: "Azubi AG" })).rows,
+    ).toContainEqual({ label: "Ausbildungsbetrieb", value: "Azubi AG" });
+    const otherRows = (await employment({ ...t2Complete, currentStatus: "other", otherCurrentStatus: "Praktikum" })).rows;
+    expect(otherRows).toContainEqual({ label: "Sonstiger Status", value: "Praktikum" });
+    expect(otherRows.map((row) => row.label)).not.toContain("Arbeitgeber");
+  });
+
+  test("a short-term answer from a previous year is labelled with its stored year and flags in-progress applicants", async () => {
+    const { review, rows } = await employment({ ...t2Complete, shortTermEmploymentYear: year - 1 });
+    expect(rows).toContainEqual({ label: `Kurzfristige Beschäftigung im Jahr ${year - 1}`, value: "Nein" });
+    expect(review.employmentNeedsAttention).toBe(true);
+  });
+
+  test("an in-progress applicant with only pre-T2 answers needs attention", async () => {
+    const { review } = await employment({ currentStatus: "employed", hasSecondaryEmployment: false });
+    expect(review.employmentNeedsAttention).toBe(true);
+  });
+
+  test.each(["submitted", "completed", "archived"])(
+    "a historical %s applicant with NULL T2 fields renders sensibly and is never flagged",
+    async (status) => {
+      const { review, rows } = await employment(
+        { currentStatus: "employed", hasSecondaryEmployment: false, desiredStartDate: null },
+        status,
+      );
+      expect(rows).toEqual([
+        { label: "Aktueller Status", value: "Hauptbeschäftigung" },
+        { label: "Nebenbeschäftigung", value: "Nein" },
+        { label: "Frühestmöglicher Eintrittstermin", value: "–" },
+      ]);
+      expect(review.employmentNeedsAttention).toBe(false);
+    },
+  );
+});
+
+describe("loadReviewDraft — drifted Vorbeschäftigung period (T2, F7)", () => {
+  // Berlin today pinned to 2026-10-06 -> rolling window start 2025-04-06.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-06T10:00:00Z"));
+    state.employment = null;
+    state.status = "in_progress";
+    loadPersonalDataDraftMock.mockResolvedValue(allNullDraft());
+    loadBankDetailsDraftMock.mockResolvedValue(allNullDraft());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function answersWithPeriodEndingOn(to: string) {
+    return {
+      currentStatus: "job_seeking",
+      hasSecondaryEmployment: false,
+      hadTempAgencyEmployment18m: true,
+      priorAgencyEmployerName: "ZA AG",
+      priorAgencyFrom: "2024-01-01",
+      priorAgencyTo: to,
+      priorAgencyClientName: "Kunde GmbH",
+      hadShortTermEmploymentThisYear: false,
+      shortTermEmploymentYear: 2026,
+    };
+  }
+
+  async function needsAttention(to: string, status = "in_progress") {
+    state.employment = answersWithPeriodEndingOn(to);
+    state.status = status;
+    const review = await loadReviewDraft(APPLICANT_ID, RESUME_TOKEN_ID);
+    if (!review) throw new Error("expected a review draft");
+    return review;
+  }
+
+  test("in progress + Ja period still inside the window: not blocked", async () => {
+    expect((await needsAttention("2026-01-31")).employmentNeedsAttention).toBe(false);
+  });
+
+  test("in progress + Ja period ending exactly on the window start: not drifted, not blocked", async () => {
+    expect((await needsAttention("2025-04-06")).employmentNeedsAttention).toBe(false);
+  });
+
+  test("in progress + Ja period now completely outside the window: blocked, saved Ja/details still shown unchanged", async () => {
+    const review = await needsAttention("2025-04-05");
+    expect(review.employmentNeedsAttention).toBe(true);
+    const rows = review.sections.find((section) => section.id === "employment")!.rows;
+    expect(rows).toContainEqual({ label: "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)", value: "Ja" });
+    expect(rows).toContainEqual({ label: "Zeitraum", value: "01.01.2024 – 05.04.2025" });
+  });
+
+  test.each(["submitted", "completed", "archived"])(
+    "%s applicant with an old/drifted period is never blocked",
+    async (status) => {
+      expect((await needsAttention("2024-06-30", status)).employmentNeedsAttention).toBe(false);
+    },
+  );
 });

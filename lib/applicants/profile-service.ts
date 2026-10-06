@@ -316,6 +316,17 @@ export type EmploymentDraft = {
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
   apprenticeshipCompanyName: string | null;
+  // T2 (columns added in T1, 20261017100000_employment_profile_columns.sql)
+  currentEmployerName: string | null;
+  currentEmploymentType: string | null;
+  hadTempAgencyEmployment18m: boolean | null;
+  priorAgencyEmployerName: string | null;
+  priorAgencyFrom: string | null;
+  priorAgencyTo: string | null;
+  priorAgencyClientName: string | null;
+  hadShortTermEmploymentThisYear: boolean | null;
+  shortTermEmploymentDays: number | null;
+  shortTermEmploymentYear: number | null;
 };
 
 /**
@@ -339,6 +350,9 @@ export type EmploymentDraft = {
  * passes the enum's stored text label straight through, same as every
  * other enum-backed draft field in this file (currentStatus, gender,
  * etc.).
+ *
+ * T2 columns are returned as stored (dates as YYYY-MM-DD strings, the
+ * short-term days/year as integers); NULL means "not answered".
  */
 export async function loadEmploymentDraft(
   applicantId: string,
@@ -348,7 +362,7 @@ export async function loadEmploymentDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_type, secondary_employment_other, apprenticeship_company_name",
+      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_type, secondary_employment_other, apprenticeship_company_name, current_employer_name, current_employment_type, had_temp_agency_employment_18m, prior_agency_employer_name, prior_agency_from, prior_agency_to, prior_agency_client_name, had_short_term_employment_this_year, short_term_employment_days, short_term_employment_year",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -375,15 +389,31 @@ export async function loadEmploymentDraft(
     secondaryEmploymentType: data.secondary_employment_type,
     secondaryEmploymentOther: data.secondary_employment_other,
     apprenticeshipCompanyName: data.apprenticeship_company_name,
+    currentEmployerName: data.current_employer_name,
+    currentEmploymentType: data.current_employment_type,
+    hadTempAgencyEmployment18m: data.had_temp_agency_employment_18m,
+    priorAgencyEmployerName: data.prior_agency_employer_name,
+    priorAgencyFrom: data.prior_agency_from,
+    priorAgencyTo: data.prior_agency_to,
+    priorAgencyClientName: data.prior_agency_client_name,
+    hadShortTermEmploymentThisYear: data.had_short_term_employment_this_year,
+    shortTermEmploymentDays: data.short_term_employment_days,
+    shortTermEmploymentYear: data.short_term_employment_year,
   };
 }
 
 export type SaveEmploymentResult =
   | { success: true }
-  | { success: false; error: string };
+  | { success: false; error: string; code?: "year_changed" };
+
+// update_employment_v2's dedicated error for a short-term answer whose
+// calendar year is no longer the current Europe/Berlin year (P0006, hint
+// 'year_changed' — see 20261017110000_employment_v2_rpcs.sql).
+export const SHORT_TERM_YEAR_CHANGED_MESSAGE =
+  "Das Kalenderjahr hat gewechselt. Bitte beantworten Sie die Frage zur kurzfristigen Beschäftigung für das aktuelle Jahr erneut.";
 
 /**
- * Saves the employment draft via the `update_employment` database
+ * Saves the employment draft via the `update_employment_v2` database
  * function (SECURITY DEFINER, atomic) rather than a direct table UPDATE —
  * see the migration for the full privilege reasoning. `applicantId` must
  * already be the server-verified id; this function trusts its caller on
@@ -393,10 +423,15 @@ export type SaveEmploymentResult =
  * given, with no further validation or transformation.
  *
  * Ticket 5.11.3: no longer sends preferredEmploymentType/weeklyHours/
- * employmentPriority — update_employment's recreated signature no
- * longer accepts them, and their existing stored values are preserved
- * by the RPC simply never touching those columns, not by round-tripping
- * them through this call.
+ * employmentPriority — the RPC does not accept them, and their existing
+ * stored values are preserved by the RPC simply never touching those
+ * columns, not by round-tripping them through this call.
+ *
+ * T2: calls update_employment_v2 (the old update_employment stays in the
+ * database, unchanged, for compatibility only). Every RPC error stays the
+ * generic message, except P0006/year_changed, which is returned with
+ * code "year_changed" so the form can re-ask the short-term question for
+ * the new year.
  */
 export async function saveEmployment(
   applicantId: string,
@@ -404,7 +439,7 @@ export async function saveEmployment(
 ): Promise<SaveEmploymentResult> {
   const supabase = createAdminClient();
 
-  const { error } = await supabase.rpc("update_employment", {
+  const { error } = await supabase.rpc("update_employment_v2", {
     p_applicant_id: applicantId,
     p_current_status: payload.currentStatus,
     p_other_current_status: payload.otherCurrentStatus,
@@ -413,12 +448,25 @@ export async function saveEmployment(
     p_secondary_employment_type: payload.secondaryEmploymentType,
     p_secondary_employment_other: payload.secondaryEmploymentOther,
     p_apprenticeship_company_name: payload.apprenticeshipCompanyName,
+    p_current_employer_name: payload.currentEmployerName,
+    p_current_employment_type: payload.currentEmploymentType,
+    p_had_temp_agency_employment_18m: payload.hadTempAgencyEmployment18m,
+    p_prior_agency_employer_name: payload.priorAgencyEmployerName,
+    p_prior_agency_from: payload.priorAgencyFrom,
+    p_prior_agency_to: payload.priorAgencyTo,
+    p_prior_agency_client_name: payload.priorAgencyClientName,
+    p_had_short_term_employment_this_year: payload.hadShortTermEmploymentThisYear,
+    p_short_term_employment_days: payload.shortTermEmploymentDays,
+    p_short_term_employment_year: payload.shortTermEmploymentYear,
   });
 
   if (error) {
     console.error("Failed to save employment", {
       code: error.code ?? "UNKNOWN",
     });
+    if (error.code === "P0006" && error.hint === "year_changed") {
+      return { success: false, error: SHORT_TERM_YEAR_CHANGED_MESSAGE, code: "year_changed" };
+    }
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 

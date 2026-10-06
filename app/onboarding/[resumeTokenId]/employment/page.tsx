@@ -9,22 +9,17 @@ import {
   type DocumentRequirementRecord,
 } from "@/lib/applicants/document-service";
 import { certificateDocumentTypeForStatus } from "@/lib/onboarding/document-requirements";
-import type { EmploymentFormValues } from "@/lib/onboarding/employment-schema";
+import {
+  isPriorAgencyOutsideWindow,
+  isShortTermAnswerStale,
+  toEmploymentFormValues,
+} from "@/lib/onboarding/employment-answers";
+import { berlinToday, berlinYear } from "@/lib/utils/berlin-date";
 import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
 
 export const metadata: Metadata = {
   title: "Beschäftigungsangaben | PowerPeople",
 };
-
-// Same form-safe boolean → "yes"/"no"/"" conversion already established
-// as a private helper in profile-service.ts (not exported — this is a
-// small, single-use page-level mapping from EmploymentDraft's real
-// boolean to EmploymentFormValues' "yes"/"no"/"" string, not worth
-// widening that module's exports for).
-function booleanToYesNo(value: boolean | null): string {
-  if (value === null) return "";
-  return value ? "yes" : "no";
-}
 
 // Same active/historical distinction DocumentsForm's own
 // activeDocumentsFor already applies (Ticket 5.8.6 §13) — superseded
@@ -67,15 +62,21 @@ export default async function EmploymentPage({
 
   const draft = await loadEmploymentDraft(result.applicantId);
 
-  const initialValues: EmploymentFormValues = {
-    currentStatus: draft?.currentStatus ?? "",
-    otherCurrentStatus: draft?.otherCurrentStatus ?? "",
-    desiredStartDate: draft?.desiredStartDate ?? "",
-    hasSecondaryEmployment: booleanToYesNo(draft?.hasSecondaryEmployment ?? null),
-    secondaryEmploymentType: draft?.secondaryEmploymentType ?? "",
-    secondaryEmploymentOther: draft?.secondaryEmploymentOther ?? "",
-    apprenticeshipCompanyName: draft?.apprenticeshipCompanyName ?? "",
-  };
+  // T2: the Europe/Berlin calendar facts for this render — the year the
+  // Kurzfristige-Beschäftigung question is asked for, and the "today"
+  // the date rules validate against. Computed here on the server, never
+  // in the browser; the Server Action recomputes them freshly on save.
+  const now = new Date();
+  const dateContext = { today: berlinToday(now), year: berlinYear(now) };
+
+  // A short-term answer saved for another calendar year is not prefilled
+  // (toEmploymentFormValues blanks it) — the applicant answers it again
+  // for dateContext.year, with a notice explaining why.
+  const initialValues = toEmploymentFormValues(draft, dateContext.year);
+  const shortTermAnswerStale = draft ? isShortTermAnswerStale(draft, dateContext.year) : false;
+  const priorAgencyOutsideWindow = draft
+    ? isPriorAgencyOutsideWindow(draft, dateContext.today)
+    : false;
 
   // The certificate upload is optional and secondary to the Employment
   // profile itself — a failure loading it must never block the
@@ -141,6 +142,9 @@ export default async function EmploymentPage({
       <EmploymentForm
         resumeTokenId={resumeTokenId}
         initialValues={initialValues}
+        dateContext={dateContext}
+        shortTermAnswerStale={shortTermAnswerStale}
+        priorAgencyOutsideWindow={priorAgencyOutsideWindow}
         certificateRequirement={certificateRequirement}
         certificateDocuments={certificateDocuments}
         certificateLoadFailed={certificateLoadFailed}
