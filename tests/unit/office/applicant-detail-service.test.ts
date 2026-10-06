@@ -55,6 +55,16 @@ const FULL_DETAIL_ROW = {
   secondary_employment_type: null,
   secondary_employment_other: null,
   apprenticeship_company_name: null,
+  current_employer_name: "Muster GmbH",
+  current_employment_type: "part_time",
+  had_temp_agency_employment_18m: true,
+  prior_agency_employer_name: "Zeitarbeit Nord GmbH",
+  prior_agency_from: "2025-01-01",
+  prior_agency_to: "2025-06-30",
+  prior_agency_client_name: "Lager Süd AG",
+  had_short_term_employment_this_year: true,
+  short_term_employment_days: 25,
+  short_term_employment_year: 2026,
 
   account_holder: "Anna Muster",
   iban: "DE89370400440532013000",
@@ -80,7 +90,9 @@ function mockRpcResponses(options: {
   documents?: { data?: unknown; error?: unknown };
 }) {
   rpcMock.mockImplementation((name: string) => {
-    if (name === "office_get_applicant_detail") {
+    // T3: only the _v2 detail RPC is mocked — a call to the old
+    // office_get_applicant_detail would hit the throw below.
+    if (name === "office_get_applicant_detail_v2") {
       return Promise.resolve({ data: options.detail?.data ?? null, error: options.detail?.error ?? null });
     }
     if (name === "office_get_applicant_documents") {
@@ -111,6 +123,91 @@ describe("getOfficeApplicantDetail", () => {
     expect(result.detail.accountHolder).toBe("Anna Muster");
     expect(result.detail.weeklyHours).toBe("40");
     expect(result.detail.insuranceType).toBe("gesetzlich");
+  });
+
+  test("calls office_get_applicant_detail_v2 (never the old v1 RPC) with the applicant id and office branch", async () => {
+    mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
+
+    await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(rpcMock).toHaveBeenCalledWith("office_get_applicant_detail_v2", {
+      p_applicant_id: APPLICANT_ID,
+      p_office_branch: "Mannheim",
+    });
+    expect(rpcMock).toHaveBeenCalledWith("office_get_applicant_documents", {
+      p_applicant_id: APPLICANT_ID,
+      p_office_branch: "Mannheim",
+    });
+    expect(rpcMock.mock.calls.map(([name]) => name)).not.toContain("office_get_applicant_detail");
+    expect(rpcMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("maps all ten T1/T2 employment fields", async () => {
+    mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail).toMatchObject({
+      currentEmployerName: "Muster GmbH",
+      currentEmploymentType: "part_time",
+      hadTempAgencyEmployment18m: true,
+      priorAgencyEmployerName: "Zeitarbeit Nord GmbH",
+      priorAgencyFrom: "2025-01-01",
+      priorAgencyTo: "2025-06-30",
+      priorAgencyClientName: "Lager Süd AG",
+      hadShortTermEmploymentThisYear: true,
+      shortTermEmploymentDays: 25,
+      shortTermEmploymentYear: 2026,
+    });
+  });
+
+  test("a historical applicant (all ten employment columns NULL) maps them to null, not false/0/empty", async () => {
+    const row = {
+      ...FULL_DETAIL_ROW,
+      current_employer_name: null,
+      current_employment_type: null,
+      had_temp_agency_employment_18m: null,
+      prior_agency_employer_name: null,
+      prior_agency_from: null,
+      prior_agency_to: null,
+      prior_agency_client_name: null,
+      had_short_term_employment_this_year: null,
+      short_term_employment_days: null,
+      short_term_employment_year: null,
+    };
+    mockRpcResponses({ detail: { data: [row] }, documents: { data: [] } });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.currentEmployerName).toBeNull();
+    expect(result.detail.currentEmploymentType).toBeNull();
+    expect(result.detail.hadTempAgencyEmployment18m).toBeNull();
+    expect(result.detail.priorAgencyEmployerName).toBeNull();
+    expect(result.detail.priorAgencyFrom).toBeNull();
+    expect(result.detail.priorAgencyTo).toBeNull();
+    expect(result.detail.priorAgencyClientName).toBeNull();
+    expect(result.detail.hadShortTermEmploymentThisYear).toBeNull();
+    expect(result.detail.shortTermEmploymentDays).toBeNull();
+    expect(result.detail.shortTermEmploymentYear).toBeNull();
+    // Existing data is untouched.
+    expect(result.detail.firstName).toBe("Anna");
+    expect(result.detail.currentStatus).toBe("employed");
+  });
+
+  test("the legacy compatibility fields stay on the DTO (still consumed by the XLSX export)", async () => {
+    mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") throw new Error("expected found");
+    expect(result.detail.preferredEmploymentType).toBe("full_time");
+    expect(result.detail.weeklyHours).toBe("40");
+    expect(result.detail.employmentPriority).toBe("primary");
   });
 
   test("a historical row without salutation maps to null", async () => {

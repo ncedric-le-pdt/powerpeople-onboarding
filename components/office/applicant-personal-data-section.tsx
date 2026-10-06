@@ -11,7 +11,7 @@ type ApplicantPersonalDataSectionProps = {
 // buildPersonalDataSection (the applicant's own read-only Review view).
 export function ApplicantPersonalDataSection({ detail }: ApplicantPersonalDataSectionProps) {
   return (
-    <DetailSection title="Persönliche Daten">
+    <DetailSection title="Persönlich">
       <DetailRow label="Anrede" value={displayValue(detail.salutation)} />
       <DetailRow label="Vorname" value={displayValue(detail.firstName)} />
       <DetailRow label="Nachname" value={displayValue(detail.lastName)} />

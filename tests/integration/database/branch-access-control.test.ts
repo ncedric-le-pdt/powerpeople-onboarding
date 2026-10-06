@@ -219,6 +219,27 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
       expectRpcSuccess(sameBranch);
     });
 
+    // T3: the Office detail page now reads office_get_applicant_detail_v2.
+    test("office_get_applicant_detail_v2: a Hannover applicant is unreachable with p_office_branch='Mannheim', identically to a nonexistent id (P0002); a missing branch is P0004", async () => {
+      const hannoverId = await submittedApplicantInBranch("Hannover");
+
+      expectRpcError(
+        await client.rpc("office_get_applicant_detail_v2", { p_applicant_id: hannoverId, p_office_branch: "Mannheim" }),
+        "P0002",
+      );
+      expectRpcError(
+        await client.rpc("office_get_applicant_detail_v2", { p_applicant_id: ZERO_UUID, p_office_branch: "Mannheim" }),
+        "P0002",
+      );
+      expectRpcError(await client.rpc("office_get_applicant_detail_v2", { p_applicant_id: hannoverId }), "P0004");
+
+      const sameBranch = expectRpcSuccess(
+        await client.rpc("office_get_applicant_detail_v2", { p_applicant_id: hannoverId, p_office_branch: "Hannover" }),
+      ) as { applicant_id: string }[];
+      expect(sameBranch).toHaveLength(1);
+      expect(sameBranch[0].applicant_id).toBe(hannoverId);
+    });
+
     test("a Hannover applicant's documents are unreachable with p_office_branch='Mannheim' (P0002)", async () => {
       const { applicantId } = await applicantWithUploadedDocumentInBranch("Hannover");
 
@@ -520,6 +541,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
 
       expectRpcError(
         await client.rpc("office_get_applicant_detail", { p_applicant_id: berlinId, p_office_branch: "Mannheim" }),
+        "P0002",
+      );
+      expectRpcError(
+        await client.rpc("office_get_applicant_detail_v2", { p_applicant_id: berlinId, p_office_branch: "Mannheim" }),
         "P0002",
       );
     });

@@ -7,8 +7,10 @@ import { ApplicantOverviewSection } from "@/components/office/applicant-overview
 import { ApplicantPersonalDataSection } from "@/components/office/applicant-personal-data-section";
 import { ApplicantAddressSection } from "@/components/office/applicant-address-section";
 import { ApplicantEmploymentSection } from "@/components/office/applicant-employment-section";
-import { ApplicantBankTaxSection } from "@/components/office/applicant-bank-tax-section";
-import { ApplicantAdditionalInfoSection } from "@/components/office/applicant-additional-info-section";
+import { ApplicantBankSection } from "@/components/office/applicant-bank-section";
+import { ApplicantResidenceSection } from "@/components/office/applicant-residence-section";
+import { ApplicantTaxSection } from "@/components/office/applicant-tax-section";
+import { ApplicantSocialInsuranceSection } from "@/components/office/applicant-social-insurance-section";
 import { ApplicantDocumentsSection } from "@/components/office/applicant-documents-section";
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
@@ -128,9 +130,11 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
         <ApplicantOverviewSection detail={detail} />
         <ApplicantPersonalDataSection detail={detail} />
         <ApplicantAddressSection detail={detail} />
+        <ApplicantBankSection detail={detail} />
+        <ApplicantResidenceSection detail={detail} />
         <ApplicantEmploymentSection detail={detail} />
-        <ApplicantBankTaxSection detail={detail} />
-        <ApplicantAdditionalInfoSection detail={detail} />
+        <ApplicantTaxSection detail={detail} />
+        <ApplicantSocialInsuranceSection detail={detail} />
         <ApplicantDocumentsSection
           applicantId={applicantId}
           documents={detail.documents}
