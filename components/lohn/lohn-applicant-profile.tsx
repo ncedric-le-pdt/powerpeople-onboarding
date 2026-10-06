@@ -68,7 +68,9 @@ function shortTermEmploymentRow(profile: LohnApplicantProfile): { label: string;
 // T2 rules (18-month window, permit expiry).
 //
 // Arbeitserlaubnis gültig bis is deliberately not repeated here: it is
-// part of the Zvoove export and already shown under Exportierte Daten.
+// part of the Zvoove export and, for non-EU applicants, already shown
+// under Exportierte Daten (an EU applicant has no Aufenthalt information
+// anywhere on this page).
 export function LohnApplicantProfileSection({ profile }: LohnApplicantProfileProps) {
   const status = profile.currentStatus;
   const hasEmployer = status === "employed" || status === "working_student";

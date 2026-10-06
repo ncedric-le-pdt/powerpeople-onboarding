@@ -79,11 +79,16 @@ export async function deleteTestLohnUser(client: SupabaseClient, email: string):
  * claim, per-document success evidence and finalize are exactly what the
  * real export writes — only the HTTP round trip to Zvoove is absent.
  * The workflow ends in 'exported', i.e. a Lohn work item.
+ *
+ * `options.eu` builds an EU applicant (German nationality, no permit
+ * dates) instead: it has no residence permit document, so only the
+ * infection protection document is uploaded and exported.
  */
 export async function createExportedApplicantForTest(
   client: SupabaseClient,
   tracker: import("./test-data").TestApplicantTracker,
   officeUserId: string,
+  options: { eu?: boolean } = {},
 ): Promise<{
   applicantId: string;
   firstName: string;
@@ -95,18 +100,24 @@ export async function createExportedApplicantForTest(
 
   const { applicantId } = await fixtures.createSyntheticApplicant(client);
   tracker.track(applicantId);
-  await fixtures.completeNonEuApplicantProfile(
-    client,
-    applicantId,
-    { residencePermitValidUntil: "2030-01-01", workPermitValidUntil: "2030-01-01" },
-    { employmentV2: true },
-  );
+  if (options.eu) {
+    await fixtures.completeEuApplicantProfile(client, applicantId, { employmentV2: true });
+  } else {
+    await fixtures.completeNonEuApplicantProfile(
+      client,
+      applicantId,
+      { residencePermitValidUntil: "2030-01-01", workPermitValidUntil: "2030-01-01" },
+      { employmentV2: true },
+    );
+  }
 
   const uploaded = await fixtures.uploadRequiredDocumentsForTest(client, applicantId, tracker);
-  uploaded.push({
-    documentId: await fixtures.uploadDocumentOfTypeForTest(client, applicantId, "residence_permit", tracker),
-    documentType: "residence_permit",
-  });
+  if (!options.eu) {
+    uploaded.push({
+      documentId: await fixtures.uploadDocumentOfTypeForTest(client, applicantId, "residence_permit", tracker),
+      documentType: "residence_permit",
+    });
+  }
   await fixtures.officeVerifyDocumentsForTest(client, applicantId, uploaded.map((d) => d.documentId), officeUserId);
 
   expectRpcSuccess(
@@ -147,7 +158,10 @@ export async function createExportedApplicantForTest(
 
   const documents: Record<string, string> = {};
   for (const d of uploaded) documents[d.documentType] = d.documentId;
-  for (const type of ["infection_protection_instruction", "residence_permit"]) {
+  const exportedTypes = options.eu
+    ? ["infection_protection_instruction"]
+    : ["infection_protection_instruction", "residence_permit"];
+  for (const type of exportedTypes) {
     expectRpcSuccess(
       await client.rpc("zvoove_export_record_document_result", {
         p_claim_token: token,

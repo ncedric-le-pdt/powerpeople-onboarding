@@ -292,6 +292,39 @@ test.describe("Lohn portal", () => {
     await expect(historicalProfile.getByRole("region", { name: "Steuer" })).toContainText("Nicht angegeben");
   });
 
+  test("Aufenthalt: only a non-EU applicant sees it, in Exportierte Daten (Arbeitserlaubnis) and in the profile (Aufenthaltstitel); an EU applicant sees none", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
+    const nonEu = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
+    const eu = await createExportedApplicantForTest(serviceClient, tracker, officeUserId, { eu: true });
+
+    await loginLohn(page);
+    await expect(page).toHaveURL(/\/lohn$/, { timeout: 15_000 });
+
+    // Non-EU: Aufenthalt group in Exportierte Daten with the work permit
+    // comparison, plus the profile card with the Aufenthaltstitel only.
+    await page.goto(`/lohn/applicants/${nonEu.applicantId}`);
+    const exportedNonEu = page.getByRole("region", { name: "Exportierte Daten" });
+    await expect(exportedNonEu).toBeVisible();
+    const crossCheckResidence = exportedNonEu.getByRole("region", { name: "Aufenthalt" });
+    await expect(crossCheckResidence).toBeVisible();
+    await expect(crossCheckResidence.getByRole("row", { name: /Arbeitserlaubnis gültig bis/ })).toContainText("01.01.2030");
+    const profileNonEu = page.getByRole("region", { name: "Weitere Angaben aus PowerPeople" });
+    await expect(profileNonEu.getByRole("region", { name: "Aufenthalt" })).toContainText("Aufenthaltstitel gültig bis");
+
+    // EU: no Aufenthalt information anywhere on the page.
+    await page.goto(`/lohn/applicants/${eu.applicantId}`);
+    await expect(page.getByRole("heading", { name: "Exportierte Daten" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Persönliche Daten" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Exportierte Daten" }).getByRole("region", { name: "Aufenthalt" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Aufenthalt", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Arbeitserlaubnis gültig bis")).toHaveCount(0);
+    await expect(page.getByText("Aufenthaltstitel gültig bis")).toHaveCount(0);
+  });
+
   test("another branch's Lohn user gets 'not found' for the applicant and sees nothing in the lists", async ({
     page,
     serviceClient,
