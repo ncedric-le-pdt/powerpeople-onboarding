@@ -19,6 +19,7 @@ import {
   getLohnApplicantReview,
   getLohnDocumentDownloadUrl,
   getLohnReviewCounts,
+  getLohnReviewProgress,
   listLohnReviews,
   parseLohnListPage,
   rejectLohnDocument,
@@ -113,6 +114,68 @@ describe("completeLohnReview", () => {
     const result = await completeLohnReview(USER, APPLICANT, []);
     expect(result.success).toBe(false);
     expect(JSON.stringify(result)).not.toContain("internal detail");
+  });
+
+  test("the unchecked-documents gate (P0007) gets its own message, distinct from the not-reviewable one", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0007", hint: "unchecked_documents", message: "internal detail" } });
+    const gate = await completeLohnReview(USER, APPLICANT, [DOC]);
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", message: "x" } });
+    const stale = await completeLohnReview(USER, APPLICANT, [DOC]);
+
+    expect(gate).toEqual({ success: false, error: expect.stringContaining("Dokumente, die geprüft werden müssen") });
+    expect(JSON.stringify(gate)).not.toMatch(/internal detail|P0007|unchecked_documents/);
+    expect(gate).not.toEqual(stale);
+  });
+});
+
+describe("getLohnReviewProgress", () => {
+  const ROW = {
+    total: 5,
+    accepted: 1,
+    grandfathered: 1,
+    unchecked: 2,
+    lohn_rejected_open: 1,
+    can_complete: false,
+    blocking_reason: "unchecked",
+  };
+
+  test("calls lohn_get_review_progress with the session user and applicant and maps every field", async () => {
+    rpcMock.mockResolvedValue({ data: [ROW], error: null });
+    expect(await getLohnReviewProgress(USER, APPLICANT)).toEqual({
+      status: "found",
+      progress: {
+        total: 5,
+        accepted: 1,
+        grandfathered: 1,
+        unchecked: 2,
+        lohnRejectedOpen: 1,
+        canComplete: false,
+        blockingReason: "unchecked",
+      },
+    });
+    expect(rpcMock).toHaveBeenCalledWith("lohn_get_review_progress", { p_lohn_user_id: USER, p_applicant_id: APPLICANT });
+  });
+
+  test("keeps the RPC's values: an empty set can complete with a NULL blocking reason", async () => {
+    rpcMock.mockResolvedValue({
+      data: [{ total: 0, accepted: 0, grandfathered: 0, unchecked: 0, lohn_rejected_open: 0, can_complete: true, blocking_reason: null }],
+      error: null,
+    });
+    expect(await getLohnReviewProgress(USER, APPLICANT)).toEqual({
+      status: "found",
+      progress: { total: 0, accepted: 0, grandfathered: 0, unchecked: 0, lohnRejectedOpen: 0, canComplete: true, blockingReason: null },
+    });
+  });
+
+  test("P0002 is 'not_found'; every other failure and an empty response throw (never a default)", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0002" } });
+    expect(await getLohnReviewProgress(USER, APPLICANT)).toEqual({ status: "not_found" });
+
+    rpcMock.mockResolvedValue({ data: null, error: { code: "42501" } });
+    await expect(getLohnReviewProgress(USER, APPLICANT)).rejects.toThrow("Failed to load lohn review progress");
+
+    rpcMock.mockResolvedValue({ data: [], error: null });
+    await expect(getLohnReviewProgress(USER, APPLICANT)).rejects.toThrow("Failed to load lohn review progress");
   });
 });
 

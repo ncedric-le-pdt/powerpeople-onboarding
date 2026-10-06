@@ -12,11 +12,13 @@ import {
 } from "@/app/lohn/(dashboard)/applicants/[applicantId]/actions";
 import { formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
-import type { LohnReviewDocument } from "@/lib/lohn/review-service";
+import { isUncheckedReviewDocument } from "@/lib/lohn/document-review-state";
+import type { LohnReviewDocument, LohnReviewProgress } from "@/lib/lohn/review-service";
 
 type LohnDocumentsSectionProps = {
   applicantId: string;
   documents: LohnReviewDocument[];
+  progress: LohnReviewProgress;
 };
 
 const OFFICE_STATUS_LABELS: Record<LohnReviewDocument["status"], string> = {
@@ -57,6 +59,7 @@ function DocumentCard({ applicantId, document }: { applicantId: string; document
   const exported = doc.exportedAt !== null;
   const canDecide = doc.isCurrent && doc.status === "verified" && exported && doc.lohnDecision === null;
   const rejectedByLohn = doc.lohnDecision === "rejected";
+  const unchecked = isUncheckedReviewDocument(doc);
 
   async function handleDownload() {
     setActionError(null);
@@ -148,6 +151,11 @@ function DocumentCard({ applicantId, document }: { applicantId: string; document
             {exported && !doc.isAcknowledged && doc.isCurrent && (
               <span className="ml-2 rounded-full bg-brand-pink/10 px-2 py-0.5 font-medium text-brand-pink">Neu</span>
             )}
+            {unchecked && (
+              <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
+                Noch zu prüfen
+              </span>
+            )}
           </p>
         </div>
 
@@ -235,7 +243,7 @@ function DocumentCard({ applicantId, document }: { applicantId: string; document
  * Zvoove are listed read-only with their Zvoove reference so the old file
  * can be found in PDL.
  */
-export function LohnDocumentsSection({ applicantId, documents }: LohnDocumentsSectionProps) {
+export function LohnDocumentsSection({ applicantId, documents, progress }: LohnDocumentsSectionProps) {
   const current = documents.filter((doc) => doc.isCurrent);
   const history = documents.filter((doc) => !doc.isCurrent);
 
@@ -244,10 +252,22 @@ export function LohnDocumentsSection({ applicantId, documents }: LohnDocumentsSe
       <h2 id="lohn-documents-heading" className="text-base font-semibold text-brand-charcoal">
         Dokumente
       </h2>
+      <p role="status" className="text-sm text-brand-muted" data-testid="lohn-review-progress">
+        {progress.total === 0
+          ? "Keine Dokumente zur Prüfung."
+          : `${progress.accepted + progress.grandfathered + progress.lohnRejectedOpen} von ${progress.total} Dokumenten geprüft${
+              progress.unchecked > 0 ? ` · ${progress.unchecked} noch zu prüfen` : ""
+            }`}
+      </p>
       {current.length === 0 ? (
-        <p className="rounded-xl border border-brand-border bg-white p-4 text-sm text-brand-muted">
-          Es liegen keine Dokumente vor.
-        </p>
+        // With no document rows at all, the progress line above ("Keine Dokumente zur
+        // Prüfung.") is the empty state; the older sentence only remains when replaced
+        // versions are listed below.
+        history.length > 0 && (
+          <p className="rounded-xl border border-brand-border bg-white p-4 text-sm text-brand-muted">
+            Es liegen keine Dokumente vor.
+          </p>
+        )
       ) : (
         <ul className="flex flex-col divide-y divide-brand-border rounded-xl border border-brand-border bg-white">
           {current.map((doc) => (

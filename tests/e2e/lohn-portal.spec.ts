@@ -137,7 +137,29 @@ test.describe("Lohn portal", () => {
     await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
     await expect(page.getByText(/Zvoove-Dokument \d+\/0/).first()).toBeVisible();
 
-    // Erledigt.
+    // T5 gate: the exported document is unchecked, so completion is not offered yet.
+    const documentCard = page.getByTestId(`lohn-document-${applicant.documents.infection_protection_instruction}`);
+    const permitCard = page.getByTestId(`lohn-document-${applicant.documents.residence_permit}`);
+    await expect(page.getByTestId("lohn-review-progress")).toHaveText("0 von 2 Dokumenten geprüft · 2 noch zu prüfen");
+    await expect(documentCard.getByText("Noch zu prüfen")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Als erledigt markieren" })).toBeDisabled();
+    await expect(page.getByText("Bitte prüfen Sie zuerst alle aktuellen Dokumente.")).toBeVisible();
+
+    // Lohn reviews the documents one by one; one unchecked document still blocks ...
+    // dispatchEvent, not click(): same mobile-chromium hit-test geometry problem documented in
+    // office-batch-export.spec.ts — the T0 cross-check table above makes the page wider than the
+    // device, so Playwright's click point for a card low on the page lands on the neighbouring card
+    // even after scrollIntoViewIfNeeded(). The button is real, enabled and visible (a disabled
+    // button would not receive the event); the visible result is asserted right below.
+    await documentCard.getByRole("button", { name: "Als geprüft markieren" }).dispatchEvent("click");
+    await expect(page.getByTestId("lohn-review-progress")).toHaveText("1 von 2 Dokumenten geprüft · 1 noch zu prüfen");
+    await expect(documentCard.getByText("Noch zu prüfen")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Als erledigt markieren" })).toBeDisabled();
+    await permitCard.getByRole("button", { name: "Als geprüft markieren" }).dispatchEvent("click");
+    await expect(page.getByTestId("lohn-review-progress")).toHaveText("2 von 2 Dokumenten geprüft");
+
+    // ... and completion becomes available. Erledigt.
+    await expect(page.getByRole("button", { name: "Als erledigt markieren" })).toBeEnabled();
     await page.getByRole("button", { name: "Als erledigt markieren" }).click();
     // The page re-renders as Erledigt (the action disappears with the state).
     await expect(page.getByText(/Zuletzt erledigt:.*Lena Lohn/)).toBeVisible();
@@ -155,6 +177,33 @@ test.describe("Lohn portal", () => {
       .eq("applicant_id", applicant.applicantId)
       .then((r) => ({ rows: r.data ?? [] }));
     expect(rows).toHaveLength(1);
+  });
+
+  test("zero exported documents: nothing to review, no error, and completion is allowed", async ({
+    page,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
+    const applicant = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
+    await dbPool.query(
+      `delete from public.applicant_zvoove_document_exports
+        where applicant_document_id in (select id from public.applicant_documents where applicant_id = $1)`,
+      [applicant.applicantId],
+    );
+
+    await loginLohn(page);
+    await expect(page).toHaveURL(/\/lohn$/, { timeout: 15_000 });
+    await page.goto(`/lohn/applicants/${applicant.applicantId}`);
+
+    await expect(page.getByTestId("lohn-review-progress")).toHaveText("Keine Dokumente zur Prüfung.");
+    await expect(page.getByText("Bitte prüfen Sie zuerst alle aktuellen Dokumente.")).toHaveCount(0);
+    await page.getByRole("button", { name: "Als erledigt markieren" }).click();
+    await expect(page.getByText(/Zuletzt erledigt:.*Lena Lohn/)).toBeVisible();
+
+    await page.goto("/lohn/completed");
+    await expect(page.locator(`a[href="/lohn/applicants/${applicant.applicantId}"]`)).toBeVisible();
   });
 
   test("the PowerPeople profile section shows full Steuer-ID and SV-Nr, employment answers, and historical NULLs as 'Nicht angegeben'", async ({
@@ -259,6 +308,12 @@ test.describe("Lohn portal", () => {
     const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
     const applicant = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
     const x = applicant.documents.infection_protection_instruction;
+    // The other exported document is accepted, so only X's rejection is under test.
+    await dbPool.query(
+      `insert into public.lohn_document_checks (applicant_document_id, applicant_id, decision, branch)
+       values ($1, $2, 'accepted', 'Mannheim')`,
+      [applicant.documents.residence_permit, applicant.applicantId],
+    );
 
     await loginLohn(page);
     await expect(page).toHaveURL(/\/lohn$/, { timeout: 15_000 });
@@ -283,6 +338,14 @@ test.describe("Lohn portal", () => {
       [applicant.applicantId],
     );
     expect(reminders).toEqual([{ source: "lohn", status: "failed", rejected_document_id: x }]);
+
+    // A rejection is a review decision: it counts as reviewed (not "noch zu prüfen"), the
+    // pending replacement does not block, and the applicant can be completed.
+    await expect(page.getByTestId("lohn-review-progress")).toHaveText("2 von 2 Dokumenten geprüft");
+    await expect(card.getByText("Noch zu prüfen")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Als erledigt markieren" })).toBeEnabled();
+    await page.getByRole("button", { name: "Als erledigt markieren" }).click();
+    await expect(page.getByText(/Zuletzt erledigt:.*Lena Lohn/)).toBeVisible();
 
     // Office: Aktualisierung lists the applicant; the document shows Lohn's rejection.
     const office = await context.newPage();

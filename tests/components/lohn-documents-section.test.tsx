@@ -9,7 +9,7 @@ import {
   requestDocumentDownloadAction,
   retryRejectionNotificationAction,
 } from "@/app/lohn/(dashboard)/applicants/[applicantId]/actions";
-import type { LohnReviewDocument } from "@/lib/lohn/review-service";
+import type { LohnReviewDocument, LohnReviewProgress } from "@/lib/lohn/review-service";
 
 const refreshMock = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: refreshMock }) }));
@@ -45,6 +45,16 @@ const BASE: LohnReviewDocument = {
   notificationUnsent: false,
 };
 
+const PROGRESS: LohnReviewProgress = {
+  total: 1,
+  accepted: 0,
+  grandfathered: 0,
+  unchecked: 1,
+  lohnRejectedOpen: 0,
+  canComplete: false,
+  blockingReason: "unchecked",
+};
+
 beforeEach(() => {
   refreshMock.mockReset();
   mockedCheck.mockReset();
@@ -55,7 +65,7 @@ beforeEach(() => {
 
 describe("LohnDocumentsSection", () => {
   test("an exported, Office-verified document can be opened, accepted or rejected, and shows its Zvoove reference", () => {
-    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} />);
+    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} progress={PROGRESS} />);
     expect(screen.getByRole("button", { name: "Öffnen" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Als geprüft markieren" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ablehnen" })).toBeInTheDocument();
@@ -65,19 +75,19 @@ describe("LohnDocumentsSection", () => {
 
   test("a document that was not exported, or was already decided, offers no decision buttons", () => {
     const { rerender } = render(
-      <LohnDocumentsSection applicantId="a1" documents={[{ ...BASE, exportedAt: null, zvooveContactId: null, zvooveContactDbId: null }]} />,
+      <LohnDocumentsSection applicantId="a1" documents={[{ ...BASE, exportedAt: null, zvooveContactId: null, zvooveContactDbId: null }]} progress={PROGRESS} />,
     );
     expect(screen.queryByRole("button", { name: "Ablehnen" })).not.toBeInTheDocument();
     expect(screen.getByText("Noch nicht nach Zvoove exportiert")).toBeInTheDocument();
 
-    rerender(<LohnDocumentsSection applicantId="a1" documents={[{ ...BASE, lohnDecision: "accepted", lohnDecisionByName: "Lena" }]} />);
+    rerender(<LohnDocumentsSection applicantId="a1" documents={[{ ...BASE, lohnDecision: "accepted", lohnDecisionByName: "Lena" }]} progress={PROGRESS} />);
     expect(screen.queryByRole("button", { name: "Ablehnen" })).not.toBeInTheDocument();
     expect(screen.getByText(/Von Lohn geprüft \(Lena\)/)).toBeInTheDocument();
   });
 
   test("accepting calls the action and refreshes", async () => {
     mockedCheck.mockResolvedValue({ success: true });
-    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} />);
+    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} progress={PROGRESS} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
 
@@ -87,7 +97,7 @@ describe("LohnDocumentsSection", () => {
   });
 
   test("rejecting requires a reason: the submit button stays disabled until one is typed", async () => {
-    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} />);
+    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} progress={PROGRESS} />);
     await userEvent.click(screen.getByRole("button", { name: "Ablehnen" }));
 
     const dialog = screen.getByRole("dialog", { hidden: true });
@@ -103,7 +113,7 @@ describe("LohnDocumentsSection", () => {
 
   test("a successful rejection shows Lohn's decision and the manual-removal hint, and keeps the Office status wording", async () => {
     mockedReject.mockResolvedValue({ success: true, notification: "sent", rejectionReason: "Unleserlich" });
-    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} />);
+    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} progress={PROGRESS} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Ablehnen" }));
     const dialog = screen.getByRole("dialog", { hidden: true });
@@ -123,6 +133,7 @@ describe("LohnDocumentsSection", () => {
     render(
       <LohnDocumentsSection
         applicantId="a1"
+        progress={PROGRESS}
         documents={[{ ...BASE, lohnDecision: "rejected", lohnDecisionReason: "Unleserlich", notificationUnsent: true }]}
       />,
     );
@@ -137,6 +148,7 @@ describe("LohnDocumentsSection", () => {
     render(
       <LohnDocumentsSection
         applicantId="a1"
+        progress={PROGRESS}
         documents={[
           { ...BASE, documentId: "doc-2", isAcknowledged: false },
           { ...BASE, status: "superseded", isCurrent: false, lohnDecision: "rejected", lohnDecisionReason: "Unleserlich" },
@@ -148,8 +160,82 @@ describe("LohnDocumentsSection", () => {
     expect(screen.getAllByRole("button", { name: "Ablehnen" })).toHaveLength(1);
   });
 
-  test("empty state", () => {
-    render(<LohnDocumentsSection applicantId="a1" documents={[]} />);
-    expect(screen.getByText("Es liegen keine Dokumente vor.")).toBeInTheDocument();
+  test("no document rows at all: only the progress wording, no duplicate empty-state sentence", () => {
+    const empty: LohnReviewProgress = { total: 0, accepted: 0, grandfathered: 0, unchecked: 0, lohnRejectedOpen: 0, canComplete: true, blockingReason: null };
+    render(<LohnDocumentsSection applicantId="a1" documents={[]} progress={empty} />);
+    expect(screen.getByText("Keine Dokumente zur Prüfung.")).toBeInTheDocument();
+    expect(screen.queryByText("Es liegen keine Dokumente vor.")).not.toBeInTheDocument();
+  });
+
+  test("document rows that are not reviewable (total 0) are still rendered under the same progress wording", () => {
+    const empty: LohnReviewProgress = { total: 0, accepted: 0, grandfathered: 0, unchecked: 0, lohnRejectedOpen: 0, canComplete: true, blockingReason: null };
+    render(
+      <LohnDocumentsSection
+        applicantId="a1"
+        documents={[{ ...BASE, status: "uploaded", verifiedAt: null, exportedAt: null, zvooveContactId: null, zvooveContactDbId: null }]}
+        progress={empty}
+      />,
+    );
+    expect(screen.getByText("Keine Dokumente zur Prüfung.")).toBeInTheDocument();
+    expect(screen.getByText("aufenthalt.pdf", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText("Noch zu prüfen")).not.toBeInTheDocument();
+  });
+
+  test("progress counts accepted, grandfathered and Lohn-rejected as reviewed and names the unchecked remainder", () => {
+    render(
+      <LohnDocumentsSection
+        applicantId="a1"
+        documents={[BASE]}
+        progress={{ total: 5, accepted: 1, grandfathered: 1, unchecked: 2, lohnRejectedOpen: 1, canComplete: false, blockingReason: "unchecked" }}
+      />,
+    );
+    expect(screen.getByTestId("lohn-review-progress")).toHaveTextContent("3 von 5 Dokumenten geprüft · 2 noch zu prüfen");
+  });
+
+  test("all reviewed (rejected included) shows no 'noch zu prüfen' remainder", () => {
+    render(
+      <LohnDocumentsSection
+        applicantId="a1"
+        documents={[{ ...BASE, lohnDecision: "rejected", lohnDecisionReason: "x" }]}
+        progress={{ total: 1, accepted: 0, grandfathered: 0, unchecked: 0, lohnRejectedOpen: 1, canComplete: true, blockingReason: null }}
+      />,
+    );
+    expect(screen.getByTestId("lohn-review-progress")).toHaveTextContent(/^1 von 1 Dokumenten geprüft$/);
+  });
+
+  test("zero review items show exactly 'Keine Dokumente zur Prüfung.' and nothing implies an error", () => {
+    render(
+      <LohnDocumentsSection
+        applicantId="a1"
+        documents={[]}
+        progress={{ total: 0, accepted: 0, grandfathered: 0, unchecked: 0, lohnRejectedOpen: 0, canComplete: true, blockingReason: null }}
+      />,
+    );
+    expect(screen.getByTestId("lohn-review-progress")).toHaveTextContent(/^Keine Dokumente zur Prüfung\.$/);
+  });
+
+  test("'Noch zu prüfen' marks only unchecked current exported versions", () => {
+    const labelled = (doc: Partial<LohnReviewDocument>) => {
+      const { unmount } = render(<LohnDocumentsSection applicantId="a1" documents={[{ ...BASE, ...doc }]} progress={PROGRESS} />);
+      const present = screen.queryByText("Noch zu prüfen") !== null;
+      unmount();
+      return present;
+    };
+    expect(labelled({})).toBe(true);
+    expect(labelled({ lohnDecision: "accepted" })).toBe(false);
+    expect(labelled({ lohnDecision: "rejected", lohnDecisionReason: "x" })).toBe(false);
+    expect(labelled({ isAcknowledged: true })).toBe(false); // grandfathered
+    expect(labelled({ status: "uploaded", verifiedAt: null })).toBe(false);
+    expect(labelled({ exportedAt: null, zvooveContactId: null, zvooveContactDbId: null })).toBe(false);
+    expect(labelled({ status: "superseded", isCurrent: false })).toBe(false);
+  });
+
+  test("accepting removes the 'Noch zu prüfen' marker", async () => {
+    mockedCheck.mockResolvedValue({ success: true });
+    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} progress={PROGRESS} />);
+    expect(screen.getByText("Noch zu prüfen")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Als geprüft markieren" }));
+    await screen.findByText(/Von Lohn geprüft/);
+    expect(screen.queryByText("Noch zu prüfen")).not.toBeInTheDocument();
   });
 });
