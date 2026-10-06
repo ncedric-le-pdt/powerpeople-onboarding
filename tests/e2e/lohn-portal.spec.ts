@@ -157,6 +157,80 @@ test.describe("Lohn portal", () => {
     expect(rows).toHaveLength(1);
   });
 
+  test("the PowerPeople profile section shows full Steuer-ID and SV-Nr, employment answers, and historical NULLs as 'Nicht angegeben'", async ({
+    page,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
+    const seeded = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
+    // The fixture saves employment through the legacy update_employment, so
+    // its T2 columns stay NULL exactly like a pre-T2 applicant's.
+    const historical = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
+    await dbPool.query(
+      `update public.applicant_profiles set
+         tax_id = '12345678903',
+         social_security_number = '12010180A123',
+         current_status = 'employed',
+         current_employer_name = 'Werk GmbH',
+         current_employment_type = 'full_time',
+         had_temp_agency_employment_18m = true,
+         prior_agency_employer_name = 'ZA AG',
+         prior_agency_client_name = 'Kunde GmbH',
+         prior_agency_from = '2025-01-15',
+         prior_agency_to = '2025-03-31',
+         had_short_term_employment_this_year = true,
+         short_term_employment_days = 11,
+         short_term_employment_year = 2026
+       where applicant_id = $1`,
+      [seeded.applicantId],
+    );
+
+    await loginLohn(page);
+    await expect(page).toHaveURL(/\/lohn$/, { timeout: 15_000 });
+
+    await page.goto(`/lohn/applicants/${seeded.applicantId}`);
+    const profile = page.getByRole("region", { name: "Weitere Angaben aus PowerPeople" });
+    await expect(profile).toBeVisible();
+    await expect(profile.getByText("nicht Teil der oben dargestellten Zvoove-Exportdaten")).toBeVisible();
+
+    // Order: Exportierte Daten -> Weitere Angaben aus PowerPeople -> Dokumente.
+    const h2 = await page.getByRole("heading", { level: 2 }).allTextContents();
+    expect(h2.filter((t) => ["Exportierte Daten", "Weitere Angaben aus PowerPeople", "Dokumente"].includes(t))).toEqual([
+      "Exportierte Daten",
+      "Weitere Angaben aus PowerPeople",
+      "Dokumente",
+    ]);
+
+    const steuer = profile.getByRole("region", { name: "Steuer" });
+    await expect(steuer).toContainText("12345678903"); // full, not masked
+    const sv = profile.getByRole("region", { name: "Sozialversicherung" });
+    await expect(sv).toContainText("12010180A123"); // full
+    const employment = profile.getByRole("region", { name: "Beschäftigung" });
+    await expect(employment).toContainText("Hauptbeschäftigung");
+    await expect(employment).toContainText("Werk GmbH");
+    await expect(employment).toContainText("Vollzeit");
+    await expect(employment).toContainText("15.01.2025");
+    await expect(employment).toContainText("Kurzfristige Beschäftigung im Jahr 2026");
+    await expect(employment).toContainText("Ja, 11 Tage");
+    // Non-EU with a stored residence permit; the work permit date stays in Exportierte Daten only.
+    const residence = profile.getByRole("region", { name: "Aufenthalt" });
+    await expect(residence).toContainText("Aufenthaltstitel gültig bis");
+    await expect(residence).not.toContainText("Arbeitserlaubnis");
+
+    await page.goto(`/lohn/applicants/${historical.applicantId}`);
+    const historicalProfile = page.getByRole("region", { name: "Weitere Angaben aus PowerPeople" });
+    const historicalEmployment = historicalProfile.getByRole("region", { name: "Beschäftigung" });
+    await expect(historicalEmployment.getByText("Kurzfristige Beschäftigung", { exact: true })).toBeVisible();
+    await expect(historicalEmployment).not.toContainText("im Jahr");
+    // Legacy 'employed' save: employer and Vollzeit/Teilzeit were never asked.
+    await expect(historicalEmployment).toContainText("Hauptbeschäftigung");
+    await expect(historicalEmployment).toContainText("Nicht angegeben");
+    await expect(historicalEmployment).not.toContainText("Vollzeit");
+    await expect(historicalProfile.getByRole("region", { name: "Steuer" })).toContainText("Nicht angegeben");
+  });
+
   test("another branch's Lohn user gets 'not found' for the applicant and sees nothing in the lists", async ({
     page,
     serviceClient,

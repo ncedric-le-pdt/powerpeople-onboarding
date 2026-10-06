@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { LohnApplicantHeader } from "@/components/lohn/lohn-applicant-header";
+import { LohnApplicantProfileSection } from "@/components/lohn/lohn-applicant-profile";
 import { LohnCompleteButton } from "@/components/lohn/lohn-complete-button";
 import { LohnCrossCheck } from "@/components/lohn/lohn-cross-check";
 import { LohnDocumentsSection } from "@/components/lohn/lohn-documents-section";
 import { Card } from "@/components/ui/card";
+import { getLohnApplicantProfile } from "@/lib/lohn/applicant-profile-service";
 import { buildCrossCheck } from "@/lib/lohn/cross-check";
 import { getLohnApplicantReview, getLohnReviewDocuments, isValidLohnUuid } from "@/lib/lohn/review-service";
 import { resolveLohnUser } from "@/lib/lohn/session";
@@ -23,7 +25,10 @@ type LohnApplicantPageProps = {
 // branch from lohn_users and answers "not found" identically for a
 // missing applicant, another branch's applicant and an applicant that is
 // not (or no longer) a Lohn work item. The export fields are only read
-// after that check succeeded.
+// after that check succeeded. The PowerPeople profile RPC authorizes
+// itself the same way; if the applicant left the work list in between
+// it is "not found" too (never a partial page), and any other failure
+// throws to app/lohn/error.tsx rather than hiding payroll data.
 export default async function LohnApplicantPage({ params }: LohnApplicantPageProps) {
   const { applicantId } = await params;
 
@@ -42,10 +47,15 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
   }
   const { review } = result;
 
-  const [documents, ppFields] = await Promise.all([
+  const [documents, ppFields, profileResult] = await Promise.all([
     getLohnReviewDocuments(user.userId, applicantId),
     fetchPpExportFields(applicantId),
+    getLohnApplicantProfile(user.userId, applicantId),
   ]);
+
+  if (profileResult.status === "not_found") {
+    notFound();
+  }
 
   const seenDocumentIds = documents.filter((doc) => doc.exportedAt !== null).map((doc) => doc.documentId);
 
@@ -74,6 +84,8 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
           </Card>
         )}
       </section>
+
+      <LohnApplicantProfileSection profile={profileResult.profile} />
 
       <LohnDocumentsSection applicantId={applicantId} documents={documents} />
     </div>
