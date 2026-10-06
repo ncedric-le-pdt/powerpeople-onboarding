@@ -12,6 +12,8 @@ import type {
   OfficeApplicantStatus,
 } from "@/lib/office/applicants-list-service";
 
+export type OfficeApplicantCurrentEmploymentType = "full_time" | "part_time";
+
 const GENERIC_ERROR_MESSAGE = "Failed to load office applicant detail";
 
 export type OfficeApplicantDocumentStatus = "pending_upload" | "uploaded" | "verified" | "rejected";
@@ -65,6 +67,19 @@ export type OfficeApplicantDetail = {
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
   apprenticeshipCompanyName: string | null;
+  // T1/T2 employment answers. NULL for every applicant who answered the
+  // Employment step before T2 (never backfilled) — "not answered", not "no".
+  currentEmployerName: string | null;
+  currentEmploymentType: OfficeApplicantCurrentEmploymentType | null;
+  hadTempAgencyEmployment18m: boolean | null;
+  priorAgencyEmployerName: string | null;
+  priorAgencyFrom: string | null;
+  priorAgencyTo: string | null;
+  priorAgencyClientName: string | null;
+  hadShortTermEmploymentThisYear: boolean | null;
+  shortTermEmploymentDays: number | null;
+  /** The calendar year the short-term answer was given for — not necessarily the current year. */
+  shortTermEmploymentYear: number | null;
 
   accountHolder: string | null;
   /** Never the raw value — see maskTrailing4. */
@@ -138,6 +153,16 @@ type OfficeGetApplicantDetailRpcRow = {
   secondary_employment_type: string | null;
   secondary_employment_other: string | null;
   apprenticeship_company_name: string | null;
+  current_employer_name: string | null;
+  current_employment_type: OfficeApplicantCurrentEmploymentType | null;
+  had_temp_agency_employment_18m: boolean | null;
+  prior_agency_employer_name: string | null;
+  prior_agency_from: string | null;
+  prior_agency_to: string | null;
+  prior_agency_client_name: string | null;
+  had_short_term_employment_this_year: boolean | null;
+  short_term_employment_days: number | null;
+  short_term_employment_year: number | null;
 
   account_holder: string | null;
   iban: string | null;
@@ -226,6 +251,16 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     secondaryEmploymentType: row.secondary_employment_type,
     secondaryEmploymentOther: row.secondary_employment_other,
     apprenticeshipCompanyName: row.apprenticeship_company_name,
+    currentEmployerName: row.current_employer_name,
+    currentEmploymentType: row.current_employment_type,
+    hadTempAgencyEmployment18m: row.had_temp_agency_employment_18m,
+    priorAgencyEmployerName: row.prior_agency_employer_name,
+    priorAgencyFrom: row.prior_agency_from,
+    priorAgencyTo: row.prior_agency_to,
+    priorAgencyClientName: row.prior_agency_client_name,
+    hadShortTermEmploymentThisYear: row.had_short_term_employment_this_year,
+    shortTermEmploymentDays: row.short_term_employment_days,
+    shortTermEmploymentYear: row.short_term_employment_year,
 
     accountHolder: row.account_holder,
     ibanMasked: maskTrailing4(row.iban),
@@ -262,7 +297,7 @@ function mapDocumentRow(row: OfficeGetApplicantDocumentsRpcRow): OfficeApplicant
 
 /**
  * Loads the full read-only Office applicant detail (profile + document
- * status) via office_get_applicant_detail and office_get_applicant_documents
+ * status) via office_get_applicant_detail_v2 and office_get_applicant_documents
  * (SECURITY DEFINER, service_role-only, Ticket 5.13.2C) — the sole
  * data-access path for /office/applicants/[applicantId]. Neither RPC is
  * ever called with broader intent than this function exposes: iban and
@@ -275,7 +310,7 @@ function mapDocumentRow(row: OfficeGetApplicantDocumentsRpcRow): OfficeApplicant
  *
  * Three distinct outcomes, never collapsed into each other:
  *  - `{ status: "found", detail }` — a real, existing applicant.
- *  - `{ status: "not_found" }` — office_get_applicant_detail's own
+ *  - `{ status: "not_found" }` — office_get_applicant_detail_v2's own
  *    P0002 ("applicant not found"), a normal, expected outcome for an
  *    unknown or invalid-but-well-formed UUID. The caller (a Server
  *    Component) is expected to render Next.js's notFound() for this —
@@ -295,7 +330,11 @@ export async function getOfficeApplicantDetail(
   const supabase = createAdminClient();
 
   const [detailResult, documentsResult] = await Promise.all([
-    supabase.rpc("office_get_applicant_detail", {
+    // T3: _v2 is the T1 superset of office_get_applicant_detail (same
+    // signature, branch check and P0002/P0004 behavior, plus the ten
+    // employment columns). iban/tax_id still arrive raw and are masked
+    // in mapDetailRow, exactly as before.
+    supabase.rpc("office_get_applicant_detail_v2", {
       p_applicant_id: applicantId,
       p_office_branch: officeBranch,
     }),

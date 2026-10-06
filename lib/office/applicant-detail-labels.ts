@@ -5,10 +5,14 @@ import {
   resolveLegacyMaritalStatusValue,
 } from "@/lib/onboarding/personal-data-options";
 import {
+  CURRENT_EMPLOYMENT_TYPE_OPTIONS,
+  CURRENT_STATUS_OPTIONS,
   EMPLOYMENT_PRIORITY_OPTIONS,
   EMPLOYMENT_TYPE_OPTIONS,
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
 } from "@/lib/onboarding/employment-options";
+import { CURRENT_STATUS_UNSPECIFIED_LABEL } from "@/lib/office/applicant-labels";
+import type { OfficeApplicantCurrentStatus } from "@/lib/office/applicants-list-service";
 import { INSURANCE_STATUS_OPTIONS, INSURANCE_TYPE_OPTIONS } from "@/lib/onboarding/additional-info-options";
 import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
 import type { OfficeApplicantDocumentStatus } from "@/lib/office/applicant-detail-service";
@@ -69,6 +73,23 @@ export function formatEmploymentTypeLabel(value: string | null): string {
 
 export function formatEmploymentPriorityLabel(value: string | null): string {
   return controlledLabel(value, EMPLOYMENT_PRIORITY_OPTIONS);
+}
+
+/**
+ * Aktueller Status for the Office applicant DETAIL page only (T3): the
+ * applicant-facing option labels, so `employed` reads "Hauptbeschäftigung"
+ * exactly as the applicant answered it. Deliberately not
+ * lib/office/applicant-labels.ts's CURRENT_STATUS_LABELS ("Beschäftigt"),
+ * which the Office list filter and the XLSX export keep using unchanged.
+ * NULL keeps that map's existing "Noch nicht angegeben".
+ */
+export function formatDetailCurrentStatusLabel(value: OfficeApplicantCurrentStatus | null): string {
+  return value === null ? CURRENT_STATUS_UNSPECIFIED_LABEL : controlledLabel(value, CURRENT_STATUS_OPTIONS);
+}
+
+/** Beschäftigungsumfang (Vollzeit/Teilzeit) of a Hauptbeschäftigung — not the legacy preferred_employment_type. */
+export function formatCurrentEmploymentTypeLabel(value: string | null): string {
+  return controlledLabel(value, CURRENT_EMPLOYMENT_TYPE_OPTIONS);
 }
 
 export function formatSecondaryEmploymentTypeLabel(value: string | null): string {

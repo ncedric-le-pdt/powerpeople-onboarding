@@ -1,100 +1,342 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ApplicantEmploymentSection } from "@/components/office/applicant-employment-section";
 import { buildOfficeApplicantDetail } from "../helpers/office-applicant-detail-fixture";
+import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
+
+// DetailRow renders <div><dt>label</dt><dd>value</dd></div>.
+function rowValue(label: string): string | null {
+  const dt = screen.getByText(label, { selector: "dt" });
+  return dt.nextElementSibling?.textContent ?? null;
+}
+
+// A pre-T2 applicant: every T1/T2 employment column NULL (never backfilled).
+const HISTORICAL_T2_FIELDS: Partial<OfficeApplicantDetail> = {
+  currentEmployerName: null,
+  currentEmploymentType: null,
+  hadTempAgencyEmployment18m: null,
+  priorAgencyEmployerName: null,
+  priorAgencyFrom: null,
+  priorAgencyTo: null,
+  priorAgencyClientName: null,
+  hadShortTermEmploymentThisYear: null,
+  shortTermEmploymentDays: null,
+  shortTermEmploymentYear: null,
+};
 
 describe("ApplicantEmploymentSection", () => {
-  test("renders current status (via the shared list-page label map) and employment-type labels", () => {
-    render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail()} />);
-
-    expect(screen.getByText("Beschäftigt")).toBeInTheDocument();
-    expect(screen.getByText("Vollzeit")).toBeInTheDocument();
-    expect(screen.getByText("01.01.2027")).toBeInTheDocument();
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  // Launch-critical Office UI ticket: display-only removal. The
-  // underlying fields (detail.weeklyHours/detail.employmentPriority)
-  // are still loaded and typed on OfficeApplicantDetail — only their
-  // Office detail-page rows are gone. Values chosen (weeklyHours="40",
-  // employmentPriority="primary") are the fixture's own defaults, whose
-  // rendered label ("Hauptbeschäftigung") must not leak anywhere on the
-  // page as a side effect of removing its row.
-  test("'Gewünschte Wochenstunden' and 'Haupt- oder Nebenbeschäftigung' no longer render", () => {
-    render(
-      <ApplicantEmploymentSection
-        detail={buildOfficeApplicantDetail({ weeklyHours: "40", employmentPriority: "primary" })}
-      />,
-    );
+  describe("Aktueller Status / Arbeitgeber / Beschäftigungsumfang", () => {
+    test("employed shows Hauptbeschäftigung, the employer and Vollzeit", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            currentStatus: "employed",
+            currentEmployerName: "Muster GmbH",
+            currentEmploymentType: "full_time",
+          })}
+        />,
+      );
 
-    expect(screen.queryByText("Gewünschte Wochenstunden")).not.toBeInTheDocument();
-    expect(screen.queryByText("Haupt- oder Nebenbeschäftigung")).not.toBeInTheDocument();
-    expect(screen.queryByText("40")).not.toBeInTheDocument();
-    expect(screen.queryByText("Hauptbeschäftigung")).not.toBeInTheDocument();
+      expect(rowValue("Aktueller Status")).toBe("Hauptbeschäftigung");
+      expect(rowValue("Arbeitgeber")).toBe("Muster GmbH");
+      expect(rowValue("Beschäftigungsumfang")).toBe("Vollzeit");
+      expect(screen.queryByText("Beschäftigt")).not.toBeInTheDocument();
+    });
+
+    test("employed with Teilzeit", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({ currentStatus: "employed", currentEmploymentType: "part_time" })}
+        />,
+      );
+
+      expect(rowValue("Beschäftigungsumfang")).toBe("Teilzeit");
+    });
+
+    test("working_student shows Werkstudent and the employer, but no Beschäftigungsumfang", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            currentStatus: "working_student",
+            currentEmployerName: "Werk AG",
+            currentEmploymentType: null,
+          })}
+        />,
+      );
+
+      expect(rowValue("Aktueller Status")).toBe("Werkstudent");
+      expect(rowValue("Arbeitgeber")).toBe("Werk AG");
+      expect(screen.queryByText("Beschäftigungsumfang")).not.toBeInTheDocument();
+    });
+
+    test("a historical employed applicant (employer/Umfang NULL) shows 'Nicht angegeben' for both", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({ currentStatus: "employed", ...HISTORICAL_T2_FIELDS })}
+        />,
+      );
+
+      expect(rowValue("Aktueller Status")).toBe("Hauptbeschäftigung");
+      expect(rowValue("Arbeitgeber")).toBe("Nicht angegeben");
+      expect(rowValue("Beschäftigungsumfang")).toBe("Nicht angegeben");
+    });
+
+    test("a historical working_student without employer shows 'Nicht angegeben'", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({ currentStatus: "working_student", ...HISTORICAL_T2_FIELDS })}
+        />,
+      );
+
+      expect(rowValue("Arbeitgeber")).toBe("Nicht angegeben");
+    });
+
+    test.each([
+      ["school_student", "Schüler/in"],
+      ["university_student", "Student/in"],
+      ["job_seeking", "Arbeitssuchend"],
+    ] as const)("%s keeps its label and has no Arbeitgeber/Beschäftigungsumfang rows", (status, label) => {
+      render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ currentStatus: status })} />);
+
+      expect(rowValue("Aktueller Status")).toBe(label);
+      expect(screen.queryByText("Arbeitgeber")).not.toBeInTheDocument();
+      expect(screen.queryByText("Beschäftigungsumfang")).not.toBeInTheDocument();
+    });
+
+    test("a NULL status keeps the existing 'Noch nicht angegeben' label", () => {
+      render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ currentStatus: null })} />);
+
+      expect(rowValue("Aktueller Status")).toBe("Noch nicht angegeben");
+      expect(screen.queryByText("Arbeitgeber")).not.toBeInTheDocument();
+    });
+
+    test("'Sonstiger Status' only appears when current_status is 'other'", () => {
+      const { rerender } = render(
+        <ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ currentStatus: "employed" })} />,
+      );
+      expect(screen.queryByText("Sonstiger Status")).not.toBeInTheDocument();
+
+      rerender(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({ currentStatus: "other", otherCurrentStatus: "Selbstständig" })}
+        />,
+      );
+      expect(rowValue("Sonstiger Status")).toBe("Selbstständig");
+    });
+
+    test("'Ausbildungsbetrieb' only appears for an apprentice", () => {
+      const { rerender } = render(
+        <ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ currentStatus: "employed" })} />,
+      );
+      expect(screen.queryByText("Ausbildungsbetrieb")).not.toBeInTheDocument();
+
+      rerender(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({ currentStatus: "apprentice", apprenticeshipCompanyName: "Lehrbetrieb KG" })}
+        />,
+      );
+      expect(rowValue("Ausbildungsbetrieb")).toBe("Lehrbetrieb KG");
+    });
   });
 
-  test("other Beschäftigung rows still render after the two removals", () => {
-    render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail()} />);
+  describe("Nebenbeschäftigung (unchanged)", () => {
+    test("secondary-employment detail rows only appear when hasSecondaryEmployment is true", () => {
+      render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ hasSecondaryEmployment: false })} />);
 
-    expect(screen.getByText("Aktueller Status")).toBeInTheDocument();
-    expect(screen.getByText("Art der Beschäftigung")).toBeInTheDocument();
-    expect(screen.getByText("Gewünschter Eintrittstermin")).toBeInTheDocument();
-    expect(screen.getByText("Nebenbeschäftigung")).toBeInTheDocument();
+      expect(rowValue("Nebenbeschäftigung")).toBe("Nein");
+      expect(screen.queryByText("Art der Nebenbeschäftigung")).not.toBeInTheDocument();
+    });
+
+    test("secondary-employment type and 'other' free text appear when applicable", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hasSecondaryEmployment: true,
+            secondaryEmploymentType: "other",
+            secondaryEmploymentOther: "Kellnern",
+          })}
+        />,
+      );
+
+      expect(rowValue("Nebenbeschäftigung")).toBe("Ja");
+      expect(rowValue("Art der Nebenbeschäftigung")).toBe("Sonstiges");
+      expect(rowValue("Sonstige Nebenbeschäftigung")).toBe("Kellnern");
+    });
+
+    test("a stored 'short_term' secondary employment stays a Nebenbeschäftigung and is not the annual question", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hasSecondaryEmployment: true,
+            secondaryEmploymentType: "short_term",
+            ...HISTORICAL_T2_FIELDS,
+          })}
+        />,
+      );
+
+      expect(rowValue("Art der Nebenbeschäftigung")).toBe("Kurzfristige Beschäftigung");
+      expect(rowValue("Kurzfristige Beschäftigung")).toBe("Nicht angegeben");
+    });
+
+    test("a NULL Nebenbeschäftigung answer shows 'Nicht angegeben'", () => {
+      render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ hasSecondaryEmployment: null })} />);
+
+      expect(rowValue("Nebenbeschäftigung")).toBe("Nicht angegeben");
+    });
   });
 
-  test("'Sonstiger Status' only appears when current_status is 'other'", () => {
-    const { rerender } = render(
-      <ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ currentStatus: "employed" })} />,
-    );
-    expect(screen.queryByText("Sonstiger Status")).not.toBeInTheDocument();
+  describe("Vorbeschäftigung über Personaldienstleister", () => {
+    const LABEL = "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)";
 
-    rerender(
-      <ApplicantEmploymentSection
-        detail={buildOfficeApplicantDetail({ currentStatus: "other", otherCurrentStatus: "Selbstständig" })}
-      />,
-    );
-    expect(screen.getByText("Sonstiger Status")).toBeInTheDocument();
-    expect(screen.getByText("Selbstständig")).toBeInTheDocument();
+    test("NULL shows 'Nicht angegeben' and no detail rows", () => {
+      render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail(HISTORICAL_T2_FIELDS)} />);
+
+      expect(rowValue(LABEL)).toBe("Nicht angegeben");
+      expect(screen.queryByText("Arbeitgeber (Personaldienstleister)")).not.toBeInTheDocument();
+      expect(screen.queryByText("Von")).not.toBeInTheDocument();
+      expect(screen.queryByText("Bis")).not.toBeInTheDocument();
+      expect(screen.queryByText("Kunde / Einsatzbetrieb")).not.toBeInTheDocument();
+    });
+
+    test("Nein shows the answer but no detail rows", () => {
+      render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ hadTempAgencyEmployment18m: false })} />);
+
+      expect(rowValue(LABEL)).toBe("Nein");
+      expect(screen.queryByText("Arbeitgeber (Personaldienstleister)")).not.toBeInTheDocument();
+      expect(screen.queryByText("Kunde / Einsatzbetrieb")).not.toBeInTheDocument();
+    });
+
+    test("Ja shows employer, German-formatted Von/Bis and customer, exactly as stored", () => {
+      // A period that may since have drifted out of the rolling 18-month
+      // window is still shown as stored — Office never re-evaluates it.
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hadTempAgencyEmployment18m: true,
+            priorAgencyEmployerName: "Zeitarbeit Nord GmbH",
+            priorAgencyFrom: "2023-02-01",
+            priorAgencyTo: "2024-03-31",
+            priorAgencyClientName: "Lager Süd AG",
+          })}
+        />,
+      );
+
+      expect(rowValue(LABEL)).toBe("Ja");
+      expect(rowValue("Arbeitgeber (Personaldienstleister)")).toBe("Zeitarbeit Nord GmbH");
+      expect(rowValue("Von")).toBe("01.02.2023");
+      expect(rowValue("Bis")).toBe("31.03.2024");
+      expect(rowValue("Kunde / Einsatzbetrieb")).toBe("Lager Süd AG");
+    });
   });
 
-  test("secondary-employment detail rows only appear when hasSecondaryEmployment is true", () => {
-    render(
-      <ApplicantEmploymentSection
-        detail={buildOfficeApplicantDetail({ hasSecondaryEmployment: false })}
-      />,
-    );
-    expect(screen.queryByText("Art der Nebenbeschäftigung")).not.toBeInTheDocument();
+  describe("Kurzfristige Beschäftigung", () => {
+    test("NULL shows 'Nicht angegeben' without inventing a year", () => {
+      render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail(HISTORICAL_T2_FIELDS)} />);
+
+      expect(rowValue("Kurzfristige Beschäftigung")).toBe("Nicht angegeben");
+      expect(screen.queryByText(/Kurzfristige Beschäftigung im Jahr/)).not.toBeInTheDocument();
+    });
+
+    test("Nein is labelled with the stored year", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hadShortTermEmploymentThisYear: false,
+            shortTermEmploymentYear: 2026,
+            shortTermEmploymentDays: null,
+          })}
+        />,
+      );
+
+      expect(rowValue("Kurzfristige Beschäftigung im Jahr 2026")).toBe("Nein");
+    });
+
+    test("Ja shows the stored year and number of days", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hadShortTermEmploymentThisYear: true,
+            shortTermEmploymentYear: 2026,
+            shortTermEmploymentDays: 25,
+          })}
+        />,
+      );
+
+      expect(rowValue("Kurzfristige Beschäftigung im Jahr 2026")).toBe("Ja, 25 Tage");
+    });
+
+    test("a single day reads 'Tag'", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hadShortTermEmploymentThisYear: true,
+            shortTermEmploymentYear: 2026,
+            shortTermEmploymentDays: 1,
+          })}
+        />,
+      );
+
+      expect(rowValue("Kurzfristige Beschäftigung im Jahr 2026")).toBe("Ja, 1 Tag");
+    });
+
+    test("an answer stored for a previous year keeps that year, never the current one", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2027-02-10T12:00:00Z"));
+
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hadShortTermEmploymentThisYear: true,
+            shortTermEmploymentYear: 2026,
+            shortTermEmploymentDays: 40,
+          })}
+        />,
+      );
+
+      expect(rowValue("Kurzfristige Beschäftigung im Jahr 2026")).toBe("Ja, 40 Tage");
+      expect(screen.queryByText(/im Jahr 2027/)).not.toBeInTheDocument();
+    });
   });
 
-  test("secondary-employment type and 'other' free text appear when applicable", () => {
-    render(
-      <ApplicantEmploymentSection
-        detail={buildOfficeApplicantDetail({
-          hasSecondaryEmployment: true,
-          secondaryEmploymentType: "other",
-          secondaryEmploymentOther: "Kellnern",
-        })}
-      />,
-    );
+  describe("Eintrittstermin and legacy rows", () => {
+    test("the start date is labelled 'Frühestmöglicher Eintrittstermin'", () => {
+      render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ desiredStartDate: "2027-01-01" })} />);
 
-    expect(screen.getByText("Art der Nebenbeschäftigung")).toBeInTheDocument();
-    expect(screen.getByText("Sonstiges")).toBeInTheDocument();
-    expect(screen.getByText("Sonstige Nebenbeschäftigung")).toBeInTheDocument();
-    expect(screen.getByText("Kellnern")).toBeInTheDocument();
-  });
+      expect(rowValue("Frühestmöglicher Eintrittstermin")).toBe("01.01.2027");
+      expect(screen.queryByText("Gewünschter Eintrittstermin")).not.toBeInTheDocument();
+    });
 
-  test("'Ausbildungsbetrieb' only appears for an apprentice", () => {
-    const { rerender } = render(
-      <ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ currentStatus: "employed" })} />,
-    );
-    expect(screen.queryByText("Ausbildungsbetrieb")).not.toBeInTheDocument();
+    test("the legacy 'Art der Beschäftigung' (preferred_employment_type) is no longer rendered", () => {
+      // minijob only exists in the legacy option list, so its label can
+      // only come from preferredEmploymentType.
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({ preferredEmploymentType: "minijob", currentStatus: "job_seeking" })}
+        />,
+      );
 
-    rerender(
-      <ApplicantEmploymentSection
-        detail={buildOfficeApplicantDetail({ currentStatus: "apprentice", apprenticeshipCompanyName: "Muster GmbH" })}
-      />,
-    );
-    expect(screen.getByText("Ausbildungsbetrieb")).toBeInTheDocument();
-    expect(screen.getByText("Muster GmbH")).toBeInTheDocument();
+      expect(screen.queryByText("Art der Beschäftigung")).not.toBeInTheDocument();
+      expect(screen.queryByText("Minijob")).not.toBeInTheDocument();
+    });
+
+    // Launch-critical Office UI ticket: display-only removal, unchanged
+    // by T3. The fields stay on OfficeApplicantDetail (XLSX export).
+    test("'Gewünschte Wochenstunden' and 'Haupt- oder Nebenbeschäftigung' are still not rendered", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({ weeklyHours: "40", employmentPriority: "secondary" })}
+        />,
+      );
+
+      expect(screen.queryByText("Gewünschte Wochenstunden")).not.toBeInTheDocument();
+      expect(screen.queryByText("Haupt- oder Nebenbeschäftigung")).not.toBeInTheDocument();
+      expect(screen.queryByText("40")).not.toBeInTheDocument();
+      expect(screen.queryByText("Nebenbeschäftigung", { selector: "dd" })).not.toBeInTheDocument();
+    });
   });
 });

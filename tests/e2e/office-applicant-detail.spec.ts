@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
-import { createSyntheticApplicant, saveValidBankDetails, saveValidPersonalData } from "../helpers/applicant-fixtures";
+import {
+  berlinTodayForTest,
+  completeEuApplicantProfile,
+  createSyntheticApplicant,
+  saveValidBankDetails,
+  saveValidEmploymentV2,
+  saveValidPersonalData,
+} from "../helpers/applicant-fixtures";
+import { expectRpcSuccess } from "../helpers/rpc";
 import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 
 // Ticket 5.13.2C: the read-only Office applicant detail page. No
@@ -101,28 +109,39 @@ test.describe("Office applicant detail", () => {
 
     await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}\\?from=list&`));
 
-    // Correct applicant identity + every section heading renders.
+    // Correct applicant identity + every section heading renders, in the
+    // T3 order (header and Prüfstatus card stay above the sections).
     await expect(page.getByRole("heading", { name: `${marker}Anna Muster` })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Übersicht" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Persönliche Daten" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Adresse" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Beschäftigung" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Bank & Steuer" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Zusätzliche Angaben" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Dokumente" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Einreichung" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Prüfstatus" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+      "Prüfstatus",
+      "Übersicht",
+      "Persönlich",
+      "Adresse",
+      "Bank",
+      "Aufenthalt",
+      "Beschäftigung",
+      "Steuer",
+      "Sozialversicherung",
+      "Dokumente",
+      "Einreichung",
+    ]);
+    await expect(page.getByRole("heading", { name: "Bank & Steuer" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Zusätzliche Angaben" })).toHaveCount(0);
 
-    // Masked IBAN/Steuer-ID are shown; the raw values never appear
-    // anywhere in the rendered DOM.
-    await expect(page.getByText("••••••••••••••••••3000")).toBeVisible();
-    await expect(page.getByText("•••••••8901")).toBeVisible();
+    // Masked IBAN (Bank) / Steuer-ID (Steuer) are shown in their own
+    // sections; the raw values never appear anywhere in the rendered DOM.
+    const section = (name: string) => page.locator("section", { has: page.getByRole("heading", { name, exact: true }) });
+    await expect(section("Bank").getByText("••••••••••••••••••3000")).toBeVisible();
+    await expect(section("Steuer").getByText("•••••••8901")).toBeVisible();
+    await expect(section("Bank").getByText("Steuer-ID")).toHaveCount(0);
     const bodyText = await page.locator("body").innerText();
     expect(bodyText).not.toContain("DE89370400440532013000");
     expect(bodyText).not.toContain("12345678901");
     // The Sozialversicherungsnummer is deliberately shown in full to
-    // authorized Office users (Ticket P1-A2).
-    await expect(page.getByText("Sozialversicherungsnummer")).toBeVisible();
-    await expect(page.getByText("65170839J003", { exact: true })).toBeVisible();
+    // authorized Office users (Ticket P1-A2) — now under Sozialversicherung.
+    await expect(section("Sozialversicherung").getByText("Sozialversicherungsnummer")).toBeVisible();
+    await expect(section("Sozialversicherung").getByText("65170839J003", { exact: true })).toBeVisible();
 
     // Document state is displayed, and no storage path leaks anywhere.
     await expect(page.getByText("Infektionsschutzbelehrung")).toBeVisible();
@@ -232,6 +251,111 @@ test.describe("Office applicant detail", () => {
 
     // Stale, never uploaded — hidden entirely.
     await expect(page.getByText("Aufenthaltstitel")).toHaveCount(0);
+  });
+
+  // T3: the T2 employment answers are visible to Office, exactly as stored.
+  test("a T2 applicant's employment answers (Hauptbeschäftigung, Personaldienstleister, kurzfristige Beschäftigung) are shown under Beschäftigung", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const { applicantId } = await createSyntheticApplicant(serviceClient);
+    tracker.track(applicantId);
+    await completeEuApplicantProfile(serviceClient, applicantId);
+
+    // A prior-agency period well inside the 18-month window, ending before today.
+    const today = new Date(`${berlinTodayForTest().iso}T12:00:00Z`);
+    const daysAgo = (days: number) => new Date(today.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+    const german = (iso: string) => iso.split("-").reverse().join(".");
+    const from = daysAgo(200);
+    const to = daysAgo(30);
+    const { year } = berlinTodayForTest();
+
+    expectRpcSuccess(
+      await saveValidEmploymentV2(serviceClient, applicantId, {
+        currentStatus: "employed",
+        desiredStartDate: "2027-01-01",
+        currentEmployerName: "T3 Arbeitgeber GmbH",
+        currentEmploymentType: "part_time",
+        hadTempAgencyEmployment18m: true,
+        priorAgencyEmployerName: "T3 Zeitarbeit GmbH",
+        priorAgencyFrom: from,
+        priorAgencyTo: to,
+        priorAgencyClientName: "T3 Einsatzbetrieb AG",
+        hadShortTermEmploymentThisYear: true,
+        shortTermEmploymentDays: 12,
+        shortTermEmploymentYear: year,
+      }),
+    );
+    expectRpcSuccess(
+      await saveValidBankDetails(serviceClient, applicantId, { taxId: "12345678901", socialSecurityNumber: null }),
+    );
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants/${applicantId}`);
+
+    const employment = page.locator("section", { has: page.getByRole("heading", { name: "Beschäftigung", exact: true }) });
+    const row = (label: string) => employment.locator("div", { has: page.locator("dt", { hasText: label }) }).locator("dd");
+
+    await expect(row("Aktueller Status")).toHaveText("Hauptbeschäftigung");
+    await expect(employment.locator("dt", { hasText: /^Arbeitgeber$/ })).toHaveCount(1);
+    await expect(employment.getByText("T3 Arbeitgeber GmbH", { exact: true })).toBeVisible();
+    await expect(row("Beschäftigungsumfang")).toHaveText("Teilzeit");
+    await expect(row("Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)")).toHaveText("Ja");
+    await expect(row("Arbeitgeber (Personaldienstleister)")).toHaveText("T3 Zeitarbeit GmbH");
+    await expect(employment.locator("div", { has: page.locator("dt", { hasText: /^Von$/ }) }).locator("dd")).toHaveText(german(from));
+    await expect(employment.locator("div", { has: page.locator("dt", { hasText: /^Bis$/ }) }).locator("dd")).toHaveText(german(to));
+    await expect(row("Kunde / Einsatzbetrieb")).toHaveText("T3 Einsatzbetrieb AG");
+    await expect(row(`Kurzfristige Beschäftigung im Jahr ${year}`)).toHaveText("Ja, 12 Tage");
+    await expect(row("Frühestmöglicher Eintrittstermin")).toHaveText("01.01.2027");
+    await expect(employment.getByText("Art der Beschäftigung")).toHaveCount(0);
+
+    // Steuer-ID stays masked; the raw value never reaches the page.
+    const tax = page.locator("section", { has: page.getByRole("heading", { name: "Steuer", exact: true }) });
+    await expect(tax.getByText("•••••••8901")).toBeVisible();
+    expect(await page.locator("body").innerText()).not.toContain("12345678901");
+
+    // Aufenthalt shows the EU status.
+    const residence = page.locator("section", { has: page.getByRole("heading", { name: "Aufenthalt", exact: true }) });
+    await expect(residence.locator("dd")).toHaveText(["Ja"]);
+  });
+
+  // T3: a pre-T2 applicant (all T1/T2 employment columns NULL, saved via
+  // the old update_employment) stays readable — nothing is fabricated.
+  test("a historical applicant without T2 answers shows 'Nicht angegeben' for them, and documents/workflow stay reachable", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const { applicantId } = await createSyntheticApplicant(serviceClient);
+    tracker.track(applicantId);
+    await completeEuApplicantProfile(serviceClient, applicantId);
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants/${applicantId}`);
+
+    const employment = page.locator("section", { has: page.getByRole("heading", { name: "Beschäftigung", exact: true }) });
+    const row = (label: string) => employment.locator("div", { has: page.locator("dt", { hasText: label }) }).locator("dd");
+
+    await expect(row("Aktueller Status")).toHaveText("Hauptbeschäftigung");
+    await expect(employment.locator("div", { has: page.locator("dt", { hasText: /^Arbeitgeber$/ }) }).locator("dd")).toHaveText(
+      "Nicht angegeben",
+    );
+    await expect(row("Beschäftigungsumfang")).toHaveText("Nicht angegeben");
+    await expect(row("Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)")).toHaveText("Nicht angegeben");
+    await expect(employment.getByText("Kunde / Einsatzbetrieb")).toHaveCount(0);
+    await expect(employment.locator("div", { has: page.locator("dt", { hasText: /^Kurzfristige Beschäftigung$/ }) }).locator("dd")).toHaveText(
+      "Nicht angegeben",
+    );
+    await expect(employment.getByText(/Kurzfristige Beschäftigung im Jahr/)).toHaveCount(0);
+
+    // Documents and the workflow card are still on the page and usable.
+    await expect(page.getByRole("heading", { name: "Prüfstatus" })).toBeVisible();
+    const documents = page.locator("section", { has: page.getByRole("heading", { name: "Dokumente" }) });
+    await expect(documents.getByText("Fehlende Dokumente:")).toBeVisible();
+    await expect(documents.getByText("Infektionsschutzbelehrung", { exact: true })).toBeVisible();
+    await expect(documents.getByRole("button", { name: "Nachreichung anfordern" })).toBeVisible();
+    await expect(documents.getByRole("button", { name: "Kommunikationsverlauf" })).toBeVisible();
   });
 
   // Both not-found tests assert the rendered UI, not response.status().
