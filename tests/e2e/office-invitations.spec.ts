@@ -201,6 +201,12 @@ test.describe("Office Einladungen", () => {
     await page.goto(`/office/invitations?category=awaiting_release&q=${encodeURIComponent(resourceId)}`);
     await expect(page.getByText(`zvoove-ID ${resourceId}`)).toBeVisible();
 
+    // Back to the unfiltered search for this exact candidate before deciding. Once dismissed the
+    // candidate legitimately leaves the "Wartet auf Freigabe" category, which would remove the row
+    // (and the success notice shown on it) from a category-filtered list during the refresh.
+    await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+    await expect(row.getByRole("button", { name: "Nicht erforderlich" })).toBeVisible();
+
     // Cancel does nothing.
     await row.getByRole("button", { name: "Nicht erforderlich" }).click();
     await expect(page.getByRole("heading", { name: "Als nicht erforderlich markieren?" })).toBeVisible();
