@@ -117,7 +117,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_detail_v2", {
     for (const key of Object.keys(old)) {
       expect(next[key], key).toEqual(old[key]);
     }
-    expect(Object.keys(next).length).toBe(Object.keys(old).length + 10);
+    expect(Object.keys(next).length).toBe(Object.keys(old).length + 11);
     expect(next.current_status).toBe("working_student");
   });
 

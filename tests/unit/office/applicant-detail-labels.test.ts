@@ -60,6 +60,24 @@ describe("formatGenderLabel", () => {
   });
 });
 
+describe("formatMaritalStatusLabel — Ledig / Sonstiges and the retired Geschieden", () => {
+  test("the canonical stored value Ledig is labelled Ledig / Sonstiges", () => {
+    expect(formatMaritalStatusLabel("Ledig")).toBe("Ledig / Sonstiges");
+    expect(formatMaritalStatusLabel("single")).toBe("Ledig / Sonstiges");
+  });
+
+  test("a historical Geschieden (and the legacy English divorced) stays readable as Geschieden", () => {
+    expect(formatMaritalStatusLabel("Geschieden")).toBe("Geschieden");
+    expect(formatMaritalStatusLabel("divorced")).toBe("Geschieden");
+  });
+});
+
+describe("formatSecondaryEmploymentTypeLabel — historical full_time", () => {
+  test("full_time is no longer selectable but still labelled Vollzeit", () => {
+    expect(formatSecondaryEmploymentTypeLabel("full_time")).toBe("Vollzeit");
+  });
+});
+
 describe("formatMaritalStatusLabel", () => {
   test("a legacy English value is resolved", () => {
     expect(formatMaritalStatusLabel("married")).toBe("Verheiratet");

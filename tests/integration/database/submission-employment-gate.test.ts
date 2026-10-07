@@ -175,7 +175,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
 
       test("true without a type blocks", async () => {
         const id = await newApplicant({ hasSecondaryEmployment: true, secondaryEmploymentType: "short_term" });
-        await sql("update public.applicant_profiles set secondary_employment_type = null where applicant_id = $1", [id]);
+        // The employer name may only exist alongside a type (CHECK), so both go.
+        await sql(
+          "update public.applicant_profiles set secondary_employment_type = null, secondary_employer_name = null where applicant_id = $1",
+          [id],
+        );
         await expectRefused(id, "employment_incomplete");
       });
 

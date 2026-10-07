@@ -46,6 +46,7 @@ const EMPTY_INITIAL_VALUES: EmploymentFormValues = {
   hasSecondaryEmployment: "",
   secondaryEmploymentType: "",
   secondaryEmploymentOther: "",
+  secondaryEmployerName: "",
   apprenticeshipCompanyName: "",
   currentEmployerName: "",
   currentEmploymentType: "",
@@ -103,6 +104,12 @@ function renderForm(
   );
 }
 
+const SECONDARY_EMPLOYER_LABEL = /^Name des Arbeitgebers \/ Ausbildungsbetriebs\s*\*?$/;
+
+function secondaryTypeSelect() {
+  return screen.getByLabelText("Art der bestehenden Beschäftigung", { exact: false });
+}
+
 function currentStatusSelect() {
   return screen.getByLabelText("Aktueller Status", { exact: false });
 }
@@ -125,8 +132,15 @@ function shortTermSelect(year = DATE_CONTEXT.year) {
 // employer/Beschäftigungsumfang when shown, Vorbeschäftigung "Nein",
 // Kurzfristige Beschäftigung "Nein"), so the pre-T2 tests below keep
 // exercising exactly what they did before.
-async function answerT2Questions(user: ReturnType<typeof userEvent.setup>) {
-  const employer = screen.queryByLabelText("Name des Arbeitgebers", { exact: false });
+async function answerT2Questions(
+  user: ReturnType<typeof userEvent.setup>,
+  { secondaryEmployer = true }: { secondaryEmployer?: boolean } = {},
+) {
+  const secondary = screen.queryByLabelText(SECONDARY_EMPLOYER_LABEL);
+  if (secondaryEmployer && secondary && (secondary as HTMLInputElement).value === "") {
+    await user.type(secondary, "Nebenjob GmbH");
+  }
+  const employer = screen.queryByLabelText(/^Name des Arbeitgebers\s*\*?$/);
   if (employer && (employer as HTMLInputElement).value === "") {
     await user.type(employer, "Beispiel GmbH");
   }
@@ -329,7 +343,6 @@ describe("EmploymentForm — secondary employment", () => {
     ["mini_job", "Minijob"],
     ["short_term", "Kurzfristige Beschäftigung"],
     ["part_time", "Teilzeit"],
-    ["full_time", "Vollzeit"],
     ["other", "Sonstiges"],
   ])("secondary employment type option %s (%s) is selectable", async (value, label) => {
     const user = userEvent.setup();
@@ -415,6 +428,218 @@ describe("EmploymentForm — secondary employment", () => {
     expect(mockedSaveAction).toHaveBeenCalledWith(
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: "mini_job", secondaryEmploymentOther: "" }),
+      DATE_CONTEXT.year,
+    );
+  });
+});
+
+describe("EmploymentForm — Nebenbeschäftigung: Vollzeit removed, employer / training company added", () => {
+  test("Vollzeit is not offered as an existing-employment type", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    const labels = Array.from((secondaryTypeSelect() as HTMLSelectElement).options)
+      .map((option) => option.textContent)
+      .filter((text) => text !== "Bitte wählen");
+    expect(labels).toEqual(["Minijob", "Kurzfristige Beschäftigung", "Teilzeit", "Sonstiges"]);
+  });
+
+  test("the Hauptbeschäftigung's own Vollzeit/Teilzeit choice is unaffected", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    const scope = screen.getByLabelText("Beschäftigungsumfang", { exact: false }) as HTMLSelectElement;
+    expect(Array.from(scope.options).map((o) => o.textContent)).toContain("Vollzeit");
+  });
+
+  test("the employer field is hidden until a type is selected, and never for 'Nein'", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    expect(screen.queryByLabelText(SECONDARY_EMPLOYER_LABEL)).not.toBeInTheDocument();
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    expect(screen.queryByLabelText(SECONDARY_EMPLOYER_LABEL)).not.toBeInTheDocument();
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    expect(screen.queryByLabelText(SECONDARY_EMPLOYER_LABEL)).not.toBeInTheDocument();
+
+    await user.selectOptions(secondaryTypeSelect(), "Minijob");
+    expect(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL)).toBeRequired();
+  });
+
+  test("the employer field follows the type (and the optional 'Sonstige' text) in the DOM", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await user.selectOptions(secondaryTypeSelect(), "Sonstiges");
+    const typeEl = secondaryTypeSelect();
+    const other = screen.getByLabelText("Sonstige Beschäftigungsart", { exact: false });
+    const employer = screen.getByLabelText(SECONDARY_EMPLOYER_LABEL);
+    expect(typeEl.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(other.compareDocumentPosition(employer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("a typed secondary employment cannot be saved without the employer name", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await user.selectOptions(secondaryTypeSelect(), "Teilzeit");
+    await answerT2Questions(user, { secondaryEmployer: false });
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    expect(
+      await screen.findByText("Bitte geben Sie den Namen des Arbeitgebers bzw. Ausbildungsbetriebs ein."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("a whitespace-only employer name is rejected", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await user.selectOptions(secondaryTypeSelect(), "Teilzeit");
+    await user.type(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL), "   ");
+    await answerT2Questions(user, { secondaryEmployer: false });
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    expect(
+      await screen.findByText("Bitte geben Sie den Namen des Arbeitgebers bzw. Ausbildungsbetriebs ein."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("more than 100 characters is rejected", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await user.selectOptions(secondaryTypeSelect(), "Teilzeit");
+    fireEvent.change(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL), { target: { value: "a".repeat(101) } });
+    await answerT2Questions(user, { secondaryEmployer: false });
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    expect(await screen.findByText("Bitte geben Sie höchstens 100 Zeichen ein.")).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("changing between supported types keeps the entered employer name and saves it", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await user.selectOptions(secondaryTypeSelect(), "Minijob");
+    await user.type(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL), "Nebenjob GmbH");
+    await user.selectOptions(secondaryTypeSelect(), "Teilzeit");
+
+    expect(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL)).toHaveValue("Nebenjob GmbH");
+    await answerT2Questions(user);
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ secondaryEmploymentType: "part_time", secondaryEmployerName: "Nebenjob GmbH" }),
+      DATE_CONTEXT.year,
+    );
+  });
+
+  test("switching to 'Nein' clears the employer name — it is not sent and stays cleared if 'Ja' is picked again", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await user.selectOptions(secondaryTypeSelect(), "Minijob");
+    await user.type(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL), "Stale GmbH");
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    expect(screen.queryByLabelText(SECONDARY_EMPLOYER_LABEL)).not.toBeInTheDocument();
+
+    await answerT2Questions(user);
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ secondaryEmployerName: "", secondaryEmploymentType: "" }),
+      DATE_CONTEXT.year,
+    );
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await user.selectOptions(secondaryTypeSelect(), "Minijob");
+    expect(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL)).toHaveValue("");
+  });
+
+  test("resume restores a saved employer name", () => {
+    renderForm({
+      initialValues: {
+        ...EMPTY_INITIAL_VALUES,
+        currentStatus: "job_seeking",
+        hasSecondaryEmployment: "yes",
+        secondaryEmploymentType: "short_term",
+        secondaryEmployerName: "Nebenjob GmbH",
+      },
+    });
+
+    expect(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL)).toHaveValue("Nebenjob GmbH");
+  });
+
+  test("the Hauptbeschäftigung employer and the secondary employer are separate fields", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+    await user.selectOptions(secondaryTypeSelect(), "Minijob");
+
+    const main = screen.getByLabelText(/^Name des Arbeitgebers\s*\*?$/);
+    const secondary = screen.getByLabelText(SECONDARY_EMPLOYER_LABEL);
+    expect(main).not.toBe(secondary);
+    await user.type(main, "Haupt GmbH");
+    expect(secondary).toHaveValue("");
+  });
+
+  test("a historical stored Vollzeit is shown as 'bitte neu auswählen' and must be replaced before saving", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm({
+      initialValues: {
+        ...EMPTY_INITIAL_VALUES,
+        currentStatus: "job_seeking",
+        hasSecondaryEmployment: "yes",
+        secondaryEmploymentType: "full_time",
+        secondaryEmployerName: "",
+      },
+    });
+
+    expect(secondaryTypeSelect()).toHaveValue("full_time");
+    expect(screen.getByText("Vollzeit (bitte neu auswählen)")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(SECONDARY_EMPLOYER_LABEL), "Alter Arbeitgeber");
+    await answerT2Questions(user);
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    expect(
+      await screen.findByText("Bitte wählen Sie die Art der bestehenden Beschäftigung aus."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+
+    await user.selectOptions(secondaryTypeSelect(), "Teilzeit");
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ secondaryEmploymentType: "part_time", secondaryEmployerName: "Alter Arbeitgeber" }),
       DATE_CONTEXT.year,
     );
   });
@@ -832,14 +1057,14 @@ describe("EmploymentForm (T2) — Hauptbeschäftigung and Werkstudent", () => {
     renderForm();
 
     await user.selectOptions(currentStatusSelect(), "Werkstudent");
-    expect(screen.getByLabelText("Name des Arbeitgebers", { exact: false })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Name des Arbeitgebers\s*\*?$/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Beschäftigungsumfang", { exact: false })).not.toBeInTheDocument();
     expect(screen.queryByTestId("document-upload-row")).not.toBeInTheDocument();
     expect(screen.queryByText("Der Upload wird vorbereitet …")).not.toBeInTheDocument();
     expect(mockedPersistCurrentStatusAction).not.toHaveBeenCalled();
 
     await user.selectOptions(secondaryEmploymentSelect(), "Nein");
-    await user.type(screen.getByLabelText("Name des Arbeitgebers", { exact: false }), "Werk AG");
+    await user.type(screen.getByLabelText(/^Name des Arbeitgebers\s*\*?$/), "Werk AG");
     await user.selectOptions(agencySelect(), "Nein");
     await user.selectOptions(shortTermSelect(), "Nein");
     await user.click(screen.getByRole("button", SAVE));
@@ -861,14 +1086,14 @@ describe("EmploymentForm (T2) — Hauptbeschäftigung and Werkstudent", () => {
     renderForm();
 
     await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
-    await user.type(screen.getByLabelText("Name des Arbeitgebers", { exact: false }), "Alt GmbH");
+    await user.type(screen.getByLabelText(/^Name des Arbeitgebers\s*\*?$/), "Alt GmbH");
     await user.selectOptions(screen.getByLabelText("Beschäftigungsumfang", { exact: false }), "Teilzeit");
 
     await user.selectOptions(currentStatusSelect(), "Arbeitssuchend");
-    expect(screen.queryByLabelText("Name des Arbeitgebers", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Name des Arbeitgebers\s*\*?$/)).not.toBeInTheDocument();
 
     await user.selectOptions(currentStatusSelect(), "Hauptbeschäftigung");
-    expect(screen.getByLabelText("Name des Arbeitgebers", { exact: false })).toHaveValue("");
+    expect(screen.getByLabelText(/^Name des Arbeitgebers\s*\*?$/)).toHaveValue("");
     expect(screen.getByLabelText("Beschäftigungsumfang", { exact: false })).toHaveValue("");
   });
 });
@@ -1125,7 +1350,7 @@ describe("EmploymentForm (T2) — resume restores saved answers", () => {
     });
 
     expect(currentStatusSelect()).toHaveValue("employed");
-    expect(screen.getByLabelText("Name des Arbeitgebers", { exact: false })).toHaveValue("Beispiel GmbH");
+    expect(screen.getByLabelText(/^Name des Arbeitgebers\s*\*?$/)).toHaveValue("Beispiel GmbH");
     expect(screen.getByLabelText("Beschäftigungsumfang", { exact: false })).toHaveValue("part_time");
     expect(agencySelect()).toHaveValue("yes");
     expect(screen.getByLabelText("Beschäftigt von", { exact: false })).toHaveValue("2025-03-01");

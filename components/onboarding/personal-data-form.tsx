@@ -14,6 +14,7 @@ import {
   GENDER_OPTIONS,
   MARITAL_STATUS_OPTIONS,
   SALUTATION_OPTIONS,
+  maritalStatusFallbackLabel,
 } from "@/lib/onboarding/personal-data-options";
 import { buildCountryOptions, buildNationalityOptions } from "@/lib/data/country-utils";
 import { savePersonalDataAction } from "@/app/onboarding/[resumeTokenId]/personal-data/actions";
@@ -76,7 +77,7 @@ export function PersonalDataForm({
       withUnknownValueFallback(
         MARITAL_STATUS_OPTIONS,
         initialValues.maritalStatus,
-        fallbackSelectOption,
+        (value) => ({ value, label: maritalStatusFallbackLabel(value) }),
       ),
     [initialValues.maritalStatus],
   );

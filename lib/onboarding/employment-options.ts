@@ -64,15 +64,34 @@ export const HAS_SECONDARY_EMPLOYMENT_OPTIONS: EmploymentOption[] = [
   { value: "yes", label: "Ja" },
 ];
 
-// Matches the five values of the secondary_employment_type_enum
-// database enum (Ticket 5.11.2) exactly.
+// Choices offered for NEW input of "Art der bestehenden Beschäftigung".
+// The database enum secondary_employment_type_enum (Ticket 5.11.2) still
+// contains "full_time" for historical rows, but Vollzeit is no longer
+// offered or accepted for a Nebenbeschäftigung — see
+// SECONDARY_EMPLOYMENT_TYPE_DISPLAY_OPTIONS for how it stays readable.
 export const SECONDARY_EMPLOYMENT_TYPE_OPTIONS: EmploymentOption[] = [
   { value: "mini_job", label: "Minijob" },
   { value: "short_term", label: "Kurzfristige Beschäftigung" },
   { value: "part_time", label: "Teilzeit" },
-  { value: "full_time", label: "Vollzeit" },
   { value: "other", label: "Sonstiges" },
 ];
+
+// Read-only contexts (Review, Office, Lohn, XLSX) label every value the
+// database can hold, including the retired "full_time". Never used for
+// input validation.
+export const SECONDARY_EMPLOYMENT_TYPE_DISPLAY_OPTIONS: EmploymentOption[] = [
+  ...SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
+  { value: "full_time", label: "Vollzeit" },
+];
+
+// Applicant form only: a stored, no-longer-offered type stays visible but
+// must be replaced before the next save (the schema rejects it; it is
+// never silently converted).
+export function secondaryEmploymentTypeFallbackLabel(value: string): string {
+  return value === "full_time"
+    ? "Vollzeit (bitte neu auswählen)"
+    : `${value} (gespeicherter Wert)`;
+}
 
 // T2: Vollzeit/Teilzeit of a Hauptbeschäftigung — matches
 // current_employment_type_enum (T1) exactly. Deliberately separate from

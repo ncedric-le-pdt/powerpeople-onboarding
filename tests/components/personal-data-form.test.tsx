@@ -204,7 +204,7 @@ describe("PersonalDataForm", () => {
     await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
   });
 
-  test("marital status offers exactly Ledig, Verheiratet, Geschieden", () => {
+  test("marital status offers exactly Ledig / Sonstiges and Verheiratet — Geschieden is gone", () => {
     renderForm();
 
     const select = screen.getByLabelText("Familienstand", { exact: false }) as HTMLSelectElement;
@@ -212,7 +212,68 @@ describe("PersonalDataForm", () => {
       .map((option) => option.textContent)
       .filter((text) => text !== "Bitte wählen");
 
-    expect(optionLabels).toEqual(["Ledig", "Verheiratet", "Geschieden"]);
+    expect(optionLabels).toEqual(["Ledig / Sonstiges", "Verheiratet"]);
+    expect(optionLabels).not.toContain("Geschieden");
+  });
+
+  test("the Ledig / Sonstiges option still carries the canonical stored value Ledig", () => {
+    renderForm();
+
+    const select = screen.getByLabelText("Familienstand", { exact: false }) as HTMLSelectElement;
+    const option = Array.from(select.options).find((o) => o.textContent === "Ledig / Sonstiges");
+    expect(option?.value).toBe("Ledig");
+  });
+
+  test("selecting Ledig / Sonstiges saves the canonical value Ledig", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm();
+
+    await fillAllRequiredFields(user);
+    await user.selectOptions(screen.getByLabelText("Familienstand", { exact: false }), "Ledig / Sonstiges");
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ maritalStatus: "Ledig" }),
+    );
+  });
+
+  test("a historical stored Geschieden is shown as 'bitte neu auswählen' and cannot be re-saved unchanged", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      firstName: "Anaïs",
+      lastName: "Testperson",
+      dateOfBirth: "1990-05-15",
+      placeOfBirth: "Berlin",
+      countryOfBirth: "Deutschland",
+      nationality: "Deutschland",
+      salutation: "Herr",
+      gender: "Männlich",
+      maritalStatus: "Geschieden",
+      branch: "Mannheim",
+    });
+
+    const select = screen.getByLabelText("Familienstand", { exact: false }) as HTMLSelectElement;
+    expect(select).toHaveValue("Geschieden");
+    expect(screen.getByText("Geschieden (bitte neu auswählen)")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+    expect(
+      await screen.findByText("Bitte wählen Sie eine gültige Option aus."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+
+    // Once a currently offered choice is picked, the save goes through.
+    mockedSaveAction.mockResolvedValue({ success: true });
+    await user.selectOptions(select, "Verheiratet");
+    await user.click(screen.getByRole("button", { name: "Speichern und weiter" }));
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ maritalStatus: "Verheiratet" }),
+    );
   });
 
   test("removed marital-status options (e.g. Verwitwet) are absent from the new choice list", () => {

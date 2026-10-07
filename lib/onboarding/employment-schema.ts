@@ -13,6 +13,7 @@ import { priorAgencyWindowStart } from "@/lib/utils/berlin-date";
 const MAX_OTHER_CURRENT_STATUS_LENGTH = 100;
 const MAX_SECONDARY_EMPLOYMENT_OTHER_LENGTH = 100;
 const MAX_APPRENTICESHIP_COMPANY_NAME_LENGTH = 100;
+const MAX_SECONDARY_EMPLOYER_NAME_LENGTH = 100;
 // Same 100-character limit the T1 CHECK constraints / update_employment_v2
 // enforce for the employer and agency text fields.
 const MAX_EMPLOYMENT_TEXT_LENGTH = 100;
@@ -141,6 +142,12 @@ export function createEmploymentSchema(context: EmploymentDateContext) {
       // secondaryEmploymentType is "other" (see the superRefine below).
       secondaryEmploymentOther: optionalText(MAX_SECONDARY_EMPLOYMENT_OTHER_LENGTH),
 
+      // Employer / training company of the existing employment. Optional
+      // at the per-field level — required only while hasSecondaryEmployment
+      // is "yes" AND a type is selected (see the superRefine below).
+      // Separate from currentEmployerName/apprenticeshipCompanyName.
+      secondaryEmployerName: optionalText(MAX_SECONDARY_EMPLOYER_NAME_LENGTH),
+
       // Optional at the per-field level — required only when
       // currentStatus is "apprentice" (see the superRefine below).
       apprenticeshipCompanyName: optionalText(MAX_APPRENTICESHIP_COMPANY_NAME_LENGTH),
@@ -205,6 +212,18 @@ export function createEmploymentSchema(context: EmploymentDateContext) {
           code: z.ZodIssueCode.custom,
           message: "Bitte wählen Sie die Art der bestehenden Beschäftigung aus.",
           path: ["secondaryEmploymentType"],
+        });
+      }
+
+      if (
+        values.hasSecondaryEmployment === "yes" &&
+        values.secondaryEmploymentType !== "" &&
+        values.secondaryEmployerName === ""
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Bitte geben Sie den Namen des Arbeitgebers bzw. Ausbildungsbetriebs ein.",
+          path: ["secondaryEmployerName"],
         });
       }
 
@@ -352,6 +371,7 @@ export type EmploymentPayload = {
   hasSecondaryEmployment: boolean;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
+  secondaryEmployerName: string | null;
   apprenticeshipCompanyName: string | null;
   // T2 (update_employment_v2)
   currentEmployerName: string | null;
@@ -407,6 +427,12 @@ export function toEmploymentPayload(
     secondaryEmploymentOther:
       secondaryEmploymentType === "other" && values.secondaryEmploymentOther !== ""
         ? values.secondaryEmploymentOther
+        : null,
+    // Only while a typed Nebenbeschäftigung is answered; a stale value left
+    // in form state after switching to "no" is never sent.
+    secondaryEmployerName:
+      secondaryEmploymentType !== null && values.secondaryEmployerName !== ""
+        ? values.secondaryEmployerName
         : null,
     apprenticeshipCompanyName:
       values.currentStatus === "apprentice" && values.apprenticeshipCompanyName !== ""

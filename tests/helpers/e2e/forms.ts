@@ -102,6 +102,8 @@ export type EmploymentInput = {
   hasSecondaryEmployment: "Ja" | "Nein";
   secondaryEmploymentType?: string;
   secondaryEmploymentOther?: string;
+  // Employer / training company of the Nebenbeschäftigung (required once a type is chosen).
+  secondaryEmployerName?: string;
   // T2 — Hauptbeschäftigung/Werkstudent employer, Beschäftigungsumfang.
   currentEmployerName?: string;
   currentEmploymentType?: "Vollzeit" | "Teilzeit";
@@ -139,8 +141,13 @@ export async function fillEmploymentStep(page: Page, input: EmploymentInput): Pr
       .getByLabel("Sonstige Beschäftigungsart", { exact: false })
       .fill(input.secondaryEmploymentOther);
   }
+  if (input.secondaryEmployerName) {
+    await page
+      .getByLabel("Name des Arbeitgebers / Ausbildungsbetriebs", { exact: false })
+      .fill(input.secondaryEmployerName);
+  }
   if (input.currentEmployerName) {
-    await page.getByLabel("Name des Arbeitgebers", { exact: false }).fill(input.currentEmployerName);
+    await page.getByLabel(/^Name des Arbeitgebers\s*\*?$/).fill(input.currentEmployerName);
   }
   if (input.currentEmploymentType) {
     await page

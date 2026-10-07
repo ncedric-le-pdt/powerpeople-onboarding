@@ -22,6 +22,7 @@ function profile(overrides: Partial<LohnApplicantProfile> = {}): LohnApplicantPr
     hasSecondaryEmployment: false,
     secondaryEmploymentType: null,
     secondaryEmploymentOther: null,
+    secondaryEmployerName: null,
     hadTempAgencyEmployment18m: false,
     priorAgencyEmployerName: null,
     priorAgencyFrom: null,
@@ -332,6 +333,33 @@ describe("Beschäftigung", () => {
       );
       expect(rowValue("Beschäftigung", "Art der Nebenbeschäftigung")).toBe("Sonstiges");
       expect(rowValue("Beschäftigung", "Sonstige Nebenbeschäftigung")).toBe("Nachhilfe");
+    });
+
+    test("true with a type: the employer / training company row; historical full_time reads Vollzeit with Nicht angegeben", () => {
+      const { unmount } = render(
+        <LohnApplicantProfileSection
+          profile={profile({ hasSecondaryEmployment: true, secondaryEmploymentType: "part_time", secondaryEmployerName: "Neben GmbH" })}
+        />,
+      );
+      expect(rowValue("Beschäftigung", "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)")).toBe("Neben GmbH");
+      unmount();
+      render(
+        <LohnApplicantProfileSection
+          profile={profile({ hasSecondaryEmployment: true, secondaryEmploymentType: "full_time", secondaryEmployerName: null })}
+        />,
+      );
+      expect(rowValue("Beschäftigung", "Art der Nebenbeschäftigung")).toBe("Vollzeit");
+      expect(rowValue("Beschäftigung", "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)")).toBe("Nicht angegeben");
+    });
+
+    test("false / NULL: no employer row and a stale stored name is suppressed", () => {
+      render(
+        <LohnApplicantProfileSection
+          profile={profile({ hasSecondaryEmployment: false, secondaryEmploymentType: "mini_job", secondaryEmployerName: "stale GmbH" })}
+        />,
+      );
+      expect(hasRow("Beschäftigung", "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)")).toBe(false);
+      expect(screen.queryByText("stale GmbH")).toBeNull();
     });
 
     test("a short_term Nebenbeschäftigung is not confused with the annual kurzfristige Beschäftigung question", () => {

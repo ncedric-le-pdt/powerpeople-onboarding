@@ -66,6 +66,7 @@ export type OfficeApplicantDetail = {
   hasSecondaryEmployment: boolean | null;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
+  secondaryEmployerName: string | null;
   apprenticeshipCompanyName: string | null;
   // T1/T2 employment answers. NULL for every applicant who answered the
   // Employment step before T2 (never backfilled) — "not answered", not "no".
@@ -152,6 +153,7 @@ type OfficeGetApplicantDetailRpcRow = {
   has_secondary_employment: boolean | null;
   secondary_employment_type: string | null;
   secondary_employment_other: string | null;
+  secondary_employer_name: string | null;
   apprenticeship_company_name: string | null;
   current_employer_name: string | null;
   current_employment_type: OfficeApplicantCurrentEmploymentType | null;
@@ -250,6 +252,7 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     hasSecondaryEmployment: row.has_secondary_employment,
     secondaryEmploymentType: row.secondary_employment_type,
     secondaryEmploymentOther: row.secondary_employment_other,
+    secondaryEmployerName: row.secondary_employer_name,
     apprenticeshipCompanyName: row.apprenticeship_company_name,
     currentEmployerName: row.current_employer_name,
     currentEmploymentType: row.current_employment_type,

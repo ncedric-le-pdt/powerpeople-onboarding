@@ -185,6 +185,9 @@ export function berlinTodayForTest(now: Date = new Date()): { iso: string; year:
 export type EmploymentV2Overrides = EmploymentOverrides &
   Partial<{
     currentEmployerName: string | null;
+    // Employer of the Nebenbeschäftigung. Left undefined it defaults to a
+    // valid name whenever a typed secondary employment is saved.
+    secondaryEmployerName: string | null;
     currentEmploymentType: string | null;
     hadTempAgencyEmployment18m: boolean | null;
     priorAgencyEmployerName: string | null;
@@ -217,6 +220,12 @@ export async function saveValidEmploymentV2(
   overrides: EmploymentV2Overrides = {},
 ) {
   const values = { ...DEFAULT_EMPLOYMENT, ...DEFAULT_EMPLOYMENT_V2, ...overrides };
+  const secondaryEmployerName =
+    "secondaryEmployerName" in overrides
+      ? overrides.secondaryEmployerName
+      : values.hasSecondaryEmployment && values.secondaryEmploymentType
+        ? "Nebenarbeitgeber GmbH"
+        : null;
   const year =
     values.shortTermEmploymentYear === undefined ? berlinTodayForTest().year : values.shortTermEmploymentYear;
   return client.rpc("update_employment_v2", {
@@ -238,6 +247,7 @@ export async function saveValidEmploymentV2(
     p_had_short_term_employment_this_year: values.hadShortTermEmploymentThisYear,
     p_short_term_employment_days: values.shortTermEmploymentDays,
     p_short_term_employment_year: year,
+    p_secondary_employer_name: secondaryEmployerName,
   });
 }
 

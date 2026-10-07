@@ -66,7 +66,7 @@ test.describe("Employment questionnaire v2 (T2)", () => {
     await expect(page.getByText("Bitte geben Sie die Anzahl der Tage ein.")).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/employment$`));
 
-    await page.getByLabel("Name des Arbeitgebers", { exact: false }).fill("Beispiel GmbH");
+    await page.getByLabel(/^Name des Arbeitgebers\s*\*?$/).fill("Beispiel GmbH");
     await page.getByLabel("Beschäftigungsumfang", { exact: false }).selectOption({ label: "Vollzeit" });
     await page.getByLabel("Name des Personaldienstleistungsunternehmens", { exact: false }).fill("Zeitarbeit AG");
     const from = (await dbPool.query("select ($1::date - 60)::text as d", [today])).rows[0].d as string;
@@ -102,7 +102,7 @@ test.describe("Employment questionnaire v2 (T2)", () => {
     // Resume: every answer is restored.
     await page.goto(`/onboarding/${applicant.resumeTokenId}/employment`);
     await expect(page.getByLabel("Aktueller Status", { exact: false })).toHaveValue("employed");
-    await expect(page.getByLabel("Name des Arbeitgebers", { exact: false })).toHaveValue("Beispiel GmbH");
+    await expect(page.getByLabel(/^Name des Arbeitgebers\s*\*?$/)).toHaveValue("Beispiel GmbH");
     await expect(page.getByLabel("Beschäftigungsumfang", { exact: false })).toHaveValue("full_time");
     await expect(agencySelect(page)).toHaveValue("yes");
     await expect(page.getByLabel("Beschäftigt bis", { exact: false })).toHaveValue(today);
@@ -142,7 +142,7 @@ test.describe("Employment questionnaire v2 (T2)", () => {
     await expect(page.getByLabel("Beschäftigungsumfang", { exact: false })).toHaveCount(0);
     await expect(page.getByText(/Immatrikulationsbescheinigung|Schulbescheinigung/)).toHaveCount(0);
 
-    await page.getByLabel("Name des Arbeitgebers", { exact: false }).fill("Werk AG");
+    await page.getByLabel(/^Name des Arbeitgebers\s*\*?$/).fill("Werk AG");
     await secondarySelect(page).selectOption({ label: "Nein" });
     await agencySelect(page).selectOption({ label: "Nein" });
     await shortTermSelect(page, year).selectOption({ label: "Nein" });
@@ -186,11 +186,11 @@ test.describe("Employment questionnaire v2 (T2)", () => {
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/employment$`));
     // Existing answers are kept; the new ones are empty.
     await expect(page.getByLabel("Aktueller Status", { exact: false })).toHaveValue("employed");
-    await expect(page.getByLabel("Name des Arbeitgebers", { exact: false })).toHaveValue("");
+    await expect(page.getByLabel(/^Name des Arbeitgebers\s*\*?$/)).toHaveValue("");
     await expect(agencySelect(page)).toHaveValue("");
     await expect(shortTermSelect(page, year)).toHaveValue("");
 
-    await page.getByLabel("Name des Arbeitgebers", { exact: false }).fill("Beispiel GmbH");
+    await page.getByLabel(/^Name des Arbeitgebers\s*\*?$/).fill("Beispiel GmbH");
     await page.getByLabel("Beschäftigungsumfang", { exact: false }).selectOption({ label: "Teilzeit" });
     await agencySelect(page).selectOption({ label: "Nein" });
     await shortTermSelect(page, year).selectOption({ label: "Nein" });

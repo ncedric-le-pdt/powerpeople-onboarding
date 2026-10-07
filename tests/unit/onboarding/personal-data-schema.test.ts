@@ -137,10 +137,24 @@ describe("personalDataSchema — nationality", () => {
 });
 
 describe("personalDataSchema — marital status", () => {
-  test.each(["Ledig", "Verheiratet", "Geschieden"])("accepts %s", (value) => {
+  test.each(["Ledig", "Verheiratet"])("accepts %s", (value) => {
     expect(personalDataSchema.safeParse({ ...validPayload, maritalStatus: value }).success).toBe(
       true,
     );
+  });
+
+  test("Ledig is still the canonical stored value (only its label changed)", () => {
+    const result = personalDataSchema.safeParse({ ...validPayload, maritalStatus: "Ledig" });
+    expect(result.success && result.data.maritalStatus).toBe("Ledig");
+  });
+
+  test("rejects the retired Geschieden for new input and does not accept the new label as a value", () => {
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, maritalStatus: "Geschieden" }).success,
+    ).toBe(false);
+    expect(
+      personalDataSchema.safeParse({ ...validPayload, maritalStatus: "Ledig / Sonstiges" }).success,
+    ).toBe(false);
   });
 
   test.each(["Verwitwet", "Eingetragene Lebenspartnerschaft", "Getrennt lebend", "Keine Angabe"])(

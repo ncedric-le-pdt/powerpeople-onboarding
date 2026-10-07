@@ -47,7 +47,7 @@ test.describe("EU applicant journey (Deutschland)", () => {
       nationality: "Deutschland",
       salutation: "Frau",
       gender: "Männlich",
-      maritalStatus: "Ledig",
+      maritalStatus: "Ledig / Sonstiges",
       branch: "Mannheim",
     });
     await clickSaveAndContinue(page);

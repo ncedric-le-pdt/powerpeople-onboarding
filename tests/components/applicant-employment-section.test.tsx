@@ -168,6 +168,42 @@ describe("ApplicantEmploymentSection", () => {
       expect(rowValue("Sonstige Nebenbeschäftigung")).toBe("Kellnern");
     });
 
+    test("a typed Nebenbeschäftigung shows its employer / training company, 'Nicht angegeben' for a historical row", () => {
+      const { unmount } = render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hasSecondaryEmployment: true,
+            secondaryEmploymentType: "part_time",
+            secondaryEmployerName: "Neben GmbH",
+          })}
+        />,
+      );
+      expect(rowValue("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)")).toBe("Neben GmbH");
+      unmount();
+
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({ hasSecondaryEmployment: true, secondaryEmploymentType: "full_time" })}
+        />,
+      );
+      expect(rowValue("Art der Nebenbeschäftigung")).toBe("Vollzeit");
+      expect(rowValue("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)")).toBe("Nicht angegeben");
+    });
+
+    test("no employer row for 'Nein' or NULL, and a stale stored name is never shown", () => {
+      render(
+        <ApplicantEmploymentSection
+          detail={buildOfficeApplicantDetail({
+            hasSecondaryEmployment: false,
+            secondaryEmploymentType: "mini_job",
+            secondaryEmployerName: "stale GmbH",
+          })}
+        />,
+      );
+      expect(screen.queryByText("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)")).not.toBeInTheDocument();
+      expect(screen.queryByText("stale GmbH")).not.toBeInTheDocument();
+    });
+
     test("a stored 'short_term' secondary employment stays a Nebenbeschäftigung and is not the annual question", () => {
       render(
         <ApplicantEmploymentSection

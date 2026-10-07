@@ -17,6 +17,7 @@ import {
   EMPLOYER_STATUSES,
   HAS_SECONDARY_EMPLOYMENT_OPTIONS,
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
+  secondaryEmploymentTypeFallbackLabel,
   YES_NO_OPTIONS,
 } from "@/lib/onboarding/employment-options";
 import { priorAgencyWindowStart } from "@/lib/utils/berlin-date";
@@ -136,7 +137,7 @@ export function EmploymentForm({
       withUnknownValueFallback(
         SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
         initialValues.secondaryEmploymentType,
-        fallbackSelectOption,
+        (value) => ({ value, label: secondaryEmploymentTypeFallbackLabel(value) }),
       ),
     [initialValues.secondaryEmploymentType],
   );
@@ -175,6 +176,10 @@ export function EmploymentForm({
   const showSecondaryEmploymentType = hasSecondaryEmployment === "yes";
   const showSecondaryEmploymentOther =
     showSecondaryEmploymentType && secondaryEmploymentType === "other";
+  // Visible exactly while a Nebenbeschäftigung with a selected type is
+  // answered; independent of currentEmployerName/apprenticeshipCompanyName.
+  const showSecondaryEmployerName =
+    showSecondaryEmploymentType && (secondaryEmploymentType ?? "") !== "";
   const showCurrentEmployerName = EMPLOYER_STATUSES.has(currentStatus ?? "");
   const showCurrentEmploymentType = currentStatus === "employed";
   const showPriorAgencyDetails = hadTempAgencyEmployment18m === "yes";
@@ -332,6 +337,16 @@ export function EmploymentForm({
       setValue("secondaryEmploymentOther", "", { shouldValidate: false });
     }
   }, [showSecondaryEmploymentOther, setValue]);
+
+  // Same stale-value concern, for the employer / training company of the
+  // Nebenbeschäftigung. Switching between supported types keeps the entered
+  // name (the field stays visible); answering "Nein" or clearing the type
+  // clears it. The payload and update_employment_v2 enforce this as well.
+  useEffect(() => {
+    if (!showSecondaryEmployerName) {
+      setValue("secondaryEmployerName", "", { shouldValidate: false });
+    }
+  }, [showSecondaryEmployerName, setValue]);
 
   // T2 — same stale-value concern for the employer (only employed /
   // working_student), the Beschäftigungsumfang (only employed), the
@@ -548,6 +563,16 @@ export function EmploymentForm({
           error={errors.secondaryEmploymentOther?.message}
           disabled={isSubmitting}
           {...register("secondaryEmploymentOther")}
+        />
+      )}
+
+      {showSecondaryEmployerName && (
+        <Input
+          label="Name des Arbeitgebers / Ausbildungsbetriebs"
+          required
+          error={errors.secondaryEmployerName?.message}
+          disabled={isSubmitting}
+          {...register("secondaryEmployerName")}
         />
       )}
 
