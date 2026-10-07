@@ -10,36 +10,28 @@ function jsonError(message: string, status: number): Response {
 }
 
 /**
- * Trigger for the fast Zvoove candidate-list discovery cycle (Tickets
- * 2-5, invitation handoff added afterward) — runs
- * runZvooveDiscoveryCycle() (candidate-list discovery/import, then
- * invitation processing), never the changelog's own
- * ingestion/processing/invitation cycle (runZvooveOnboardingCycle,
- * triggered by the separate, now-disabled
- * powerpeople-zvoove-onboarding.timer). A dedicated secret
- * (ZVOOVE_DISCOVERY_CRON_SECRET) keeps the two internal routes
- * independently authenticated, matching this codebase's own
- * one-secret-per-job convention.
+ * Trigger for the Zvoove discovery cycle — runs runZvooveDiscoveryCycle()
+ * (continuity-gated candidate-list discovery/import, then invitation
+ * processing). Authenticated with ZVOOVE_DISCOVERY_CRON_SECRET.
  *
  * Intended to be reached only via the loopback interface (127.0.0.1),
- * by this VM's own systemd timer — see the document-reminder and
- * zvoove-onboarding routes' own comments for why the bearer-secret
- * check below is the primary safeguard, not merely defense-in-depth on
- * an assumed network boundary.
+ * by this VM's own systemd timer. Whether the production nginx
+ * configuration additionally blocks external access to this path could
+ * not be confirmed from this repository, so this route does NOT rely on
+ * network placement: the bearer-secret check below is the primary,
+ * mandatory safeguard.
  *
  * POST, not GET: has a real, side-effecting sequence behind it (may
- * discover/import candidates, may send an invitation email).
+ * discover/stage/import candidates, may send an invitation email).
  *
  * Never logs the bearer secret, and the sweep itself never logs
  * applicant PII (name/email/phone) or a raw Zvoove resource id — only
- * fixed operation-name strings and safe error codes, matching every
- * other internal Zvoove code path.
+ * fixed operation-name strings and safe error codes.
  *
  * Safe under overlapping/concurrent invocations by construction: the
- * sweep's own discover/claim RPCs rely on the same unique-constraint
- * and per-row claim fencing already proven safe under concurrent
- * execution elsewhere in this codebase — this route adds no lock of
- * its own, and none is needed.
+ * sweep's continuity decision is taken under a database row lock, and its
+ * record/claim RPCs rely on unique-constraint and per-row claim fencing —
+ * this route adds no lock of its own, and none is needed.
  */
 export async function POST(request: Request): Promise<Response> {
   const expectedSecret = process.env.ZVOOVE_DISCOVERY_CRON_SECRET;

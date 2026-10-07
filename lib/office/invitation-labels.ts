@@ -17,13 +17,32 @@ export type InvitationStatusPresentation = {
 };
 
 export const INVITATION_CATEGORY_LABELS: Record<InvitationCategory, string> = {
+  awaiting_release: "Wartet auf Freigabe",
   sent: "Versendet",
   pending: "In Bearbeitung",
   invitation_failed: "Versand fehlgeschlagen",
   action_required: "Handlung erforderlich",
+  dismissed: "Nicht erforderlich",
+};
+
+const STAGED_REASON_TEXT: Record<string, string> = {
+  bootstrap: "der zvoove-Abgleich noch keinen vollständigen Durchlauf hatte",
+  continuity_gap: "der zvoove-Abgleich zwischenzeitlich nicht lückenlos lief",
+  legacy_path: "der Kandidat über einen veralteten Abgleichsweg gefunden wurde",
 };
 
 const INBOUND_STATUS_PRESENTATION: Record<string, InvitationStatusPresentation> = {
+  awaiting_release: {
+    label: "Wartet auf Freigabe",
+    tone: "warning",
+    explanation:
+      "Der Kandidat wurde in zvoove gefunden, aber nicht automatisch eingeladen, weil nicht sicher ist, dass er neu ist. „Freigeben“ legt die Bewerbung an und sendet die Einladung. „Nicht erforderlich“ verwirft den Kandidaten ohne Einladung.",
+  },
+  dismissed: {
+    label: "Nicht erforderlich",
+    tone: "neutral",
+    explanation: "Das Office hat entschieden, dass für diesen Kandidaten kein Onboarding nötig ist. Es wird keine Einladung versendet.",
+  },
   discovered: {
     label: "Import läuft",
     tone: "neutral",
@@ -85,6 +104,15 @@ const UNKNOWN_STATE: InvitationStatusPresentation = {
  * state wins once one exists; before that, the inbound (import) state.
  */
 export function describeInvitationStatus(item: OfficeInvitationListItem): InvitationStatusPresentation {
+  if (item.onboardingNotRequired) {
+    return {
+      label: "Onboarding nicht erforderlich",
+      tone: "neutral",
+      explanation:
+        "Das Onboarding wurde im Office als nicht erforderlich markiert. Es gehen keine automatischen Erinnerungen oder weiteren Einladungen mehr raus und es ist kein Export möglich. Bereits versendete E-Mails und vorhandene Daten bleiben unverändert.",
+    };
+  }
+
   switch (item.invitationStatus) {
     case "sent":
       return {
@@ -148,6 +176,12 @@ export function formatInvitationTechnicalState(item: OfficeInvitationListItem): 
     ? `${item.inboundStatus} (${item.inboundErrorCode})`
     : item.inboundStatus;
   const parts = [`Import: ${inbound}`];
+  if (item.stagedReason) {
+    parts.push(`Zurückgehalten: ${item.stagedReason}`);
+  }
+  if (item.onboardingNotRequired) {
+    parts.push("Onboarding: nicht erforderlich");
+  }
   if (item.invitationStatus) {
     const errorCode = item.invitationErrorCode ?? item.latestAttemptErrorCode;
     parts.push(`Einladung: ${item.invitationStatus}${errorCode ? ` (${errorCode})` : ""}`);
@@ -199,6 +233,9 @@ export function canCorrectEmail(item: OfficeInvitationListItem): boolean {
  * invitation. The service enforces all of this again server-side.
  */
 export function canSendInvitation(item: OfficeInvitationListItem): boolean {
+  if (item.onboardingNotRequired) {
+    return false;
+  }
   if (!item.applicantId || item.applicantStatus !== "in_progress" || item.inboundStatus !== "imported") {
     return false;
   }
@@ -218,6 +255,7 @@ export function canSendInvitation(item: OfficeInvitationListItem): boolean {
  */
 export function canEditApplicantEmail(item: OfficeInvitationListItem): boolean {
   return (
+    !item.onboardingNotRequired &&
     item.inboundStatus === "imported" &&
     item.applicantId !== null &&
     item.applicantStatus === "in_progress" &&
@@ -234,6 +272,7 @@ export function canEditApplicantEmail(item: OfficeInvitationListItem): boolean {
  */
 export function canResendInvitation(item: OfficeInvitationListItem): boolean {
   return (
+    !item.onboardingNotRequired &&
     item.invitationStatus === "sent" &&
     item.emailCorrectedAfterSent &&
     getOnboardingPhase(item) === "not_started"
@@ -247,6 +286,7 @@ export function canResendInvitation(item: OfficeInvitationListItem): boolean {
  */
 export function canSendInvitationReminder(item: OfficeInvitationListItem): boolean {
   return (
+    !item.onboardingNotRequired &&
     item.inboundStatus === "imported" &&
     item.applicantId !== null &&
     item.invitationStatus === "sent" &&
@@ -273,4 +313,38 @@ export function emailCorrectionBlockedReason(item: OfficeInvitationListItem): st
     return "Die Einladung wird gerade versendet.";
   }
   return null;
+}
+
+/** A staged candidate waiting for an Office decision. */
+export function isAwaitingRelease(item: OfficeInvitationListItem): boolean {
+  return item.inboundStatus === "awaiting_release";
+}
+
+/** "Freigeben" / "Nicht erforderlich" for a staged candidate. The RPCs re-check state and branch. */
+export function canReleaseOrDismissCandidate(item: OfficeInvitationListItem): boolean {
+  return isAwaitingRelease(item);
+}
+
+/**
+ * "Onboarding nicht erforderlich" for an already imported applicant: only
+ * while still in progress. The RPC additionally refuses anyone who was
+ * exported (and is the authority); submitted/exported applicants need
+ * special handling and are never offered this.
+ */
+export function canMarkOnboardingNotRequired(item: OfficeInvitationListItem): boolean {
+  return (
+    item.inboundStatus === "imported" &&
+    item.applicantId !== null &&
+    item.applicantStatus === "in_progress" &&
+    !item.onboardingNotRequired
+  );
+}
+
+/** Why the candidate was held back, in Office-facing German, or null. */
+export function describeStagedReason(item: OfficeInvitationListItem): string | null {
+  if (!isAwaitingRelease(item) || !item.stagedReason) {
+    return null;
+  }
+  const reason = STAGED_REASON_TEXT[item.stagedReason];
+  return reason ? `Zurückgehalten, weil ${reason}.` : null;
 }

@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { test, expect } from "../helpers/e2e/fixtures";
 import type { TestApplicantTracker } from "../helpers/test-data";
+import { insertPipelineReadyInboundRow } from "../helpers/zvoove-inbound-fixtures";
 
 // Office "Erinnern" (manual Einladungs-Erinnerung). The E2E web server
 // runs with RESEND_API_KEY empty (see playwright.config.ts), so the real
@@ -37,9 +38,7 @@ async function seedInvited(
   lastName: string,
 ) {
   const resourceId = `e2e-erinn-${randomUUID().slice(0, 8)}`;
-  const discovered = (await serviceClient.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }))
-    .data as { id: string }[];
-  const inboundId = discovered[0].id;
+  const inboundId = await insertPipelineReadyInboundRow(dbPool, resourceId);
   seededIds.push(inboundId);
   const claim = (await serviceClient.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })).data as { claim_token: string }[];
   const email = `erinnerung-e2e-${randomUUID()}@example.invalid`;

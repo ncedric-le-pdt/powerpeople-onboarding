@@ -13,7 +13,16 @@ vi.mock("@/lib/zvoove/invitation/processing-service", () => ({
   runZvooveInvitationProcessingPass: (...args: unknown[]) => invitationsMock(...args),
 }));
 
-const NOMINAL_DISCOVERY = { outcome: "completed" as const, listedCount: 1, eligibleCount: 1, processedCount: 1, outcomes: { imported: 1 } };
+const NOMINAL_DISCOVERY = {
+  outcome: "completed" as const,
+  continuity: "healthy" as const,
+  continuityAdvanced: true,
+  listedCount: 1,
+  eligibleCount: 1,
+  stagedCount: 0,
+  processedCount: 1,
+  outcomes: { imported: 1 },
+};
 const NOMINAL_INVITATIONS = { configured: true, reconciledCount: 1, attempted: 1, outcomes: { sent: 1 } };
 
 describe("runZvooveDiscoveryCycle", () => {
@@ -121,7 +130,7 @@ describe("classifyDiscoveryCycle", () => {
     const summary = summaryWith({
       discovery: {
         status: "completed",
-        result: { outcome: "completed", listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} },
+        result: { ...NOMINAL_DISCOVERY, listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} },
       },
     });
     expect(classifyDiscoveryCycle(summary)).toBe("ok");
@@ -131,7 +140,7 @@ describe("classifyDiscoveryCycle", () => {
     const summary = summaryWith({
       discovery: {
         status: "completed",
-        result: { outcome: "completed", listedCount: 1, eligibleCount: 1, processedCount: 1, outcomes: { unexpected_error: 1 } },
+        result: { ...NOMINAL_DISCOVERY, outcomes: { unexpected_error: 1 } },
       },
     });
     expect(classifyDiscoveryCycle(summary)).toBe("ok");
@@ -204,5 +213,63 @@ describe("classifyDiscoveryCycle", () => {
       invitations: { status: "threw", errorName: "Error" },
     });
     expect(classifyDiscoveryCycle(summary)).toBe("unexpected_error");
+  });
+});
+
+describe("classifyDiscoveryCycle — continuity-gated discovery", () => {
+  function summaryWith(discovery: ZvooveDiscoveryCycleSummary["discovery"]): ZvooveDiscoveryCycleSummary {
+    return { discovery, invitations: { status: "completed", result: NOMINAL_INVITATIONS } };
+  }
+
+  test("a sweep that staged candidates (gap / bootstrap) is a healthy 'ok' cycle — staging is the safe outcome, not a failure", () => {
+    for (const continuity of ["gap", "bootstrap"] as const) {
+      expect(
+        classifyDiscoveryCycle(
+          summaryWith({
+            status: "completed",
+            result: { ...NOMINAL_DISCOVERY, continuity, stagedCount: 3, eligibleCount: 0, processedCount: 0, outcomes: {} },
+          }),
+        ),
+      ).toBe("ok");
+    }
+  });
+
+  test.each(["sweep_begin", "sweep_complete"] as const)(
+    "prerequisite_failed at stage %s classifies as discovery_unavailable (never a silent 'ok')",
+    (stage) => {
+      expect(
+        classifyDiscoveryCycle(
+          summaryWith({ status: "completed", result: { outcome: "prerequisite_failed", stage, reason: "UNKNOWN" } }),
+        ),
+      ).toBe("discovery_unavailable");
+    },
+  );
+
+  test("a sweep that listed candidates but did not advance the watermark is explicit: discovery_unavailable, never a silent 'ok'", () => {
+    expect(
+      classifyDiscoveryCycle(
+        summaryWith({ status: "completed", result: { ...NOMINAL_DISCOVERY, continuityAdvanced: false, listedCount: 3 } }),
+      ),
+    ).toBe("discovery_unavailable");
+  });
+
+  test("an empty / unconfigured sweep (nothing listed) is not flagged just because the watermark did not move", () => {
+    expect(
+      classifyDiscoveryCycle(
+        summaryWith({
+          status: "completed",
+          result: { ...NOMINAL_DISCOVERY, continuityAdvanced: false, listedCount: 0, eligibleCount: 0, processedCount: 0, outcomes: {} },
+        }),
+      ),
+    ).toBe("ok");
+  });
+
+  test("the cycle summary carries only counts and fixed codes — no applicant or Zvoove identifiers", async () => {
+    discoveryMock.mockResolvedValueOnce(NOMINAL_DISCOVERY);
+    invitationsMock.mockResolvedValueOnce(NOMINAL_INVITATIONS);
+
+    const serialized = JSON.stringify(await runZvooveDiscoveryCycle());
+
+    expect(serialized).not.toMatch(/@|resource|applicantId|personalnummer|email/i);
   });
 });

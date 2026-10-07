@@ -7,6 +7,7 @@ import { vi } from "vitest";
 const ZVOOVE_HOST = "api.zvoove.cloud";
 
 const CHANGELOG_PATH = "/temp-staffing-de/v3/candidates/changelog";
+const CANDIDATE_LIST_PATH = "/temp-staffing-de/v1/candidates";
 const CANDIDATE_PATH_PATTERN = /^\/temp-staffing-de\/v3\/candidates\/([^/]+)$/;
 
 export type ZvooveCandidateFixture = {
@@ -32,6 +33,7 @@ export class ZvooveFetchStub {
   private readonly changelogPages = new Map<number, unknown>();
   private readonly changelogStatuses = new Map<number, number>();
   private readonly candidates = new Map<string, ZvooveCandidateFixture>();
+  private candidateList: ZvooveCandidateFixture | undefined;
   readonly calls: { path: string }[] = [];
 
   constructor() {
@@ -62,6 +64,19 @@ export class ZvooveFetchStub {
     this.changelogStatuses.set(pageNumber, status);
   }
 
+  /**
+   * Configures the response of GET /temp-staffing-de/v1/candidates (the
+   * fast discovery list). Whichever was configured most recently wins, so a
+   * test can fail one sweep and succeed the next.
+   */
+  setCandidateList(body: unknown): void {
+    this.candidateList = { status: 200, body };
+  }
+
+  setCandidateListStatus(status: number): void {
+    this.candidateList = { status, body: {} };
+  }
+
   setCandidate(resourceId: string, fixture: ZvooveCandidateFixture): void {
     this.candidates.set(resourceId, fixture);
   }
@@ -80,6 +95,7 @@ export class ZvooveFetchStub {
     this.changelogPages.clear();
     this.changelogStatuses.clear();
     this.candidates.clear();
+    this.candidateList = undefined;
     this.calls.length = 0;
   }
 
@@ -92,6 +108,16 @@ export class ZvooveFetchStub {
     }
 
     this.calls.push({ path: url.pathname + url.search });
+
+    if (url.pathname === CANDIDATE_LIST_PATH) {
+      if (!this.candidateList) {
+        throw new Error(
+          "[ZvooveFetchStub] unexpected candidate-list request — no fixture configured via " +
+            "setCandidateList(). Real Zvoove was NOT called.",
+        );
+      }
+      return jsonResponse(this.candidateList.status, this.candidateList.body ?? {});
+    }
 
     if (url.pathname === CHANGELOG_PATH) {
       const pageNumber = Number(url.searchParams.get("PageNumber") ?? "1");

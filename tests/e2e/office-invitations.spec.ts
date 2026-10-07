@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import type { Pool } from "pg";
 import { test, expect } from "../helpers/e2e/fixtures";
+import { insertPipelineReadyInboundRow } from "../helpers/zvoove-inbound-fixtures";
 
 // Office "Einladungen" (Ticket P1-C). Rows are seeded directly in the
 // state the Zvoove pipeline leaves them in. The E2E web server runs
@@ -118,9 +119,7 @@ test.describe("Office Einladungen", () => {
     const rightEmail = `einladungen-richtig-${randomUUID()}@example.invalid`;
 
     // Imported applicant with a pending invitation, through the real RPCs.
-    const discovered = (await serviceClient.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }))
-      .data as { id: string }[];
-    const inboundId = discovered[0].id;
+    const inboundId = await insertPipelineReadyInboundRow(dbPool, resourceId);
     seededIds.push(inboundId);
     const claim = (await serviceClient.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })).data as { claim_token: string }[];
     const imported = (
@@ -146,8 +145,10 @@ test.describe("Office Einladungen", () => {
     await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
     await expect(page.getByText(wrongEmail)).toBeVisible();
 
-    // Clicking the address itself does not open anything.
-    await page.getByText(wrongEmail).click();
+    // Clicking the address itself does not open anything. Click the text at the cell's top-left,
+    // where the address is rendered: the default centre of the (row-height-stretched) cell can
+    // land on the "E-Mail korrigieren" button below it depending on how tall the row is.
+    await page.getByText(wrongEmail).click({ position: { x: 8, y: 8 } });
     await expect(page.getByLabel("Neue E-Mail-Adresse")).toHaveCount(0);
 
     await page.getByRole("button", { name: "E-Mail korrigieren" }).click();
@@ -172,5 +173,180 @@ test.describe("Office Einladungen", () => {
       [inboundId],
     );
     expect(attempts[0].n).toBe(0);
+  });
+
+  test("staged candidates: the list explains why they wait, Nicht erforderlich dismisses after a confirmation, and nothing is imported or sent", async ({
+    page,
+    dbPool,
+  }) => {
+    const resourceId = `e2e-einl-${randomUUID().slice(0, 8)}-stg`;
+    const { rows } = await dbPool.query<{ id: string }>(
+      `insert into public.zvoove_inbound_candidates (zvoove_resource_id, zvoove_office_id, status, staged_reason, staged_at, zvoove_entry_date, discovery_source, discovery_continuity)
+       values ($1, $2, 'awaiting_release', 'continuity_gap', now(), '2026-10-06', 'candidate_list', 'gap') returning id`,
+      [resourceId, MANNHEIM_OFFICE_ID],
+    );
+    const inboundId = rows[0].id;
+    seededIds.push(inboundId);
+
+    await loginOffice(page);
+    await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+
+    const row = page.getByRole("row").filter({ hasText: `zvoove-ID ${resourceId}` });
+    await expect(row.getByText("Wartet auf Freigabe").first()).toBeVisible();
+    await expect(row.getByText(/Zurückgehalten, weil der zvoove-Abgleich zwischenzeitlich nicht lückenlos lief/)).toBeVisible();
+    await expect(row.getByText("Noch nicht angelegt")).toBeVisible();
+    await expect(row.getByRole("button", { name: "Freigeben" })).toBeVisible();
+
+    // Filterable on its own category.
+    await page.goto(`/office/invitations?category=awaiting_release&q=${encodeURIComponent(resourceId)}`);
+    await expect(page.getByText(`zvoove-ID ${resourceId}`)).toBeVisible();
+
+    // Back to the unfiltered search for this exact candidate before deciding. Once dismissed the
+    // candidate legitimately leaves the "Wartet auf Freigabe" category, which would remove the row
+    // (and the success notice shown on it) from a category-filtered list during the refresh.
+    await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+    await expect(row.getByRole("button", { name: "Nicht erforderlich" })).toBeVisible();
+
+    // Cancel does nothing.
+    await row.getByRole("button", { name: "Nicht erforderlich" }).click();
+    await expect(page.getByRole("heading", { name: "Als nicht erforderlich markieren?" })).toBeVisible();
+    await page.getByRole("button", { name: "Abbrechen" }).click();
+    const { rows: stillStaged } = await dbPool.query("select status from public.zvoove_inbound_candidates where id = $1", [inboundId]);
+    expect(stillStaged[0].status).toBe("awaiting_release");
+
+    // Confirm dismisses.
+    await row.getByRole("button", { name: "Nicht erforderlich" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Nicht erforderlich" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Es wird keine Einladung versendet" })).toBeVisible({ timeout: 15_000 });
+
+    const { rows: dismissed } = await dbPool.query(
+      "select status, dismissed_by, dismissed_at, applicant_id from public.zvoove_inbound_candidates where id = $1",
+      [inboundId],
+    );
+    expect(dismissed[0].status).toBe("dismissed");
+    expect(dismissed[0].dismissed_by).not.toBeNull();
+    expect(dismissed[0].dismissed_at).not.toBeNull();
+    expect(dismissed[0].applicant_id).toBeNull();
+    const { rows: invitations } = await dbPool.query(
+      "select 1 from public.applicant_invitations where zvoove_inbound_candidate_id = $1",
+      [inboundId],
+    );
+    expect(invitations).toHaveLength(0);
+
+    await page.goto(`/office/invitations?category=dismissed&q=${encodeURIComponent(resourceId)}`);
+    await expect(page.getByRole("row").filter({ hasText: `zvoove-ID ${resourceId}` }).getByText("Nicht erforderlich").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Freigeben" })).toHaveCount(0);
+  });
+
+  test("staged candidates: Freigeben releases exactly once; without Zvoove configuration the import stops safely, nothing is sent", async ({
+    page,
+    dbPool,
+  }) => {
+    const resourceId = `e2e-einl-${randomUUID().slice(0, 8)}-rel`;
+    const { rows } = await dbPool.query<{ id: string }>(
+      `insert into public.zvoove_inbound_candidates (zvoove_resource_id, zvoove_office_id, status, staged_reason, staged_at, discovery_source, discovery_continuity)
+       values ($1, $2, 'awaiting_release', 'bootstrap', now(), 'candidate_list', 'bootstrap') returning id`,
+      [resourceId, MANNHEIM_OFFICE_ID],
+    );
+    const inboundId = rows[0].id;
+    seededIds.push(inboundId);
+
+    await loginOffice(page);
+    await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+
+    await page.getByRole("row").filter({ hasText: `zvoove-ID ${resourceId}` }).getByRole("button", { name: "Freigeben" }).click();
+    await expect(page.getByRole("heading", { name: "Kandidat freigeben?" })).toBeVisible();
+    await expect(page.getByText(/Einladungs-E-Mail sofort an den Kandidaten gesendet/)).toBeVisible();
+    await page.getByRole("button", { name: "Freigeben und einladen" }).click();
+
+    await expect(page.getByRole("status").filter({ hasText: /^Freigegeben\./ })).toBeVisible({ timeout: 15_000 });
+
+    const { rows: released } = await dbPool.query(
+      "select status, released_by, released_at, applicant_id from public.zvoove_inbound_candidates where id = $1",
+      [inboundId],
+    );
+    expect(released[0].released_by).not.toBeNull();
+    expect(released[0].released_at).not.toBeNull();
+    // Without ZVOOVE_API_KEY the import stops before any network call: no applicant, no invitation.
+    expect(released[0].applicant_id).toBeNull();
+    expect(released[0].status).not.toBe("awaiting_release");
+    const { rows: invitations } = await dbPool.query(
+      "select 1 from public.applicant_invitations where zvoove_inbound_candidate_id = $1",
+      [inboundId],
+    );
+    expect(invitations).toHaveLength(0);
+    await expect(page.getByRole("button", { name: "Freigeben" })).toHaveCount(0);
+  });
+
+  test("Onboarding nicht erforderlich: an imported applicant is excluded from automatic reminders after an explicit confirmation, and keeps all data", async ({
+    page,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const resourceId = `e2e-einl-${randomUUID().slice(0, 8)}-nr`;
+    const email = `einladungen-nr-${randomUUID()}@example.invalid`;
+    const inboundId = await insertPipelineReadyInboundRow(dbPool, resourceId);
+    seededIds.push(inboundId);
+    const claim = (await serviceClient.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })).data as { claim_token: string }[];
+    const imported = (
+      await serviceClient.rpc("zvoove_inbound_import_candidate", {
+        p_inbound_candidate_id: inboundId,
+        p_claim_token: claim[0].claim_token,
+        p_personalnummer: resourceId,
+        p_zvoove_resource_id: resourceId,
+        p_zvoove_office_id: MANNHEIM_OFFICE_ID,
+        p_first_name: "Nora",
+        p_last_name: "Nichterforderlich",
+        p_email: email,
+        p_phone: null,
+        p_resume_token_hash: randomUUID().replace(/-/g, "").padEnd(64, "0"),
+        p_personalnummer_source: "candidate_id",
+      })
+    ).data as { applicant_id: string }[];
+    const applicantId = imported[0].applicant_id;
+    tracker.track(applicantId);
+    await dbPool.query(
+      "update public.applicants set first_activity_at = now() - interval '3 days', last_activity_at = now() - interval '3 days' where id = $1",
+      [applicantId],
+    );
+    const eligibleBefore = (
+      (await serviceClient.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard" })).data as {
+        applicant_id: string;
+      }[]
+    ).map((r) => r.applicant_id);
+    expect(eligibleBefore).toContain(applicantId);
+
+    await loginOffice(page);
+    await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+    const row = page.getByRole("row").filter({ hasText: email });
+    await row.getByRole("button", { name: "Onboarding nicht erforderlich" }).click();
+    await expect(page.getByRole("heading", { name: "Onboarding als nicht erforderlich markieren?" })).toBeVisible();
+    await expect(page.getByText(/ein Export ist nicht mehr möglich/)).toBeVisible();
+    await page.getByRole("button", { name: "Als nicht erforderlich markieren" }).click();
+
+    await expect(page.getByRole("status").filter({ hasText: "als „nicht erforderlich“ markiert" })).toBeVisible({ timeout: 15_000 });
+
+    const { rows: suppression } = await dbPool.query(
+      "select reason, suppressed_by from public.applicant_onboarding_suppressions where applicant_id = $1",
+      [applicantId],
+    );
+    expect(suppression).toHaveLength(1);
+    expect(suppression[0].reason).toBe("office_not_required");
+    expect(suppression[0].suppressed_by).not.toBeNull();
+    const eligibleAfter = (
+      (await serviceClient.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard" })).data as {
+        applicant_id: string;
+      }[]
+    ).map((r) => r.applicant_id);
+    expect(eligibleAfter).not.toContain(applicantId);
+    // Nothing about the applicant was changed or removed.
+    const { rows: applicant } = await dbPool.query("select status, email from public.applicants where id = $1", [applicantId]);
+    expect(applicant).toEqual([{ status: "in_progress", email }]);
+
+    await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+    const after = page.getByRole("row").filter({ hasText: email });
+    await expect(after.getByText("Onboarding nicht erforderlich").first()).toBeVisible();
+    await expect(after.getByRole("button")).toHaveCount(0);
   });
 });

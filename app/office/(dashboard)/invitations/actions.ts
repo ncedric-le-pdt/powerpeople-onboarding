@@ -3,9 +3,12 @@
 import { z } from "zod";
 import { verifyOfficeSession } from "@/lib/office/session";
 import {
+  dismissInboundCandidate,
   recordApplicantEmailCorrection,
   recordInboundEmailCorrection,
+  releaseInboundCandidate,
   requestInvitationResend,
+  suppressApplicantOnboarding,
 } from "@/lib/office/invitations-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import { processZvooveInboundCandidate } from "@/lib/zvoove/inbound/processing-service";
@@ -365,4 +368,165 @@ export async function sendInvitationReminderAction(inboundCandidateId: string): 
 
   const message = REMINDER_MESSAGES[outcome];
   return outcome === "sent" || outcome === "sent_unrecorded" ? { success: true, message } : { success: false, error: message };
+}
+
+export type CandidateDecisionActionResult = { success: true; message: string } | { success: false; error: string };
+
+const DECISION_NOT_AVAILABLE_MESSAGE = "Diese Aktion ist für den Kandidaten nicht (mehr) möglich. Bitte die Liste neu laden.";
+const DECISION_GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut.";
+
+function releaseImportMessage(outcome: string): string {
+  switch (outcome) {
+    case "imported":
+      return "Freigegeben. Die Bewerbung wurde angelegt.";
+    case "identity_conflict":
+      return "Freigegeben, aber die E-Mail-Adresse oder Personalnummer ist bereits einer anderen Bewerbung zugeordnet. Es wurde nichts zusammengeführt – bitte mit dem Support klären.";
+    case "email_missing":
+      return "Freigegeben. In zvoove ist keine gültige E-Mail-Adresse hinterlegt – bitte hier eintragen, danach wird die Bewerbung angelegt.";
+    case "not_claimable":
+    case "claim_lost":
+      return "Freigegeben. Der Kandidat wird gerade verarbeitet – der Status aktualisiert sich in Kürze.";
+    default:
+      return "Freigegeben. Der Import konnte noch nicht abgeschlossen werden – er wird automatisch wiederholt, der aktuelle Status steht in der Liste.";
+  }
+}
+
+/**
+ * "Freigeben" for a staged (awaiting_release) candidate.
+ *
+ *   1. Re-verifies the Office session — user id and branch come only from it.
+ *   2. office_release_zvoove_inbound_candidate checks branch and state under
+ *      a row lock, records who released and when, and is idempotent: a
+ *      second click (or a concurrent one) reports "already released" and
+ *      does nothing more.
+ *   3. Only on the first, real release is the candidate handed to the
+ *      unchanged inbound pipeline (processZvooveInboundCandidate — the same
+ *      claim-fenced fetch/validate/import, including identity-conflict
+ *      protection), then the invitation goes out through the existing
+ *      targeted invitation service. A repeated click never sends again.
+ *
+ * Nothing is logged that identifies an applicant.
+ */
+export async function releaseCandidateAction(inboundCandidateId: string): Promise<CandidateDecisionActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  if (typeof inboundCandidateId !== "string" || !UUID_PATTERN.test(inboundCandidateId)) {
+    return { success: false, error: DECISION_NOT_AVAILABLE_MESSAGE };
+  }
+
+  let released;
+  try {
+    released = await releaseInboundCandidate(inboundCandidateId, session.userId, session.branch);
+  } catch {
+    return { success: false, error: DECISION_GENERIC_ERROR_MESSAGE };
+  }
+
+  if (released === "already_released") {
+    return { success: true, message: "Der Kandidat wurde bereits freigegeben." };
+  }
+  if (released === "dismissed") {
+    return { success: false, error: "Der Kandidat wurde bereits als „nicht erforderlich“ verworfen." };
+  }
+  if (released !== "released") {
+    return { success: false, error: DECISION_NOT_AVAILABLE_MESSAGE };
+  }
+
+  let processed: Awaited<ReturnType<typeof processZvooveInboundCandidate>>;
+  try {
+    processed = await processZvooveInboundCandidate(inboundCandidateId, "candidate_id");
+  } catch (err) {
+    console.error("office_candidate_release_processing_failed", {
+      message: err instanceof Error ? err.name : "UNKNOWN",
+    });
+    return { success: true, message: releaseImportMessage("unexpected_error") };
+  }
+
+  if (processed.outcome !== "imported") {
+    return { success: true, message: releaseImportMessage(processed.outcome) };
+  }
+
+  const invitationOutcome = await sendInvitation(processed.applicantId);
+  return {
+    success: true,
+    message: `${releaseImportMessage("imported")} ${invitationOutcomeMessage(invitationOutcome)}`,
+  };
+}
+
+/**
+ * "Nicht erforderlich" for a staged candidate: terminal, audited, no
+ * applicant, no invitation, never re-discovered. Server-side session and
+ * branch checks, idempotent.
+ */
+export async function dismissCandidateAction(inboundCandidateId: string): Promise<CandidateDecisionActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  if (typeof inboundCandidateId !== "string" || !UUID_PATTERN.test(inboundCandidateId)) {
+    return { success: false, error: DECISION_NOT_AVAILABLE_MESSAGE };
+  }
+
+  let outcome;
+  try {
+    outcome = await dismissInboundCandidate(inboundCandidateId, session.userId, session.branch);
+  } catch {
+    return { success: false, error: DECISION_GENERIC_ERROR_MESSAGE };
+  }
+
+  if (outcome === "dismissed") {
+    return { success: true, message: "Als „nicht erforderlich“ markiert. Es wird keine Einladung versendet." };
+  }
+  if (outcome === "already_dismissed") {
+    return { success: true, message: "Der Kandidat wurde bereits als „nicht erforderlich“ markiert." };
+  }
+  return { success: false, error: DECISION_NOT_AVAILABLE_MESSAGE };
+}
+
+/**
+ * "Onboarding nicht erforderlich" for an already imported applicant.
+ * Excludes the applicant from automatic reminders, further invitations and
+ * export. Deletes nothing, revokes nothing, sends nothing. The RPC refuses
+ * applicants who are no longer in progress or were exported.
+ */
+export async function markOnboardingNotRequiredAction(applicantId: string): Promise<CandidateDecisionActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  if (typeof applicantId !== "string" || !UUID_PATTERN.test(applicantId)) {
+    return { success: false, error: DECISION_NOT_AVAILABLE_MESSAGE };
+  }
+
+  let result;
+  try {
+    result = await suppressApplicantOnboarding(applicantId, session.userId, session.branch);
+  } catch {
+    return { success: false, error: DECISION_GENERIC_ERROR_MESSAGE };
+  }
+
+  if (result.outcome === "suppressed" || result.outcome === "already_suppressed") {
+    const base =
+      result.outcome === "suppressed"
+        ? "Das Onboarding wurde als „nicht erforderlich“ markiert. Es werden keine weiteren automatischen Erinnerungen versendet."
+        : "Das Onboarding war bereits als „nicht erforderlich“ markiert.";
+    return {
+      success: true,
+      message: result.reminderInFlight
+        ? `${base} Eine Erinnerung war bereits in Versand und kann noch einmal ankommen.`
+        : base,
+    };
+  }
+  if (result.outcome === "not_suppressible") {
+    return {
+      success: false,
+      error:
+        "Für diese Bewerbung ist das nicht hier möglich (bereits eingereicht oder exportiert). Bitte den Support informieren.",
+    };
+  }
+  return { success: false, error: DECISION_NOT_AVAILABLE_MESSAGE };
 }

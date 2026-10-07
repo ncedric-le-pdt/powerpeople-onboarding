@@ -1,27 +1,36 @@
 import "server-only";
-import { runStage, type StageOutcome } from "./onboarding-cycle";
 import {
   runZvooveCandidateListDiscoverySweep,
   type DiscoverySweepSummary,
 } from "./inbound/discovery-sweep-service";
 import { runZvooveInvitationProcessingPass, type ZvooveInvitationPassSummary } from "./invitation/processing-service";
 
-// Closes the gap opened by the Tickets 2-5 fast-discovery cutover: the
-// candidate-list sweep discovers/imports candidates, but never sends
-// invitations — that was previously covered only by
-// runZvooveOnboardingCycle()'s own invitation stage, triggered by the
-// now-disabled powerpeople-zvoove-onboarding.timer. This file is the
-// smallest orchestration layer restoring that automatic handoff for
-// the new discovery path, mirroring onboarding-cycle.ts's own
-// established shape (same runStage wrapper, same "later stage never
-// withheld by an earlier stage's failure" contract) rather than
-// inventing a new one.
+// The one Zvoove scheduler cycle: candidate-list discovery (continuity-
+// gated: fresh candidates import, uncertain ones are staged for Office
+// review), then invitation processing for everything already imported.
+// It replaced the retired changelog-based onboarding cycle, whose catch-up
+// role is now covered by the sweep's gap lookback + staging and its safe
+// DB-wide retry (see inbound/discovery-sweep-service.ts).
 //
 // Introduces no new persisted state, no new locking, no new Zvoove/DB
-// call of its own: every guarantee here (idempotent reconciliation,
-// per-invitation claim fencing) already exists one layer down, in the
-// existing invitation pipeline, and does not depend on anything in
-// this file.
+// call of its own: every guarantee here (continuity decision, idempotent
+// recording, per-invitation claim fencing) already exists one layer down.
+
+export type StageOutcome<T> = { status: "completed"; result: T } | { status: "threw"; errorName: string };
+
+/**
+ * Reduces an unexpected exception to a safe, non-PII error class name —
+ * never the message or stack, which could in principle interpolate
+ * request-derived data. A later stage is never withheld because an
+ * earlier one threw.
+ */
+export async function runStage<T>(fn: () => Promise<T>): Promise<StageOutcome<T>> {
+  try {
+    return { status: "completed", result: await fn() };
+  } catch (err) {
+    return { status: "threw", errorName: err instanceof Error ? err.name : "UNKNOWN" };
+  }
+}
 
 export type ZvooveDiscoveryCycleSummary = {
   discovery: StageOutcome<DiscoverySweepSummary>;
@@ -45,72 +54,53 @@ export async function runZvooveDiscoveryCycle(): Promise<ZvooveDiscoveryCycleSum
   return { discovery, invitations };
 }
 
-// A discovery-specific superset of onboarding-cycle.ts's own
-// CycleOperationalStatus: "discovery_unavailable" has no equivalent
-// there because IngestionRunOutcome's `failed` branch never
-// distinguishes "the changelog API call failed" from "our own config
-// is broken" the way this cycle now needs to (see classifyDiscoveryCycle's
-// own doc comment) — kept local to this file rather than widening the
-// shared type for a distinction only discovery makes.
+// The operational classification of one discovery cycle, mapped to an HTTP
+// status by the internal route: "discovery_unavailable" means we could not
+// reliably perform discovery at all (a Zvoove list failure other than missing
+// configuration, or a database prerequisite failure) — distinct from
+// "configuration_missing" (a missing ZVOOVE_API_KEY or email config) and from
+// "unexpected_error" (a stage threw).
 export type DiscoveryCycleOperationalStatus = "ok" | "configuration_missing" | "discovery_unavailable" | "unexpected_error";
 
 /**
  * Deterministic classification of a completed discovery cycle for the
- * internal route's own HTTP-status mapping — mirrors
- * classifyOnboardingCycle's contract as closely as this cycle's two
- * stages allow.
+ * internal route's own HTTP-status mapping.
  *
- * "unexpected_error" takes precedence over every other classification,
- * same reasoning as classifyOnboardingCycle: an exception escaping a
- * stage's own internal handling is a more severe, less-understood
- * condition than any known, already-named failure state, and must
- * never be masked by one.
+ * "unexpected_error" takes precedence over every other classification: an
+ * exception escaping a stage's own internal handling is a more severe,
+ * less-understood condition than any known, already-named failure state,
+ * and must never be masked by one.
  *
- * Unlike ingestion's `IngestionRunOutcome`, `DiscoverySweepSummary` had
- * no equivalent "we could not reliably perform discovery" signal — a
- * failed candidate-list call, a failed prerequisite DB lookup, and a
- * genuinely empty sweep all collapsed into the same zero-count shape
- * (see discovery-sweep-service.ts's now-corrected early-return
- * branches). That summary is now a discriminated union
- * (`outcome: "completed" | "list_failed" | "prerequisite_failed"`)
- * specifically to close this gap: neither a `"list_failed"` result
- * (Zvoove itself could not be asked) nor a `"prerequisite_failed"`
- * result (the office-mapping or known-candidates DB lookup this sweep
- * depends on before it can even attempt discovery failed) may ever be
- * reported as a healthy empty cycle.
+ * `DiscoverySweepSummary` is a discriminated union
+ * (`outcome: "completed" | "list_failed" | "prerequisite_failed"`) so that
+ * neither a `"list_failed"` result (Zvoove itself could not be asked) nor a
+ * `"prerequisite_failed"` result (a database step the sweep depends on —
+ * the office mapping, the begin/complete of the continuity sweep, the
+ * known-candidates lookup — failed) can ever be reported as a healthy empty
+ * cycle.
  *
  * `list_failed` with `reason === "configuration_error"` (ZVOOVE_API_KEY
- * missing) is classified "configuration_missing", exactly mirroring
- * ingestion's own identical signal. Every other `list_failed` reason
+ * missing) is "configuration_missing". Every other `list_failed` reason
  * (401/403/429/5xx/timeout/network_error/invalid_response/
- * unexpected_status) is a real but not-our-fault upstream failure —
- * Zvoove itself is unreachable or erroring, not a local
- * misconfiguration. `prerequisite_failed` is never a Zvoove-side
- * failure either (it's a Postgres/Supabase error, see
- * discovery-sweep-service.ts's own `OfficeIdsLookupResult`/known-lookup
- * comments) and there is no existing signal anywhere in this codebase
- * that would let it be told apart from an ordinary transient DB hiccup,
- * so no "configuration_missing" claim is made for it either. Both
- * `list_failed` (non-config reasons) and every `prerequisite_failed`
- * are therefore classified identically as "discovery_unavailable" —
- * distinct from "unexpected_error" (reserved for a bug in this
- * codebase's own orchestration, i.e. a stage that threw), since none of
- * these represent our own code misbehaving, only a dependency this
- * sweep could not complete its job without.
+ * unexpected_status) is a real but not-our-fault upstream failure, as is
+ * every `prerequisite_failed` (a Postgres/Supabase error with no signal
+ * telling it apart from an ordinary transient hiccup): all are
+ * "discovery_unavailable" — distinct from "unexpected_error", which is
+ * reserved for a bug in this codebase's own orchestration (a stage that
+ * threw). In every one of these cases the continuity watermark has NOT
+ * advanced (see discovery-sweep-service.ts).
  *
- * A per-candidate failure inside a `"completed"` discovery result
- * (one candidate blocked/unresolved/erroring while the list call and
- * both prerequisite lookups themselves succeeded) is deliberately
- * never treated as "discovery_unavailable" — that is an ordinary,
- * already-tallied business-level outcome (see `outcomes` on the
- * "completed" branch), ordinarily retried automatically because import
- * is idempotent, and must never fail the whole systemd cycle on its
- * own.
+ * A per-candidate failure inside a `"completed"` discovery result (one
+ * candidate blocked/unresolved/erroring while the list call and the
+ * prerequisite steps themselves succeeded) is deliberately never treated as
+ * "discovery_unavailable": it is an ordinary, already-tallied business-level
+ * outcome (see `outcomes`), retried automatically because import is
+ * idempotent, and must never fail the whole systemd cycle on its own. A
+ * sweep that STAGED candidates (gap/bootstrap) is likewise a healthy "ok"
+ * cycle — staging is the safe outcome, not a failure.
  *
- * `invitations.configured === false` remains a second, independent
- * configuration-missing signal — same field, same stage, same
- * reasoning as classifyOnboardingCycle's own `invitationsMissingConfig`
- * check.
+ * `invitations.configured === false` is a second, independent
+ * configuration-missing signal.
  */
 export function classifyDiscoveryCycle(summary: ZvooveDiscoveryCycleSummary): DiscoveryCycleOperationalStatus {
   const anyStageThrew = summary.discovery.status === "threw" || summary.invitations.status === "threw";
@@ -122,6 +112,20 @@ export function classifyDiscoveryCycle(summary: ZvooveDiscoveryCycleSummary): Di
   const discoveryUnavailable =
     summary.discovery.status === "completed" &&
     (summary.discovery.result.outcome === "list_failed" || summary.discovery.result.outcome === "prerequisite_failed");
+
+  // A sweep that listed candidates but could NOT durably record all of them
+  // (a database error recording one, or more unknown candidates than the
+  // per-sweep record cap) deliberately leaves the continuity watermark where
+  // it was. That is the safe behavior, and it must be explicit: the cycle
+  // reports it as unavailable (HTTP 503 -> failed systemd unit) instead of a
+  // healthy 200, and the sweep row keeps the safe failure code. The next
+  // sweep makes deterministic progress (recorded candidates are known by
+  // then), so this clears itself once the backlog is recorded.
+  const discoveryDidNotAdvance =
+    summary.discovery.status === "completed" &&
+    summary.discovery.result.outcome === "completed" &&
+    summary.discovery.result.continuityAdvanced === false &&
+    summary.discovery.result.listedCount > 0;
 
   const discoveryMissingConfig =
     summary.discovery.status === "completed" &&
@@ -135,7 +139,7 @@ export function classifyDiscoveryCycle(summary: ZvooveDiscoveryCycleSummary): Di
     return "configuration_missing";
   }
 
-  if (discoveryUnavailable) {
+  if (discoveryUnavailable || discoveryDidNotAdvance) {
     return "discovery_unavailable";
   }
 

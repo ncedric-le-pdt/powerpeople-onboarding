@@ -8,10 +8,13 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 import {
+  dismissInboundCandidate,
   listOfficeInvitations,
   recordApplicantEmailCorrection,
   recordInboundEmailCorrection,
+  releaseInboundCandidate,
   requestInvitationResend,
+  suppressApplicantOnboarding,
 } from "@/lib/office/invitations-service";
 import { buildOfficeInvitationListHref, parseOfficeInvitationListParams } from "@/lib/office/invitation-list-params";
 
@@ -49,6 +52,9 @@ const RPC_ITEM = {
   correction_kind: null,
   onboarding_started: false,
   email_corrected_after_sent: false,
+  staged_reason: null,
+  zvoove_entry_date: null,
+  onboarding_not_required: false,
   category: "sent",
 };
 
@@ -183,5 +189,98 @@ describe("requestInvitationResend", () => {
     await expect(requestInvitationResend("c1", "u1", "Mannheim")).resolves.toBeNull();
     rpcMock.mockResolvedValueOnce({ data: null, error: { code: "P0002" } });
     await expect(requestInvitationResend("c1", "u1", "Mannheim")).resolves.toBeNull();
+  });
+});
+
+describe("staging and suppression RPC wrappers", () => {
+  test("list mapping carries the new staging and suppression fields", async () => {
+    rpcMock.mockResolvedValue({
+      data: [
+        {
+          items: [{ ...RPC_ITEM, category: "awaiting_release", staged_reason: "continuity_gap", zvoove_entry_date: "2026-10-06", onboarding_not_required: false }],
+          total_count: "1",
+        },
+      ],
+      error: null,
+    });
+
+    const result = await listOfficeInvitations("Mannheim", { search: null, category: "awaiting_release", page: 1 });
+
+    expect(result.items[0]).toMatchObject({ stagedReason: "continuity_gap", zvooveEntryDate: "2026-10-06", onboardingNotRequired: false });
+  });
+
+  test("an older RPC row without the new fields degrades to safe defaults", async () => {
+    const legacyItem: Record<string, unknown> = { ...RPC_ITEM };
+    delete legacyItem.staged_reason;
+    delete legacyItem.zvoove_entry_date;
+    delete legacyItem.onboarding_not_required;
+    rpcMock.mockResolvedValue({ data: [{ items: [legacyItem], total_count: 1 }], error: null });
+
+    const result = await listOfficeInvitations("Mannheim", { search: null, category: null, page: 1 });
+
+    expect(result.items[0]).toMatchObject({ stagedReason: null, zvooveEntryDate: null, onboardingNotRequired: false });
+  });
+
+  test.each([
+    ["released", releaseInboundCandidate],
+    ["already_released", releaseInboundCandidate],
+    ["dismissed", releaseInboundCandidate],
+    ["not_releasable", releaseInboundCandidate],
+  ] as const)("release maps outcome %s and passes user/branch to the RPC", async (outcome, fn) => {
+    rpcMock.mockResolvedValue({ data: [{ outcome }], error: null });
+
+    expect(await fn("c1", "user-1", "Mannheim")).toBe(outcome);
+    expect(rpcMock).toHaveBeenCalledWith("office_release_zvoove_inbound_candidate", {
+      p_inbound_candidate_id: "c1",
+      p_office_user_id: "user-1",
+      p_office_branch: "Mannheim",
+    });
+  });
+
+  test("P0002 is 'not_found' for every Office decision RPC", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0002" } });
+
+    expect(await releaseInboundCandidate("c1", "u", "Mannheim")).toBe("not_found");
+    expect(await dismissInboundCandidate("c1", "u", "Mannheim")).toBe("not_found");
+    expect(await suppressApplicantOnboarding("a1", "u", "Mannheim")).toEqual({ outcome: "not_found", reminderInFlight: false });
+  });
+
+  test("any other RPC error or an unexpected shape throws (never a silent success)", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    rpcMock.mockResolvedValue({ data: null, error: { code: "57014" } });
+    await expect(releaseInboundCandidate("c1", "u", "Mannheim")).rejects.toThrow();
+    await expect(dismissInboundCandidate("c1", "u", "Mannheim")).rejects.toThrow();
+    await expect(suppressApplicantOnboarding("a1", "u", "Mannheim")).rejects.toThrow();
+
+    rpcMock.mockResolvedValue({ data: [{ outcome: "something_else" }], error: null });
+    await expect(releaseInboundCandidate("c1", "u", "Mannheim")).rejects.toThrow();
+    await expect(dismissInboundCandidate("c1", "u", "Mannheim")).rejects.toThrow();
+    await expect(suppressApplicantOnboarding("a1", "u", "Mannheim")).rejects.toThrow();
+    consoleSpy.mockRestore();
+  });
+
+  test.each(["dismissed", "already_dismissed", "not_dismissible"] as const)("dismiss maps outcome %s", async (outcome) => {
+    rpcMock.mockResolvedValue({ data: [{ outcome }], error: null });
+
+    expect(await dismissInboundCandidate("c1", "u", "Mannheim")).toBe(outcome);
+  });
+
+  test("suppress maps the outcome and the in-flight flag", async () => {
+    rpcMock.mockResolvedValue({ data: [{ outcome: "suppressed", reminder_in_flight: true }], error: null });
+
+    expect(await suppressApplicantOnboarding("a1", "user-1", "Mannheim")).toEqual({ outcome: "suppressed", reminderInFlight: true });
+    expect(rpcMock).toHaveBeenCalledWith("office_suppress_applicant_onboarding", {
+      p_applicant_id: "a1",
+      p_office_user_id: "user-1",
+      p_office_branch: "Mannheim",
+    });
+  });
+});
+
+describe("list params: the new categories", () => {
+  test.each(["awaiting_release", "dismissed"])("category %s is accepted and round-trips through the URL", (category) => {
+    const parsed = parseOfficeInvitationListParams({ category });
+    expect(parsed.category).toBe(category);
+    expect(buildOfficeInvitationListHref({ category: parsed.category })).toBe(`/office/invitations?category=${category}`);
   });
 });

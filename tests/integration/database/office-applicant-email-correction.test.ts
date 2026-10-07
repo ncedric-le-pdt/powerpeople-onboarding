@@ -6,6 +6,7 @@ import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClie
 import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { createSyntheticApplicant } from "../../helpers/applicant-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { insertPipelineReadyInboundRow } from "../../helpers/zvoove-inbound-fixtures";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
@@ -67,10 +68,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office applicant email correction"
   async function imported(opts: { send?: "sent" | "failed"; email?: string } = {}) {
     counter += 1;
     const resourceId = `${prefix}${counter}`;
-    const discovered = expectRpcSuccess(
-      await client.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }),
-    ) as { id: string }[];
-    const inboundId = discovered[0].id;
+    const inboundId = await insertPipelineReadyInboundRow(dbPool, resourceId);
     trackedCandidateIds.push(inboundId);
     const claim = expectRpcSuccess(await client.rpc("zvoove_inbound_claim_candidate", { p_id: inboundId })) as { claim_token: string }[];
     const email = opts.email ?? uniqueEmail();

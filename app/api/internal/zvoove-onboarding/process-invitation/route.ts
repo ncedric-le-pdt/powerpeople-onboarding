@@ -5,8 +5,8 @@ import {
   type TargetedInvitationOutcome,
 } from "@/lib/zvoove/invitation/targeted-processing-service";
 
-// Node APIs (crypto.timingSafeEqual) — same reasoning as the combined
-// onboarding-cycle route.
+// Node APIs (crypto.timingSafeEqual) — same reasoning as the other
+// internal cron routes.
 export const runtime = "nodejs";
 
 function jsonError(message: string, status: number): Response {
@@ -29,17 +29,17 @@ const requestBodySchema = z
 type ReportableOutcome = TargetedInvitationOutcome["outcome"];
 
 /**
- * Targeted counterpart to POST /api/internal/zvoove-onboarding/run
+ * Targeted counterpart to the discovery cycle's invitation pass
  * (Ticket T-EMAIL-ACTIVATION) — processes invitation work for exactly
- * one already-imported applicant, without running Zvoove ingestion,
- * candidate processing, or any other Zvoove-onboarding stage.
+ * one already-imported applicant, without running Zvoove discovery,
+ * candidate processing, or any other stage.
  *
  * Intended for the same internal-only invocation model as the other
- * two internal routes (see run/route.ts's own header comment on why
- * the bearer-secret check is the primary safeguard, not network
- * placement) — a dedicated secret, not the combined-cycle route's own,
- * so this more targeted, operator-invoked capability can be rotated
- * and audited independently of the always-running systemd timer's
+ * internal routes (see zvoove-discovery/run/route.ts's header comment on
+ * why the bearer-secret check is the primary safeguard, not network
+ * placement) — a dedicated secret, not the discovery route's own, so
+ * this more targeted, operator-invoked capability can be rotated and
+ * audited independently of the always-running systemd timer's
  * credential.
  *
  * POST, not GET: has a real, side-effecting sequence behind it (may

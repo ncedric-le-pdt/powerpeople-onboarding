@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-// Regression guard for a real production incident: both timers used to
+// Regression guard for a real production incident: the timers used to
 // be defined purely with OnBootSec=/OnUnitActiveSec= (monotonic,
 // relative to boot / to the triggered service's own last activation).
 // On a host that had already been running for weeks, enabling such a
@@ -15,7 +15,6 @@ import { describe, expect, test } from "vitest";
 
 const ROOT = join(__dirname, "../../..");
 const REMINDER_TIMER_PATH = join(ROOT, "deploy/systemd/powerpeople-document-reminders.timer");
-const ZVOOVE_TIMER_PATH = join(ROOT, "deploy/systemd/powerpeople-zvoove-onboarding.timer");
 const ZVOOVE_DISCOVERY_TIMER_PATH = join(ROOT, "deploy/systemd/powerpeople-zvoove-discovery.timer");
 
 function read(path: string): string {
@@ -39,27 +38,6 @@ describe("document-reminder timer schedule", () => {
   });
 });
 
-describe("zvoove onboarding timer schedule", () => {
-  const timer = read(ZVOOVE_TIMER_PATH);
-
-  test("uses a wall-clock OnCalendar schedule of every 5 minutes", () => {
-    expect(timer).toMatch(/OnCalendar=\*:0\/5\b/);
-  });
-
-  test("Persistent=true is set", () => {
-    expect(timer).toMatch(/Persistent=true/);
-  });
-
-  test("no monotonic scheduling directive remains", () => {
-    expect(timer).not.toMatch(/OnBootSec=/);
-    expect(timer).not.toMatch(/OnUnitActiveSec=/);
-  });
-
-  test("still carries its explicit do-not-install activation gate", () => {
-    expect(timer).toMatch(/DO NOT INSTALL\/ENABLE\/START/);
-  });
-});
-
 describe("zvoove candidate-list discovery timer schedule (Tickets 2-5)", () => {
   const timer = read(ZVOOVE_DISCOVERY_TIMER_PATH);
 
@@ -80,9 +58,10 @@ describe("zvoove candidate-list discovery timer schedule (Tickets 2-5)", () => {
     expect(timer).not.toMatch(/DO NOT INSTALL\/ENABLE\/START/);
   });
 
-  test("documents its production status and that the legacy onboarding timer must stay disabled", () => {
+  test("documents that it is the only Zvoove scheduler (the legacy onboarding timer is retired)", () => {
     expect(timer).toMatch(/PRODUCTION STATUS/);
-    expect(timer).toMatch(/zvoove-onboarding\.timer/);
+    expect(timer).toMatch(/ONLY Zvoove scheduler/);
+    expect(timer).toMatch(/retired/);
   });
 
   test("declares a tight AccuracySec so it actually fires on the 10-second grid", () => {

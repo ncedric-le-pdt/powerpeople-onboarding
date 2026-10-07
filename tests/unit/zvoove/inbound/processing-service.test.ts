@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { processZvooveInboundCandidate, runZvooveInboundProcessingPass } from "@/lib/zvoove/inbound/processing-service";
+import { processZvooveInboundCandidate } from "@/lib/zvoove/inbound/processing-service";
 
 vi.mock("server-only", () => ({}));
 
@@ -543,49 +543,5 @@ describe("processZvooveInboundCandidate", () => {
       expect(serialized).not.toContain("100007136"); // resource id treated as sensitive too
     }
     consoleErrorSpy.mockRestore();
-  });
-});
-
-describe("runZvooveInboundProcessingPass", () => {
-  test("one candidate throwing does not stop the batch — every outcome is tallied", async () => {
-    fromMock.mockReturnValueOnce({
-      select: () => ({
-        in: () => ({
-          limit: () => Promise.resolve({ data: [{ id: "a" }, { id: "b" }], error: null }),
-        }),
-      }),
-    });
-
-    // First candidate ("a"): claim throws.
-    rpcMock.mockImplementationOnce(() => {
-      throw new Error("boom");
-    });
-    // Second candidate ("b"): claim finds nothing claimable.
-    rpcMock.mockResolvedValueOnce({ data: [], error: null });
-
-    const summary = await runZvooveInboundProcessingPass(20);
-
-    expect(summary.attempted).toBe(2);
-    expect(summary.outcomes.unexpected_error).toBe(1);
-    expect(summary.outcomes.not_claimable).toBe(1);
-  });
-
-  test("lists discovered/processing_failed/import_failed candidates, honoring the limit — candidate_not_found is deliberately never listed", async () => {
-    const inMock = vi.fn(() => ({ limit: vi.fn(() => Promise.resolve({ data: [], error: null })) }));
-    fromMock.mockReturnValueOnce({ select: () => ({ in: inMock }) });
-
-    await runZvooveInboundProcessingPass(5);
-
-    expect(inMock).toHaveBeenCalledWith("status", ["discovered", "processing_failed", "import_failed"]);
-  });
-
-  test("a list-query failure returns an empty summary rather than throwing", async () => {
-    fromMock.mockReturnValueOnce({
-      select: () => ({ in: () => ({ limit: () => Promise.resolve({ data: null, error: { code: "UNKNOWN" } }) }) }),
-    });
-
-    const summary = await runZvooveInboundProcessingPass();
-
-    expect(summary).toEqual({ attempted: 0, outcomes: {} });
   });
 });

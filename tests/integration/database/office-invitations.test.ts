@@ -10,6 +10,7 @@ import {
 import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { createSyntheticApplicant } from "../../helpers/applicant-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { insertPipelineReadyInboundRow } from "../../helpers/zvoove-inbound-fixtures";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
@@ -141,10 +142,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office Einladungen (Ticket P1-C)",
   // invitation -> attempt -> finalize.
   async function importedWithInvitation(outcome: "sent" | "failed" | "pending", lastName: string) {
     const resourceId = nextResourceId();
-    const discovered = expectRpcSuccess(
-      await client.rpc("zvoove_inbound_discover_candidate_unleased", { p_zvoove_resource_id: resourceId }),
-    ) as { id: string }[];
-    const inboundId = discovered[0].id;
+    const inboundId = await insertPipelineReadyInboundRow(dbPool, resourceId);
     trackedCandidateIds.push(inboundId);
     const claimToken = await claimInbound(inboundId);
     const email = uniqueEmail();
