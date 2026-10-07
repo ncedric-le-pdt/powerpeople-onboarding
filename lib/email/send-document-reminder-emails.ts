@@ -1,5 +1,6 @@
 import "server-only";
 import { getResendClient } from "@/lib/email/client";
+import { classifyResendError } from "@/lib/email/resend-error-diagnostic";
 import {
   buildDocumentReminderEmail,
   type DocumentReminderEmailInput,
@@ -93,7 +94,9 @@ async function sendReminderEmail(input: {
   );
 
   if (error) {
-    console.error(input.operationName, { code: error.name });
+    // Safe fields only (code, statusCode, classification) — never the raw
+    // provider message, which can echo the recipient or a link.
+    console.error(input.operationName, classifyResendError(error));
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
