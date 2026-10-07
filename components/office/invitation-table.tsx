@@ -2,17 +2,22 @@
 
 import { Fragment, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import {
   canCorrectEmail,
   canEditApplicantEmail,
+  canMarkOnboardingNotRequired,
+  canReleaseOrDismissCandidate,
+  describeStagedReason,
   canResendInvitation,
   canSendInvitation,
   canSendInvitationReminder,
   emailCorrectionBlockedReason,
   describeApplicantProgress,
   describeInvitationStatus,
+  getOnboardingPhase,
   formatInvitationTechnicalState,
   type InvitationStatusTone,
 } from "@/lib/office/invitation-labels";
@@ -22,6 +27,13 @@ import { SendInvitationButton } from "@/components/office/send-invitation-button
 import { ApplicantEmailCorrectionForm } from "@/components/office/applicant-email-correction-form";
 import { InvitationReminderButton } from "@/components/office/invitation-reminder-button";
 import { ResendInvitationButton } from "@/components/office/resend-invitation-button";
+import { ConfirmDialog } from "@/components/office/confirm-dialog";
+import {
+  dismissCandidateAction,
+  markOnboardingNotRequiredAction,
+  releaseCandidateAction,
+  type CandidateDecisionActionResult,
+} from "@/app/office/(dashboard)/invitations/actions";
 
 type RowNotice = { tone: "success" | "error"; message: string };
 
@@ -38,6 +50,36 @@ type EmailOverride = {
 };
 
 type ExpandedForm = "missing" | "applicant";
+
+type DecisionKind = "release" | "dismiss" | "not_required";
+
+type PendingDecision = { kind: DecisionKind; item: OfficeInvitationListItem };
+
+const DECISION_COPY: Record<DecisionKind, { title: string; confirmLabel: string; pendingLabel: string }> = {
+  release: { title: "Kandidat freigeben?", confirmLabel: "Freigeben und einladen", pendingLabel: "Wird freigegeben …" },
+  dismiss: { title: "Als nicht erforderlich markieren?", confirmLabel: "Nicht erforderlich", pendingLabel: "Wird gespeichert …" },
+  not_required: {
+    title: "Onboarding als nicht erforderlich markieren?",
+    confirmLabel: "Als nicht erforderlich markieren",
+    pendingLabel: "Wird gespeichert …",
+  },
+};
+
+function decisionDescription(decision: PendingDecision): string {
+  switch (decision.kind) {
+    case "release":
+      return "Die Bewerbung wird angelegt und die Einladungs-E-Mail sofort an den Kandidaten gesendet. Bitte nur freigeben, wenn der Kandidat im Office noch nicht bearbeitet wurde.";
+    case "dismiss":
+      return "Der Kandidat wird verworfen: Es wird keine Bewerbung angelegt und keine Einladung versendet. Er taucht nicht erneut in dieser Liste als neu auf.";
+    case "not_required": {
+      const base =
+        "Die Bewerbung bleibt mit allen Daten erhalten. Es gehen keine automatischen Erinnerungen oder weiteren Einladungen mehr raus und ein Export ist nicht mehr möglich. Das lässt sich hier nicht rückgängig machen.";
+      return getOnboardingPhase(decision.item) === "started"
+        ? `${base} Achtung: Die Bewerberin bzw. der Bewerber hat das Onboarding bereits begonnen.`
+        : base;
+    }
+  }
+}
 
 type InvitationTableProps = {
   items: OfficeInvitationListItem[];
@@ -73,8 +115,43 @@ export function InvitationTable({ items }: InvitationTableProps) {
   const [emailOverrides, setEmailOverrides] = useState<Record<string, EmailOverride>>({});
   const [resendDone, setResendDone] = useState<Record<string, boolean>>({});
   const [notices, setNotices] = useState<Record<string, RowNotice>>({});
+  const router = useRouter();
+  const [decision, setDecision] = useState<PendingDecision | null>(null);
+  const [decisionSubmitting, setDecisionSubmitting] = useState(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+
+  async function confirmDecision() {
+    if (!decision || decisionSubmitting) return;
+    setDecisionSubmitting(true);
+    setDecisionError(null);
+    let result: CandidateDecisionActionResult;
+    try {
+      if (decision.kind === "release") {
+        result = await releaseCandidateAction(decision.item.inboundCandidateId);
+      } else if (decision.kind === "dismiss") {
+        result = await dismissCandidateAction(decision.item.inboundCandidateId);
+      } else {
+        result = await markOnboardingNotRequiredAction(decision.item.applicantId as string);
+      }
+    } catch {
+      result = { success: false, error: "Die Aktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut." };
+    }
+    setDecisionSubmitting(false);
+
+    if (!result.success) {
+      setDecisionError(result.error);
+      return;
+    }
+    setNotices((current) => ({
+      ...current,
+      [decision.item.inboundCandidateId]: { tone: "success", message: result.message },
+    }));
+    setDecision(null);
+    router.refresh();
+  }
 
   return (
+    <>
     <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[1040px] text-left text-sm">
         <thead className="border-b border-brand-border bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
@@ -193,6 +270,50 @@ export function InvitationTable({ items }: InvitationTableProps) {
                       >
                         {notice.message}
                       </p>
+                    )}
+                    {describeStagedReason(item) && (
+                      <p className="mt-1 max-w-xs text-xs text-brand-muted">{describeStagedReason(item)}</p>
+                    )}
+                    {item.stagedReason && item.zvooveEntryDate && canReleaseOrDismissCandidate(item) && (
+                      <p className="mt-0.5 max-w-xs text-xs text-brand-muted">
+                        zvoove-Eintrag: {formatGermanDateTime(item.zvooveEntryDate)}
+                      </p>
+                    )}
+                    {canReleaseOrDismissCandidate(item) && (
+                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDecisionError(null);
+                            setDecision({ kind: "release", item });
+                          }}
+                          className="text-sm font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+                        >
+                          Freigeben
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDecisionError(null);
+                            setDecision({ kind: "dismiss", item });
+                          }}
+                          className="text-sm font-medium text-brand-muted outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+                        >
+                          Nicht erforderlich
+                        </button>
+                      </div>
+                    )}
+                    {canMarkOnboardingNotRequired(item) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDecisionError(null);
+                          setDecision({ kind: "not_required", item });
+                        }}
+                        className="mt-2 block text-sm font-medium text-brand-muted outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+                      >
+                        Onboarding nicht erforderlich
+                      </button>
                     )}
                     {correctable && (
                       <button
@@ -331,5 +452,19 @@ export function InvitationTable({ items }: InvitationTableProps) {
         </tbody>
       </table>
     </div>
+    <ConfirmDialog
+      open={decision !== null}
+      title={decision ? DECISION_COPY[decision.kind].title : ""}
+      description={decision ? decisionDescription(decision) : ""}
+      confirmLabel={decision ? DECISION_COPY[decision.kind].confirmLabel : ""}
+      pendingLabel={decision ? DECISION_COPY[decision.kind].pendingLabel : ""}
+      onCancel={() => {
+        if (!decisionSubmitting) setDecision(null);
+      }}
+      onConfirm={confirmDecision}
+      isSubmitting={decisionSubmitting}
+      error={decisionError}
+    />
+    </>
   );
 }

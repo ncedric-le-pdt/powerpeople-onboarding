@@ -1,9 +1,8 @@
-# Triggers the fast Zvoove candidate-list discovery sweep by calling the
-# app's own internal Route Handler
-# (app/api/internal/zvoove-discovery/run/route.ts) over the loopback
-# interface only — never a public URL. Authenticated with a dedicated
-# ZVOOVE_DISCOVERY_CRON_SECRET, never the changelog job's own secret
-# (ZVOOVE_ONBOARDING_CRON_SECRET) — the two sweeps are independent.
+# Triggers the Zvoove discovery cycle (continuity-gated candidate-list
+# discovery, then invitation processing) by calling the app's own internal
+# Route Handler (app/api/internal/zvoove-discovery/run/route.ts) over the
+# loopback interface only — never a public URL. Authenticated with the
+# dedicated ZVOOVE_DISCOVERY_CRON_SECRET.
 #
 # Type=oneshot: this unit runs to completion and exits — it is not a
 # long-lived daemon. Triggered on a schedule by the companion

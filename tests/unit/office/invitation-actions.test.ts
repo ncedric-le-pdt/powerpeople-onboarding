@@ -11,7 +11,13 @@ const {
   mockRecordApplicantCorrection,
   mockRequestResend,
   mockSendReminder,
+  mockReleaseCandidate,
+  mockDismissCandidate,
+  mockSuppressOnboarding,
 } = vi.hoisted(() => ({
+  mockReleaseCandidate: vi.fn(),
+  mockDismissCandidate: vi.fn(),
+  mockSuppressOnboarding: vi.fn(),
   mockSendReminder: vi.fn(),
   mockRecordApplicantCorrection: vi.fn(),
   mockRequestResend: vi.fn(),
@@ -29,6 +35,9 @@ vi.mock("@/lib/office/invitations-service", () => ({
   recordInboundEmailCorrection: mockRecordCorrection,
   recordApplicantEmailCorrection: mockRecordApplicantCorrection,
   requestInvitationResend: mockRequestResend,
+  releaseInboundCandidate: mockReleaseCandidate,
+  dismissInboundCandidate: mockDismissCandidate,
+  suppressApplicantOnboarding: mockSuppressOnboarding,
 }));
 vi.mock("@/lib/zvoove/inbound/processing-service", () => ({
   processZvooveInboundCandidate: mockProcessCandidate,
@@ -46,6 +55,9 @@ vi.mock("@/lib/office/applicant-detail-service", () => ({
 import {
   correctApplicantEmailAction,
   correctInboundEmailAction,
+  dismissCandidateAction,
+  markOnboardingNotRequiredAction,
+  releaseCandidateAction,
   resendInvitationAction,
   sendInvitationAction,
   sendInvitationReminderAction,
@@ -63,6 +75,9 @@ beforeEach(() => {
   mockRecordApplicantCorrection.mockReset();
   mockRequestResend.mockReset();
   mockSendReminder.mockReset();
+  mockReleaseCandidate.mockReset();
+  mockDismissCandidate.mockReset();
+  mockSuppressOnboarding.mockReset();
 });
 
 describe("correctInboundEmailAction (Ticket P1-C)", () => {
@@ -438,5 +453,238 @@ describe("sendInvitationReminderAction", () => {
     const result = await sendInvitationReminderAction(CANDIDATE_ID);
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("releaseCandidateAction (staged candidates)", () => {
+  test("Office authorization: an invalid session releases, processes and sends nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ valid: false });
+
+    const result = await releaseCandidateAction(CANDIDATE_ID);
+
+    expect(result).toEqual({ success: false, error: "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an." });
+    expect(mockReleaseCandidate).not.toHaveBeenCalled();
+    expect(mockProcessCandidate).not.toHaveBeenCalled();
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+  });
+
+  test("a malformed candidate id never reaches the service", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+
+    expect((await releaseCandidateAction("not-a-uuid")).success).toBe(false);
+    expect(mockReleaseCandidate).not.toHaveBeenCalled();
+  });
+
+  test("user and branch come only from the verified session; a real release runs the normal import then sends exactly one invitation", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ ...SESSION, branch: "Hannover" });
+    mockReleaseCandidate.mockResolvedValue("released");
+    mockProcessCandidate.mockResolvedValue({ outcome: "imported", applicantId: "applicant-1" });
+    mockSendInvitation.mockResolvedValue({ outcome: "sent" });
+
+    const result = await releaseCandidateAction(CANDIDATE_ID);
+
+    expect(mockReleaseCandidate).toHaveBeenCalledWith(CANDIDATE_ID, "office-user-1", "Hannover");
+    expect(mockProcessCandidate).toHaveBeenCalledWith(CANDIDATE_ID, "candidate_id");
+    expect(mockSendInvitation).toHaveBeenCalledTimes(1);
+    expect(mockSendInvitation).toHaveBeenCalledWith("applicant-1");
+    expect(result.success).toBe(true);
+    expect(result.success && result.message).toContain("Die Einladung wurde versendet.");
+  });
+
+  test("IDEMPOTENT: a repeated release succeeds but processes and sends nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockReleaseCandidate.mockResolvedValue("already_released");
+
+    const result = await releaseCandidateAction(CANDIDATE_ID);
+
+    expect(result).toEqual({ success: true, message: "Der Kandidat wurde bereits freigegeben." });
+    expect(mockProcessCandidate).not.toHaveBeenCalled();
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+  });
+
+  test.each(["dismissed", "not_releasable", "not_found"] as const)(
+    "outcome %s is an error and processes nothing",
+    async (outcome) => {
+      mockVerifyOfficeSession.mockResolvedValue(SESSION);
+      mockReleaseCandidate.mockResolvedValue(outcome);
+
+      const result = await releaseCandidateAction(CANDIDATE_ID);
+
+      expect(result.success).toBe(false);
+      expect(mockProcessCandidate).not.toHaveBeenCalled();
+      expect(mockSendInvitation).not.toHaveBeenCalled();
+    },
+  );
+
+  test("an infrastructure failure releasing returns a generic error and processes nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockReleaseCandidate.mockRejectedValue(new Error("db down"));
+
+    const result = await releaseCandidateAction(CANDIDATE_ID);
+
+    expect(result).toEqual({ success: false, error: "Die Aktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut." });
+    expect(mockProcessCandidate).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["identity_conflict", "bereits einer anderen Bewerbung zugeordnet"],
+    ["email_missing", "keine gültige E-Mail-Adresse"],
+    ["office_unmapped", "Import konnte noch nicht abgeschlossen"],
+    ["claim_lost", "wird gerade verarbeitet"],
+  ])("a released candidate whose import ends %s reports it and never sends an invitation", async (outcome, fragment) => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockReleaseCandidate.mockResolvedValue("released");
+    mockProcessCandidate.mockResolvedValue({ outcome });
+
+    const result = await releaseCandidateAction(CANDIDATE_ID);
+
+    expect(result.success).toBe(true);
+    expect(result.success && result.message).toContain(fragment);
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+  });
+
+  test("an unexpected processing exception still reports the release and never logs identifiers", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockReleaseCandidate.mockResolvedValue("released");
+    mockProcessCandidate.mockRejectedValue(new TypeError("boom: person@example.invalid"));
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const result = await releaseCandidateAction(CANDIDATE_ID);
+
+    expect(result.success).toBe(true);
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+    expect(JSON.stringify(consoleSpy.mock.calls)).not.toContain("person@example.invalid");
+    consoleSpy.mockRestore();
+  });
+
+  test("an imported candidate whose invitation send fails reports that honestly", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockReleaseCandidate.mockResolvedValue("released");
+    mockProcessCandidate.mockResolvedValue({ outcome: "imported", applicantId: "applicant-1" });
+    mockSendInvitation.mockResolvedValue({ outcome: "failed", errorCode: "x" });
+
+    const result = await releaseCandidateAction(CANDIDATE_ID);
+
+    expect(result.success && result.message).toContain("Der Versand der Einladung ist fehlgeschlagen");
+  });
+});
+
+describe("dismissCandidateAction (staged candidates)", () => {
+  test("Office authorization: an invalid session dismisses nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ valid: false });
+
+    expect((await dismissCandidateAction(CANDIDATE_ID)).success).toBe(false);
+    expect(mockDismissCandidate).not.toHaveBeenCalled();
+  });
+
+  test("a malformed candidate id never reaches the service", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+
+    expect((await dismissCandidateAction("x")).success).toBe(false);
+    expect(mockDismissCandidate).not.toHaveBeenCalled();
+  });
+
+  test.each(["dismissed", "already_dismissed"] as const)("outcome %s succeeds and never imports or invites", async (outcome) => {
+    mockVerifyOfficeSession.mockResolvedValue({ ...SESSION, branch: "Berlin" });
+    mockDismissCandidate.mockResolvedValue(outcome);
+
+    const result = await dismissCandidateAction(CANDIDATE_ID);
+
+    expect(mockDismissCandidate).toHaveBeenCalledWith(CANDIDATE_ID, "office-user-1", "Berlin");
+    expect(result.success).toBe(true);
+    expect(mockProcessCandidate).not.toHaveBeenCalled();
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+  });
+
+  test.each(["not_dismissible", "not_found"] as const)("outcome %s is an error", async (outcome) => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockDismissCandidate.mockResolvedValue(outcome);
+
+    expect((await dismissCandidateAction(CANDIDATE_ID)).success).toBe(false);
+  });
+
+  test("an infrastructure failure returns a generic error", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockDismissCandidate.mockRejectedValue(new Error("db down"));
+
+    expect(await dismissCandidateAction(CANDIDATE_ID)).toEqual({
+      success: false,
+      error: "Die Aktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut.",
+    });
+  });
+});
+
+describe("markOnboardingNotRequiredAction (imported applicants)", () => {
+  const APPLICANT_ID = "bbbbbbbb-2222-2222-2222-222222222222";
+
+  test("Office authorization: an invalid session suppresses nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ valid: false });
+
+    expect((await markOnboardingNotRequiredAction(APPLICANT_ID)).success).toBe(false);
+    expect(mockSuppressOnboarding).not.toHaveBeenCalled();
+  });
+
+  test("a malformed applicant id never reaches the service", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+
+    expect((await markOnboardingNotRequiredAction("nope")).success).toBe(false);
+    expect(mockSuppressOnboarding).not.toHaveBeenCalled();
+  });
+
+  test("user and branch come only from the session; success sends nothing", async () => {
+    mockVerifyOfficeSession.mockResolvedValue({ ...SESSION, branch: "Stuttgart" });
+    mockSuppressOnboarding.mockResolvedValue({ outcome: "suppressed", reminderInFlight: false });
+
+    const result = await markOnboardingNotRequiredAction(APPLICANT_ID);
+
+    expect(mockSuppressOnboarding).toHaveBeenCalledWith(APPLICANT_ID, "office-user-1", "Stuttgart");
+    expect(result.success && result.message).toContain("keine weiteren automatischen Erinnerungen");
+    expect(mockSendInvitation).not.toHaveBeenCalled();
+    expect(mockSendReminder).not.toHaveBeenCalled();
+  });
+
+  test("a reminder that was already in flight is called out explicitly", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSuppressOnboarding.mockResolvedValue({ outcome: "suppressed", reminderInFlight: true });
+
+    const result = await markOnboardingNotRequiredAction(APPLICANT_ID);
+
+    expect(result.success && result.message).toContain("Eine Erinnerung war bereits in Versand");
+  });
+
+  test("repeating it is a harmless success", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSuppressOnboarding.mockResolvedValue({ outcome: "already_suppressed", reminderInFlight: false });
+
+    const result = await markOnboardingNotRequiredAction(APPLICANT_ID);
+
+    expect(result.success && result.message).toContain("bereits als „nicht erforderlich“ markiert");
+  });
+
+  test("a submitted or exported applicant is refused with a pointer to support", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSuppressOnboarding.mockResolvedValue({ outcome: "not_suppressible", reminderInFlight: false });
+
+    const result = await markOnboardingNotRequiredAction(APPLICANT_ID);
+
+    expect(result.success).toBe(false);
+    expect(!result.success && result.error).toContain("Support");
+  });
+
+  test("an unknown or other-branch applicant is an error", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSuppressOnboarding.mockResolvedValue({ outcome: "not_found", reminderInFlight: false });
+
+    expect((await markOnboardingNotRequiredAction(APPLICANT_ID)).success).toBe(false);
+  });
+
+  test("an infrastructure failure returns a generic error", async () => {
+    mockVerifyOfficeSession.mockResolvedValue(SESSION);
+    mockSuppressOnboarding.mockRejectedValue(new Error("db down"));
+
+    expect(await markOnboardingNotRequiredAction(APPLICANT_ID)).toEqual({
+      success: false,
+      error: "Die Aktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut.",
+    });
   });
 });

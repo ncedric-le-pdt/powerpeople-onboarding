@@ -4,7 +4,20 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { OfficeInvitationListItem } from "@/lib/office/invitations-service";
 
-const { mockCorrectAction, mockSendAction, mockRefresh, mockCorrectApplicant, mockResend, mockReminder } = vi.hoisted(() => ({
+const {
+  mockCorrectAction,
+  mockSendAction,
+  mockRefresh,
+  mockCorrectApplicant,
+  mockResend,
+  mockReminder,
+  mockRelease,
+  mockDismiss,
+  mockNotRequired,
+} = vi.hoisted(() => ({
+  mockRelease: vi.fn(),
+  mockDismiss: vi.fn(),
+  mockNotRequired: vi.fn(),
   mockReminder: vi.fn(),
   mockCorrectAction: vi.fn(),
   mockSendAction: vi.fn(),
@@ -22,6 +35,9 @@ vi.mock("@/app/office/(dashboard)/invitations/actions", () => ({
   correctApplicantEmailAction: mockCorrectApplicant,
   resendInvitationAction: mockResend,
   sendInvitationReminderAction: mockReminder,
+  releaseCandidateAction: mockRelease,
+  dismissCandidateAction: mockDismiss,
+  markOnboardingNotRequiredAction: mockNotRequired,
 }));
 
 import { InvitationTable } from "@/components/office/invitation-table";
@@ -57,6 +73,9 @@ function item(overrides: Partial<OfficeInvitationListItem>): OfficeInvitationLis
     correctionKind: null,
     onboardingStarted: false,
     emailCorrectedAfterSent: false,
+    stagedReason: null,
+    zvooveEntryDate: null,
+    onboardingNotRequired: false,
     category: "sent",
     ...overrides,
   };
@@ -96,6 +115,9 @@ beforeEach(() => {
   mockResend.mockReset();
   mockReminder.mockReset();
   mockRefresh.mockReset();
+  mockRelease.mockReset();
+  mockDismiss.mockReset();
+  mockNotRequired.mockReset();
 });
 
 describe("InvitationTable (Ticket P1-C)", () => {
@@ -109,9 +131,13 @@ describe("InvitationTable (Ticket P1-C)", () => {
     expect(within(row).getByText("Einladung versendet")).toBeInTheDocument();
     expect(within(row).getByText(/^Versendet 29\.09\.2026/)).toBeInTheDocument();
     expect(within(row).getByText("Onboarding noch nicht begonnen")).toBeInTheDocument();
-    // A sent invitation is never offered for sending again; only the explicit email correction and the
-    // manual reminder (Erinnerung column) are available.
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["E-Mail korrigieren", "Erinnern"]);
+    // A sent invitation is never offered for sending again; only the explicit email correction, the
+    // "onboarding not required" decision and the manual reminder (Erinnerung column) are available.
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "E-Mail korrigieren",
+      "Onboarding nicht erforderlich",
+      "Erinnern",
+    ]);
   });
 
   test("a failed invitation explains the retry option, keeps the technical state visible and offers Einladung senden", () => {
@@ -126,7 +152,11 @@ describe("InvitationTable (Ticket P1-C)", () => {
     expect(within(row).getByText(/nach kurzer Wartezeit erneut gesendet/)).toBeInTheDocument();
     expect(within(row).getByText("Import: imported · Einladung: failed (provider_error)")).toBeInTheDocument();
     expect(within(row).getByText("3 Versuche")).toBeInTheDocument();
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["E-Mail korrigieren", "Einladung senden"]);
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "E-Mail korrigieren",
+      "Onboarding nicht erforderlich",
+      "Einladung senden",
+    ]);
   });
 
   test("identity_conflict is shown clearly with no resolution action", () => {
@@ -461,5 +491,177 @@ describe("InvitationTable: Erinnerung column", () => {
     expect(screen.getByRole("button", { name: "Wird gesendet …" })).toBeDisabled();
     resolve({ success: true, message: "ok" });
     expect(await screen.findByRole("button", { name: "Erinnern" })).toBeEnabled();
+  });
+});
+
+const STAGED = item({
+  inboundCandidateId: "c-staged",
+  zvooveResourceId: "100007400",
+  inboundStatus: "awaiting_release",
+  inboundErrorCode: null,
+  applicantId: null,
+  firstName: null,
+  lastName: null,
+  email: null,
+  applicantStatus: null,
+  applicantCurrentStep: null,
+  personalnummer: null,
+  invitationStatus: null,
+  invitationAttemptCount: null,
+  invitationLastAttemptedAt: null,
+  invitationSentAt: null,
+  latestAttemptStatus: null,
+  latestAttemptAt: null,
+  stagedReason: "continuity_gap",
+  zvooveEntryDate: "2026-10-06",
+  category: "awaiting_release",
+});
+
+describe("InvitationTable: staged candidates (awaiting release)", () => {
+  test("shows a clear waiting status, why it was held back, and exactly the two decisions — no email or send controls", () => {
+    render(<InvitationTable items={[STAGED]} />);
+
+    const row = rowFor("zvoove-ID 100007400");
+    expect(within(row).getAllByText("Wartet auf Freigabe").length).toBeGreaterThan(0);
+    expect(within(row).getByText(/nicht automatisch eingeladen/)).toBeInTheDocument();
+    expect(within(row).getByText(/der zvoove-Abgleich zwischenzeitlich nicht lückenlos lief/)).toBeInTheDocument();
+    expect(within(row).getByText("Import: awaiting_release · Zurückgehalten: continuity_gap")).toBeInTheDocument();
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Freigeben", "Nicht erforderlich"]);
+    expect(within(row).getByText("Noch nicht angelegt")).toBeInTheDocument();
+  });
+
+  test("Freigeben asks for confirmation first and does nothing until confirmed; cancelling changes nothing", async () => {
+    const user = userEvent.setup();
+    render(<InvitationTable items={[STAGED]} />);
+
+    await user.click(within(rowFor("zvoove-ID 100007400")).getByRole("button", { name: "Freigeben" }));
+    expect(screen.getByText("Kandidat freigeben?")).toBeInTheDocument();
+    expect(screen.getByText(/Einladungs-E-Mail sofort an den Kandidaten gesendet/)).toBeInTheDocument();
+    expect(mockRelease).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(mockRelease).not.toHaveBeenCalled();
+  });
+
+  test("confirming Freigeben runs the action once for that candidate, shows the result on the row and refreshes", async () => {
+    mockRelease.mockResolvedValue({ success: true, message: "Freigegeben. Die Bewerbung wurde angelegt. Die Einladung wurde versendet." });
+    const user = userEvent.setup();
+    render(<InvitationTable items={[STAGED]} />);
+
+    await user.click(within(rowFor("zvoove-ID 100007400")).getByRole("button", { name: "Freigeben" }));
+    await user.click(screen.getByRole("button", { name: "Freigeben und einladen" }));
+
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect(mockRelease).toHaveBeenCalledWith("c-staged");
+    expect(await screen.findByText(/Die Einladung wurde versendet\./)).toBeInTheDocument();
+    expect(mockRefresh).toHaveBeenCalled();
+  });
+
+  test("a refused action keeps the dialog open and shows the error, never a success", async () => {
+    mockRelease.mockResolvedValue({ success: false, error: "Der Kandidat wurde bereits als „nicht erforderlich“ verworfen." });
+    const user = userEvent.setup();
+    render(<InvitationTable items={[STAGED]} />);
+
+    await user.click(within(rowFor("zvoove-ID 100007400")).getByRole("button", { name: "Freigeben" }));
+    await user.click(screen.getByRole("button", { name: "Freigeben und einladen" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("bereits als „nicht erforderlich“ verworfen");
+    expect(screen.getByText("Kandidat freigeben?")).toBeInTheDocument();
+    expect(mockRefresh).not.toHaveBeenCalled();
+  });
+
+  test("Nicht erforderlich explains the consequence, then dismisses once for that candidate", async () => {
+    mockDismiss.mockResolvedValue({ success: true, message: "Als „nicht erforderlich“ markiert. Es wird keine Einladung versendet." });
+    const user = userEvent.setup();
+    render(<InvitationTable items={[STAGED]} />);
+
+    await user.click(within(rowFor("zvoove-ID 100007400")).getByRole("button", { name: "Nicht erforderlich" }));
+    expect(screen.getByText("Als nicht erforderlich markieren?")).toBeInTheDocument();
+    expect(screen.getByText(/keine Bewerbung angelegt und keine Einladung versendet/)).toBeInTheDocument();
+
+    await user.click(screen.getAllByRole("button", { name: "Nicht erforderlich" }).at(-1) as HTMLElement);
+
+    expect(mockDismiss).toHaveBeenCalledTimes(1);
+    expect(mockDismiss).toHaveBeenCalledWith("c-staged");
+    expect(mockRelease).not.toHaveBeenCalled();
+  });
+
+  test("a double click on the confirm button triggers exactly one action", async () => {
+    let resolve!: (value: unknown) => void;
+    mockRelease.mockReturnValue(new Promise((r) => (resolve = r)));
+    const user = userEvent.setup();
+    render(<InvitationTable items={[STAGED]} />);
+
+    await user.click(within(rowFor("zvoove-ID 100007400")).getByRole("button", { name: "Freigeben" }));
+    const confirm = screen.getByRole("button", { name: "Freigeben und einladen" });
+    await user.click(confirm);
+    await user.click(screen.getByRole("button", { name: "Wird freigegeben …" }));
+
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    resolve({ success: true, message: "ok" });
+  });
+
+  test("normal rows never show the staging decisions", () => {
+    render(<InvitationTable items={[item({})]} />);
+
+    expect(screen.queryByRole("button", { name: "Freigeben" })).not.toBeInTheDocument();
+  });
+});
+
+describe("InvitationTable: dismissed and not-required onboarding", () => {
+  test("a dismissed candidate is labelled as not required and offers no action at all", () => {
+    render(
+      <InvitationTable
+        items={[{ ...STAGED, inboundCandidateId: "c-dismissed", zvooveResourceId: "100007500", inboundStatus: "dismissed", category: "dismissed" }]}
+      />,
+    );
+
+    const row = rowFor("zvoove-ID 100007500");
+    expect(within(row).getByText("Nicht erforderlich")).toBeInTheDocument();
+    expect(within(row).getByText(/keine Einladung versendet/)).toBeInTheDocument();
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("an imported in-progress applicant can be marked 'nicht erforderlich' after an explicit confirmation naming the consequences", async () => {
+    mockNotRequired.mockResolvedValue({ success: true, message: "Das Onboarding wurde als „nicht erforderlich“ markiert." });
+    const user = userEvent.setup();
+    render(<InvitationTable items={[item({})]} />);
+
+    await user.click(within(rowFor("Eva Muster")).getByRole("button", { name: "Onboarding nicht erforderlich" }));
+    expect(screen.getByText("Onboarding als nicht erforderlich markieren?")).toBeInTheDocument();
+    expect(screen.getByText(/keine automatischen Erinnerungen oder weiteren Einladungen mehr raus/)).toBeInTheDocument();
+    expect(screen.getByText(/ein Export ist nicht mehr möglich/)).toBeInTheDocument();
+    expect(mockNotRequired).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Als nicht erforderlich markieren" }));
+
+    expect(mockNotRequired).toHaveBeenCalledWith("a-1");
+  });
+
+  test("the confirmation warns when the applicant has already started onboarding", async () => {
+    const user = userEvent.setup();
+    render(<InvitationTable items={[item({ onboardingStarted: true, applicantCurrentStep: 4 })]} />);
+
+    await user.click(within(rowFor("Eva Muster")).getByRole("button", { name: "Onboarding nicht erforderlich" }));
+
+    expect(screen.getByText(/hat das Onboarding bereits begonnen/)).toBeInTheDocument();
+  });
+
+  test("an applicant already marked not required shows that state and every send/remind/correct control disappears", () => {
+    render(<InvitationTable items={[item({ onboardingNotRequired: true, category: "dismissed" })]} />);
+
+    const row = rowFor("Eva Muster");
+    expect(within(row).getByText("Onboarding nicht erforderlich")).toBeInTheDocument();
+    expect(within(row).getByText(/keine automatischen Erinnerungen oder weiteren Einladungen/)).toBeInTheDocument();
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["a submitted applicant", { applicantStatus: "submitted" }],
+    ["a candidate without an applicant yet", { applicantId: null, inboundStatus: "email_missing" }],
+  ])("%s is never offered 'Onboarding nicht erforderlich'", (_label, overrides) => {
+    render(<InvitationTable items={[item(overrides)]} />);
+
+    expect(screen.queryByRole("button", { name: "Onboarding nicht erforderlich" })).not.toBeInTheDocument();
   });
 });

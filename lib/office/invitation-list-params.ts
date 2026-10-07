@@ -2,7 +2,14 @@
 // builds its navigation URLs with the same helpers the page uses to
 // parse them.
 
-export const INVITATION_CATEGORIES = ["sent", "pending", "invitation_failed", "action_required"] as const;
+export const INVITATION_CATEGORIES = [
+  "awaiting_release",
+  "sent",
+  "pending",
+  "invitation_failed",
+  "action_required",
+  "dismissed",
+] as const;
 export type InvitationCategory = (typeof INVITATION_CATEGORIES)[number];
 
 export type OfficeInvitationListParams = {

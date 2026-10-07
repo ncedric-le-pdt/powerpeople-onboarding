@@ -38,6 +38,12 @@ export type OfficeInvitationListItem = {
   onboardingStarted: boolean;
   /** The applicant email was corrected after the invitation had been sent to the previous address. */
   emailCorrectedAfterSent: boolean;
+  /** Why discovery held the candidate for review (awaiting_release rows only). */
+  stagedReason: "bootstrap" | "continuity_gap" | "legacy_path" | null;
+  /** Zvoove's entry date for the candidate — informational only. */
+  zvooveEntryDate: string | null;
+  /** Office marked this applicant's onboarding as not required. */
+  onboardingNotRequired: boolean;
   category: InvitationCategory;
 };
 
@@ -78,6 +84,9 @@ type RpcItem = {
   correction_kind: "inbound_missing_email" | "applicant_email" | null;
   onboarding_started: boolean | null;
   email_corrected_after_sent: boolean | null;
+  staged_reason: "bootstrap" | "continuity_gap" | "legacy_path" | null;
+  zvoove_entry_date: string | null;
+  onboarding_not_required: boolean | null;
   category: InvitationCategory;
 };
 
@@ -150,6 +159,9 @@ export async function listOfficeInvitations(
       correctionKind: item.correction_kind ?? null,
       onboardingStarted: item.onboarding_started === true,
       emailCorrectedAfterSent: item.email_corrected_after_sent === true,
+      stagedReason: item.staged_reason ?? null,
+      zvooveEntryDate: item.zvoove_entry_date ?? null,
+      onboardingNotRequired: item.onboarding_not_required === true,
       category: item.category,
     })),
     totalCount: Number(row.total_count),
@@ -280,4 +292,122 @@ export async function requestInvitationResend(
   }
 
   return (data as { applicant_id: string }[] | null)?.[0]?.applicant_id ?? null;
+}
+
+export type ReleaseInboundOutcome = "released" | "already_released" | "dismissed" | "not_releasable" | "not_found";
+
+const RELEASE_OUTCOMES = new Set<string>(["released", "already_released", "dismissed", "not_releasable"]);
+
+/**
+ * Releases a staged (awaiting_release) candidate into the ordinary import
+ * pipeline via office_release_zvoove_inbound_candidate: branch- and
+ * user-checked, row-locked, audited, idempotent. It only changes the
+ * candidate's state — the caller runs the normal import/invitation after
+ * "released". Throws on infrastructure failure.
+ */
+export async function releaseInboundCandidate(
+  inboundCandidateId: string,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<ReleaseInboundOutcome> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_release_zvoove_inbound_candidate", {
+    p_inbound_candidate_id: inboundCandidateId,
+    p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    if (error.code === "P0002") {
+      return "not_found";
+    }
+    console.error("Failed to release inbound candidate", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to release inbound candidate");
+  }
+
+  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
+  if (outcome && RELEASE_OUTCOMES.has(outcome)) {
+    return outcome as ReleaseInboundOutcome;
+  }
+
+  console.error("Failed to release inbound candidate", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+  throw new Error("Failed to release inbound candidate");
+}
+
+export type DismissInboundOutcome = "dismissed" | "already_dismissed" | "not_dismissible" | "not_found";
+
+const DISMISS_OUTCOMES = new Set<string>(["dismissed", "already_dismissed", "not_dismissible"]);
+
+/**
+ * Dismisses a staged candidate ("no onboarding required") via
+ * office_dismiss_zvoove_inbound_candidate. Terminal and audited; the row is
+ * kept so discovery never re-imports the id. Throws on infrastructure failure.
+ */
+export async function dismissInboundCandidate(
+  inboundCandidateId: string,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<DismissInboundOutcome> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_dismiss_zvoove_inbound_candidate", {
+    p_inbound_candidate_id: inboundCandidateId,
+    p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    if (error.code === "P0002") {
+      return "not_found";
+    }
+    console.error("Failed to dismiss inbound candidate", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to dismiss inbound candidate");
+  }
+
+  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
+  if (outcome && DISMISS_OUTCOMES.has(outcome)) {
+    return outcome as DismissInboundOutcome;
+  }
+
+  console.error("Failed to dismiss inbound candidate", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+  throw new Error("Failed to dismiss inbound candidate");
+}
+
+export type SuppressOnboardingOutcome = "suppressed" | "already_suppressed" | "not_suppressible" | "not_found";
+
+const SUPPRESS_OUTCOMES = new Set<string>(["suppressed", "already_suppressed", "not_suppressible"]);
+
+/**
+ * Marks an imported applicant's onboarding as "not required" via
+ * office_suppress_applicant_onboarding: excludes the applicant from every
+ * automatic reminder, further invitation and export, without deleting or
+ * changing anything about the applicant. reminderInFlight reports that an
+ * automatic reminder was already claimed and may still complete once.
+ * Throws on infrastructure failure.
+ */
+export async function suppressApplicantOnboarding(
+  applicantId: string,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<{ outcome: SuppressOnboardingOutcome; reminderInFlight: boolean }> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_suppress_applicant_onboarding", {
+    p_applicant_id: applicantId,
+    p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error) {
+    if (error.code === "P0002") {
+      return { outcome: "not_found", reminderInFlight: false };
+    }
+    console.error("Failed to suppress applicant onboarding", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to suppress applicant onboarding");
+  }
+
+  const row = (data as { outcome: string; reminder_in_flight: boolean | null }[] | null)?.[0];
+  if (!row || !SUPPRESS_OUTCOMES.has(row.outcome)) {
+    console.error("Failed to suppress applicant onboarding", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to suppress applicant onboarding");
+  }
+  return { outcome: row.outcome as SuppressOnboardingOutcome, reminderInFlight: row.reminder_in_flight === true };
 }
