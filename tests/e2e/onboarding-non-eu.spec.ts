@@ -45,7 +45,7 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
       nationality: "Kamerun",
       salutation: "Frau",
       gender: "Männlich",
-      maritalStatus: "Ledig",
+      maritalStatus: "Ledig / Sonstiges",
       branch: "Mannheim",
     });
     await clickSaveAndContinue(page);

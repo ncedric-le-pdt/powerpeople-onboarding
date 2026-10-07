@@ -19,6 +19,7 @@ const complete: StoredEmploymentAnswers = {
   hasSecondaryEmployment: false,
   secondaryEmploymentType: null,
   secondaryEmploymentOther: null,
+  secondaryEmployerName: null,
   apprenticeshipCompanyName: null,
   currentEmployerName: "Beispiel GmbH",
   currentEmploymentType: "full_time",
@@ -73,6 +74,27 @@ describe("isEmploymentAnswersComplete", () => {
     // 2025-03-31 is long outside the window of 2026-12-31, still complete.
     expect(isEmploymentAnswersComplete(answers, "2026-12-31")).toBe(true);
     expect(isEmploymentAnswersComplete(answers, "2025-03-30")).toBe(false);
+  });
+
+  test("a typed Nebenbeschäftigung needs the employer name; a stored name only counts while answered", () => {
+    const typed = { ...complete, hasSecondaryEmployment: true, secondaryEmploymentType: "mini_job" };
+    expect(isEmploymentAnswersComplete(typed, "2026-10-06")).toBe(false);
+    expect(isEmploymentAnswersComplete({ ...typed, secondaryEmployerName: "   " }, "2026-10-06")).toBe(false);
+    expect(isEmploymentAnswersComplete({ ...typed, secondaryEmployerName: "Nebenjob GmbH" }, "2026-10-06")).toBe(true);
+    // hasSecondaryEmployment true without a type is incomplete even with a stale name.
+    expect(
+      isEmploymentAnswersComplete(
+        { ...complete, hasSecondaryEmployment: true, secondaryEmployerName: "stale GmbH" },
+        "2026-10-06",
+      ),
+    ).toBe(false);
+    // "Nein" never needs it, and never fails because of a leftover value.
+    expect(isEmploymentAnswersComplete({ ...complete, secondaryEmployerName: "stale GmbH" }, "2026-10-06")).toBe(true);
+  });
+
+  test("an in-progress applicant with a historical typed Nebenbeschäftigung but no name must revisit Beschäftigung", () => {
+    const historical = { ...complete, hasSecondaryEmployment: true, secondaryEmploymentType: "full_time" };
+    expect(employmentNeedsRevisitToday(historical, "2026-10-06")).toBe(true);
   });
 
   test("short-term Ja requires days", () => {
@@ -138,6 +160,28 @@ describe("toEmploymentFormValues", () => {
       hadShortTermEmploymentThisYear: "yes",
       shortTermEmploymentDays: "12",
     });
+  });
+
+  test("resume prefills the stored Nebenbeschäftigung employer, including a historical full_time type", () => {
+    expect(
+      toEmploymentFormValues(
+        {
+          ...complete,
+          hasSecondaryEmployment: true,
+          secondaryEmploymentType: "part_time",
+          secondaryEmployerName: "Nebenjob GmbH",
+        },
+        2026,
+      ),
+    ).toMatchObject({
+      hasSecondaryEmployment: "yes",
+      secondaryEmploymentType: "part_time",
+      secondaryEmployerName: "Nebenjob GmbH",
+    });
+    // A historical full_time row is carried through unchanged (never converted).
+    expect(
+      toEmploymentFormValues({ ...complete, hasSecondaryEmployment: true, secondaryEmploymentType: "full_time" }, 2026),
+    ).toMatchObject({ secondaryEmploymentType: "full_time", secondaryEmployerName: "" });
   });
 
   test("a previous year's short-term answer is NOT prefilled (Dec -> Jan)", () => {

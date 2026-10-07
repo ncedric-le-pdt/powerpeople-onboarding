@@ -315,6 +315,7 @@ export type EmploymentDraft = {
   hasSecondaryEmployment: boolean | null;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
+  secondaryEmployerName: string | null;
   apprenticeshipCompanyName: string | null;
   // T2 (columns added in T1, 20261017100000_employment_profile_columns.sql)
   currentEmployerName: string | null;
@@ -362,7 +363,7 @@ export async function loadEmploymentDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_type, secondary_employment_other, apprenticeship_company_name, current_employer_name, current_employment_type, had_temp_agency_employment_18m, prior_agency_employer_name, prior_agency_from, prior_agency_to, prior_agency_client_name, had_short_term_employment_this_year, short_term_employment_days, short_term_employment_year",
+      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_type, secondary_employment_other, secondary_employer_name, apprenticeship_company_name, current_employer_name, current_employment_type, had_temp_agency_employment_18m, prior_agency_employer_name, prior_agency_from, prior_agency_to, prior_agency_client_name, had_short_term_employment_this_year, short_term_employment_days, short_term_employment_year",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -388,6 +389,7 @@ export async function loadEmploymentDraft(
     hasSecondaryEmployment: data.has_secondary_employment,
     secondaryEmploymentType: data.secondary_employment_type,
     secondaryEmploymentOther: data.secondary_employment_other,
+    secondaryEmployerName: data.secondary_employer_name,
     apprenticeshipCompanyName: data.apprenticeship_company_name,
     currentEmployerName: data.current_employer_name,
     currentEmploymentType: data.current_employment_type,
@@ -458,6 +460,7 @@ export async function saveEmployment(
     p_had_short_term_employment_this_year: payload.hadShortTermEmploymentThisYear,
     p_short_term_employment_days: payload.shortTermEmploymentDays,
     p_short_term_employment_year: payload.shortTermEmploymentYear,
+    p_secondary_employer_name: payload.secondaryEmployerName,
   });
 
   if (error) {

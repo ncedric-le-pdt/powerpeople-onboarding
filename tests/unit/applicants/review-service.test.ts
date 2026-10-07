@@ -208,6 +208,7 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
       hasSecondaryEmployment: true,
       secondaryEmploymentType: "other",
       secondaryEmploymentOther: "Nachhilfe",
+      secondaryEmployerName: "Nachhilfe-Institut GmbH",
       hadTempAgencyEmployment18m: true,
       priorAgencyEmployerName: "ZA AG",
       priorAgencyFrom: "2025-03-01",
@@ -222,6 +223,7 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
       { label: "Nebenbeschäftigung", value: "Ja" },
       { label: "Art der Nebenbeschäftigung", value: "Sonstiges" },
       { label: "Sonstige Nebenbeschäftigung", value: "Nachhilfe" },
+      { label: "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)", value: "Nachhilfe-Institut GmbH" },
       { label: "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)", value: "Ja" },
       { label: "Personaldienstleister", value: "ZA AG" },
       { label: "Zeitraum", value: "01.03.2025 – 31.12.2025" },
@@ -230,6 +232,46 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
       { label: "Frühestmöglicher Eintrittstermin", value: "01.11.2026" },
     ]);
   });
+
+  test("a typed Nebenbeschäftigung shows the employer row; 'Nein' shows none; a stale stored name is not shown", async () => {
+    const typed = await employment({
+      ...t2Complete,
+      hasSecondaryEmployment: true,
+      secondaryEmploymentType: "mini_job",
+      secondaryEmployerName: "Neben GmbH",
+    });
+    expect(typed.rows).toContainEqual({
+      label: "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)",
+      value: "Neben GmbH",
+    });
+    expect(typed.review.employmentNeedsAttention).toBe(false);
+
+    const no = await employment({ ...t2Complete, hasSecondaryEmployment: false, secondaryEmployerName: "stale" });
+    expect(no.rows.map((row) => row.label)).not.toContain("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)");
+  });
+
+  test("an in-progress applicant with a typed Nebenbeschäftigung and no employer name needs attention", async () => {
+    const { review, rows } = await employment({
+      ...t2Complete,
+      hasSecondaryEmployment: true,
+      secondaryEmploymentType: "part_time",
+      secondaryEmployerName: null,
+    });
+    expect(review.employmentNeedsAttention).toBe(true);
+    expect(rows).toContainEqual({ label: "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)", value: "–" });
+  });
+
+  test.each(["submitted", "completed", "archived"])(
+    "a historical %s applicant with a full_time Nebenbeschäftigung and no employer name reads as Vollzeit and is never flagged",
+    async (status) => {
+      const { review, rows } = await employment(
+        { ...t2Complete, hasSecondaryEmployment: true, secondaryEmploymentType: "full_time", secondaryEmployerName: null },
+        status,
+      );
+      expect(rows).toContainEqual({ label: "Art der Nebenbeschäftigung", value: "Vollzeit" });
+      expect(review.employmentNeedsAttention).toBe(false);
+    },
+  );
 
   test("apprentice shows Ausbildungsbetrieb; other shows Sonstiger Status", async () => {
     expect(

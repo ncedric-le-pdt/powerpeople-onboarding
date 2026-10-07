@@ -15,7 +15,13 @@ describe("ApplicantPersonalDataSection", () => {
     expect(screen.getByText("15.05.1990")).toBeInTheDocument();
     expect(screen.getByText("Berlin")).toBeInTheDocument();
     expect(screen.getByText("Weiblich")).toBeInTheDocument();
-    expect(screen.getByText("Ledig")).toBeInTheDocument();
+    expect(screen.getByText("Ledig / Sonstiges")).toBeInTheDocument();
+  });
+
+  test("a historical Geschieden still renders cleanly as Geschieden", () => {
+    render(<ApplicantPersonalDataSection detail={buildOfficeApplicantDetail({ maritalStatus: "Geschieden" })} />);
+
+    expect(screen.getByText("Geschieden")).toBeInTheDocument();
   });
 
   test("a legacy English gender/marital-status value is resolved to its German label", () => {

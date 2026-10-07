@@ -43,6 +43,7 @@ export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDet
     hasSecondaryEmployment: false,
     secondaryEmploymentType: null,
     secondaryEmploymentOther: null,
+    secondaryEmployerName: null,
     apprenticeshipCompanyName: null,
     currentEmployerName: "Muster GmbH",
     currentEmploymentType: "full_time",

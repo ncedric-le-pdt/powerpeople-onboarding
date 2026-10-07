@@ -48,7 +48,7 @@ export type CrossCheckResult = {
 };
 
 const ZVOOVE_GENDER_LABELS: Record<string, string> = { Male: "Männlich", Female: "Weiblich", Diverse: "Divers" };
-const ZVOOVE_MARITAL_LABELS: Record<string, string> = { NotMarried: "Ledig", Married: "Verheiratet" };
+const ZVOOVE_MARITAL_LABELS: Record<string, string> = { NotMarried: "Ledig / Sonstiges", Married: "Verheiratet" };
 
 function clean(value: string | null | undefined): string | null {
   const trimmed = value?.trim();

@@ -156,6 +156,51 @@ describe.skipIf(!hasIsolatedTestEnvironment)(
       expect(results[0]).toBe(false);
     });
 
+    // Nebenbeschäftigung employer / training company: the typed answer needs
+    // a non-blank name in both the database predicate and the TypeScript twin.
+    describe("secondary employer name", () => {
+      const typed: EmploymentV2Overrides = {
+        hasSecondaryEmployment: true,
+        secondaryEmploymentType: "mini_job",
+        secondaryEmployerName: "Nebenjob GmbH",
+      };
+
+      test("saved with a name: complete; name removed (pre-field shape): incomplete in both", async () => {
+        const id = await newApplicant();
+        expectRpcSuccess(await saveValidEmploymentV2(testClient, id, typed));
+        expect((await expectParity(id, await pinnedTodays()))[0]).toBe(true);
+
+        await sql("update public.applicant_profiles set secondary_employer_name = null where applicant_id = $1", [id]);
+        expect(await expectParity(id, await pinnedTodays())).toEqual([false, false, false, false, false]);
+      });
+
+      test("'Nein' is complete without a name", async () => {
+        const id = await newApplicant();
+        expectRpcSuccess(await saveValidEmploymentV2(testClient, id, { hasSecondaryEmployment: false }));
+        expect((await expectParity(id, await pinnedTodays()))[0]).toBe(true);
+      });
+
+      test("a historical full_time type with a name is complete in both (the type itself is no longer judged)", async () => {
+        const id = await newApplicant();
+        expectRpcSuccess(await saveValidEmploymentV2(testClient, id, typed));
+        await sql(
+          "update public.applicant_profiles set secondary_employment_type = 'full_time' where applicant_id = $1",
+          [id],
+        );
+        expect((await expectParity(id, await pinnedTodays()))[0]).toBe(true);
+      });
+
+      test("a historical full_time type without a name is incomplete in both", async () => {
+        const id = await newApplicant();
+        expectRpcSuccess(await saveValidEmploymentV2(testClient, id, { hasSecondaryEmployment: false }));
+        await sql(
+          "update public.applicant_profiles set has_secondary_employment = true, secondary_employment_type = 'full_time' where applicant_id = $1",
+          [id],
+        );
+        expect((await expectParity(id, await pinnedTodays()))[0]).toBe(false);
+      });
+    });
+
     // T6: the third concept. The database submission-readiness helper
     // internal_employment_submission_ready_today must equal the T2
     // TypeScript revisit decision, negated, for the same stored row and the

@@ -46,6 +46,7 @@ export type LohnApplicantProfile = {
   hasSecondaryEmployment: boolean | null;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
+  secondaryEmployerName: string | null;
   hadTempAgencyEmployment18m: boolean | null;
   priorAgencyEmployerName: string | null;
   priorAgencyFrom: string | null;
@@ -83,6 +84,7 @@ type ProfileRpcRow = {
   has_secondary_employment: boolean | null;
   secondary_employment_type: string | null;
   secondary_employment_other: string | null;
+  secondary_employer_name: string | null;
   had_temp_agency_employment_18m: boolean | null;
   prior_agency_employer_name: string | null;
   prior_agency_from: string | null;
@@ -145,6 +147,7 @@ export async function getLohnApplicantProfile(
       hasSecondaryEmployment: row.has_secondary_employment,
       secondaryEmploymentType: row.secondary_employment_type,
       secondaryEmploymentOther: row.secondary_employment_other,
+      secondaryEmployerName: row.secondary_employer_name,
       hadTempAgencyEmployment18m: row.had_temp_agency_employment_18m,
       priorAgencyEmployerName: row.prior_agency_employer_name,
       priorAgencyFrom: row.prior_agency_from,

@@ -242,7 +242,10 @@ test.describe("Lohn portal", () => {
          prior_agency_to = '2025-03-31',
          had_short_term_employment_this_year = true,
          short_term_employment_days = 11,
-         short_term_employment_year = 2026
+         short_term_employment_year = 2026,
+         has_secondary_employment = true,
+         secondary_employment_type = 'part_time',
+         secondary_employer_name = 'Nebenjob GmbH'
        where applicant_id = $1`,
       [seeded.applicantId],
     );
@@ -274,6 +277,8 @@ test.describe("Lohn portal", () => {
     await expect(employment).toContainText("15.01.2025");
     await expect(employment).toContainText("Kurzfristige Beschäftigung im Jahr 2026");
     await expect(employment).toContainText("Ja, 11 Tage");
+    await expect(employment).toContainText("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)");
+    await expect(employment).toContainText("Nebenjob GmbH");
     // Non-EU with a stored residence permit; the work permit date stays in Exportierte Daten only.
     const residence = profile.getByRole("region", { name: "Aufenthalt" });
     await expect(residence).toContainText("Aufenthaltstitel gültig bis");

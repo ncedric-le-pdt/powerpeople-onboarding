@@ -321,6 +321,49 @@ test.describe("Office applicant detail", () => {
     await expect(page.getByText("EU-Bürger")).toHaveCount(0);
   });
 
+  // Nebenbeschäftigung employer / training company and Familienstand labels.
+  test("Office shows the Nebenbeschäftigung employer / training company, Ledig / Sonstiges, and a historical Geschieden / full_time cleanly", async ({
+    page,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const { applicantId } = await createSyntheticApplicant(serviceClient);
+    tracker.track(applicantId);
+    await completeEuApplicantProfile(serviceClient, applicantId, { employmentV2: true });
+    expectRpcSuccess(
+      await saveValidEmploymentV2(serviceClient, applicantId, {
+        desiredStartDate: "2027-01-01",
+        hasSecondaryEmployment: true,
+        secondaryEmploymentType: "part_time",
+        secondaryEmployerName: "Nebenjob GmbH",
+      }),
+    );
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants/${applicantId}`);
+    const section = (name: string) => page.locator("section", { has: page.getByRole("heading", { name, exact: true }) });
+    const row = (scope: ReturnType<typeof section>, label: string) =>
+      scope.locator("div", { has: page.locator("dt", { hasText: label }) }).locator("dd");
+
+    const employment = section("Beschäftigung");
+    await expect(row(employment, "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)")).toHaveText("Nebenjob GmbH");
+    await expect(row(employment, "Art der Nebenbeschäftigung")).toHaveText("Teilzeit");
+    await expect(row(section("Persönlich"), "Familienstand")).toHaveText("Ledig / Sonstiges");
+
+    // Historical values (set directly: the applicant flow can no longer produce them).
+    await dbPool.query(
+      `update public.applicant_profiles
+          set marital_status = 'Geschieden', secondary_employment_type = 'full_time', secondary_employer_name = null
+        where applicant_id = $1`,
+      [applicantId],
+    );
+    await page.goto(`/office/applicants/${applicantId}`);
+    await expect(row(section("Persönlich"), "Familienstand")).toHaveText("Geschieden");
+    await expect(row(section("Beschäftigung"), "Art der Nebenbeschäftigung")).toHaveText("Vollzeit");
+    await expect(row(section("Beschäftigung"), "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)")).toHaveText("Nicht angegeben");
+  });
+
   // T3: a pre-T2 applicant (all T1/T2 employment columns NULL, saved via
   // the old update_employment) stays readable — nothing is fabricated.
   test("a historical applicant without T2 answers shows 'Nicht angegeben' for them, and documents/workflow stay reachable", async ({

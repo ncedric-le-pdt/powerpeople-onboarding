@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { buildCrossCheck } from "@/lib/lohn/cross-check";
-import type { PpExportFields } from "@/lib/zvoove/outbound/canonicalize";
+import {
+  buildCanonicalTargets,
+  targetsAlreadyCurrent,
+  type PpExportFields,
+} from "@/lib/zvoove/outbound/canonicalize";
 
 const FIELDS: PpExportFields = {
   dateOfBirth: "1990-05-17",
@@ -63,8 +67,36 @@ describe("buildCrossCheck", () => {
     expect(row(result, "Land").sent).toBe("Deutschland (DE)");
     expect(row(result, "Anrede")).toMatchObject({ powerpeople: "Frau", sent: "Mrs" });
     expect(row(result, "Geschlecht").sent).toBe("Weiblich");
-    expect(row(result, "Familienstand").sent).toBe("Ledig");
+    expect(row(result, "Familienstand").sent).toBe("Ledig / Sonstiges");
     expect(row(result, "Arbeitserlaubnis gültig bis").sent).toBe("31.01.2030");
+  });
+
+  test("Ledig reads identically on both sides — the relabelling to Ledig / Sonstiges causes no false difference", () => {
+    const result = buildCrossCheck(FIELDS, "candidate", false);
+    const marital = row(result, "Familienstand");
+    expect(marital.powerpeople).toBe("Ledig / Sonstiges");
+    expect(marital.sent).toBe(marital.powerpeople);
+    const married = row(buildCrossCheck({ ...FIELDS, maritalStatus: "Verheiratet" }, "candidate", false), "Familienstand");
+    expect(married.sent).toBe(married.powerpeople);
+  });
+
+  test("canonical comparison is unchanged by the label: stored Ledig still equals Zvoove NotMarried, and differs from Married", () => {
+    const built = buildCanonicalTargets({ ...FIELDS, maritalStatus: "Ledig" });
+    expect(built.success).toBe(true);
+    if (!built.success) return;
+    expect(built.targets.maritalStatus).toBe("NotMarried");
+    // Compare the Familienstand target alone (the other targets are irrelevant here).
+    const marital = { maritalStatus: built.targets.maritalStatus };
+    expect(targetsAlreadyCurrent(marital, { maritalStatus: "NotMarried" })).toBe(true);
+    expect(targetsAlreadyCurrent(marital, { maritalStatus: "Married" })).toBe(false);
+    // The display label is presentation only: it is not what is compared.
+    expect(targetsAlreadyCurrent(marital, { maritalStatus: "Ledig / Sonstiges" })).toBe(false);
+  });
+
+  test("a historical Geschieden is shown as Geschieden and, as before, not transferred", () => {
+    const marital = row(buildCrossCheck({ ...FIELDS, maritalStatus: "Geschieden" }, "candidate", false), "Familienstand");
+    expect(marital.powerpeople).toBe("Geschieden");
+    expect(marital.sent).toBeNull();
   });
 
   test("a value without a proven mapping is shown but not transferred", () => {

@@ -1,6 +1,6 @@
 import {
   GENDER_OPTIONS,
-  MARITAL_STATUS_OPTIONS,
+  MARITAL_STATUS_DISPLAY_OPTIONS,
   resolveLegacyGenderValue,
   resolveLegacyMaritalStatusValue,
 } from "@/lib/onboarding/personal-data-options";
@@ -9,7 +9,7 @@ import {
   CURRENT_STATUS_OPTIONS,
   EMPLOYMENT_PRIORITY_OPTIONS,
   EMPLOYMENT_TYPE_OPTIONS,
-  SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
+  SECONDARY_EMPLOYMENT_TYPE_DISPLAY_OPTIONS,
 } from "@/lib/onboarding/employment-options";
 import { CURRENT_STATUS_UNSPECIFIED_LABEL } from "@/lib/office/applicant-labels";
 import type { OfficeApplicantCurrentStatus } from "@/lib/office/applicants-list-service";
@@ -64,7 +64,7 @@ export function formatGenderLabel(value: string | null): string {
 export function formatMaritalStatusLabel(value: string | null): string {
   return value === null
     ? NOT_SPECIFIED_LABEL
-    : controlledLabel(resolveLegacyMaritalStatusValue(value), MARITAL_STATUS_OPTIONS);
+    : controlledLabel(resolveLegacyMaritalStatusValue(value), MARITAL_STATUS_DISPLAY_OPTIONS);
 }
 
 export function formatEmploymentTypeLabel(value: string | null): string {
@@ -93,7 +93,7 @@ export function formatCurrentEmploymentTypeLabel(value: string | null): string {
 }
 
 export function formatSecondaryEmploymentTypeLabel(value: string | null): string {
-  return controlledLabel(value, SECONDARY_EMPLOYMENT_TYPE_OPTIONS);
+  return controlledLabel(value, SECONDARY_EMPLOYMENT_TYPE_DISPLAY_OPTIONS);
 }
 
 export function formatInsuranceTypeLabel(value: string | null): string {

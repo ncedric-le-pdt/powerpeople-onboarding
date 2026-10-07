@@ -79,6 +79,12 @@ export function ApplicantEmploymentSection({ detail }: ApplicantEmploymentSectio
       {detail.hasSecondaryEmployment === true && detail.secondaryEmploymentType === "other" && (
         <DetailRow label="Sonstige Nebenbeschäftigung" value={displayValue(detail.secondaryEmploymentOther)} />
       )}
+      {detail.hasSecondaryEmployment === true && detail.secondaryEmploymentType !== null && (
+        <DetailRow
+          label="Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)"
+          value={displayValue(detail.secondaryEmployerName)}
+        />
+      )}
       <DetailRow
         label="Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)"
         value={displayBoolean(detail.hadTempAgencyEmployment18m)}

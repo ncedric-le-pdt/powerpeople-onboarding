@@ -120,6 +120,12 @@ export function LohnApplicantProfileSection({ profile }: LohnApplicantProfilePro
           {profile.hasSecondaryEmployment === true && profile.secondaryEmploymentType === "other" && (
             <Row label="Sonstige Nebenbeschäftigung" value={displayValue(profile.secondaryEmploymentOther)} />
           )}
+          {profile.hasSecondaryEmployment === true && profile.secondaryEmploymentType !== null && (
+            <Row
+              label="Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)"
+              value={displayValue(profile.secondaryEmployerName)}
+            />
+          )}
           <Row
             label="Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)"
             value={displayBoolean(profile.hadTempAgencyEmployment18m)}

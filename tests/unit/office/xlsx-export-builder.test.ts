@@ -76,6 +76,7 @@ const COLUMN_KEYS = [
   "workflowStatus",
   "exportedAt",
   "exportedFilename",
+  "secondaryEmployerName",
 ] as const;
 
 function cellByKey(sheet: ExcelJS.Worksheet, rowNumber: number, key: (typeof COLUMN_KEYS)[number]): ExcelJS.Cell {
@@ -144,7 +145,19 @@ describe("buildMitarbeiterdatenWorkbookBuffer", () => {
       "Prüfstatus",
       "Exportiert am",
       "Export-Datei",
+      "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)",
     ]);
+  });
+
+  test("backward compatibility: the new employer column is the only addition and is appended last, so all 38 earlier columns keep their positions", async () => {
+    const buffer = await buildMitarbeiterdatenWorkbookBuffer([{ detail: buildOfficeApplicantDetail(), meta: META }]);
+    const headers = headerRowValues(await readBackFirstSheet(buffer));
+    expect(headers).toHaveLength(39);
+    expect(headers[37]).toBe("Export-Datei");
+    expect(headers[38]).toBe("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)");
+    expect(headers.slice(0, 38)).not.toContain("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)");
+    expect(headers.indexOf("Ausbildungsbetrieb")).toBe(25);
+    expect(headers.indexOf("Sonstige Nebenbeschäftigung")).toBe(24);
   });
 
   test("never includes a Personalfragebogen/progress_percentage-style column — no Fortschritt header", async () => {
@@ -169,6 +182,54 @@ describe("buildMitarbeiterdatenWorkbookBuffer", () => {
     expect(cellByKey(sheet, 2, "addressAddition").value).toBeNull();
     expect(cellByKey(sheet, 2, "otherCurrentStatus").value).toBeNull();
     expect(cellByKey(sheet, 2, "apprenticeshipCompanyName").value).toBeNull();
+  });
+
+  test("the Nebenbeschäftigung employer has its own dedicated column, separate from Hauptbeschäftigung and Ausbildungsbetrieb", async () => {
+    const detail = buildOfficeApplicantDetail({
+      currentEmployerName: "Haupt GmbH",
+      apprenticeshipCompanyName: "Azubi AG",
+      hasSecondaryEmployment: true,
+      secondaryEmploymentType: "part_time",
+      secondaryEmployerName: "Neben GmbH",
+    });
+    const buffer = await buildMitarbeiterdatenWorkbookBuffer([{ detail, meta: META }]);
+    const sheet = await readBackFirstSheet(buffer);
+
+    expect(headerRowValues(sheet)).toContain("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)");
+    expect(cellByKey(sheet, 2, "secondaryEmployerName").value).toBe("Neben GmbH");
+    expect(cellByKey(sheet, 2, "apprenticeshipCompanyName").value).toBe("Azubi AG");
+  });
+
+  test("the employer cell is blank unless a Nebenbeschäftigung is answered Ja (no stale data exported)", async () => {
+    const buffer = await buildMitarbeiterdatenWorkbookBuffer([
+      { detail: buildOfficeApplicantDetail({ hasSecondaryEmployment: false, secondaryEmployerName: "stale" }), meta: META },
+      { detail: buildOfficeApplicantDetail({ hasSecondaryEmployment: null, secondaryEmployerName: "stale" }), meta: META },
+      { detail: buildOfficeApplicantDetail({ hasSecondaryEmployment: true, secondaryEmployerName: null }), meta: META },
+    ]);
+    const sheet = await readBackFirstSheet(buffer);
+
+    for (const row of [2, 3, 4]) {
+      expect(cellByKey(sheet, row, "secondaryEmployerName").value).toBeNull();
+    }
+  });
+
+  test("a historical full_time Nebenbeschäftigung exports as Vollzeit; Geschieden exports as Geschieden; Ledig as Ledig / Sonstiges", async () => {
+    const buffer = await buildMitarbeiterdatenWorkbookBuffer([
+      {
+        detail: buildOfficeApplicantDetail({
+          hasSecondaryEmployment: true,
+          secondaryEmploymentType: "full_time",
+          maritalStatus: "Geschieden",
+        }),
+        meta: META,
+      },
+      { detail: buildOfficeApplicantDetail({ maritalStatus: "Ledig" }), meta: META },
+    ]);
+    const sheet = await readBackFirstSheet(buffer);
+
+    expect(cellByKey(sheet, 2, "secondaryEmploymentType").value).toBe("Vollzeit");
+    expect(cellByKey(sheet, 2, "maritalStatus").value).toBe("Geschieden");
+    expect(cellByKey(sheet, 3, "maritalStatus").value).toBe("Ledig / Sonstiges");
   });
 
   test("never includes the Sozialversicherungsnummer (Ticket P1-A2: deliberately out of the XLSX)", async () => {

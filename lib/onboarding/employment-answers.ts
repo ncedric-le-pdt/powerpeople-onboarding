@@ -26,6 +26,7 @@ export type StoredEmploymentAnswers = {
   hasSecondaryEmployment: boolean | null;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
+  secondaryEmployerName: string | null;
   apprenticeshipCompanyName: string | null;
   currentEmployerName: string | null;
   currentEmploymentType: string | null;
@@ -74,6 +75,14 @@ export function isEmploymentAnswersComplete(
   if (answers.hasSecondaryEmployment === null) return false;
   if (answers.hasSecondaryEmployment && answers.secondaryEmploymentType === null) return false;
   if (answers.secondaryEmploymentType === "other" && isBlank(answers.secondaryEmploymentOther)) {
+    return false;
+  }
+  // A stored name only counts while a typed Nebenbeschäftigung is answered.
+  if (
+    answers.hasSecondaryEmployment &&
+    answers.secondaryEmploymentType !== null &&
+    isBlank(answers.secondaryEmployerName)
+  ) {
     return false;
   }
 
@@ -189,6 +198,7 @@ export function toEmploymentFormValues(
     hasSecondaryEmployment: booleanToYesNo(answers?.hasSecondaryEmployment ?? null),
     secondaryEmploymentType: answers?.secondaryEmploymentType ?? "",
     secondaryEmploymentOther: answers?.secondaryEmploymentOther ?? "",
+    secondaryEmployerName: answers?.secondaryEmployerName ?? "",
     apprenticeshipCompanyName: answers?.apprenticeshipCompanyName ?? "",
     currentEmployerName: answers?.currentEmployerName ?? "",
     currentEmploymentType: answers?.currentEmploymentType ?? "",

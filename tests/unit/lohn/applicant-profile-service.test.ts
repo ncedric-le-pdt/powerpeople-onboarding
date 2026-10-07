@@ -30,6 +30,7 @@ const FULL_ROW = {
   has_secondary_employment: true,
   secondary_employment_type: "other",
   secondary_employment_other: "Nachhilfe",
+  secondary_employer_name: "Nachhilfe-Institut GmbH",
   had_temp_agency_employment_18m: true,
   prior_agency_employer_name: "ZA AG",
   prior_agency_from: "2025-01-01",
@@ -87,6 +88,7 @@ describe("getLohnApplicantProfile", () => {
         hasSecondaryEmployment: true,
         secondaryEmploymentType: "other",
         secondaryEmploymentOther: "Nachhilfe",
+        secondaryEmployerName: "Nachhilfe-Institut GmbH",
         hadTempAgencyEmployment18m: true,
         priorAgencyEmployerName: "ZA AG",
         priorAgencyFrom: "2025-01-01",
@@ -111,7 +113,7 @@ describe("getLohnApplicantProfile", () => {
     if (result.status !== "found") return;
     const { applicantId, ...rest } = result.profile;
     expect(applicantId).toBe(APPLICANT);
-    expect(Object.keys(rest)).toHaveLength(25);
+    expect(Object.keys(rest)).toHaveLength(26);
     for (const [key, value] of Object.entries(rest)) {
       expect(value, key).toBeNull();
     }

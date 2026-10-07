@@ -47,11 +47,31 @@ export const GENDER_OPTIONS: PersonalDataOption[] = [
   { value: "Keine Angabe", label: "Keine Angabe" },
 ];
 
+// Familienstand choices offered for NEW applicant input. The stored value
+// for the first option stays "Ledig" (only its label changed — Zvoove maps
+// it to NotMarried, exports and legacy rows keep working). "Geschieden" is
+// no longer offered, but historical rows still hold it: see
+// MARITAL_STATUS_DISPLAY_OPTIONS and maritalStatusFallbackLabel below.
 export const MARITAL_STATUS_OPTIONS: PersonalDataOption[] = [
-  { value: "Ledig", label: "Ledig" },
+  { value: "Ledig", label: "Ledig / Sonstiges" },
   { value: "Verheiratet", label: "Verheiratet" },
+];
+
+// Read-only contexts (Review, Office, Lohn, XLSX) label every value that
+// can exist in the database, including the retired "Geschieden", so a
+// historical record keeps reading cleanly. Never used for input validation.
+export const MARITAL_STATUS_DISPLAY_OPTIONS: PersonalDataOption[] = [
+  ...MARITAL_STATUS_OPTIONS,
   { value: "Geschieden", label: "Geschieden" },
 ];
+
+// Applicant form only: a stored, no-longer-offered value stays visible but
+// must be replaced before the next save (the schema rejects it).
+export function maritalStatusFallbackLabel(value: string): string {
+  return value === "Geschieden"
+    ? "Geschieden (bitte neu auswählen)"
+    : `${value} (gespeicherter Wert)`;
+}
 
 export const GENDER_VALUES = new Set(GENDER_OPTIONS.map((option) => option.value));
 export const MARITAL_STATUS_VALUES = new Set(

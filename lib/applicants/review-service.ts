@@ -20,7 +20,7 @@ import {
 import {
   GENDER_OPTIONS,
   SALUTATION_OPTIONS,
-  MARITAL_STATUS_OPTIONS,
+  MARITAL_STATUS_DISPLAY_OPTIONS,
   resolveLegacyGenderValue,
   resolveLegacyMaritalStatusValue,
 } from "@/lib/onboarding/personal-data-options";
@@ -28,7 +28,7 @@ import {
   CURRENT_EMPLOYMENT_TYPE_OPTIONS,
   CURRENT_STATUS_OPTIONS,
   EMPLOYER_STATUSES,
-  SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
+  SECONDARY_EMPLOYMENT_TYPE_DISPLAY_OPTIONS,
 } from "@/lib/onboarding/employment-options";
 import { employmentNeedsRevisitToday } from "@/lib/onboarding/employment-answers";
 import { berlinToday } from "@/lib/utils/berlin-date";
@@ -198,7 +198,7 @@ function buildPersonalDataSection(
         label: "Familienstand",
         value: personalDataControlledLabel(
           draft.maritalStatus,
-          MARITAL_STATUS_OPTIONS,
+          MARITAL_STATUS_DISPLAY_OPTIONS,
           resolveLegacyMaritalStatusValue,
         ),
       },
@@ -269,12 +269,18 @@ function buildEmploymentSection(draft: EmploymentDraft, resumeTokenId: string): 
     if (draft.hasSecondaryEmployment) {
       rows.push({
         label: "Art der Nebenbeschäftigung",
-        value: controlledLabel(draft.secondaryEmploymentType ?? "", SECONDARY_EMPLOYMENT_TYPE_OPTIONS),
+        value: controlledLabel(draft.secondaryEmploymentType ?? "", SECONDARY_EMPLOYMENT_TYPE_DISPLAY_OPTIONS),
       });
       if (draft.secondaryEmploymentType === "other") {
         rows.push({
           label: "Sonstige Nebenbeschäftigung",
           value: displayValue(draft.secondaryEmploymentOther),
+        });
+      }
+      if (draft.secondaryEmploymentType !== null) {
+        rows.push({
+          label: "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)",
+          value: displayValue(draft.secondaryEmployerName),
         });
       }
     }

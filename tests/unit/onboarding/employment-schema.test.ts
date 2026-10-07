@@ -19,6 +19,7 @@ const basePayload: EmploymentFormValues = {
   hasSecondaryEmployment: "no",
   secondaryEmploymentType: "",
   secondaryEmploymentOther: "",
+  secondaryEmployerName: "",
   apprenticeshipCompanyName: "",
   currentEmployerName: "Beispiel GmbH",
   currentEmploymentType: "full_time",
@@ -72,6 +73,7 @@ describe("employmentSchema — hasSecondaryEmployment", () => {
         ...basePayload,
         hasSecondaryEmployment: "yes",
         secondaryEmploymentType: "mini_job",
+        secondaryEmployerName: "Nebenjob GmbH",
       }).success,
     ).toBe(true);
   });
@@ -93,7 +95,7 @@ describe("employmentSchema — secondary employment type (yes required)", () => 
     expect(result.success).toBe(false);
   });
 
-  test.each(["mini_job", "short_term", "part_time", "full_time", "other"])(
+  test.each(["mini_job", "short_term", "part_time", "other"])(
     "accepts type=%s",
     (type) => {
       const result = employmentSchema.safeParse({
@@ -101,10 +103,72 @@ describe("employmentSchema — secondary employment type (yes required)", () => 
         hasSecondaryEmployment: "yes",
         secondaryEmploymentType: type,
         secondaryEmploymentOther: type === "other" ? "Freelance-Projekt" : "",
+        secondaryEmployerName: "Nebenjob GmbH",
       });
       expect(result.success).toBe(true);
     },
   );
+
+  test("rejects Vollzeit (full_time) for new input, even with an employer name", () => {
+    const result = employmentSchema.safeParse({
+      ...basePayload,
+      hasSecondaryEmployment: "yes",
+      secondaryEmploymentType: "full_time",
+      secondaryEmployerName: "Nebenjob GmbH",
+    });
+    expect(result.success).toBe(false);
+    expect(
+      result.success ? [] : result.error.issues.map((issue) => issue.path.join(".")),
+    ).toEqual(["secondaryEmploymentType"]);
+  });
+});
+
+describe("employmentSchema — secondaryEmployerName (typed secondary employment required)", () => {
+  const typed = {
+    ...basePayload,
+    hasSecondaryEmployment: "yes",
+    secondaryEmploymentType: "part_time",
+  };
+  const issuePaths = (values: unknown) => {
+    const result = employmentSchema.safeParse(values);
+    return result.success ? [] : result.error.issues.map((issue) => issue.path.join("."));
+  };
+
+  test("rejects an empty name once a type is selected", () => {
+    expect(issuePaths({ ...typed, secondaryEmployerName: "" })).toEqual(["secondaryEmployerName"]);
+  });
+
+  test("rejects a whitespace-only name", () => {
+    expect(issuePaths({ ...typed, secondaryEmployerName: "   " })).toEqual(["secondaryEmployerName"]);
+  });
+
+  test("accepts exactly 100 characters, rejects 101", () => {
+    expect(employmentSchema.safeParse({ ...typed, secondaryEmployerName: "a".repeat(100) }).success).toBe(true);
+    expect(issuePaths({ ...typed, secondaryEmployerName: "a".repeat(101) })).toEqual(["secondaryEmployerName"]);
+  });
+
+  test("trims the name", () => {
+    const result = employmentSchema.safeParse({ ...typed, secondaryEmployerName: "  Nebenjob GmbH  " });
+    expect(result.success && result.data.secondaryEmployerName).toBe("Nebenjob GmbH");
+  });
+
+  test("is not required (and not reported) while no type is selected — the type error alone is raised", () => {
+    expect(
+      issuePaths({ ...basePayload, hasSecondaryEmployment: "yes", secondaryEmploymentType: "", secondaryEmployerName: "" }),
+    ).toEqual(["secondaryEmploymentType"]);
+  });
+
+  test("is not required when hasSecondaryEmployment is no", () => {
+    expect(
+      employmentSchema.safeParse({ ...basePayload, hasSecondaryEmployment: "no", secondaryEmployerName: "" }).success,
+    ).toBe(true);
+  });
+
+  test("is independent of the Hauptbeschäftigung employer and the Ausbildungsbetrieb", () => {
+    expect(
+      issuePaths({ ...typed, currentEmployerName: "Haupt GmbH", apprenticeshipCompanyName: "Azubi AG", secondaryEmployerName: "" }),
+    ).toEqual(["secondaryEmployerName"]);
+  });
 });
 
 describe("employmentSchema — secondaryEmploymentOther (type=other required)", () => {
@@ -283,6 +347,48 @@ describe("toEmploymentPayload", () => {
       secondaryEmploymentOther: "Freelance-Projekt",
     });
     expect(payload.secondaryEmploymentOther).toBe("Freelance-Projekt");
+  });
+
+  test("sends secondaryEmployerName for a typed secondary employment and keeps it across type changes", () => {
+    const base = { ...values, hasSecondaryEmployment: "yes", secondaryEmployerName: "Nebenjob GmbH" };
+    expect(toEmploymentPayload({ ...base, secondaryEmploymentType: "mini_job" }).secondaryEmployerName).toBe("Nebenjob GmbH");
+    expect(toEmploymentPayload({ ...base, secondaryEmploymentType: "part_time" }).secondaryEmployerName).toBe("Nebenjob GmbH");
+  });
+
+  test("never sends a stale secondaryEmployerName when the answer is no", () => {
+    const payload = toEmploymentPayload({
+      ...values,
+      hasSecondaryEmployment: "no",
+      secondaryEmploymentType: "mini_job",
+      secondaryEmployerName: "stale GmbH",
+    });
+    expect(payload.hasSecondaryEmployment).toBe(false);
+    expect(payload.secondaryEmployerName).toBeNull();
+  });
+
+  test("never sends a secondaryEmployerName while no type is selected", () => {
+    const payload = toEmploymentPayload({
+      ...values,
+      hasSecondaryEmployment: "yes",
+      secondaryEmploymentType: "",
+      secondaryEmployerName: "stale GmbH",
+    });
+    expect(payload.secondaryEmployerName).toBeNull();
+  });
+
+  test("keeps the three employer-like fields separate", () => {
+    const payload = toEmploymentPayload({
+      ...values,
+      currentStatus: "employed",
+      currentEmployerName: "Haupt GmbH",
+      apprenticeshipCompanyName: "stale Azubi AG",
+      hasSecondaryEmployment: "yes",
+      secondaryEmploymentType: "short_term",
+      secondaryEmployerName: "Neben GmbH",
+    });
+    expect(payload.currentEmployerName).toBe("Haupt GmbH");
+    expect(payload.apprenticeshipCompanyName).toBeNull();
+    expect(payload.secondaryEmployerName).toBe("Neben GmbH");
   });
 
   test("converts empty desiredStartDate to null", () => {

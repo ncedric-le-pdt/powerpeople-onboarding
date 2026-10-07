@@ -148,6 +148,10 @@ const COLUMNS: ColumnDef[] = [
   { header: "Prüfstatus", key: "workflowStatus", width: 16 },
   { header: "Exportiert am", key: "exportedAt", width: 18, numFmt: DATE_TIME_FORMAT },
   { header: "Export-Datei", key: "exportedFilename", width: 36 },
+
+  // Appended last so every earlier column keeps its position for any
+  // consumer that reads the sheet by column index.
+  { header: "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)", key: "secondaryEmployerName", width: 32 },
 ];
 
 function toRowValues(row: MitarbeiterdatenRow): Record<string, unknown> {
@@ -181,6 +185,7 @@ function toRowValues(row: MitarbeiterdatenRow): Record<string, unknown> {
     hasSecondaryEmployment: toExcelYesNo(detail.hasSecondaryEmployment),
     secondaryEmploymentType: labelOrBlank(formatSecondaryEmploymentTypeLabel(detail.secondaryEmploymentType)),
     secondaryEmploymentOther: blank(detail.secondaryEmploymentOther),
+    secondaryEmployerName: detail.hasSecondaryEmployment === true ? blank(detail.secondaryEmployerName) : null,
     apprenticeshipCompanyName: blank(detail.apprenticeshipCompanyName),
 
     accountHolder: blank(detail.accountHolder),
