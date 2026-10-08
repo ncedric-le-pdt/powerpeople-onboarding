@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Card } from "@/components/ui/card";
 import { InvitationFilters } from "@/components/office/invitation-filters";
+import { InvitationNoticeBanner, InvitationNoticeProvider } from "@/components/office/invitation-notice";
 import { InvitationPagination } from "@/components/office/invitation-pagination";
 import { InvitationTable } from "@/components/office/invitation-table";
 import { listOfficeInvitations } from "@/lib/office/invitations-service";
@@ -31,9 +32,10 @@ export default async function OfficeInvitationsPage({ searchParams }: OfficeInvi
 
   const params = parseOfficeInvitationListParams(await searchParams);
   const result = await listOfficeInvitations(session.branch, params);
-  const hasActiveFilters = params.search !== null || params.category !== null;
+  const hasActiveFilters = params.search !== null || params.category !== null || params.view !== "active";
 
   return (
+    <InvitationNoticeProvider>
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-xl font-semibold text-brand-charcoal">Einladungen</h1>
@@ -42,7 +44,9 @@ export default async function OfficeInvitationsPage({ searchParams }: OfficeInvi
         </p>
       </div>
 
-      <InvitationFilters key={`${params.search ?? ""}|${params.category ?? ""}`} current={params} />
+      <InvitationNoticeBanner />
+
+      <InvitationFilters key={`${params.search ?? ""}|${params.category ?? ""}|${params.view}`} current={params} />
 
       {result.totalCount === 0 ? (
         <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
@@ -51,8 +55,8 @@ export default async function OfficeInvitationsPage({ searchParams }: OfficeInvi
           </h2>
           <p className="max-w-sm text-sm text-brand-muted">
             {hasActiveFilters
-              ? "Für diese Suche bzw. diesen Status gibt es keine Einträge."
-              : "Sobald Kandidat:innen aus zvoove übernommen werden, erscheinen sie hier."}
+              ? "Für diese Suche bzw. diese Auswahl gibt es keine Einträge."
+              : "Sobald Kandidat:innen aus zvoove übernommen werden, erscheinen sie hier. Als „nicht erforderlich“ markierte Einträge finden Sie unter „Anzeige“."}
           </p>
         </Card>
       ) : (
@@ -62,5 +66,6 @@ export default async function OfficeInvitationsPage({ searchParams }: OfficeInvi
         </>
       )}
     </div>
+    </InvitationNoticeProvider>
   );
 }

@@ -114,6 +114,8 @@ export async function listOfficeInvitations(
     p_page: params.page,
     p_page_size: pageSize,
     p_office_branch: officeBranch,
+    // "all" is the RPC's NULL (no suppression filter).
+    p_onboarding_view: params.view === "all" ? null : params.view,
   });
 
   if (error) {

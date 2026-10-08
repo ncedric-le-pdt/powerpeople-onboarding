@@ -9,6 +9,7 @@ import {
   canSendInvitation,
   canSendInvitationReminder,
   describeInvitationStatus,
+  isOnboardingNotRequired,
   describeStagedReason,
   formatInvitationTechnicalState,
   INVITATION_CATEGORY_LABELS,
@@ -80,14 +81,22 @@ describe("staging labels and predicates", () => {
     expect(status.explanation).toContain("Nicht erforderlich");
   });
 
-  test("a dismissed candidate is neutral and states that no invitation is sent", () => {
+  test("a dismissed candidate uses the not-required tone and states that no invitation is sent", () => {
     const status = describeInvitationStatus(item({ inboundStatus: "dismissed", applicantId: null, invitationStatus: null }));
 
-    expect(status).toMatchObject({ label: "Nicht erforderlich", tone: "neutral" });
+    expect(status).toMatchObject({ label: "Nicht erforderlich", tone: "not_required" });
     expect(status.explanation).toContain("keine Einladung");
   });
 
+  test("both kinds of 'not required' are recognised alike; ordinary rows are not", () => {
+    expect(isOnboardingNotRequired(item({ onboardingNotRequired: true, category: "dismissed" }))).toBe(true);
+    expect(isOnboardingNotRequired(item({ inboundStatus: "dismissed", applicantId: null, category: "dismissed" }))).toBe(true);
+    expect(isOnboardingNotRequired(item({}))).toBe(false);
+    expect(isOnboardingNotRequired(item({ category: "awaiting_release" }))).toBe(false);
+  });
+
   test("not-required onboarding overrides a 'sent' invitation status", () => {
+    expect(describeInvitationStatus(item({ onboardingNotRequired: true })).tone).toBe("not_required");
     expect(describeInvitationStatus(item({ onboardingNotRequired: true })).label).toBe("Onboarding nicht erforderlich");
   });
 

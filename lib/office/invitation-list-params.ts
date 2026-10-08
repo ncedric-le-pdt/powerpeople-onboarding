@@ -12,9 +12,19 @@ export const INVITATION_CATEGORIES = [
 ] as const;
 export type InvitationCategory = (typeof INVITATION_CATEGORIES)[number];
 
+/**
+ * Which records the list shows with respect to "Onboarding nicht
+ * erforderlich" (applicant_onboarding_suppressions). `active` is the default
+ * and hides suppressed applicants; it is never written to the URL.
+ */
+export const INVITATION_VIEWS = ["active", "not_required", "all"] as const;
+export type InvitationView = (typeof INVITATION_VIEWS)[number];
+export const DEFAULT_INVITATION_VIEW: InvitationView = "active";
+
 export type OfficeInvitationListParams = {
   search: string | null;
   category: InvitationCategory | null;
+  view: InvitationView;
   page: number;
 };
 
@@ -27,7 +37,7 @@ function firstValue(value: string | string[] | undefined): string | undefined {
 }
 
 /**
- * Normalizes raw `?q=&category=&page=` search params. Anything
+ * Normalizes raw `?q=&category=&view=&page=` search params. Anything
  * malformed degrades to its safe default rather than reaching the RPC.
  */
 export function parseOfficeInvitationListParams(
@@ -41,6 +51,11 @@ export function parseOfficeInvitationListParams(
     ? (rawCategory as InvitationCategory)
     : null;
 
+  const rawView = firstValue(raw.view);
+  const view = (INVITATION_VIEWS as readonly string[]).includes(rawView ?? "")
+    ? (rawView as InvitationView)
+    : DEFAULT_INVITATION_VIEW;
+
   const rawPage = firstValue(raw.page);
   let page = DEFAULT_PAGE;
   if (rawPage !== undefined && VALID_PAGE_PATTERN.test(rawPage)) {
@@ -50,7 +65,7 @@ export function parseOfficeInvitationListParams(
     }
   }
 
-  return { search, category, page };
+  return { search, category, view, page };
 }
 
 /** Builds the list URL, dropping empty/default params. */
@@ -58,6 +73,7 @@ export function buildOfficeInvitationListHref(params: Partial<OfficeInvitationLi
   const query = new URLSearchParams();
   if (params.search) query.set("q", params.search);
   if (params.category) query.set("category", params.category);
+  if (params.view && params.view !== DEFAULT_INVITATION_VIEW) query.set("view", params.view);
   if (params.page && params.page > 1) query.set("page", String(params.page));
   const qs = query.toString();
   return qs ? `/office/invitations?${qs}` : "/office/invitations";

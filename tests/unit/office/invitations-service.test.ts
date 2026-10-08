@@ -62,7 +62,7 @@ describe("listOfficeInvitations", () => {
   test("passes the session branch and parsed filters to the RPC and maps the result", async () => {
     rpcMock.mockResolvedValue({ data: [{ items: [RPC_ITEM], total_count: "1" }], error: null });
 
-    const result = await listOfficeInvitations("Mannheim", { search: "Eva", category: "sent", page: 2 });
+    const result = await listOfficeInvitations("Mannheim", { search: "Eva", category: "sent", view: "active", page: 2 });
 
     expect(rpcMock).toHaveBeenCalledWith("office_list_zvoove_invitations", {
       p_search: "Eva",
@@ -70,6 +70,7 @@ describe("listOfficeInvitations", () => {
       p_page: 2,
       p_page_size: 25,
       p_office_branch: "Mannheim",
+      p_onboarding_view: "active",
     });
     expect(result.totalCount).toBe(1);
     expect(result.items[0]).toMatchObject({
@@ -81,13 +82,37 @@ describe("listOfficeInvitations", () => {
     });
   });
 
+  test.each([
+    ["active", "active"],
+    ["not_required", "not_required"],
+    ["all", null],
+  ] as const)("view %s is sent to the RPC as p_onboarding_view=%s, so filtering happens before pagination", async (view, expected) => {
+    rpcMock.mockResolvedValue({ data: [{ items: [], total_count: 0 }], error: null });
+
+    await listOfficeInvitations("Mannheim", { search: "Eva", category: null, view, page: 3 });
+
+    expect(rpcMock).toHaveBeenCalledWith(
+      "office_list_zvoove_invitations",
+      expect.objectContaining({ p_search: "Eva", p_page: 3, p_page_size: 25, p_onboarding_view: expected }),
+    );
+  });
+
+  test("maps the suppression flag so suppressed rows stay recognizable", async () => {
+    rpcMock.mockResolvedValue({
+      data: [{ items: [{ ...RPC_ITEM, onboarding_not_required: true, category: "dismissed" }], total_count: 1 }],
+      error: null,
+    });
+    const result = await listOfficeInvitations("Mannheim", { search: null, category: null, view: "not_required", page: 1 });
+    expect(result.items[0]).toMatchObject({ onboardingNotRequired: true, category: "dismissed" });
+  });
+
   test("throws (never an empty list) on an RPC error or an unexpected shape", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     rpcMock.mockResolvedValueOnce({ data: null, error: { code: "XX000" } });
-    await expect(listOfficeInvitations("Mannheim", { search: null, category: null, page: 1 })).rejects.toThrow();
+    await expect(listOfficeInvitations("Mannheim", { search: null, category: null, view: "active", page: 1 })).rejects.toThrow();
 
     rpcMock.mockResolvedValueOnce({ data: [], error: null });
-    await expect(listOfficeInvitations("Mannheim", { search: null, category: null, page: 1 })).rejects.toThrow();
+    await expect(listOfficeInvitations("Mannheim", { search: null, category: null, view: "active", page: 1 })).rejects.toThrow();
   });
 });
 
@@ -123,14 +148,31 @@ describe("parseOfficeInvitationListParams / buildOfficeInvitationListHref", () =
     expect(parseOfficeInvitationListParams({ q: "  Eva ", category: "action_required", page: "3" })).toEqual({
       search: "Eva",
       category: "action_required",
+      view: "active",
       page: 3,
     });
     expect(parseOfficeInvitationListParams({ q: "   ", category: "bogus", page: "-1" })).toEqual({
       search: null,
       category: null,
+      view: "active",
       page: 1,
     });
     expect(parseOfficeInvitationListParams({ q: "x".repeat(500) }).search).toHaveLength(200);
+  });
+
+  test("view defaults to active; only the three known values are accepted", () => {
+    expect(parseOfficeInvitationListParams({}).view).toBe("active");
+    expect(parseOfficeInvitationListParams({ view: "bogus" }).view).toBe("active");
+    expect(parseOfficeInvitationListParams({ view: "not_required" }).view).toBe("not_required");
+    expect(parseOfficeInvitationListParams({ view: ["all", "x"] }).view).toBe("all");
+  });
+
+  test("view survives search/category/page in URLs; the default is omitted", () => {
+    expect(buildOfficeInvitationListHref({ view: "active" })).toBe("/office/invitations");
+    expect(buildOfficeInvitationListHref({ search: "a", view: "all", page: 2 })).toBe("/office/invitations?q=a&view=all&page=2");
+    expect(buildOfficeInvitationListHref({ category: "sent", view: "not_required" })).toBe(
+      "/office/invitations?category=sent&view=not_required",
+    );
   });
 
   test("builds URLs without empty/default params", () => {
@@ -204,7 +246,7 @@ describe("staging and suppression RPC wrappers", () => {
       error: null,
     });
 
-    const result = await listOfficeInvitations("Mannheim", { search: null, category: "awaiting_release", page: 1 });
+    const result = await listOfficeInvitations("Mannheim", { search: null, category: "awaiting_release", view: "active", page: 1 });
 
     expect(result.items[0]).toMatchObject({ stagedReason: "continuity_gap", zvooveEntryDate: "2026-10-06", onboardingNotRequired: false });
   });
@@ -216,7 +258,7 @@ describe("staging and suppression RPC wrappers", () => {
     delete legacyItem.onboarding_not_required;
     rpcMock.mockResolvedValue({ data: [{ items: [legacyItem], total_count: 1 }], error: null });
 
-    const result = await listOfficeInvitations("Mannheim", { search: null, category: null, page: 1 });
+    const result = await listOfficeInvitations("Mannheim", { search: null, category: null, view: "active", page: 1 });
 
     expect(result.items[0]).toMatchObject({ stagedReason: null, zvooveEntryDate: null, onboardingNotRequired: false });
   });
