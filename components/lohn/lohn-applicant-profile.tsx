@@ -11,23 +11,43 @@ import {
   NOT_SPECIFIED_LABEL,
 } from "@/lib/office/applicant-detail-labels";
 import type { LohnApplicantProfile } from "@/lib/lohn/applicant-profile-service";
+import type { StaffEditRenderer } from "@/components/staff-edit/renderer";
+import type { StaffSection } from "@/lib/staff-edit/field-registry";
 
 type LohnApplicantProfileProps = {
   profile: LohnApplicantProfile;
+  /** Staff Bearbeiten for the cards that map to an editable section. */
+  edit?: StaffEditRenderer;
 };
 
-function ProfileCard({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return (
+function ProfileCard({
+  id,
+  title,
+  children,
+  section,
+  edit,
+}: {
+  id: string;
+  title: string;
+  children: ReactNode;
+  section?: StaffSection;
+  edit?: StaffEditRenderer;
+}) {
+  const card = (
     <section
       aria-labelledby={`lohn-profile-${id}`}
       className="flex flex-col gap-3 rounded-xl border border-brand-border bg-white p-4 sm:p-5"
     >
-      <h3 id={`lohn-profile-${id}`} className="text-base font-semibold text-brand-charcoal">
-        {title}
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={`lohn-profile-${id}`} className="text-base font-semibold text-brand-charcoal">
+          {title}
+        </h3>
+        {edit && section ? edit.action : null}
+      </div>
       <dl className="divide-y divide-brand-border text-sm">{children}</dl>
     </section>
   );
+  return edit && section ? edit.wrap(section, card) : card;
 }
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -71,7 +91,7 @@ function shortTermEmploymentRow(profile: LohnApplicantProfile): { label: string;
 // part of the Zvoove export and, for non-EU applicants, already shown
 // under Exportierte Daten (an EU applicant has no Aufenthalt information
 // anywhere on this page).
-export function LohnApplicantProfileSection({ profile }: LohnApplicantProfileProps) {
+export function LohnApplicantProfileSection({ profile, edit }: LohnApplicantProfileProps) {
   const status = profile.currentStatus;
   const hasEmployer = status === "employed" || status === "working_student";
   const shortTerm = shortTermEmploymentRow(profile);
@@ -89,7 +109,7 @@ export function LohnApplicantProfileSection({ profile }: LohnApplicantProfilePro
 
       <div className="flex flex-col gap-4">
         {profile.isEuCitizen === false && (
-          <ProfileCard id="residence" title="Aufenthalt">
+          <ProfileCard id="residence" title="Aufenthalt" section="residence" edit={edit}>
             <Row
               label="Aufenthaltstitel gültig bis"
               value={formatGermanDateOnly(profile.residencePermitValidUntil)}
@@ -97,7 +117,7 @@ export function LohnApplicantProfileSection({ profile }: LohnApplicantProfilePro
           </ProfileCard>
         )}
 
-        <ProfileCard id="employment" title="Beschäftigung">
+        <ProfileCard id="employment" title="Beschäftigung" section="employment" edit={edit}>
           <Row label="Aktueller Status" value={formatDetailCurrentStatusLabel(status)} />
           {status === "other" && <Row label="Sonstiger Status" value={displayValue(profile.otherCurrentStatus)} />}
           {hasEmployer && <Row label="Arbeitgeber" value={displayValue(profile.currentEmployerName)} />}
@@ -142,11 +162,11 @@ export function LohnApplicantProfileSection({ profile }: LohnApplicantProfilePro
           <Row label="Frühestmöglicher Eintrittstermin" value={formatGermanDateOnly(profile.desiredStartDate)} />
         </ProfileCard>
 
-        <ProfileCard id="tax" title="Steuer">
+        <ProfileCard id="tax" title="Steuer" section="tax" edit={edit}>
           <Row label="Steuer-ID" value={displayValue(profile.taxId)} />
         </ProfileCard>
 
-        <ProfileCard id="social-insurance" title="Versicherung">
+        <ProfileCard id="social-insurance" title="Versicherung" section="insurance" edit={edit}>
           <Row label="Sozialversicherungsnummer" value={displayValue(profile.socialSecurityNumber)} />
           <Row label="Versicherungsart" value={formatInsuranceTypeLabel(profile.insuranceType)} />
           <Row label="Versicherungsstatus" value={formatInsuranceStatusLabel(profile.insuranceStatus)} />

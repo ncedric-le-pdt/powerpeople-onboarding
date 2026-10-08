@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { DetailSection } from "@/components/office/detail-section";
 import { DetailRow } from "@/components/office/detail-row";
 import { formatGermanDateOnly } from "@/lib/office/applicant-detail-labels";
@@ -5,6 +6,8 @@ import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-servic
 
 type ApplicantResidenceSectionProps = {
   detail: OfficeApplicantDetail;
+  /** Staff Bearbeiten control, rendered next to the heading. */
+  headerAction?: ReactNode;
 };
 
 // The derived EU status itself is deliberately not displayed — it follows
@@ -16,13 +19,13 @@ type ApplicantResidenceSectionProps = {
 // still-undetermined (NULL) one. For a non-EU applicant it is always shown:
 // both permit dates are optional/non-blocking, so a missing one reads
 // "Nicht angegeben". Display only: no validity or expiry evaluation.
-export function ApplicantResidenceSection({ detail }: ApplicantResidenceSectionProps) {
+export function ApplicantResidenceSection({ detail, headerAction }: ApplicantResidenceSectionProps) {
   if (detail.isEuCitizen !== false) {
     return null;
   }
 
   return (
-    <DetailSection title="Aufenthalt">
+    <DetailSection title="Aufenthalt" headerAction={headerAction}>
       <DetailRow
         label="Aufenthaltstitel gültig bis"
         value={formatGermanDateOnly(detail.residencePermitValidUntil)}

@@ -16,6 +16,13 @@ import {
 } from "@/lib/lohn/review-service";
 import { resolveLohnUser } from "@/lib/lohn/session";
 import { fetchPpExportFields } from "@/lib/zvoove/outbound/pp-fields";
+import { EditableSection, SectionEditAction } from "@/components/staff-edit/editable-section";
+import { ChangeHistoryDialog } from "@/components/staff-edit/change-history-dialog";
+import { StaffEditStateNotice } from "@/components/staff-edit/edit-state-notice";
+import type { StaffEditRenderer } from "@/components/staff-edit/renderer";
+import { getStaffEditState } from "@/lib/staff-edit/service";
+import type { StaffEditActions } from "@/lib/staff-edit/action-types";
+import { getStaffChangeHistoryAction, loadStaffSectionAction, saveStaffSectionAction } from "./actions";
 
 export const metadata: Metadata = {
   title: "Bewerber:in | PowerPeople Lohn",
@@ -67,6 +74,27 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
 
   const seenDocumentIds = documents.filter((doc) => doc.exportedAt !== null).map((doc) => doc.documentId);
 
+  // Staff Bearbeiten (Lohn): only for applicants already exported to Zvoove
+  // (this page's population), in every Lohn state including Erledigt. The
+  // database decides on every action; editing never exports anything.
+  const editState = await getStaffEditState({ userId: user.userId, role: "lohn" }, applicantId);
+  const staffActions: StaffEditActions = {
+    loadSection: loadStaffSectionAction,
+    saveSection: saveStaffSectionAction,
+    loadHistory: getStaffChangeHistoryAction,
+  };
+  const editRenderer: StaffEditRenderer | undefined =
+    editState?.canEdit === true
+      ? {
+          wrap: (section, node) => (
+            <EditableSection applicantId={applicantId} section={section} actions={staffActions} canEdit>
+              {node}
+            </EditableSection>
+          ),
+          action: <SectionEditAction />,
+        }
+      : undefined;
+
   return (
     <div className="flex flex-col gap-6">
       <LohnApplicantHeader
@@ -81,12 +109,21 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
         }
       />
 
+      <StaffEditStateNotice
+        blockMessage={editState?.blockMessage ?? null}
+        lohnChangedAfterCompletion={editState?.lohnChangedAfterCompletion ?? false}
+        historyAction={<ChangeHistoryDialog applicantId={applicantId} loadHistory={getStaffChangeHistoryAction} />}
+      />
+
       <section className="flex flex-col gap-3" aria-labelledby="lohn-crosscheck-heading">
         <h2 id="lohn-crosscheck-heading" className="text-base font-semibold text-brand-charcoal">
           Exportierte Daten
         </h2>
         {ppFields ? (
-          <LohnCrossCheck result={buildCrossCheck(ppFields, review.zvooveResourceType, profileResult.profile.isEuCitizen)} />
+          <LohnCrossCheck
+            result={buildCrossCheck(ppFields, review.zvooveResourceType, profileResult.profile.isEuCitizen)}
+            edit={editRenderer}
+          />
         ) : (
           <Card role="alert" className="p-4 text-sm text-red-600">
             Die Daten dieser Person konnten nicht geladen werden. Bitte versuchen Sie es erneut.
@@ -94,7 +131,7 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
         )}
       </section>
 
-      <LohnApplicantProfileSection profile={profileResult.profile} />
+      <LohnApplicantProfileSection profile={profileResult.profile} edit={editRenderer} />
 
       <LohnDocumentsSection applicantId={applicantId} documents={documents} progress={progressResult.progress} />
     </div>

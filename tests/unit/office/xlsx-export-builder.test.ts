@@ -248,8 +248,8 @@ describe("buildMitarbeiterdatenWorkbookBuffer", () => {
     expect(cellTexts.some((text) => text.includes("J003"))).toBe(false);
   });
 
-  test("a masked IBAN/tax-id placeholder ('–', from a null raw value) becomes a blank cell, not the literal dash", async () => {
-    const detail = buildOfficeApplicantDetail({ ibanMasked: "–", taxIdMasked: "–" });
+  test("a missing IBAN/Steuer-ID becomes a blank cell, not the literal dash", async () => {
+    const detail = buildOfficeApplicantDetail({ iban: null, taxId: null });
     const buffer = await buildMitarbeiterdatenWorkbookBuffer([{ detail, meta: META }]);
     const sheet = await readBackFirstSheet(buffer);
 
@@ -257,13 +257,16 @@ describe("buildMitarbeiterdatenWorkbookBuffer", () => {
     expect(cellByKey(sheet, 2, "taxIdMasked").value).toBeNull();
   });
 
-  test("a real masked IBAN/tax-id value passes through unchanged — never the raw value", async () => {
-    const detail = buildOfficeApplicantDetail({ ibanMasked: "••••••••••••••••••3000", taxIdMasked: "•••••••8901" });
+  test("the workbook stays masked although the Office page shows full values — never the raw IBAN/Steuer-ID", async () => {
+    const detail = buildOfficeApplicantDetail({ iban: "DE89370400440532013000", taxId: "12345678901" });
     const buffer = await buildMitarbeiterdatenWorkbookBuffer([{ detail, meta: META }]);
     const sheet = await readBackFirstSheet(buffer);
 
     expect(cellByKey(sheet, 2, "ibanMasked").value).toBe("••••••••••••••••••3000");
     expect(cellByKey(sheet, 2, "taxIdMasked").value).toBe("•••••••8901");
+    const cellTexts = sheet.getRow(2).values as unknown[];
+    expect(JSON.stringify(cellTexts)).not.toContain("DE89370400440532013000");
+    expect(JSON.stringify(cellTexts)).not.toContain("12345678901");
   });
 
   test("date-only fields (dateOfBirth) become real Date objects usable in Excel, not a formatted display string", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { isValidIban, normalizeIban } from "@/lib/utils/iban";
+import { formatIbanForDisplay, isValidIban, normalizeIban } from "@/lib/utils/iban";
 
 describe("normalizeIban", () => {
   test("trims, strips internal whitespace, and uppercases", () => {
@@ -44,5 +44,17 @@ describe("isValidIban", () => {
 
   test("rejects empty string", () => {
     expect(isValidIban("")).toBe(false);
+  });
+});
+
+describe("formatIbanForDisplay", () => {
+  test("groups in blocks of four, whatever the input spacing", () => {
+    expect(formatIbanForDisplay("DE89370400440532013000")).toBe("DE89 3704 0044 0532 0130 00");
+    expect(formatIbanForDisplay("DE89 3704 0044 0532 0130 00")).toBe("DE89 3704 0044 0532 0130 00");
+  });
+
+  test("null and blank stay null", () => {
+    expect(formatIbanForDisplay(null)).toBeNull();
+    expect(formatIbanForDisplay("   ")).toBeNull();
   });
 });

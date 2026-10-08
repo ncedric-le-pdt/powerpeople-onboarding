@@ -74,7 +74,7 @@ export const verifyOfficeSession = cache(async (): Promise<VerifyOfficeSessionRe
   };
 });
 
-export type ResolveOfficeBranchResult = { valid: true; branch: Branch } | { valid: false };
+export type ResolveOfficeBranchResult = { valid: true; branch: Branch; userId: string } | { valid: false };
 
 /**
  * Lightweight branch resolution for pages that need only `branch` to
@@ -138,5 +138,5 @@ export const resolveOfficeBranch = cache(async (): Promise<ResolveOfficeBranchRe
     return { valid: false };
   }
 
-  return { valid: true, branch: authz.branch };
+  return { valid: true, branch: authz.branch, userId: session.user.id };
 });

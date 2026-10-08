@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { DetailSection } from "@/components/office/detail-section";
 import { DetailRow } from "@/components/office/detail-row";
 import {
@@ -13,6 +14,8 @@ import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-servic
 
 type ApplicantEmploymentSectionProps = {
   detail: OfficeApplicantDetail;
+  /** Staff Bearbeiten control, rendered next to the heading. */
+  headerAction?: ReactNode;
 };
 
 /**
@@ -49,12 +52,12 @@ function shortTermEmploymentRow(detail: OfficeApplicantDetail): { label: string;
 //
 // T2 questions that apply but are NULL (applicants who answered the
 // Employment step before T2 — never backfilled) render "Nicht angegeben".
-export function ApplicantEmploymentSection({ detail }: ApplicantEmploymentSectionProps) {
+export function ApplicantEmploymentSection({ detail, headerAction }: ApplicantEmploymentSectionProps) {
   const hasEmployer = detail.currentStatus === "employed" || detail.currentStatus === "working_student";
   const shortTerm = shortTermEmploymentRow(detail);
 
   return (
-    <DetailSection title="Beschäftigung">
+    <DetailSection title="Beschäftigung" headerAction={headerAction}>
       <DetailRow label="Aktueller Status" value={formatDetailCurrentStatusLabel(detail.currentStatus)} />
       {detail.currentStatus === "other" && (
         <DetailRow label="Sonstiger Status" value={displayValue(detail.otherCurrentStatus)} />
