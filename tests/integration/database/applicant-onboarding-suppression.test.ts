@@ -618,5 +618,194 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant onboarding suppression",
       const item = data[0].items.find((i) => i.inbound_candidate_id === suppressed.inboundId);
       expect(item).toMatchObject({ category: "dismissed", onboarding_not_required: true });
     });
+
+    type ListData = { items: { inbound_candidate_id: string; onboarding_not_required: boolean }[]; total_count: number | string }[];
+
+    function list(args: { view?: string | null; search?: string; page?: number; pageSize?: number; branch?: string }) {
+      return client.rpc("office_list_zvoove_invitations", {
+        p_search: args.search ?? null,
+        p_page: args.page ?? 1,
+        p_page_size: args.pageSize ?? 100,
+        p_office_branch: args.branch ?? "Mannheim",
+        // Omitted entirely when undefined: the parameter defaults to NULL (= all).
+        ...(args.view === undefined ? {} : { p_onboarding_view: args.view }),
+      });
+    }
+
+    /** A staged candidate dismissed as unnecessary (no applicant) — the second kind of "not required". */
+    async function createDismissedCandidate() {
+      counter += 1;
+      const resourceId = `7${Date.now()}${counter}`;
+      const inserted = await dbPool.query(
+        `insert into public.zvoove_inbound_candidates (zvoove_resource_id, zvoove_office_id, status, staged_reason, staged_at, discovery_source, discovery_continuity)
+         values ($1, 100, 'awaiting_release', 'bootstrap', now(), 'candidate_list', 'bootstrap') returning id`,
+        [resourceId],
+      );
+      const inboundId = inserted.rows[0].id as string;
+      inboundIds.push(inboundId);
+      expectRpcSuccess(
+        await client.rpc("office_dismiss_zvoove_inbound_candidate", {
+          p_inbound_candidate_id: inboundId,
+          p_office_user_id: officeUserId,
+          p_office_branch: "Mannheim",
+        }),
+      );
+      return { inboundId, resourceId };
+    }
+
+    /** A staged candidate still waiting for release — active, with a Status other than 'dismissed'. */
+    async function createAwaitingCandidate() {
+      counter += 1;
+      const resourceId = `6${Date.now()}${counter}`;
+      const inserted = await dbPool.query(
+        `insert into public.zvoove_inbound_candidates (zvoove_resource_id, zvoove_office_id, status, staged_reason, staged_at, discovery_source, discovery_continuity)
+         values ($1, 100, 'awaiting_release', 'bootstrap', now(), 'candidate_list', 'bootstrap') returning id`,
+        [resourceId],
+      );
+      inboundIds.push(inserted.rows[0].id as string);
+      return { inboundId: inserted.rows[0].id as string, resourceId };
+    }
+
+    const ids = (data: ListData) => data[0].items.map((i) => i.inbound_candidate_id);
+
+    test("Anzeige: Aktiv excludes both kinds of 'not required', Nicht erforderlich shows both, Alle shows everything", async () => {
+      const active = await createImportedApplicant();
+      const suppressed = await createImportedApplicant();
+      await suppress(suppressed.applicantId);
+      const dismissed = await createDismissedCandidate();
+      const awaiting = await createAwaitingCandidate();
+      const everyone = [active.inboundId, suppressed.inboundId, dismissed.inboundId, awaiting.inboundId];
+
+      // Distinct search terms keep each assertion on this test's own rows.
+      for (const [view, expected] of [
+        ["active", [active.inboundId, awaiting.inboundId]],
+        ["not_required", [suppressed.inboundId, dismissed.inboundId]],
+        [null, everyone],
+      ] as const) {
+        const found: string[] = [];
+        for (const row of [active, suppressed, dismissed, awaiting]) {
+          found.push(...ids(expectRpcSuccess(await list({ view, search: row.resourceId })) as ListData));
+        }
+        expect(found.sort()).toEqual([...expected].sort());
+      }
+
+      // Omitting the argument is the same as NULL (= Alle).
+      const omitted = ids(expectRpcSuccess(await list({ search: dismissed.resourceId })) as ListData);
+      expect(omitted).toEqual([dismissed.inboundId]);
+    });
+
+    test("Anzeige combines with Status: dismissed category is the 'not required' set, other statuses are never 'not required'", async () => {
+      const suppressed = await createImportedApplicant();
+      await suppress(suppressed.applicantId);
+      const dismissed = await createDismissedCandidate();
+      const awaiting = await createAwaitingCandidate();
+
+      const listWith = async (view: string | null, category: string | null, search: string) =>
+        ids(
+          expectRpcSuccess(
+            await client.rpc("office_list_zvoove_invitations", {
+              p_search: search,
+              p_category: category,
+              p_page: 1,
+              p_page_size: 100,
+              p_office_branch: "Mannheim",
+              p_onboarding_view: view,
+            }),
+          ) as ListData,
+        );
+
+      // Status "Nicht erforderlich" (dismissed) × Anzeige.
+      expect(await listWith("not_required", "dismissed", suppressed.resourceId)).toEqual([suppressed.inboundId]);
+      expect(await listWith("not_required", "dismissed", dismissed.resourceId)).toEqual([dismissed.inboundId]);
+      expect(await listWith("active", "dismissed", suppressed.resourceId)).toEqual([]);
+      expect(await listWith("active", "dismissed", dismissed.resourceId)).toEqual([]);
+      expect(await listWith(null, "dismissed", dismissed.resourceId)).toEqual([dismissed.inboundId]);
+
+      // Another Status never intersects the "not required" set.
+      expect(await listWith("not_required", "awaiting_release", awaiting.resourceId)).toEqual([]);
+      expect(await listWith("active", "awaiting_release", awaiting.resourceId)).toEqual([awaiting.inboundId]);
+      expect(await listWith("not_required", "awaiting_release", dismissed.resourceId)).toEqual([]);
+    });
+
+    test("Anzeige: search by Personalnummer, email and name never bypasses the view", async () => {
+      const active = await createImportedApplicant();
+      const suppressed = await createImportedApplicant();
+      await suppress(suppressed.applicantId);
+
+      for (const search of [suppressed.resourceId, suppressed.email, "Testperson"]) {
+        expect(ids(expectRpcSuccess(await list({ view: "active", search })) as ListData)).not.toContain(suppressed.inboundId);
+        expect(ids(expectRpcSuccess(await list({ view: "not_required", search })) as ListData)).not.toContain(active.inboundId);
+      }
+      expect(ids(expectRpcSuccess(await list({ view: "not_required", search: suppressed.email })) as ListData)).toEqual([
+        suppressed.inboundId,
+      ]);
+      expect(ids(expectRpcSuccess(await list({ view: "active", search: active.email })) as ListData)).toEqual([active.inboundId]);
+      const all = ids(expectRpcSuccess(await list({ view: null, search: "Testperson" })) as ListData);
+      expect(all).toEqual(expect.arrayContaining([active.inboundId, suppressed.inboundId]));
+    });
+
+    test("Anzeige: filtering happens before counting and pagination, for both kinds", async () => {
+      await createImportedApplicant();
+      await createImportedApplicant();
+      const suppressed = await createImportedApplicant();
+      await suppress(suppressed.applicantId);
+      await createDismissedCandidate();
+      const search = "Testperson";
+
+      const totalOf = async (view: string | null, term = search) =>
+        Number((expectRpcSuccess(await list({ view, search: term })) as ListData)[0].total_count);
+
+      const activeTotal = await totalOf("active");
+      expect(activeTotal).toBeGreaterThanOrEqual(2);
+      expect(await totalOf("active") + (await totalOf("not_required"))).toBe(await totalOf(null));
+
+      // Page size 1 over the active view: every page is full, none contains a
+      // "not required" row, and the filtered count is the same on every page.
+      const seen: string[] = [];
+      for (let page = 1; page <= Math.min(activeTotal, 5); page += 1) {
+        const data = expectRpcSuccess(await list({ view: "active", search, page, pageSize: 1 })) as ListData;
+        expect(data[0].items).toHaveLength(1);
+        expect(Number(data[0].total_count)).toBe(activeTotal);
+        expect(data[0].items[0].onboarding_not_required).toBe(false);
+        seen.push(data[0].items[0].inbound_candidate_id);
+      }
+      expect(new Set(seen).size).toBe(seen.length);
+      expect(seen).not.toContain(suppressed.inboundId);
+
+      const beyond = expectRpcSuccess(await list({ view: "active", search, page: activeTotal + 1, pageSize: 1 })) as ListData;
+      expect(beyond[0].items).toEqual([]);
+      expect(Number(beyond[0].total_count)).toBe(activeTotal);
+
+      // The "not required" set pages the same way, including dismissed candidates (no applicant, no name).
+      const notRequiredAll = (expectRpcSuccess(await list({ view: "not_required", pageSize: 100 })) as ListData)[0];
+      expect(Number(notRequiredAll.total_count)).toBe(notRequiredAll.items.length);
+      const firstOfTwo = expectRpcSuccess(await list({ view: "not_required", page: 1, pageSize: 1 })) as ListData;
+      expect(firstOfTwo[0].items).toHaveLength(1);
+      expect(Number(firstOfTwo[0].total_count)).toBe(notRequiredAll.items.length);
+    });
+
+    test("Anzeige: branch scoping is unchanged, bad values are rejected, and listing mutates nothing", async () => {
+      const suppressed = await createImportedApplicant();
+      await suppress(suppressed.applicantId);
+      const dismissed = await createDismissedCandidate();
+
+      for (const row of [suppressed, dismissed]) {
+        const other = expectRpcSuccess(await list({ view: "not_required", search: row.resourceId, branch: "Hannover" })) as ListData;
+        expect(other[0].items).toEqual([]);
+        expect(Number(other[0].total_count)).toBe(0);
+      }
+
+      expectRpcError(await list({ view: "bogus" }), "P0004");
+
+      const snapBefore = await snapshot(suppressed.applicantId);
+      const rowsBefore = await dbPool.query("select id, status, dismissed_at from public.zvoove_inbound_candidates where id = $1", [dismissed.inboundId]);
+      for (const view of ["active", "not_required", null]) {
+        await list({ view, search: suppressed.resourceId });
+        await list({ view, search: dismissed.resourceId });
+      }
+      expect(await snapshot(suppressed.applicantId)).toEqual(snapBefore);
+      const rowsAfter = await dbPool.query("select id, status, dismissed_at from public.zvoove_inbound_candidates where id = $1", [dismissed.inboundId]);
+      expect(rowsAfter.rows).toEqual(rowsBefore.rows);
+    });
   });
 });

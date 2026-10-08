@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render as rtlRender, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { InvitationNoticeBanner, InvitationNoticeProvider } from "@/components/office/invitation-notice";
 import userEvent from "@testing-library/user-event";
 import type { OfficeInvitationListItem } from "@/lib/office/invitations-service";
 
@@ -27,6 +29,7 @@ const {
 }));
 
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ refresh: mockRefresh, push: vi.fn() }),
 }));
 vi.mock("@/app/office/(dashboard)/invitations/actions", () => ({
@@ -41,6 +44,16 @@ vi.mock("@/app/office/(dashboard)/invitations/actions", () => ({
 }));
 
 import { InvitationTable } from "@/components/office/invitation-table";
+
+/** The table reports one-off confirmations through the page-level notice provider. */
+function render(ui: ReactElement) {
+  return rtlRender(
+    <InvitationNoticeProvider>
+      <InvitationNoticeBanner />
+      {ui}
+    </InvitationNoticeProvider>,
+  );
+}
 
 function item(overrides: Partial<OfficeInvitationListItem>): OfficeInvitationListItem {
   return {
@@ -636,6 +649,10 @@ describe("InvitationTable: dismissed and not-required onboarding", () => {
     await user.click(screen.getByRole("button", { name: "Als nicht erforderlich markieren" }));
 
     expect(mockNotRequired).toHaveBeenCalledWith("a-1");
+    // The row leaves the Aktiv list on refresh, so the confirmation is the
+    // page-level status, not a row notice that would vanish with it.
+    expect(await screen.findAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("als „nicht erforderlich“ markiert");
   });
 
   test("the confirmation warns when the applicant has already started onboarding", async () => {
@@ -663,5 +680,50 @@ describe("InvitationTable: dismissed and not-required onboarding", () => {
     render(<InvitationTable items={[item(overrides)]} />);
 
     expect(screen.queryByRole("button", { name: "Onboarding nicht erforderlich" })).not.toBeInTheDocument();
+  });
+});
+
+describe("InvitationTable: 'nicht erforderlich' visual treatment", () => {
+  const SUPPRESSED = item({ onboardingNotRequired: true, category: "dismissed" });
+  const DISMISSED_CANDIDATE = item({
+    inboundCandidateId: "c-dismissed",
+    zvooveResourceId: "100009999",
+    inboundStatus: "dismissed",
+    applicantId: null,
+    firstName: null,
+    lastName: null,
+    email: null,
+    invitationStatus: null,
+    category: "dismissed",
+  });
+
+  test.each([
+    ["an applicant-level suppression", SUPPRESSED, "Onboarding nicht erforderlich"],
+    ["a dismissed inbound candidate", DISMISSED_CANDIDATE, "Nicht erforderlich"],
+  ])("%s gets the amber badge with its visible label, an amber row and a left accent", (_label, row, label) => {
+    render(<InvitationTable items={[row]} />);
+
+    const tr = screen.getAllByRole("row")[1];
+    expect(tr).toHaveAttribute("data-not-required", "true");
+    expect(tr.className).toContain("bg-amber-50");
+    expect(tr.className).toContain("hover:bg-amber-100");
+    expect(within(tr).getAllByRole("cell")[0].className).toContain("border-l-4");
+    expect(within(tr).getAllByRole("cell")[0].className).toContain("border-amber-400");
+
+    // The meaning is carried by the text, not only by the color.
+    const badge = within(tr).getAllByText(label).find((el) => el.className.includes("rounded-full"));
+    expect(badge).toBeDefined();
+    expect(badge?.className).toContain("bg-amber-100");
+    expect(badge?.className).toContain("text-amber-900");
+    expect(badge?.className).toContain("ring-amber-300");
+  });
+
+  test("other statuses and mixed lists (Alle) keep their own look; only 'not required' rows are amber", () => {
+    render(<InvitationTable items={[item({ inboundCandidateId: "c-sent" }), SUPPRESSED, DISMISSED_CANDIDATE]} />);
+
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.getAttribute("data-not-required"))).toEqual([null, "true", "true"]);
+    expect(rows[0].className).not.toContain("amber");
+    expect((within(rows[0]).getAllByText("Einladung versendet").find((el) => el.className.includes("rounded-full")) as HTMLElement).className).not.toContain("amber");
   });
 });

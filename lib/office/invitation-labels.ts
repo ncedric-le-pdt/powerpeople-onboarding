@@ -8,7 +8,7 @@ import type { OfficeApplicantStatus } from "@/lib/office/applicants-list-service
 // always kept alongside (see formatInvitationTechnicalState) so Office
 // can quote it to support.
 
-export type InvitationStatusTone = "success" | "neutral" | "warning" | "danger";
+export type InvitationStatusTone = "success" | "neutral" | "warning" | "danger" | "not_required";
 
 export type InvitationStatusPresentation = {
   label: string;
@@ -40,7 +40,7 @@ const INBOUND_STATUS_PRESENTATION: Record<string, InvitationStatusPresentation> 
   },
   dismissed: {
     label: "Nicht erforderlich",
-    tone: "neutral",
+    tone: "not_required",
     explanation: "Das Office hat entschieden, dass für diesen Kandidaten kein Onboarding nötig ist. Es wird keine Einladung versendet.",
   },
   discovered: {
@@ -99,6 +99,15 @@ const UNKNOWN_STATE: InvitationStatusPresentation = {
 };
 
 /**
+ * Both kinds of "not required" — an applicant-level suppression and a
+ * candidate dismissed before import — which the list treats alike
+ * (the same SQL category, the same Anzeige filter, the same amber look).
+ */
+export function isOnboardingNotRequired(item: OfficeInvitationListItem): boolean {
+  return item.onboardingNotRequired || item.category === "dismissed";
+}
+
+/**
  * The single Office-facing status for one row, answering "what happened
  * to the invitation, and does Office need to do anything". Invitation
  * state wins once one exists; before that, the inbound (import) state.
@@ -107,7 +116,7 @@ export function describeInvitationStatus(item: OfficeInvitationListItem): Invita
   if (item.onboardingNotRequired) {
     return {
       label: "Onboarding nicht erforderlich",
-      tone: "neutral",
+      tone: "not_required",
       explanation:
         "Das Onboarding wurde im Office als nicht erforderlich markiert. Es gehen keine automatischen Erinnerungen oder weiteren Einladungen mehr raus und es ist kein Export möglich. Bereits versendete E-Mails und vorhandene Daten bleiben unverändert.",
     };

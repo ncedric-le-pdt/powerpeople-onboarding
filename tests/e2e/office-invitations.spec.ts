@@ -233,8 +233,15 @@ test.describe("Office Einladungen", () => {
     );
     expect(invitations).toHaveLength(0);
 
-    await page.goto(`/office/invitations?category=dismissed&q=${encodeURIComponent(resourceId)}`);
-    await expect(page.getByRole("row").filter({ hasText: `zvoove-ID ${resourceId}` }).getByText("Nicht erforderlich").first()).toBeVisible();
+    // Hidden from the default (Aktiv) view, listed under Anzeige „Nicht erforderlich“ / „Alle“.
+    await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+    await expect(page.getByRole("row").filter({ hasText: `zvoove-ID ${resourceId}` })).toHaveCount(0);
+    await page.goto(`/office/invitations?view=not_required&q=${encodeURIComponent(resourceId)}`);
+    const dismissedRow = page.getByRole("row").filter({ hasText: `zvoove-ID ${resourceId}` });
+    await expect(dismissedRow.getByText("Nicht erforderlich").first()).toBeVisible();
+    await expect(dismissedRow).toHaveAttribute("data-not-required", "true");
+    await page.goto(`/office/invitations?view=all&category=dismissed&q=${encodeURIComponent(resourceId)}`);
+    await expect(page.getByRole("row").filter({ hasText: `zvoove-ID ${resourceId}` })).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Freigeben" })).toHaveCount(0);
   });
 
@@ -325,7 +332,12 @@ test.describe("Office Einladungen", () => {
     await expect(page.getByText(/ein Export ist nicht mehr möglich/)).toBeVisible();
     await page.getByRole("button", { name: "Als nicht erforderlich markieren" }).click();
 
+    // The only row matching this search leaves the default (Aktiv) list on
+    // refresh: the confirmation must remain, next to the empty state.
     await expect(page.getByRole("status").filter({ hasText: "als „nicht erforderlich“ markiert" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("row").filter({ hasText: email })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Keine Treffer" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "als „nicht erforderlich“ markiert" })).toBeVisible();
 
     const { rows: suppression } = await dbPool.query(
       "select reason, suppressed_by from public.applicant_onboarding_suppressions where applicant_id = $1",
@@ -344,9 +356,18 @@ test.describe("Office Einladungen", () => {
     const { rows: applicant } = await dbPool.query("select status, email from public.applicants where id = $1", [applicantId]);
     expect(applicant).toEqual([{ status: "in_progress", email }]);
 
+    // Hidden from the default (Aktiv) view, still reachable via the filters.
     await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
+    await expect(page.getByRole("row").filter({ hasText: email })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Keine Treffer" })).toBeVisible();
+    await page.goto(`/office/invitations?view=not_required&q=${encodeURIComponent(resourceId)}`);
     const after = page.getByRole("row").filter({ hasText: email });
     await expect(after.getByText("Onboarding nicht erforderlich").first()).toBeVisible();
+    await expect(after).toHaveAttribute("data-not-required", "true");
+    // A real (non-transparent) tint, not the default white row.
+    await expect(after).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await page.goto(`/office/invitations?view=all&q=${encodeURIComponent(resourceId)}`);
+    await expect(page.getByRole("row").filter({ hasText: email })).toHaveAttribute("data-not-required", "true");
     await expect(after.getByRole("button")).toHaveCount(0);
   });
 });

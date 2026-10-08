@@ -7,7 +7,9 @@ import { Select } from "@/components/ui/select";
 import { INVITATION_CATEGORY_LABELS } from "@/lib/office/invitation-labels";
 import {
   buildOfficeInvitationListHref,
+  DEFAULT_INVITATION_VIEW,
   type InvitationCategory,
+  type InvitationView,
   type OfficeInvitationListParams,
 } from "@/lib/office/invitation-list-params";
 
@@ -21,13 +23,19 @@ const CATEGORY_OPTIONS = [
   })),
 ];
 
+const VIEW_OPTIONS: { value: InvitationView; label: string }[] = [
+  { value: "active", label: "Aktiv" },
+  { value: "not_required", label: "Nicht erforderlich" },
+  { value: "all", label: "Alle" },
+];
+
 type InvitationFiltersProps = {
   current: OfficeInvitationListParams;
 };
 
 /**
  * Search commits on submit (never per keystroke); the status select
- * applies immediately. Both reset to page 1 and keep the other filter.
+ * and the Anzeige/status selects apply immediately. All reset to page 1 and keep the other filters.
  */
 export function InvitationFilters({ current }: InvitationFiltersProps) {
   const router = useRouter();
@@ -36,12 +44,17 @@ export function InvitationFilters({ current }: InvitationFiltersProps) {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = search.trim();
-    router.push(buildOfficeInvitationListHref({ search: trimmed || null, category: current.category }));
+    router.push(buildOfficeInvitationListHref({ search: trimmed || null, category: current.category, view: current.view }));
   }
 
   function handleCategoryChange(event: ChangeEvent<HTMLSelectElement>) {
     const value = event.target.value as InvitationCategory | "";
-    router.push(buildOfficeInvitationListHref({ search: current.search, category: value || null }));
+    router.push(buildOfficeInvitationListHref({ search: current.search, category: value || null, view: current.view }));
+  }
+
+  function handleViewChange(event: ChangeEvent<HTMLSelectElement>) {
+    const value = event.target.value as InvitationView;
+    router.push(buildOfficeInvitationListHref({ search: current.search, category: current.category, view: value }));
   }
 
   return (
@@ -75,6 +88,15 @@ export function InvitationFilters({ current }: InvitationFiltersProps) {
           value={current.category ?? ALL_VALUE}
           onChange={handleCategoryChange}
           options={CATEGORY_OPTIONS}
+        />
+      </div>
+
+      <div className="sm:w-56">
+        <Select
+          label="Anzeige"
+          value={current.view ?? DEFAULT_INVITATION_VIEW}
+          onChange={handleViewChange}
+          options={VIEW_OPTIONS}
         />
       </div>
     </div>

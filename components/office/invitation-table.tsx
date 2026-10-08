@@ -3,6 +3,7 @@
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useInvitationNotice } from "@/components/office/invitation-notice";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import {
@@ -18,6 +19,7 @@ import {
   describeApplicantProgress,
   describeInvitationStatus,
   getOnboardingPhase,
+  isOnboardingNotRequired,
   formatInvitationTechnicalState,
   type InvitationStatusTone,
 } from "@/lib/office/invitation-labels";
@@ -92,7 +94,14 @@ const TONE_STYLES: Record<InvitationStatusTone, string> = {
   neutral: "bg-brand-bg-secondary text-brand-charcoal ring-brand-border",
   warning: "bg-orange-50 text-orange-700 ring-orange-200",
   danger: "bg-red-50 text-red-700 ring-red-200",
+  not_required: "bg-amber-100 text-amber-900 ring-amber-300",
 };
+
+// Light amber row with a left accent; the visible status label (not the
+// color) carries the meaning. The accent sits on the first cell because
+// borders on <tr> are unreliable in collapsed tables.
+const NOT_REQUIRED_ROW = "bg-amber-50 hover:bg-amber-100/70";
+const NOT_REQUIRED_ACCENT_CELL = "border-l-4 border-amber-400";
 
 /** The most relevant timestamp for the "Einladung" column: sent, else last attempt. */
 function invitationTimestamp(item: OfficeInvitationListItem): string | null {
@@ -119,6 +128,7 @@ export function InvitationTable({ items }: InvitationTableProps) {
   const [decision, setDecision] = useState<PendingDecision | null>(null);
   const [decisionSubmitting, setDecisionSubmitting] = useState(false);
   const [decisionError, setDecisionError] = useState<string | null>(null);
+  const { show: showNotice } = useInvitationNotice();
 
   async function confirmDecision() {
     if (!decision || decisionSubmitting) return;
@@ -142,10 +152,16 @@ export function InvitationTable({ items }: InvitationTableProps) {
       setDecisionError(result.error);
       return;
     }
-    setNotices((current) => ({
-      ...current,
-      [decision.item.inboundCandidateId]: { tone: "success", message: result.message },
-    }));
+    if (decision.kind === "release") {
+      setNotices((current) => ({
+        ...current,
+        [decision.item.inboundCandidateId]: { tone: "success", message: result.message },
+      }));
+    } else {
+      // Both "nicht erforderlich" outcomes leave the default (Aktiv) list on
+      // refresh, so the confirmation can't live in the row.
+      showNotice(result.message);
+    }
     setDecision(null);
     router.refresh();
   }
@@ -192,6 +208,7 @@ export function InvitationTable({ items }: InvitationTableProps) {
                 }
               : serverItem;
             const status = describeInvitationStatus(item);
+            const notRequired = isOnboardingNotRequired(item);
             const correctable = canCorrectEmail(item);
             const editable = canEditApplicantEmail(item);
             const blockedReason = emailCorrectionBlockedReason(item);
@@ -208,8 +225,13 @@ export function InvitationTable({ items }: InvitationTableProps) {
 
             return (
               <Fragment key={item.inboundCandidateId}>
-                <tr className="align-top hover:bg-brand-bg-secondary/60">
-                  <td className="whitespace-nowrap px-4 py-3 text-brand-muted">{formatGermanDateTime(item.discoveredAt)}</td>
+                <tr
+                  className={`align-top ${notRequired ? NOT_REQUIRED_ROW : "hover:bg-brand-bg-secondary/60"}`}
+                  data-not-required={notRequired ? "true" : undefined}
+                >
+                  <td className={`whitespace-nowrap px-4 py-3 text-brand-muted ${notRequired ? NOT_REQUIRED_ACCENT_CELL : ""}`}>
+                    {formatGermanDateTime(item.discoveredAt)}
+                  </td>
                   <td className="px-4 py-3">
                     {item.applicantId && hasName ? (
                       <Link
