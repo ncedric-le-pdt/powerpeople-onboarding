@@ -1,6 +1,5 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { maskTrailing4 } from "@/lib/utils/masking";
 import type { Branch } from "@/lib/data/branches";
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
@@ -83,14 +82,18 @@ export type OfficeApplicantDetail = {
   shortTermEmploymentYear: number | null;
 
   accountHolder: string | null;
-  /** Never the raw value — see maskTrailing4. */
-  ibanMasked: string;
-  /** Never the raw value — see maskTrailing4. */
-  taxIdMasked: string;
   /**
-   * The full, unmasked value (Ticket P1-A2) — unlike iban/tax_id, a
-   * deliberate business decision: authorized Office staff need the
-   * actual number for HR/payroll processing until it is transferred to
+   * IBAN and Steuer-ID are shown in full to authorized Office staff on the
+   * protected applicant detail page: Office has to see exactly which number
+   * is wrong before correcting it (staff Bearbeiten). Never logged. The
+   * XLSX workbook still masks both (see xlsx-export-builder.ts), and the
+   * Änderungsverlauf stores them masked only.
+   */
+  iban: string | null;
+  taxId: string | null;
+  /**
+   * The full, unmasked value (Ticket P1-A2): authorized Office staff need
+   * the actual number for HR/payroll processing until it is transferred to
    * Zvoove automatically. Rendered only by the Office applicant detail
    * page; never logged, and never added to any export (XLSX/ZIP).
    */
@@ -266,8 +269,8 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     shortTermEmploymentYear: row.short_term_employment_year,
 
     accountHolder: row.account_holder,
-    ibanMasked: maskTrailing4(row.iban),
-    taxIdMasked: maskTrailing4(row.tax_id),
+    iban: row.iban,
+    taxId: row.tax_id,
     socialSecurityNumber: row.social_security_number,
 
     insuranceType: row.insurance_type,
@@ -303,11 +306,10 @@ function mapDocumentRow(row: OfficeGetApplicantDocumentsRpcRow): OfficeApplicant
  * status) via office_get_applicant_detail_v2 and office_get_applicant_documents
  * (SECURITY DEFINER, service_role-only, Ticket 5.13.2C) — the sole
  * data-access path for /office/applicants/[applicantId]. Neither RPC is
- * ever called with broader intent than this function exposes: iban and
- * tax_id are masked here, before the DTO is constructed — the raw
- * values never leave this function. social_security_number is the one
- * deliberate exception (Ticket P1-A2): passed through unmasked for the
- * Office detail page only (see OfficeApplicantDetail).
+ * ever called with broader intent than this function exposes: iban,
+ * tax_id and social_security_number are passed through in full for the
+ * protected Office detail page only (approved: Office must see exactly
+ * which number is wrong before correcting it; SSN since Ticket P1-A2).
  * resume_token_hash/resume_token_id/storage_path are never selected by
  * either RPC in the first place.
  *
@@ -335,8 +337,8 @@ export async function getOfficeApplicantDetail(
   const [detailResult, documentsResult] = await Promise.all([
     // T3: _v2 is the T1 superset of office_get_applicant_detail (same
     // signature, branch check and P0002/P0004 behavior, plus the ten
-    // employment columns). iban/tax_id still arrive raw and are masked
-    // in mapDetailRow, exactly as before.
+    // employment columns). iban/tax_id arrive raw and are shown in full
+    // to authorized Office staff.
     supabase.rpc("office_get_applicant_detail_v2", {
       p_applicant_id: applicantId,
       p_office_branch: officeBranch,

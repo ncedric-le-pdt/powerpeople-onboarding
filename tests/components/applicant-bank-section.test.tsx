@@ -5,14 +5,14 @@ import { ApplicantBankSection } from "@/components/office/applicant-bank-section
 import { buildOfficeApplicantDetail } from "../helpers/office-applicant-detail-fixture";
 
 describe("ApplicantBankSection", () => {
-  test("renders the 'Bank' heading, the account holder and the already-masked IBAN", () => {
+  test("renders the 'Bank' heading, the account holder and the full IBAN in groups of four", () => {
     render(<ApplicantBankSection detail={buildOfficeApplicantDetail()} />);
 
     expect(screen.getByRole("heading", { name: "Bank" })).toBeInTheDocument();
     expect(screen.getByText("Kontoinhaber")).toBeInTheDocument();
     expect(screen.getByText("Anna Muster")).toBeInTheDocument();
     expect(screen.getByText("IBAN")).toBeInTheDocument();
-    expect(screen.getByText("••••••••••••••••••3000")).toBeInTheDocument();
+    expect(screen.getByText("DE89 3704 0044 0532 0130 00")).toBeInTheDocument();
   });
 
   test("contains neither the Steuer-ID nor the Sozialversicherungsnummer", () => {
@@ -20,22 +20,21 @@ describe("ApplicantBankSection", () => {
 
     expect(screen.queryByText("Steuer-ID")).not.toBeInTheDocument();
     expect(screen.queryByText("Sozialversicherungsnummer")).not.toBeInTheDocument();
-    expect(container.textContent).not.toContain("•••••••8901");
+    expect(container.textContent).not.toContain("12345678901");
     expect(container.textContent).not.toContain("65170839J003");
   });
 
-  test("never renders a raw IBAN value", () => {
-    // The component only ever receives ibanMasked — there is no `iban`
-    // prop for a raw value to leak through even by mistake.
-    const { container } = render(<ApplicantBankSection detail={buildOfficeApplicantDetail()} />);
+  test("a missing IBAN and a missing account holder show 'Nicht angegeben'", () => {
+    render(<ApplicantBankSection detail={buildOfficeApplicantDetail({ iban: null, accountHolder: null })} />);
 
-    expect(container.textContent).not.toContain("DE89370400440532013000");
+    expect(screen.getAllByText("Nicht angegeben")).toHaveLength(2);
   });
 
-  test("a missing IBAN keeps the existing masked placeholder, a missing account holder shows 'Nicht angegeben'", () => {
-    render(<ApplicantBankSection detail={buildOfficeApplicantDetail({ ibanMasked: "–", accountHolder: null })} />);
+  test("renders the Bearbeiten slot next to the heading when one is supplied", () => {
+    render(
+      <ApplicantBankSection detail={buildOfficeApplicantDetail()} headerAction={<button type="button">Bearbeiten</button>} />,
+    );
 
-    expect(screen.getByText("–")).toBeInTheDocument();
-    expect(screen.getByText("Nicht angegeben")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Bearbeiten" })).toBeInTheDocument();
   });
 });

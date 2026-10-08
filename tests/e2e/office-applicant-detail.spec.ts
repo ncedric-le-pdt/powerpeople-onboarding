@@ -38,7 +38,7 @@ test.describe("Office applicant detail", () => {
     await expect(page).toHaveURL(/\/office\/login$/);
   });
 
-  test("clicking Öffnen from the list lands on the detail page with the correct applicant identity, sections, masked sensitive fields, and documents", async ({
+  test("clicking Öffnen from the list lands on the detail page with the correct applicant identity, sections, full IBAN / Steuer-ID, and documents", async ({
     page,
     serviceClient,
     dbPool,
@@ -129,15 +129,14 @@ test.describe("Office applicant detail", () => {
     await expect(page.getByRole("heading", { name: "Zusätzliche Angaben" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Sozialversicherung", exact: true })).toHaveCount(0);
 
-    // Masked IBAN (Bank) / Steuer-ID (Steuer) are shown in their own
-    // sections; the raw values never appear anywhere in the rendered DOM.
+    // IBAN (Bank) / Steuer-ID (Steuer) are shown in full, each in its own
+    // section: Office must see exactly which number it is correcting.
     const section = (name: string) => page.locator("section", { has: page.getByRole("heading", { name, exact: true }) });
-    await expect(section("Bank").getByText("••••••••••••••••••3000")).toBeVisible();
-    await expect(section("Steuer").getByText("•••••••8901")).toBeVisible();
+    await expect(section("Bank").getByText("DE89 3704 0044 0532 0130 00")).toBeVisible();
+    await expect(section("Steuer").getByText("12345678901", { exact: true })).toBeVisible();
     await expect(section("Bank").getByText("Steuer-ID")).toHaveCount(0);
+    await expect(section("Bank").getByText("••••")).toHaveCount(0);
     const bodyText = await page.locator("body").innerText();
-    expect(bodyText).not.toContain("DE89370400440532013000");
-    expect(bodyText).not.toContain("12345678901");
     // The Sozialversicherungsnummer is deliberately shown in full to
     // authorized Office users (Ticket P1-A2) — now under Versicherung.
     await expect(section("Versicherung").getByText("Sozialversicherungsnummer")).toBeVisible();
@@ -310,10 +309,9 @@ test.describe("Office applicant detail", () => {
     await expect(row("Frühestmöglicher Eintrittstermin")).toHaveText("01.01.2027");
     await expect(employment.getByText("Art der Beschäftigung")).toHaveCount(0);
 
-    // Steuer-ID stays masked; the raw value never reaches the page.
+    // The Steuer-ID is shown in full to the authorized Office user.
     const tax = page.locator("section", { has: page.getByRole("heading", { name: "Steuer", exact: true }) });
-    await expect(tax.getByText("•••••••8901")).toBeVisible();
-    expect(await page.locator("body").innerText()).not.toContain("12345678901");
+    await expect(tax.getByText("12345678901", { exact: true })).toBeVisible();
 
     // The derived EU status is never shown, and an EU applicant has no
     // permit rows, so there is no Aufenthalt section at all.

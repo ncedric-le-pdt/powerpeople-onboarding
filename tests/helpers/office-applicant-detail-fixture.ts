@@ -57,8 +57,8 @@ export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDet
     shortTermEmploymentYear: 2026,
 
     accountHolder: "Anna Muster",
-    ibanMasked: "••••••••••••••••••3000",
-    taxIdMasked: "•••••••8901",
+    iban: "DE89370400440532013000",
+    taxId: "12345678901",
     socialSecurityNumber: "65170839J003",
 
     insuranceType: "gesetzlich",

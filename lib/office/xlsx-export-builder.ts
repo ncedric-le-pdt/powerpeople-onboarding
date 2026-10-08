@@ -1,5 +1,6 @@
 import "server-only";
 import ExcelJS from "exceljs";
+import { maskTrailing4 } from "@/lib/utils/masking";
 import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import { OFFICE_WORKFLOW_STATUS_LABELS, CURRENT_STATUS_LABELS } from "@/lib/office/applicant-labels";
 import {
@@ -127,9 +128,9 @@ const COLUMNS: ColumnDef[] = [
   { header: "Sonstige Nebenbeschäftigung", key: "secondaryEmploymentOther", width: 24 },
   { header: "Ausbildungsbetrieb", key: "apprenticeshipCompanyName", width: 20 },
 
-  // Bank/tax — masked exactly like the Office detail page's own DTO
-  // (OfficeApplicantDetail.ibanMasked/taxIdMasked); this workbook never
-  // has access to the raw values in the first place.
+  // Bank/tax — the workbook stays masked (last 4 only) although the Office
+  // detail page now shows both values in full; the full number is never
+  // written to a file.
   { header: "Kontoinhaber", key: "accountHolder", width: 20 },
   { header: "IBAN (maskiert)", key: "ibanMasked", width: 20 },
   { header: "Steuer-ID (maskiert)", key: "taxIdMasked", width: 20 },
@@ -189,8 +190,8 @@ function toRowValues(row: MitarbeiterdatenRow): Record<string, unknown> {
     apprenticeshipCompanyName: blank(detail.apprenticeshipCompanyName),
 
     accountHolder: blank(detail.accountHolder),
-    ibanMasked: maskedOrBlank(detail.ibanMasked),
-    taxIdMasked: maskedOrBlank(detail.taxIdMasked),
+    ibanMasked: maskedOrBlank(maskTrailing4(detail.iban)),
+    taxIdMasked: maskedOrBlank(maskTrailing4(detail.taxId)),
 
     insuranceType: labelOrBlank(formatInsuranceTypeLabel(detail.insuranceType)),
     insuranceStatus: labelOrBlank(formatInsuranceStatusLabel(detail.insuranceStatus)),

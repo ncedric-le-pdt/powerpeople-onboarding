@@ -235,30 +235,27 @@ describe("getOfficeApplicantDetail", () => {
     expect(result.detail.street).toBeNull();
   });
 
-  test("IBAN is masked — the raw value never appears on the DTO", async () => {
+  test("IBAN is passed through in full (Office must see which number to correct)", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
     const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
-    expect(result.detail.ibanMasked).toBe("••••••••••••••••••3000");
-    expect(result.detail.ibanMasked).not.toContain("DE89370400440532013000");
-    expect(JSON.stringify(result.detail)).not.toContain("DE89370400440532013000");
+    expect(result.detail.iban).toBe("DE89370400440532013000");
   });
 
-  test("Steuer-ID is masked — the raw value never appears on the DTO", async () => {
+  test("Steuer-ID is passed through in full", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
     const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
-    expect(result.detail.taxIdMasked).toBe("•••••••8901");
-    expect(JSON.stringify(result.detail)).not.toContain("12345678901");
+    expect(result.detail.taxId).toBe("12345678901");
   });
 
-  test("a null IBAN/Steuer-ID masks to the em-dash placeholder, not an error", async () => {
+  test("a null IBAN/Steuer-ID stays null, not an error", async () => {
     const row = { ...FULL_DETAIL_ROW, iban: null, tax_id: null };
     mockRpcResponses({ detail: { data: [row] }, documents: { data: [] } });
 
@@ -266,8 +263,8 @@ describe("getOfficeApplicantDetail", () => {
 
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
-    expect(result.detail.ibanMasked).toBe("–");
-    expect(result.detail.taxIdMasked).toBe("–");
+    expect(result.detail.iban).toBeNull();
+    expect(result.detail.taxId).toBeNull();
   });
 
   test("Sozialversicherungsnummer is passed through unmasked (Ticket P1-A2 business decision)", async () => {
@@ -291,7 +288,7 @@ describe("getOfficeApplicantDetail", () => {
     expect(result.detail.socialSecurityNumber).toBeNull();
   });
 
-  test("the DTO never exposes raw iban/tax_id keys or any token/security field", async () => {
+  test("the DTO exposes no snake_case database keys and no token/security field", async () => {
     mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, documents: { data: [] } });
 
     const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
@@ -299,8 +296,6 @@ describe("getOfficeApplicantDetail", () => {
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
     const keys = Object.keys(result.detail);
-    expect(keys).not.toContain("iban");
-    expect(keys).not.toContain("taxId");
     expect(keys).not.toContain("tax_id");
     expect(keys).not.toContain("social_security_number");
     expect(keys).not.toContain("resumeTokenHash");

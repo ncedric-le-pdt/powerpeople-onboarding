@@ -28,6 +28,13 @@ import {
   type OfficeDocumentReminderEntry,
 } from "@/lib/office/document-reminder-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
+import { listStaffChanges, loadStaffSection, saveStaffSection } from "@/lib/staff-edit/service";
+import type {
+  StaffHistoryActionResult,
+  StaffLoadSectionActionResult,
+  StaffSaveSectionActionResult,
+} from "@/lib/staff-edit/action-types";
+import type { StaffFormValues } from "@/lib/staff-edit/section-schemas";
 import type { MissingDocument } from "@/lib/applicants/reminder-service";
 import {
   requestZvooveDocumentExport,
@@ -277,4 +284,49 @@ export async function exportApplicantDocumentsToZvooveAction(applicantId: string
   }
 
   return requestZvooveDocumentExport(applicantId, session.userId, session.branch);
+}
+
+// -----------------------------------------------------------------------
+// Bearbeiten + Änderungsverlauf (Office). The actor is the verified session
+// user; the database re-verifies it against office_users, derives the
+// branch and decides editability (submitted, not yet exported to Zvoove,
+// no export running).
+// -----------------------------------------------------------------------
+const STAFF_HISTORY_ERROR_MESSAGE =
+  "Der Änderungsverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
+
+export async function loadStaffSectionAction(
+  applicantId: string,
+  section: string,
+): Promise<StaffLoadSectionActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { status: "error", message: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  return loadStaffSection({ userId: session.userId, role: "office" }, applicantId, section);
+}
+
+export async function saveStaffSectionAction(
+  applicantId: string,
+  section: string,
+  values: StaffFormValues,
+  version: string,
+): Promise<StaffSaveSectionActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, kind: "error", message: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  return saveStaffSection({ userId: session.userId, role: "office" }, applicantId, section, values, version);
+}
+
+export async function getStaffChangeHistoryAction(applicantId: string): Promise<StaffHistoryActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  try {
+    return { success: true, events: await listStaffChanges({ userId: session.userId, role: "office" }, applicantId) };
+  } catch {
+    return { success: false, error: STAFF_HISTORY_ERROR_MESSAGE };
+  }
 }

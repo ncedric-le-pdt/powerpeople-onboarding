@@ -14,7 +14,15 @@ import {
   type LohnRetryNotificationResult,
 } from "@/lib/lohn/review-service";
 
-const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
+import { listStaffChanges, loadStaffSection, saveStaffSection } from "@/lib/staff-edit/service";
+import type {
+  StaffHistoryActionResult,
+  StaffLoadSectionActionResult,
+  StaffSaveSectionActionResult,
+} from "@/lib/staff-edit/action-types";
+import type { StaffFormValues } from "@/lib/staff-edit/section-schemas";
+
+const NOT_AUTHORIZED_ERROR_MESSAGE ="Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
 
 // Every action re-verifies the Lohn session itself — a Server Action is
 // its own callable endpoint and must not rely on the layout gate. The
@@ -76,4 +84,49 @@ export async function requestDocumentDownloadAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
   return getLohnDocumentDownloadUrl(session.userId, applicantId, documentId);
+}
+
+// -----------------------------------------------------------------------
+// Bearbeiten + Änderungsverlauf (Lohn). Same rules as every action here:
+// the Lohn user id comes from the verified session; the database checks it
+// against lohn_users and only lets Lohn edit applicants already exported to
+// Zvoove (the existing Lohn population). Editing never exports anything.
+// -----------------------------------------------------------------------
+const STAFF_HISTORY_ERROR_MESSAGE =
+  "Der Änderungsverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
+
+export async function loadStaffSectionAction(
+  applicantId: string,
+  section: string,
+): Promise<StaffLoadSectionActionResult> {
+  const session = await verifyLohnSession();
+  if (!session.valid) {
+    return { status: "error", message: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  return loadStaffSection({ userId: session.userId, role: "lohn" }, applicantId, section);
+}
+
+export async function saveStaffSectionAction(
+  applicantId: string,
+  section: string,
+  values: StaffFormValues,
+  version: string,
+): Promise<StaffSaveSectionActionResult> {
+  const session = await verifyLohnSession();
+  if (!session.valid) {
+    return { success: false, kind: "error", message: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  return saveStaffSection({ userId: session.userId, role: "lohn" }, applicantId, section, values, version);
+}
+
+export async function getStaffChangeHistoryAction(applicantId: string): Promise<StaffHistoryActionResult> {
+  const session = await verifyLohnSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  try {
+    return { success: true, events: await listStaffChanges({ userId: session.userId, role: "lohn" }, applicantId) };
+  } catch {
+    return { success: false, error: STAFF_HISTORY_ERROR_MESSAGE };
+  }
 }

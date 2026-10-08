@@ -1,21 +1,39 @@
 import { clsx } from "clsx";
 import type { CrossCheckGroup, CrossCheckResult } from "@/lib/lohn/cross-check";
+import type { StaffEditRenderer } from "@/components/staff-edit/renderer";
+import type { StaffSection } from "@/lib/staff-edit/field-registry";
 
 type LohnCrossCheckProps = {
   result: CrossCheckResult;
+  /** Staff Bearbeiten for the groups that map to an editable section. */
+  edit?: StaffEditRenderer;
 };
 
 const EMPTY = "–";
 
-function GroupCard({ group }: { group: CrossCheckGroup }) {
-  return (
+// Which Bearbeiten section a comparison group edits. The contact group
+// (E-Mail, Telefon) has none of its own: the E-Mail is never edited here and
+// the phone belongs to the Adresse section; the permit group's dates are
+// edited in the Aufenthalt card below.
+const GROUP_SECTIONS: Partial<Record<CrossCheckGroup["key"], StaffSection>> = {
+  person: "personal",
+  address: "address",
+  bank: "bank",
+};
+
+function GroupCard({ group, edit }: { group: CrossCheckGroup; edit?: StaffEditRenderer }) {
+  const section = GROUP_SECTIONS[group.key];
+  const card = (
     <section
       aria-labelledby={`crosscheck-${group.key}`}
       className="flex flex-col gap-3 rounded-xl border border-brand-border bg-white p-4 sm:p-5"
     >
-      <h3 id={`crosscheck-${group.key}`} className="text-base font-semibold text-brand-charcoal">
-        {group.title}
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={`crosscheck-${group.key}`} className="text-base font-semibold text-brand-charcoal">
+          {group.title}
+        </h3>
+        {edit && section ? edit.action : null}
+      </div>
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="text-xs text-brand-muted">
@@ -51,6 +69,7 @@ function GroupCard({ group }: { group: CrossCheckGroup }) {
       </table>
     </section>
   );
+  return edit && section ? edit.wrap(section, card) : card;
 }
 
 /**
@@ -58,7 +77,7 @@ function GroupCard({ group }: { group: CrossCheckGroup }) {
  * PowerPeople holds next to what the export actually writes. Only
  * exported fields appear here.
  */
-export function LohnCrossCheck({ result }: LohnCrossCheckProps) {
+export function LohnCrossCheck({ result, edit }: LohnCrossCheckProps) {
   return (
     <div className="flex flex-col gap-4">
       {result.exportBlocked && (
@@ -68,7 +87,7 @@ export function LohnCrossCheck({ result }: LohnCrossCheckProps) {
         </p>
       )}
       {result.groups.map((group) => (
-        <GroupCard key={group.key} group={group} />
+        <GroupCard key={group.key} group={group} edit={edit} />
       ))}
     </div>
   );

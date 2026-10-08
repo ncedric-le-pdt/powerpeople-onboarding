@@ -77,3 +77,13 @@ export function isValidIban(normalizedIban: string): boolean {
   }
   return hasValidIbanChecksum(normalizedIban);
 }
+
+/**
+ * Display-only grouping in blocks of four ("DE89 3704 0044 0532 0130 00").
+ * Never used for storage or comparison; null / blank stays null.
+ */
+export function formatIbanForDisplay(value: string | null): string | null {
+  const compact = value?.replace(/\s+/g, "") ?? "";
+  if (compact === "") return null;
+  return (compact.match(/.{1,4}/g) ?? []).join(" ");
+}

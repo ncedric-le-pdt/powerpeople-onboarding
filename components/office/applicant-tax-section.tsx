@@ -1,18 +1,22 @@
+import type { ReactNode } from "react";
 import { DetailSection } from "@/components/office/detail-section";
 import { DetailRow } from "@/components/office/detail-row";
+import { displayValue } from "@/lib/office/applicant-detail-labels";
 import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 
 type ApplicantTaxSectionProps = {
   detail: OfficeApplicantDetail;
+  /** Staff Bearbeiten control, rendered next to the heading. */
+  headerAction?: ReactNode;
 };
 
-// taxIdMasked arrives already masked from
-// lib/office/applicant-detail-service.ts — this component never sees,
-// and could not accidentally render, the raw value.
-export function ApplicantTaxSection({ detail }: ApplicantTaxSectionProps) {
+// The Steuer-ID is shown in full to authorized Office staff (they must see
+// exactly which number is wrong before correcting it). Server-rendered
+// only: never logged, never exported.
+export function ApplicantTaxSection({ detail, headerAction }: ApplicantTaxSectionProps) {
   return (
-    <DetailSection title="Steuer">
-      <DetailRow label="Steuer-ID" value={detail.taxIdMasked} />
+    <DetailSection title="Steuer" headerAction={headerAction}>
+      <DetailRow label="Steuer-ID" value={displayValue(detail.taxId)} />
     </DetailSection>
   );
 }

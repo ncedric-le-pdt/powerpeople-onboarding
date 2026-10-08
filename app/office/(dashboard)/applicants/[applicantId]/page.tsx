@@ -1,4 +1,17 @@
+import type { ReactNode } from "react";
 import type { Metadata } from "next";
+import { OfficeEditableSection } from "@/components/office/office-editable-section";
+import { SectionEditAction } from "@/components/staff-edit/editable-section";
+import { ChangeHistoryDialog } from "@/components/staff-edit/change-history-dialog";
+import { StaffEditStateNotice } from "@/components/staff-edit/edit-state-notice";
+import { getStaffEditState } from "@/lib/staff-edit/service";
+import type { StaffEditActions } from "@/lib/staff-edit/action-types";
+import type { StaffSection } from "@/lib/staff-edit/field-registry";
+import {
+  getStaffChangeHistoryAction,
+  loadStaffSectionAction,
+  saveStaffSectionAction,
+} from "./actions";
 import { notFound } from "next/navigation";
 import { ApplicantDetailHeader } from "@/components/office/applicant-detail-header";
 import { ApplicantNavigation } from "@/components/office/applicant-navigation";
@@ -118,6 +131,22 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
     listLohnRejectedDocuments(applicantId),
   ]);
 
+  // Staff Bearbeiten: the database decides on every action; this only drives
+  // which controls and which explanation the page shows.
+  const editState = await getStaffEditState({ userId: session.userId, role: "office" }, applicantId);
+  const canEdit = editState?.canEdit === true;
+  const staffActions: StaffEditActions = {
+    loadSection: loadStaffSectionAction,
+    saveSection: saveStaffSectionAction,
+    loadHistory: getStaffChangeHistoryAction,
+  };
+  const editable = (section: StaffSection, content: ReactNode) => (
+    <OfficeEditableSection applicantId={applicantId} section={section} actions={staffActions} canEdit={canEdit}>
+      {content}
+    </OfficeEditableSection>
+  );
+  const editAction = canEdit ? <SectionEditAction /> : undefined;
+
   return (
     <ApplicantExportStateProvider>
       <div className="flex flex-col gap-6">
@@ -126,15 +155,20 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           backLink={getApplicantBackLink(navigationContext)}
           navigation={navigation ? <ApplicantNavigation {...navigation} /> : undefined}
         />
+        <StaffEditStateNotice
+          blockMessage={editState?.blockMessage ?? null}
+          historyAction={<ChangeHistoryDialog applicantId={applicantId} loadHistory={getStaffChangeHistoryAction} />}
+        />
         <ApplicantWorkflowSection applicantId={applicantId} workflow={workflow} history={workflowHistory} />
         <ApplicantOverviewSection detail={detail} />
-        <ApplicantPersonalDataSection detail={detail} />
-        <ApplicantAddressSection detail={detail} />
-        <ApplicantBankSection detail={detail} />
-        <ApplicantResidenceSection detail={detail} />
-        <ApplicantEmploymentSection detail={detail} />
-        <ApplicantTaxSection detail={detail} />
-        <ApplicantSocialInsuranceSection detail={detail} />
+        {editable("personal", <ApplicantPersonalDataSection detail={detail} headerAction={editAction} />)}
+        {editable("address", <ApplicantAddressSection detail={detail} headerAction={editAction} />)}
+        {editable("bank", <ApplicantBankSection detail={detail} headerAction={editAction} />)}
+        {detail.isEuCitizen === false &&
+          editable("residence", <ApplicantResidenceSection detail={detail} headerAction={editAction} />)}
+        {editable("employment", <ApplicantEmploymentSection detail={detail} headerAction={editAction} />)}
+        {editable("tax", <ApplicantTaxSection detail={detail} headerAction={editAction} />)}
+        {editable("insurance", <ApplicantSocialInsuranceSection detail={detail} headerAction={editAction} />)}
         <ApplicantDocumentsSection
           applicantId={applicantId}
           documents={detail.documents}
