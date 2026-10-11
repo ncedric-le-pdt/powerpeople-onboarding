@@ -1,0 +1,21 @@
+33a34,53
+>   -- BANK-01: validation, placed after every existing check and write so
+>   -- the existing error ordering (P0003 / P0002 first) is untouched. An
+>   -- exception rolls back the whole function, so nothing is persisted when
+>   -- it fires. The IBAN is judged in its normalized form (spaces removed,
+>   -- uppercased) but stored exactly as supplied, as before.
+>   if p_account_holder is null
+>     or p_account_holder !~ '\S'
+>     or char_length(btrim(p_account_holder)) > 100
+>   then
+>     raise exception 'invalid account holder'
+>       using errcode = 'P0004', hint = 'account_holder:invalid';
+>   end if;
+> 
+>   if p_iban is null
+>     or not public.internal_is_valid_iban(upper(regexp_replace(p_iban, '\s+', '', 'g')))
+>   then
+>     raise exception 'invalid iban'
+>       using errcode = 'P0004', hint = 'iban:invalid';
+>   end if;
+> 

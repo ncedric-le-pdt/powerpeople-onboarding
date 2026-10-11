@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { bankDetailsNeedAttention } from "@/lib/onboarding/bank-details-schema";
 import {
   loadPersonalDataDraft,
   loadAddressDraft,
@@ -94,6 +95,14 @@ export type ReviewDraft = {
    * submit_applicant_onboarding (T6, P0008).
    */
   employmentNeedsAttention: boolean;
+  /**
+   * BANK-01: true only for an IN-PROGRESS applicant whose stored bank details
+   * cannot be submitted (account holder missing/blank, IBAN missing/invalid)
+   * — drives the Review page's "Bank- und Steuerangaben ergänzen" notice and
+   * the client-side Absenden block. Guidance only; the authority is
+   * submit_applicant_onboarding (P0004, hint bank_details_invalid).
+   */
+  bankNeedsAttention: boolean;
 };
 
 // ---------------------------------------------------------------------
@@ -555,6 +564,8 @@ export async function loadReviewDraft(
     employmentNeedsAttention:
       applicantState.status === "in_progress" &&
       employmentNeedsRevisitToday(employment, berlinToday()),
+    bankNeedsAttention:
+      applicantState.status === "in_progress" && bankDetailsNeedAttention(bankDetails),
   };
 }
 
@@ -564,7 +575,15 @@ export async function loadReviewDraft(
 
 export type SubmitApplicantOnboardingResult =
   | { success: true; status: string; submittedAt: string | null }
-  | { success: false; error: string; code?: "employment_needs_attention" };
+  | { success: false; error: string; code?: SubmitRefusalCode };
+
+export type SubmitRefusalCode = "employment_needs_attention" | "bank_details_need_attention";
+
+// BANK-01: submit_applicant_onboarding refuses a first submission with
+// P0004 (hint bank_details_invalid) when the stored account holder is blank
+// or the stored IBAN is invalid. The applicant's recovery is the bank step.
+export const BANK_DETAILS_NEED_ATTENTION_MESSAGE =
+  "Bitte prüfen Sie zuerst Ihre Bank- und Steuerangaben: Kontoinhaber und eine gültige IBAN sind erforderlich.";
 
 // T6: submit_applicant_onboarding refuses a first submission with
 // P0008 (hint employment_incomplete | employment_revisit) when the stored
@@ -607,6 +626,13 @@ export async function submitApplicantOnboarding(
         success: false,
         error: EMPLOYMENT_NEEDS_ATTENTION_MESSAGE,
         code: "employment_needs_attention",
+      };
+    }
+    if (rpcError.code === "P0004" && rpcError.hint === "bank_details_invalid") {
+      return {
+        success: false,
+        error: BANK_DETAILS_NEED_ATTENTION_MESSAGE,
+        code: "bank_details_need_attention",
       };
     }
     return { success: false, error: GENERIC_ERROR_MESSAGE };

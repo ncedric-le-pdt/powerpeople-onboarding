@@ -180,6 +180,7 @@ function buildDraft(overrides: Partial<ReviewFormDraft> = {}): ReviewFormDraft {
     },
     hasQualifyingDocument: overrides.hasQualifyingDocument ?? false,
     employmentNeedsAttention: overrides.employmentNeedsAttention ?? false,
+    bankNeedsAttention: overrides.bankNeedsAttention ?? false,
   };
 }
 
@@ -1104,6 +1105,69 @@ describe("ReviewForm — Beschäftigung needs attention (T2)", () => {
       expect(screen.queryByRole("link", { name: "Beschäftigungsangaben ergänzen" })).not.toBeInTheDocument();
     },
   );
+});
+
+describe("ReviewForm — Bankangaben need attention (BANK-01)", () => {
+  async function confirmDeclarations(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
+  }
+
+  test("in progress + bank details need attention: notice with a link to the bank step, Absenden disabled", async () => {
+    const user = userEvent.setup();
+    renderReview(buildDraft({ bankNeedsAttention: true }));
+
+    const bankSection = screen.getByRole("heading", { name: "Bank- und Steuerangaben" }).closest("section")!;
+    expect(within(bankSection).getByText("Bitte ergänzen:")).toBeInTheDocument();
+    expect(within(bankSection).getByRole("link", { name: "Bankangaben ergänzen" })).toHaveAttribute(
+      "href",
+      `/onboarding/${RESUME_TOKEN_ID}/bank-tax`,
+    );
+
+    await confirmDeclarations(user);
+    const submit = screen.getByRole("button", { name: "Angaben verbindlich absenden" });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(mockedSubmitAction).not.toHaveBeenCalled();
+  });
+
+  test("valid bank details: no notice, Absenden enabled", () => {
+    renderReview(buildDraft({ bankNeedsAttention: false }));
+    expect(screen.queryByText("Bitte ergänzen:")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Angaben verbindlich absenden" })).toBeEnabled();
+  });
+
+  test.each(["submitted", "completed", "archived"])("%s applicants never see the notice", (status) => {
+    renderReview(
+      buildDraft({
+        bankNeedsAttention: true,
+        applicant: { email: "applicant@example.invalid", status, submittedAt: null, completedAt: null },
+      }),
+    );
+    expect(screen.queryByText("Bitte ergänzen:")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Bankangaben ergänzen" })).not.toBeInTheDocument();
+  });
+
+  test("an authoritative database refusal shows the actionable message with a link to the bank step and refreshes", async () => {
+    const user = userEvent.setup();
+    const message =
+      "Bitte prüfen Sie zuerst Ihre Bank- und Steuerangaben: Kontoinhaber und eine gültige IBAN sind erforderlich.";
+    mockedSubmitAction.mockResolvedValue({ success: false, error: message, code: "bank_details_need_attention" });
+    renderReview(buildDraft({ bankNeedsAttention: false }));
+    await confirmDeclarations(user);
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(within(alert).getByRole("link", { name: "Zu den Bankangaben" })).toHaveAttribute(
+      "href",
+      `/onboarding/${RESUME_TOKEN_ID}/bank-tax`,
+    );
+    expect(screen.queryByText(/konnten nicht gespeichert werden/)).not.toBeInTheDocument();
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
 });
 
 describe("ReviewForm — authoritative employment refusal (T6)", () => {

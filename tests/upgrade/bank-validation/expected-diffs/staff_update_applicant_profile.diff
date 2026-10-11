@@ -1,0 +1,20 @@
+418,419c418,428
+<     if 'account_holder' = any (v_changed) and (
+<       (v_new ->> 'account_holder') is null or char_length(v_new ->> 'account_holder') > 100) then
+---
+>     -- BANK-01: saving the bank section always re-judges both values, changed
+>     -- or not, so a legacy blank holder or invalid IBAN cannot be carried
+>     -- forward silently. Other sections never reach this branch and are not
+>     -- affected by legacy-invalid bank data. v_new is already normalized
+>     -- (holder btrimmed, IBAN without spaces and uppercased). btrim strips
+>     -- spaces only, so a holder made of tabs or newlines survives it as a
+>     -- non-NULL value: the same '\S' test as update_bank_details and
+>     -- submit_applicant_onboarding rejects it here too.
+>     if (v_new ->> 'account_holder') is null
+>       or (v_new ->> 'account_holder') !~ '\S'
+>       or char_length(v_new ->> 'account_holder') > 100 then
+422,423c431
+<     if 'iban' = any (v_changed) and (
+<       (v_new ->> 'iban') is null or not public.internal_is_valid_iban(v_new ->> 'iban')) then
+---
+>     if (v_new ->> 'iban') is null or not public.internal_is_valid_iban(v_new ->> 'iban') then

@@ -171,13 +171,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("update_bank_details", () => {
     expectRpcSuccess(result);
   });
 
-  test("the RPC does not validate IBAN format/checksum — that is the application Zod schema's job", async () => {
-    // Documents the actual DB boundary, per this ticket's explicit
-    // instruction not to expect schema-level validation from the RPC:
-    // a garbage IBAN string is accepted at this layer.
+  test("the RPC validates the IBAN since BANK-01 — a garbage IBAN is refused (P0004), no longer accepted", async () => {
+    // Deliberately inverted from the original Ticket 5.4 behavior, which
+    // left all IBAN validation to the application Zod schema. BANK-01
+    // (20261023090000_bank_details_validation.sql) makes the database the
+    // authority too; the full matrix lives in bank-details-validation.test.ts.
     const applicantId = await freshApplicant();
     const result = await saveValidBankDetails(client, applicantId, { iban: "not-a-real-iban-at-all" });
-    expectRpcSuccess(result);
+    expect(expectRpcError(result, "P0004").hint).toBe("iban:invalid");
   });
 
   test("current_step advances monotonically to at least 5", async () => {

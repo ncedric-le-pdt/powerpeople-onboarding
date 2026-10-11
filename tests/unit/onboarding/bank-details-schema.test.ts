@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  bankDetailsNeedAttention,
   bankDetailsSchema,
   toBankDetailsPayload,
   type BankDetailsFormValues,
@@ -205,5 +206,44 @@ describe("toBankDetailsPayload", () => {
     const payload = toBankDetailsPayload(values);
     expect(payload.accountHolder).toBe("Max Mustermann");
     expect(payload.iban).toBe(VALID_IBAN);
+  });
+});
+
+describe("bankDetailsSchema — mandatory account holder (BANK-01)", () => {
+  test.each([
+    ["empty", ""],
+    ["spaces only", "   "],
+    ["tabs and newlines only", "\t \n"],
+  ])("rejects a %s account holder", (_label, accountHolder) => {
+    expect(bankDetailsSchema.safeParse({ ...basePayload, accountHolder }).success).toBe(false);
+  });
+
+  test("rejects an account holder longer than 100 characters, accepts exactly 100", () => {
+    expect(bankDetailsSchema.safeParse({ ...basePayload, accountHolder: "A".repeat(101) }).success).toBe(false);
+    expect(bankDetailsSchema.safeParse({ ...basePayload, accountHolder: "A".repeat(100) }).success).toBe(true);
+  });
+
+  test("rejects an invalid IBAN and accepts a valid one with spaces and lowercase", () => {
+    expect(bankDetailsSchema.safeParse({ ...basePayload, iban: "DE89370400440532013001" }).success).toBe(false);
+    const spaced = bankDetailsSchema.safeParse({ ...basePayload, iban: "de89 3704 0044 0532 0130 00" });
+    expect(spaced.success).toBe(true);
+    if (spaced.success) expect(spaced.data.iban).toBe(VALID_IBAN);
+  });
+});
+
+describe("bankDetailsNeedAttention (BANK-01)", () => {
+  test.each([
+    ["null holder", { accountHolder: null, iban: VALID_IBAN }],
+    ["empty holder", { accountHolder: "", iban: VALID_IBAN }],
+    ["whitespace holder", { accountHolder: "   ", iban: VALID_IBAN }],
+    ["null IBAN", { accountHolder: "Erika Beispiel", iban: null }],
+    ["invalid IBAN", { accountHolder: "Erika Beispiel", iban: "DE89370400440532013001" }],
+  ])("%s needs attention", (_label, draft) => {
+    expect(bankDetailsNeedAttention(draft)).toBe(true);
+  });
+
+  test("a holder and a valid IBAN (even stored with spaces / lowercase) do not", () => {
+    expect(bankDetailsNeedAttention({ accountHolder: "Erika Beispiel", iban: VALID_IBAN })).toBe(false);
+    expect(bankDetailsNeedAttention({ accountHolder: "Erika Beispiel", iban: "de89 3704 0044 0532 0130 00" })).toBe(false);
   });
 });

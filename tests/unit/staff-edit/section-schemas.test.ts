@@ -319,3 +319,27 @@ describe("conversion between form strings and database values", () => {
     expect(form.priorAgencyFrom).toBe("");
   });
 });
+
+describe("validateStaffSection — bank section is never tolerated when invalid (BANK-01)", () => {
+  const LEGACY_BANK: StaffFormValues = { accountHolder: "", iban: "DE89370400440532013001" };
+
+  test("an unchanged blank holder or invalid IBAN is refused, not excused as historical", () => {
+    const result = validateStaffSection("bank", LEGACY_BANK, LEGACY_BANK, CONTEXT);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(Object.keys(result.fieldErrors).sort()).toEqual(["accountHolder", "iban"]);
+  });
+
+  test("fixing one value while the other stays invalid is still refused", () => {
+    const result = validateStaffSection("bank", { ...LEGACY_BANK, accountHolder: "Erika Beispiel" }, LEGACY_BANK, CONTEXT);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(Object.keys(result.fieldErrors)).toEqual(["iban"]);
+  });
+
+  test("a whitespace-only holder is refused", () => {
+    expect(errorsOf(validate("bank", { accountHolder: "   " }))).toHaveProperty("accountHolder");
+  });
+
+  test("an unrelated section is not affected by legacy-invalid bank values", () => {
+    expect(validate("tax", {}, BASE.tax).ok).toBe(true);
+  });
+});

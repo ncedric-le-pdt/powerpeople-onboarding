@@ -1,0 +1,12 @@
+129a130,140
+>   -- BANK-01: a present value is not enough. The account holder must contain
+>   -- a non-whitespace character and the stored IBAN must be valid (judged in
+>   -- normalized form, like the Zvoove export does). Hint bank_details_invalid
+>   -- lets the application send the applicant back to the bank step.
+>   if v_account_holder !~ '\S'
+>     or not public.internal_is_valid_iban(upper(regexp_replace(v_iban, '\s+', '', 'g')))
+>   then
+>     raise exception 'bank details are invalid'
+>       using errcode = 'P0004', hint = 'bank_details_invalid';
+>   end if;
+> 

@@ -8,7 +8,11 @@ import {
   type ReviewFormValues,
 } from "@/lib/onboarding/review-schema";
 import { verifyApplicantSession } from "@/lib/applicants/session-verification";
-import { loadReviewDraft, submitApplicantOnboarding } from "@/lib/applicants/review-service";
+import {
+  loadReviewDraft,
+  submitApplicantOnboarding,
+  type SubmitRefusalCode,
+} from "@/lib/applicants/review-service";
 
 const RESUME_TOKEN_COOKIE_NAME = "pp_onboarding_v1";
 const resumeTokenIdSchema = z.uuid();
@@ -33,7 +37,7 @@ const baseReviewInputSchema = z.object({
 
 export type SubmitReviewActionResult =
   | { success: true; status: "submitted"; submittedAt: string | null }
-  | { success: false; error: string; code?: "employment_needs_attention" };
+  | { success: false; error: string; code?: SubmitRefusalCode };
 
 export async function submitReviewAction(
   resumeTokenId: string,
@@ -94,8 +98,9 @@ export async function submitReviewAction(
   const result = await submitApplicantOnboarding(session.applicantId, payload);
 
   if (!result.success) {
-    // T6: the database is the only authority for the employment gate; the
-    // action just passes its stable recovery code through (no raw SQL error).
+    // T6 / BANK-01: the database is the only authority for the employment and
+    // bank-details gates; the action just passes the stable recovery code
+    // through (no raw SQL error).
     return result.code
       ? { success: false, error: result.error, code: result.code }
       : { success: false, error: result.error };
