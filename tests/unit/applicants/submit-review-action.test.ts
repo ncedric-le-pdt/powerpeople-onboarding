@@ -57,6 +57,19 @@ describe("submitReviewAction (T6)", () => {
     });
   });
 
+  test("passes the stable bank-details recovery code through (BANK-01)", async () => {
+    submitMock.mockResolvedValue({
+      success: false,
+      error: "Bitte prüfen Sie zuerst Ihre Bank- und Steuerangaben: Kontoinhaber und eine gültige IBAN sind erforderlich.",
+      code: "bank_details_need_attention",
+    });
+    expect(await submitReviewAction(TOKEN_ID, INPUT)).toEqual({
+      success: false,
+      error: "Bitte prüfen Sie zuerst Ihre Bank- und Steuerangaben: Kontoinhaber und eine gültige IBAN sind erforderlich.",
+      code: "bank_details_need_attention",
+    });
+  });
+
   test("a generic failure carries no code", async () => {
     submitMock.mockResolvedValue({ success: false, error: "generic" });
     expect(await submitReviewAction(TOKEN_ID, INPUT)).toEqual({ success: false, error: "generic" });

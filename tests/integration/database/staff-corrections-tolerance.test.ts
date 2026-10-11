@@ -273,14 +273,18 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Staff Bearbeiten — historical-va
   });
 
   describe("bank, tax and insurance (normalization)", () => {
-    test("G: an historical invalid IBAN re-sent with other spacing / case is unchanged; any other invalid IBAN is rejected", async () => {
+    test("G (BANK-01): the bank section is never tolerated when invalid — an unchanged invalid IBAN (any spelling) is refused until corrected; other sections are unaffected", async () => {
       const id = await applicant();
       await pool.query("update public.applicant_profiles set iban = 'DE89370400440532013001' where applicant_id = $1", [id]);
-      const same = await put(id, "bank", { iban: "de89 3704 0044 0532 0130 01", account_holder: "Neuer Halter" });
-      expect(outcome(same).changed_fields).toEqual(["account_holder"]);
+      // Before BANK-01 this re-send was tolerated as "unchanged"; saving the bank section now re-judges it.
+      expect(hintOf(await put(id, "bank", { iban: "de89 3704 0044 0532 0130 01", account_holder: "Neuer Halter" }))).toBe("iban:invalid");
       expect((await currentSectionValues(pool, id, "bank")).iban).toBe("DE89370400440532013001");
       expect(hintOf(await put(id, "bank", { iban: "DE89370400440532013002" }))).toBe("iban:invalid");
       expect(hintOf(await put(id, "bank", { iban: "" }))).toBe("iban:invalid");
+      // a correction in another section is not blocked by the legacy-invalid IBAN
+      expect(outcome(await put(id, "tax", { tax_id: "86095742719" })).outcome).toBe("saved");
+      // and a valid IBAN fixes it
+      expect(outcome(await put(id, "bank", { iban: "DE89370400440532013000" })).changed_fields).toEqual(["iban"]);
     });
 
     test("B/C/D: Steuer-ID and SSN follow the same rule (unchanged tolerated, new invalid rejected, NULL -> invalid rejected)", async () => {

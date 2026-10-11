@@ -237,6 +237,8 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   // looked submittable when it was loaded (New Year, a moved 18-month
   // window, another tab).
   const [employmentRefused, setEmploymentRefused] = useState<string | null>(null);
+  // BANK-01: same pattern for the bank-details gate (P0004 bank_details_invalid).
+  const [bankRefused, setBankRefused] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string | null>>({});
 
@@ -261,6 +263,12 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   const employmentBlocksSubmit = !isReadOnly && draft.employmentNeedsAttention;
   const employmentHref = `/onboarding/${resumeTokenId}/employment`;
 
+  // BANK-01: in-progress applicants whose stored account holder is missing or
+  // blank, or whose IBAN is missing or invalid, are sent back to the bank
+  // step (guidance only; the authority is submit_applicant_onboarding).
+  const bankBlocksSubmit = !isReadOnly && draft.bankNeedsAttention;
+  const bankHref = `/onboarding/${resumeTokenId}/bank-tax`;
+
   const reviewSchema = useMemo(
     () => createReviewSchema(draft.hasQualifyingDocument),
     [draft.hasQualifyingDocument],
@@ -282,11 +290,19 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
   });
 
   const onSubmit = async (values: ReviewFormValues) => {
-    if (employmentBlocksSubmit) return;
+    if (employmentBlocksSubmit || bankBlocksSubmit) return;
     setServerError(null);
     setEmploymentRefused(null);
+    setBankRefused(null);
     const result = await submitReviewAction(resumeTokenId, values);
     if (!result.success) {
+      if (result.code === "bank_details_need_attention") {
+        setBankRefused(result.error);
+        // Re-derive bankNeedsAttention from the database, like the
+        // employment refusal below.
+        router.refresh();
+        return;
+      }
       if (result.code === "employment_needs_attention") {
         setEmploymentRefused(result.error);
         // Re-derive employmentNeedsAttention from the database so the page
@@ -426,6 +442,23 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
                 className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
               >
                 Beschäftigungsangaben ergänzen
+              </Link>
+            </div>
+          )}
+          {section.id === "bank-tax" && bankBlocksSubmit && (
+            <div
+              role="status"
+              className="flex flex-col items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"
+            >
+              <p>
+                <span className="font-medium">Bitte ergänzen:</span> Für das Absenden sind ein
+                Kontoinhaber und eine gültige IBAN erforderlich.
+              </p>
+              <Link
+                href={bankHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Bankangaben ergänzen
               </Link>
             </div>
           )}
@@ -622,6 +655,31 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
             </p>
           )}
 
+          {bankRefused !== null && (
+            <p role="alert" className="flex flex-col items-start gap-1 text-sm text-red-600">
+              <span>{bankRefused}</span>
+              <Link
+                href={bankHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Zu den Bankangaben
+              </Link>
+            </p>
+          )}
+
+          {bankBlocksSubmit && bankRefused === null && (
+            <p className="text-sm text-amber-800">
+              Absenden ist erst möglich, wenn Ihre{" "}
+              <Link
+                href={bankHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Bankangaben
+              </Link>{" "}
+              vollständig sind.
+            </p>
+          )}
+
           {employmentBlocksSubmit && employmentRefused === null && (
             <p className="text-sm text-amber-800">
               Absenden ist erst möglich, wenn Ihre{" "}
@@ -644,7 +702,7 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
             </Link>
             <Button
               type="submit"
-              disabled={isSubmitting || employmentBlocksSubmit}
+              disabled={isSubmitting || employmentBlocksSubmit || bankBlocksSubmit}
               className="w-full sm:w-auto"
             >
               {isSubmitting ? "Wird übermittelt …" : "Angaben verbindlich absenden"}

@@ -370,3 +370,37 @@ describe("loadReviewDraft — drifted Vorbeschäftigung period (T2, F7)", () => 
     },
   );
 });
+
+describe("loadReviewDraft — bankNeedsAttention (BANK-01)", () => {
+  async function bankFlag(bank: Record<string, unknown>, status = "in_progress") {
+    state.status = status;
+    loadPersonalDataDraftMock.mockResolvedValue(allNullDraft());
+    loadBankDetailsDraftMock.mockResolvedValue(allNullDraft(bank));
+    const review = await loadReviewDraft(APPLICANT_ID, RESUME_TOKEN_ID);
+    if (!review) throw new Error("expected a review draft");
+    return review.bankNeedsAttention;
+  }
+
+  afterEach(() => {
+    state.status = "in_progress";
+  });
+
+  test.each([
+    ["no bank data at all (existing incomplete draft)", {}],
+    ["blank account holder", { accountHolder: "  ", iban: "DE89370400440532013000" }],
+    ["invalid IBAN", { accountHolder: "Erika Beispiel", iban: "DE89370400440532013001" }],
+  ])("in progress + %s: needs attention", async (_label, bank) => {
+    expect(await bankFlag(bank)).toBe(true);
+  });
+
+  test("in progress + valid holder and IBAN: no attention", async () => {
+    expect(await bankFlag({ accountHolder: "Erika Beispiel", iban: "DE89370400440532013000" })).toBe(false);
+  });
+
+  test.each(["submitted", "completed", "archived"])(
+    "%s applicants are never flagged, even with invalid bank data",
+    async (status) => {
+      expect(await bankFlag({ accountHolder: "", iban: "x" }, status)).toBe(false);
+    },
+  );
+});

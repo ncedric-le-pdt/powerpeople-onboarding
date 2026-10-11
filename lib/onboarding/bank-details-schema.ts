@@ -88,3 +88,18 @@ export function toBankDetailsPayload(
       values.socialSecurityNumber === "" ? null : values.socialSecurityNumber,
   };
 }
+
+/**
+ * BANK-01: whether stored bank details cannot be submitted yet — the account
+ * holder is missing or whitespace-only, or the IBAN is missing or invalid.
+ * Pure guidance for the Review page (the database is the authority, see
+ * submit_applicant_onboarding); judged exactly like the RPC: a stored IBAN
+ * is checked in its normalized form.
+ */
+export function bankDetailsNeedAttention(draft: {
+  accountHolder: string | null;
+  iban: string | null;
+}): boolean {
+  if ((draft.accountHolder ?? "").trim() === "") return true;
+  return !isValidIban(normalizeIban(draft.iban ?? ""));
+}

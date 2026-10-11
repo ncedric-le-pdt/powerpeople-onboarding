@@ -20,6 +20,7 @@ vi.mock("@/lib/applicants/document-service", () => ({}));
 const {
   submitApplicantOnboarding,
   EMPLOYMENT_NEEDS_ATTENTION_MESSAGE,
+  BANK_DETAILS_NEED_ATTENTION_MESSAGE,
 } = await import("@/lib/applicants/review-service");
 
 const PAYLOAD = {
@@ -58,6 +59,27 @@ describe("submitApplicantOnboarding — P0008 employment gate (T6)", () => {
 
   test("P0008 with an unknown hint is NOT treated as the recovery case", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0008", hint: "something_else", message: "x" } });
+    expect(await submitApplicantOnboarding("a", PAYLOAD)).toEqual({ success: false, error: GENERIC });
+  });
+
+  test("P0004 / bank_details_invalid -> bank recovery code and a German actionable message (BANK-01)", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "P0004", hint: "bank_details_invalid", message: "internal: bank details are invalid" },
+    });
+    const result = await submitApplicantOnboarding("a", PAYLOAD);
+    expect(result).toEqual({
+      success: false,
+      error: BANK_DETAILS_NEED_ATTENTION_MESSAGE,
+      code: "bank_details_need_attention",
+    });
+    expect(BANK_DETAILS_NEED_ATTENTION_MESSAGE).toMatch(/Bank- und Steuerangaben.*Kontoinhaber.*IBAN/);
+    expect(JSON.stringify(result)).not.toMatch(/P0004|bank_details_invalid|internal/);
+    expect(selectMock).not.toHaveBeenCalled();
+  });
+
+  test("bank_details_invalid under another error code is NOT the recovery case", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0008", hint: "bank_details_invalid", message: "x" } });
     expect(await submitApplicantOnboarding("a", PAYLOAD)).toEqual({ success: false, error: GENERIC });
   });
 
