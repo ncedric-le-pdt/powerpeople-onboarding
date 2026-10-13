@@ -675,15 +675,23 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
       [401, "unauthorized"],
       [403, "forbidden"],
       [404, "not_found"],
-      [422, "unexpected_status"],
       [429, "rate_limited"],
       [500, "server_error"],
-    ])("status %i with a ProblemDetails body is unchanged — %s, no problem attached (400 only)", async (status, code) => {
+      [409, "unexpected_status"],
+    ])("status %i with a ProblemDetails body is unchanged — %s, no problem attached (definitive rejections 400/413/415/422 only)", async (status, code) => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify({ ...PROBLEM, status }), "application/problem+json", status)));
 
       const result = await call();
 
       expect(result).toStrictEqual({ success: false, error: { code, status } });
+    });
+
+    test.each([413, 415, 422])("status %i (definitive rejection) attaches the sanitized summary like 400", async (status) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify({ ...PROBLEM, status }), "application/problem+json", status)));
+
+      const result = await call();
+
+      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status, problem: { ...EXPECTED_SUMMARY, status } } });
     });
 
     test("success is unchanged", async () => {

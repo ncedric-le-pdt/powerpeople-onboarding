@@ -85,6 +85,24 @@ describe("LohnDocumentsSection", () => {
     expect(screen.getByText(/Von Lohn geprüft \(Lena\)/)).toBeInTheDocument();
   });
 
+  test("front and back of a permit are labeled in the Lohn document list; an older unlabeled file keeps the plain label", () => {
+    render(
+      <LohnDocumentsSection
+        applicantId="a1"
+        documents={[
+          { ...BASE, documentId: "d-front", side: "front" },
+          { ...BASE, documentId: "d-back", side: "back" },
+          { ...BASE, documentId: "d-old", side: null },
+        ]}
+        progress={PROGRESS}
+      />,
+    );
+
+    expect(within(screen.getByTestId("lohn-document-d-front")).getByText("Aufenthaltstitel – Vorderseite")).toBeInTheDocument();
+    expect(within(screen.getByTestId("lohn-document-d-back")).getByText("Aufenthaltstitel – Rückseite")).toBeInTheDocument();
+    expect(within(screen.getByTestId("lohn-document-d-old")).getByText("Aufenthaltstitel")).toBeInTheDocument();
+  });
+
   test("accepting calls the action and refreshes", async () => {
     mockedCheck.mockResolvedValue({ success: true });
     render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} progress={PROGRESS} />);

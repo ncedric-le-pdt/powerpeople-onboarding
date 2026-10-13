@@ -90,7 +90,7 @@ describe("exportDocumentToCandidate — Kontakt reuse policy", () => {
 
     const result = await exportDocumentToCandidate(FILE);
 
-    expect(result).toEqual({ outcome: "failed" });
+    expect(result).toEqual({ outcome: "failed", errorCode: "server_error", errorHttpStatus: 500, failureStage: "contact_lookup" });
     expect(mockPostJson).not.toHaveBeenCalled();
     expect(mockPostMultipart).not.toHaveBeenCalled();
   });
@@ -104,7 +104,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
 
     const result = await exportDocumentToCandidate(FILE);
 
-    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "invalid_response" });
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "invalid_response", failureStage: "file_readback", zvooveKontaktId: 5, zvooveContactId: 5, zvooveContactDbId: 0 });
   });
 
   test("a definitive upload failure (e.g. 404, the Kontakt not found) is a clean, safely-retryable failed — never reconciliation_required", async () => {
@@ -113,7 +113,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
 
     const result = await exportDocumentToCandidate(FILE);
 
-    expect(result).toEqual({ outcome: "failed", errorCode: "not_found", errorHttpStatus: 404 });
+    expect(result).toEqual({ outcome: "failed", errorCode: "not_found", errorHttpStatus: 404, failureStage: "file_upload" });
   });
 
   test("Ticket T11 pre-commit review: a 500 during upload is NOT a clean failure — it reconciles via before/after diff like a timeout", async () => {
@@ -142,7 +142,7 @@ describe("exportDocumentToCandidate — checksum verification", () => {
       await vi.runAllTimersAsync();
       const result = await pending;
 
-      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 418 });
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 418, failureStage: "file_upload" });
     } finally {
       vi.useRealTimers();
     }
@@ -176,7 +176,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
       await vi.runAllTimersAsync();
       const result = await pending;
 
-      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error" });
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error", failureStage: "file_upload" });
     } finally {
       vi.useRealTimers();
     }
@@ -212,7 +212,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
       // Ticket T11.2 — timeout is a non-HTTP failure (no response was ever
       // received), so errorHttpStatus must stay undefined/NULL, never a
       // guessed or fabricated number.
-      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "timeout", errorHttpStatus: undefined });
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "timeout", errorHttpStatus: undefined, failureStage: "contact_create" });
     } finally {
       vi.useRealTimers();
     }
@@ -231,7 +231,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
 
     const result = await exportDocumentToCandidate(FILE);
 
-    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error" });
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "network_error", failureStage: "contact_create" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
   });
 
@@ -261,7 +261,7 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
       await vi.runAllTimersAsync();
       const result = await pending;
 
-      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "invalid_response" });
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "invalid_response", failureStage: "contact_create" });
     } finally {
       vi.useRealTimers();
     }
@@ -277,52 +277,53 @@ describe("exportDocumentToCandidate — ambiguous upload write", () => {
 
     // The original create-attempt's own triggering code/status (timeout,
     // no status) is preserved — the re-list's own 503 never leaks in.
-    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "timeout", errorHttpStatus: undefined });
+    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "timeout", errorHttpStatus: undefined, failureStage: "contact_create" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
   });
 
-  test("Ticket T11.2 — a create attempt returning unexpected_status 400, unresolved by reconciliation, persists reconciliation_required / unexpected_status / 400", async () => {
+  test("a create rejected with HTTP 400 is a definitive rejection: failed / unexpected_status / 400 at stage contact_create, no reconciliation, no upload", async () => {
+    mockGet.mockResolvedValueOnce(contactsResponse([])); // before create
+    mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400 } });
+
+    const result = await exportDocumentToCandidate({ ...FILE, expectedSha256: CHECKSUM });
+
+    expect(result).toEqual({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 400, failureStage: "contact_create" });
+    expect(mockGet).toHaveBeenCalledTimes(1); // no reconciliation re-list
+    expect(mockPostMultipart).not.toHaveBeenCalled();
+  });
+
+  test("a create rejected with HTTP 422 is likewise a definitive rejection (failed, status preserved)", async () => {
+    mockGet.mockResolvedValueOnce(contactsResponse([]));
+    mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 422 } });
+
+    const result = await exportDocumentToCandidate({ ...FILE, expectedSha256: CHECKSUM });
+
+    expect(result).toEqual({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 422, failureStage: "contact_create" });
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  test("a create answered with an unmapped, undocumented status (409) stays ambiguous — reconciled, then reconciliation_required", async () => {
     vi.useFakeTimers();
     try {
-      mockGet
-        .mockResolvedValueOnce(contactsResponse([])) // before create
-        .mockResolvedValue(contactsResponse([])); // every recheck still shows zero new contacts
-      mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400 } });
+      mockGet.mockResolvedValueOnce(contactsResponse([])).mockResolvedValue(contactsResponse([]));
+      mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 409 } });
 
       const pending = exportDocumentToCandidate({ ...FILE, expectedSha256: CHECKSUM });
       await vi.runAllTimersAsync();
       const result = await pending;
 
-      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 400 });
+      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 409, failureStage: "contact_create" });
     } finally {
       vi.useRealTimers();
     }
   });
 
-  test("Ticket T11.2 — a create attempt returning unexpected_status 422, unresolved by reconciliation, persists reconciliation_required / unexpected_status / 422", async () => {
-    vi.useFakeTimers();
-    try {
-      mockGet
-        .mockResolvedValueOnce(contactsResponse([])) // before create
-        .mockResolvedValue(contactsResponse([])); // every recheck still shows zero new contacts
-      mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 422 } });
-
-      const pending = exportDocumentToCandidate({ ...FILE, expectedSha256: CHECKSUM });
-      await vi.runAllTimersAsync();
-      const result = await pending;
-
-      expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 422 });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  test("Ticket T11.2 — an unexpected_status 400 create that reconciliation proves actually succeeded persists as a clean success, carrying no error diagnostic fields", async () => {
+  test("Ticket T11.2 — a 500 create that reconciliation proves actually succeeded persists as a clean success, carrying no error diagnostic fields", async () => {
     mockGet
       .mockResolvedValueOnce(contactsResponse([])) // before create
       .mockResolvedValueOnce(contactsResponse([{ id: 20, contactTypeId: "GB" }])) // reconcile re-list finds exactly one new match
       .mockResolvedValueOnce(filesResponse([]));
-    mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400 } });
+    mockPostJson.mockResolvedValue({ success: false, error: { code: "server_error", status: 500 } });
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 20, contactDbId: 0 } });
     mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("x") });
 
@@ -447,7 +448,7 @@ describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnosti
     expect(serialized).not.toContain(CHECKSUM);
   }
 
-  test("CREATE 400 emits exactly one log with stage candidate_contact_create, and the outcome stays reconciliation_required / unexpected_status / 400", async () => {
+  test("CREATE 400 emits exactly one log with stage candidate_contact_create, and the outcome is a definitive failed / unexpected_status / 400", async () => {
     vi.useFakeTimers();
     mockGet.mockResolvedValueOnce(contactsResponse([])).mockResolvedValue(contactsResponse([]));
     mockPostJson.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400, problem: PROBLEM } });
@@ -456,7 +457,7 @@ describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnosti
     await vi.runAllTimersAsync();
     const result = await pending;
 
-    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 400 });
+    expect(result).toEqual({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 400, failureStage: "contact_create" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
     const logs = rejectionLogs();
     expect(logs).toHaveLength(1);
@@ -464,7 +465,7 @@ describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnosti
     expectOnlyWhitelistedContent(logs[0][1] as Record<string, unknown>);
   });
 
-  test("FILE UPLOAD 400 (existing Kontakt reused) emits exactly one log with stage candidate_contact_file_upload, outcome unchanged", async () => {
+  test("FILE UPLOAD 400 (existing Kontakt reused) emits exactly one log with stage candidate_contact_file_upload, outcome is a definitive failed", async () => {
     vi.useFakeTimers();
     mockGet
       .mockResolvedValueOnce(contactsResponse([{ id: 3, contactTypeId: "AE" }]))
@@ -476,7 +477,7 @@ describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnosti
     await vi.runAllTimersAsync();
     const result = await pending;
 
-    expect(result).toEqual({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 400 });
+    expect(result).toEqual({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 400, failureStage: "file_upload" });
     expect(mockPostJson).not.toHaveBeenCalled();
     const logs = rejectionLogs();
     expect(logs).toHaveLength(1);
@@ -653,7 +654,7 @@ describe("exportDocumentToCandidate — ContactOperatorId on Kontakt CREATE (ZVO
 
     expect(mockPostJson).not.toHaveBeenCalled();
     expect(mockPostMultipart).not.toHaveBeenCalled();
-    expect(result).toEqual({ outcome: "failed", errorCode: "configuration_error" });
+    expect(result).toEqual({ outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" });
     const configLogs = (consoleErrorSpy.mock.calls as unknown[][]).filter((c) => c[0] === "zvoove_contact_operator_id_not_configured");
     expect(configLogs).toEqual([["zvoove_contact_operator_id_not_configured", { route: "GB" }]]);
   });

@@ -396,6 +396,7 @@ describe("getOfficeApplicantDetail", () => {
       originalFilename: "immatrikulation.png",
       uploadedAt: "2026-08-01T00:00:00Z",
       rejectionReason: null,
+      side: null,
     });
   });
 

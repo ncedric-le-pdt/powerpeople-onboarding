@@ -18,6 +18,12 @@ export type AcquiredExportClaim = {
   zvooveOfficeId: number;
   branch: string;
   personalnummerSource: PersonalnummerSource;
+  /**
+   * Local clock reading (ms) taken when the claim was acquired. The claim
+   * goes stale after 5 minutes (zvoove_export_claim_staleness_threshold),
+   * so long-running phases use this to stay inside that lifetime.
+   */
+  acquiredAtMs?: number;
 };
 
 // "full": applicant/profile export (workflow export_ready). "documents_only":
@@ -110,6 +116,7 @@ export async function acquireExportClaim(
       zvooveOfficeId: row.zvoove_office_id,
       branch: row.branch,
       personalnummerSource: row.personalnummer_source,
+      acquiredAtMs: Date.now(),
     },
   };
 }

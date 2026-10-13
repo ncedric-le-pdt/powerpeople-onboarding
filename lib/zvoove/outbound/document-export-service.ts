@@ -1,13 +1,17 @@
 import "server-only";
 import { evaluateDocumentEligibility } from "./document-eligibility";
+import { controlledExportFilename } from "@/lib/onboarding/document-sides";
 import { candidateKontaktTypeFor, employeeDocumentRouteFor, type CandidateKontaktType } from "./document-routing";
 import { downloadDocumentBytes, loadStoredDocument, sha256Hex } from "./document-bytes";
-import { exportDocumentToCandidate } from "./candidate-document-adapter";
-import { exportDocumentToEmployee } from "./employee-document-adapter";
+import { exportDocumentToCandidate, listCandidateFileIdentities } from "./candidate-document-adapter";
+import { exportDocumentToEmployee, listEmployeeDocuments } from "./employee-document-adapter";
+import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./document-presence";
+import { transferTimeoutMs } from "../transfer-timeout";
 import {
   findSettledDocumentExport,
   getApplicantDocumentsForExport,
   getLohnRejectedDocumentIds,
+  hasPriorUploadAttempt,
   recordDocumentExportResult,
 } from "./document-export-rpc";
 import type { DocumentExportIssue, DocumentExportState, DocumentExportStateEntry } from "./errors";
@@ -44,7 +48,28 @@ type PreparedDocument = {
   bytes: Buffer;
   filename: string;
   mimeType: string;
+  /** Size the database recorded at upload — the bytes read back from Storage must match it. */
+  expectedSize: number;
 };
+
+// ---------------------------------------------------------------------
+// Time budget. The export claim goes stale after 5 minutes; a phase that
+// outlives it can lose its claim (a later export may abandon this attempt,
+// and results recorded afterwards are refused). So no document is started
+// unless the work it may need still fits inside the claim, with a margin:
+// uploads and read-backs of a large file take up to 60 s each, the
+// candidate path adds lookups, listing and a bounded reconciliation, and a
+// retried document may first need a (bounded) presence check. Documents
+// that do not fit are NOT attempted — they are reported as not transferred
+// and stay retryable; nothing is recorded for them.
+// ---------------------------------------------------------------------
+const CLAIM_BUDGET_MS = 270_000; // 4.5 min of the 5 min claim lifetime
+const PER_DOCUMENT_OVERHEAD_MS = 45_000; // lookups, listing, bounded reconciliation, recording
+const MIN_PRESENCE_CHECK_MS = 10_000;
+
+function documentWorkAllowanceMs(bytes: number): number {
+  return 2 * transferTimeoutMs(bytes) + PER_DOCUMENT_OVERHEAD_MS;
+}
 
 /**
  * Resolves one eligible document to its route + bytes + checksum, or
@@ -80,14 +105,35 @@ async function prepareDocument(
     return null;
   }
 
+  // Integrity check before anything leaves for Zvoove: an empty or
+  // size-mismatching read from Storage (truncated download, wrong object)
+  // must never be sent, and its checksum must never become export
+  // evidence. Nothing is uploaded; the row stays retryable.
+  if (bytes.length === 0 || (typeof stored.fileSize === "number" && bytes.length !== stored.fileSize)) {
+    console.error("zvoove_document_export_precheck_failed", { documentType: doc.documentType, reason: "size_mismatch" });
+    issues.push({ documentType: doc.documentType, outcome: "failed" });
+    states.push({ documentId: doc.documentId, state: "failed" });
+    return null;
+  }
+
   return {
     documentType: doc.documentType,
     documentId: doc.documentId,
     route,
     checksum: sha256Hex(bytes),
     bytes,
-    filename: stored.originalFilename,
+    // Permit documents (Aufenthaltstitel, Arbeitserlaubnis) go to Zvoove
+    // under a controlled, descriptive name that includes the side; every
+    // other document keeps its original file name, as before.
+    filename:
+      controlledExportFilename({
+        documentType: doc.documentType,
+        side: stored.side ?? null,
+        mimeType: stored.mimeType,
+        documentId: doc.documentId,
+      }) ?? stored.originalFilename,
     mimeType: stored.mimeType,
+    expectedSize: bytes.length,
   };
 }
 
@@ -109,6 +155,8 @@ export async function runDocumentExportPhase(params: {
   officeBranch: string;
   resolvedResourceType: "candidate" | "employee";
   resolvedResourceId: string;
+  /** See AcquiredExportClaim.acquiredAtMs; defaults to "now" when the caller does not know. */
+  claimAcquiredAtMs?: number;
 }): Promise<DocumentPhaseResult> {
   try {
     return await runDocumentExportPhaseUnsafe(params);
@@ -124,6 +172,7 @@ async function runDocumentExportPhaseUnsafe(params: {
   officeBranch: string;
   resolvedResourceType: "candidate" | "employee";
   resolvedResourceId: string;
+  claimAcquiredAtMs?: number;
 }): Promise<DocumentPhaseResult> {
   const documents = await getApplicantDocumentsForExport(params.applicantId, params.officeBranch);
   if (documents === null) {
@@ -144,6 +193,7 @@ async function runDocumentExportPhaseUnsafe(params: {
     ),
   );
 
+  const phaseStartedAt = Date.now();
   const issues: DocumentExportIssue[] = [];
   const states: DocumentExportStateEntry[] = [];
   // Documents actually sent to Zvoove by THIS run (not skipped as already
@@ -177,6 +227,83 @@ async function runDocumentExportPhaseUnsafe(params: {
         states.push({ documentId: prepared.documentId, state: "exported" });
       }
       continue;
+    }
+
+    // Duplicate guard for a RETRY. If an earlier attempt for this exact
+    // document may have left a file in Zvoove (it was uncertain, failed at
+    // the upload/read-back stage, or was released by an Office
+    // attestation), nothing is uploaded before Zvoove has been read:
+    //   a byte-identical copy exists  -> it is recorded as exported
+    //                                    (adopted), nothing is sent;
+    //   Zvoove could not be read       -> nothing is sent this run;
+    //   the readable files do not match -> the upload proceeds (this is
+    //     advisory only: the decision to retry was already made by the
+    //     clean-failure rules or by an Office attestation).
+    const retryKey = {
+      applicantDocumentId: prepared.documentId,
+      sha256Checksum: prepared.checksum,
+      resolvedResourceType: params.resolvedResourceType,
+      resolvedResourceId: params.resolvedResourceId,
+      documentRoute: prepared.route,
+    };
+    const claimDeadline = (params.claimAcquiredAtMs ?? phaseStartedAt) + CLAIM_BUDGET_MS;
+    const workAllowance = documentWorkAllowanceMs(prepared.bytes.length);
+    const needsGuard = await hasPriorUploadAttempt(retryKey);
+    const timeLeft = claimDeadline - Date.now();
+    if (timeLeft < workAllowance + (needsGuard ? MIN_PRESENCE_CHECK_MS : 0)) {
+      // Not enough claim lifetime left to finish this document safely.
+      console.error("zvoove_document_export_deferred", { documentType: prepared.documentType, reason: "claim_time_budget" });
+      issues.push({ documentType: prepared.documentType, outcome: "failed" });
+      states.push({ documentId: prepared.documentId, state: "failed" });
+      continue;
+    }
+
+    if (needsGuard) {
+      let presence: Awaited<ReturnType<typeof verifyRemoteDocumentPresence>>;
+      try {
+        presence = await verifyRemoteDocumentPresence({
+        listFiles:
+          params.resolvedResourceType === "candidate"
+            ? () => listCandidateFileIdentities(params.resolvedResourceId)
+            : () => listEmployeeDocuments(params.resolvedResourceId),
+        expectedSha256: prepared.checksum,
+        expectedBytes: prepared.bytes.length,
+        // Never more than recovery's own budget, and never so much that
+        // the upload that may follow would no longer fit in the claim.
+        timeBudgetMs: Math.min(RECOVERY_TIME_BUDGET_MS, timeLeft - workAllowance),
+        });
+      } catch {
+        // A failed check is never a reason to upload.
+        presence = { outcome: "unknown", reason: "listing_failed" };
+      }
+
+      if (presence.outcome === "found") {
+        const recorded = await recordDocumentExportResult({
+          claimToken: params.claimToken,
+          applicantId: params.applicantId,
+          applicantDocumentId: prepared.documentId,
+          sha256Checksum: prepared.checksum,
+          resolvedResourceType: params.resolvedResourceType,
+          resolvedResourceId: params.resolvedResourceId,
+          documentRoute: prepared.route,
+          status: "success",
+          zvooveContactId: presence.file.contactId,
+          zvooveContactDbId: presence.file.contactDbId,
+          fileSizeBytes: prepared.expectedSize,
+        });
+        const adoptedState: DocumentExportState = recorded.recorded ? "exported" : "reconciliation_required";
+        states.push({ documentId: prepared.documentId, state: adoptedState });
+        if (adoptedState !== "exported") {
+          issues.push({ documentType: prepared.documentType, outcome: "reconciliation_required" });
+        }
+        continue;
+      }
+
+      if (presence.outcome === "unknown") {
+        issues.push({ documentType: prepared.documentType, outcome: "failed" });
+        states.push({ documentId: prepared.documentId, state: "failed" });
+        continue;
+      }
     }
 
     const state =
@@ -224,7 +351,21 @@ async function exportAsCandidate(
           zvooveContactId: adapterResult.zvooveContactId,
           zvooveContactDbId: adapterResult.zvooveContactDbId,
         }
-      : { errorCode: adapterResult.errorCode, errorHttpStatus: adapterResult.errorHttpStatus }),
+      : {
+          errorCode: adapterResult.errorCode,
+          errorHttpStatus: adapterResult.errorHttpStatus,
+          failureStage: adapterResult.failureStage,
+          // A file identity the upload answered with is kept, so a later
+          // recovery verifies exactly that file.
+          ...(adapterResult.outcome === "reconciliation_required"
+            ? {
+                zvooveKontaktId: adapterResult.zvooveKontaktId,
+                zvooveContactId: adapterResult.zvooveContactId,
+                zvooveContactDbId: adapterResult.zvooveContactDbId,
+              }
+            : {}),
+        }),
+    fileSizeBytes: prepared.expectedSize,
   });
 
   if (!recorded.recorded) {
@@ -260,7 +401,15 @@ async function exportAsEmployee(
     status: adapterResult.outcome,
     ...(adapterResult.outcome === "success"
       ? { zvooveContactId: adapterResult.zvooveContactId, zvooveContactDbId: adapterResult.zvooveContactDbId }
-      : { errorCode: adapterResult.errorCode, errorHttpStatus: adapterResult.errorHttpStatus }),
+      : {
+          errorCode: adapterResult.errorCode,
+          errorHttpStatus: adapterResult.errorHttpStatus,
+          failureStage: adapterResult.failureStage,
+          ...(adapterResult.outcome === "reconciliation_required"
+            ? { zvooveContactId: adapterResult.zvooveContactId, zvooveContactDbId: adapterResult.zvooveContactDbId }
+            : {}),
+        }),
+    fileSizeBytes: prepared.expectedSize,
   });
 
   if (!recorded.recorded) {

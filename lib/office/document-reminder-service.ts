@@ -78,7 +78,7 @@ export async function getOfficeApplicantDocumentReminders(
     status: row.status,
     sentByName: row.sent_by_name,
     recipientEmail: row.recipient_email,
-    missingDocumentLabels: row.missing_document_types.filter(isActiveDocumentType).map(formatDocumentTypeLabel),
+    missingDocumentLabels: row.missing_document_types.filter(isActiveDocumentType).map((documentType) => formatDocumentTypeLabel(documentType)),
     createdAt: row.created_at,
     sentAt: row.sent_at,
   }));
@@ -201,7 +201,7 @@ export async function listOfficeDocumentReminderHistory(
       reminderType: item.reminder_type,
       status: item.status,
       recipientEmail: item.recipient_email,
-      missingDocumentLabels: item.missing_document_types.filter(isActiveDocumentType).map(formatDocumentTypeLabel),
+      missingDocumentLabels: item.missing_document_types.filter(isActiveDocumentType).map((documentType) => formatDocumentTypeLabel(documentType)),
       sentByName: item.sent_by_name,
       createdAt: item.created_at,
       sentAt: item.sent_at,

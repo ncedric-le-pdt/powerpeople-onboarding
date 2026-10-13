@@ -437,6 +437,7 @@ describe("DocumentUploadRow — upload sequence", () => {
         mimeType: "application/pdf",
         fileSize: expect.any(Number),
         replacedDocumentId: null,
+        side: null,
       }),
     );
 

@@ -1,4 +1,5 @@
 import "server-only";
+import { toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { toPublicStorageUrl } from "@/lib/supabase/urls";
 import {
@@ -241,6 +242,8 @@ export type LohnReviewDocument = {
   lohnDecisionAt: string | null;
   lohnDecisionByName: string | null;
   notificationUnsent: boolean;
+  /** Front/back of a permit document — display only; null for other types and older files. */
+  side?: DocumentSide | null;
 };
 
 type DocumentsRpcRow = {
@@ -264,6 +267,29 @@ type DocumentsRpcRow = {
   notification_unsent: boolean;
 };
 
+/**
+ * Front/back side per document — display only (the Lohn review rules do not
+ * read it). A plain select of one column; any failure means no label.
+ */
+async function loadDocumentSides(
+  supabase: ReturnType<typeof createAdminClient>,
+  documentIds: string[],
+): Promise<Map<string, DocumentSide | null>> {
+  const result = new Map<string, DocumentSide | null>();
+  if (documentIds.length === 0) {
+    return result;
+  }
+  try {
+    const { data } = await supabase.from("applicant_documents").select("id, side").in("id", documentIds);
+    for (const row of data ?? []) {
+      result.set(row.id as string, toDocumentSide(row.side));
+    }
+  } catch {
+    // display-only enrichment
+  }
+  return result;
+}
+
 export async function getLohnReviewDocuments(lohnUserId: string, applicantId: string): Promise<LohnReviewDocument[]> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("lohn_get_review_documents", {
@@ -276,7 +302,14 @@ export async function getLohnReviewDocuments(lohnUserId: string, applicantId: st
     throw new Error("Failed to load lohn review documents");
   }
 
-  return ((data ?? []) as DocumentsRpcRow[]).map((row) => ({
+  const rows = (data ?? []) as DocumentsRpcRow[];
+  const sideByDocumentId = await loadDocumentSides(
+    supabase,
+    rows.map((row) => row.document_id),
+  );
+
+  return rows.map((row) => ({
+    side: sideByDocumentId.get(row.document_id) ?? null,
     documentId: row.document_id,
     requirementId: row.requirement_id,
     documentType: row.document_type,

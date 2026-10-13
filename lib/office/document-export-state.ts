@@ -40,6 +40,8 @@ export function isDocumentTransferable(input: {
   return input.resourceType === "employee" || candidateKontaktTypeFor(input.documentType) !== null;
 }
 
+export const RECONCILIATION_LABEL = "Zvoove-Übertragung unklar – Abgleich erforderlich";
+
 export type DocumentStatusOverride = { label: string; tone: "success" | "error" | "warning" };
 
 /**
@@ -51,7 +53,7 @@ export type DocumentStatusOverride = { label: string; tone: "success" | "error" 
  *   verified, no export evidence ....... "Geprüft" (the review label)
  *   verified + exported ................ "Exportiert"
  *   verified + latest clean failure .... "Übertragung fehlgeschlagen" (retryable)
- *   verified + reconciliation_required . "Prüfung erforderlich"
+ *   verified + reconciliation_required . "Zvoove-Übertragung unklar – Abgleich erforderlich"
  *
  * Returns null when the review label should be shown as is. Only a
  * verified document can be overridden — export evidence can only exist for
@@ -64,6 +66,6 @@ export function describeExportStatusOverride(input: {
   if (input.reviewStatus !== "verified") return null;
   if (input.exportState === "exported") return { label: "Exportiert", tone: "success" };
   if (input.exportState === "failed") return { label: "Übertragung fehlgeschlagen", tone: "error" };
-  if (input.exportState === "reconciliation_required") return { label: "Prüfung erforderlich", tone: "warning" };
+  if (input.exportState === "reconciliation_required") return { label: RECONCILIATION_LABEL, tone: "warning" };
   return null;
 }
