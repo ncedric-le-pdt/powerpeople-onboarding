@@ -68,3 +68,10 @@ export function toSubmitReviewPayload(
     privacyNoticeVersion: PRIVACY_NOTICE_VERSION,
   };
 }
+
+// EIN-01C: shown when the form the applicant is looking at is not the one this server
+// records. Nothing was submitted; reloading shows (and re-asks for) the current wording.
+// Lives here (client-safe) so the Review form and its tests can use it; review-service.ts
+// re-exports it for the server side.
+export const FORM_OUTDATED_MESSAGE =
+  "Das Formular wurde aktualisiert. Bitte laden Sie die Seite neu und bestätigen Sie Ihre Angaben erneut.";

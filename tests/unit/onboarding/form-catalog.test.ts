@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import {
+  CURRENT_FORM_CATALOG,
   FORM_CATALOG_2026_10_26_V1,
+  FORM_CATALOG_2026_10_26_V2,
+  FORM_VERSION_2026_10_26_V1,
+  FORM_VERSION_2026_10_26_V2,
   ONBOARDING_FORM_VERSION,
   RELEASED_FORM_CATALOGS,
   type CatalogField,
@@ -28,11 +32,13 @@ import {
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
 } from "@/lib/onboarding/employment-options";
 import { INSURANCE_STATUS_OPTIONS, INSURANCE_TYPE_OPTIONS } from "@/lib/onboarding/additional-info-options";
+import { BANK_NOT_APPLICABLE_LABEL, BANK_NOT_FOUND_LABEL, BANK_NO_BIC_LABEL } from "@/lib/bank/types";
 
 // Pinned hashes of RELEASED catalog versions. A released version is immutable:
 // if one of these fails, the catalog was edited — create a new version instead.
 const PINNED_CATALOG_SHA256: Record<string, string> = {
   "2026-10-26-v1": "09236a43fa562780b45167b1a8a025d4894ad3c9d3c761676f7e4db9085dfdfe",
+  "2026-10-26-v2": "cacc4eb4566e1195205ed30a1b329ec9f26f653143b422535a60cf0ff7d5b12a",
 };
 
 const ROOT = process.cwd();
@@ -254,28 +260,30 @@ describe("catalog wording equals the wording in the applicant forms", () => {
     }
   }
 
-  test("declarations: wording, heading and helper text appear in the Review form", () => {
+  test("the Review form renders the declarations FROM the catalog and holds no second copy of their wording", () => {
     const source = normalize(read("components/onboarding/review-form.tsx"));
-    for (const declaration of FORM_CATALOG_2026_10_26_V1.declarations) {
+    expect(source).toContain("CURRENT_FORM_CATALOG");
+    for (const declaration of CURRENT_FORM_CATALOG.declarations) {
+      expect(source, declaration.id).not.toContain(normalize(declaration.wording_plain));
       for (const segment of declaration.wording_segments) {
-        if ("t" in segment) {
-          expect(source, declaration.id).toContain(normalize(segment.t));
-        } else {
-          expect(source, declaration.id).toContain(`>${segment.link}</LegalLink>`);
+        if ("t" in segment && segment.t.trim().length > 12) {
+          expect(source, declaration.id).not.toContain(normalize(segment.t.trim()));
         }
       }
       if (declaration.group_heading) {
-        expect(source).toContain(`>${declaration.group_heading}</h2>`);
+        expect(source).not.toContain(`>${declaration.group_heading}</h2>`);
       }
       if (declaration.group_help) {
-        expect(source).toContain(declaration.group_help);
+        expect(source).not.toContain(declaration.group_help);
       }
     }
   });
 
-  test("the authenticity declaration is shown only when a qualifying document exists", () => {
-    const source = normalize(read("components/onboarding/review-form.tsx"));
-    expect(source).toContain("{draft.hasQualifyingDocument && ( <DeclarationField id=\"documentAuthenticityConfirmed\"");
+  test("the confirmations are the same text in every released version (nothing was reworded)", () => {
+    for (const entry of RELEASED_FORM_CATALOGS) {
+      expect(entry.catalog.declarations).toEqual(FORM_CATALOG_2026_10_26_V1.declarations);
+      expect(entry.catalog.privacy_notice).toEqual(FORM_CATALOG_2026_10_26_V1.privacy_notice);
+    }
   });
 });
 
@@ -334,5 +342,107 @@ describe("catalog applicability equals the forms' visibility conditions", () => 
     expect(rule("employment.short_term_days")).toEqual({ field: "employment.had_short_term", eq: true });
     expect(rule("additional.residence_permit_valid_until")).toEqual({ field: "additional.is_eu_citizen", eq: false });
     expect(rule("additional.work_permit_valid_until")).toEqual({ field: "additional.is_eu_citizen", eq: false });
+  });
+});
+
+
+describe("catalog 2026-10-26-v2 (bank identification)", () => {
+  const v1Fields = FORM_CATALOG_2026_10_26_V1.sections.flatMap((section) => section.fields);
+  const v2Fields = FORM_CATALOG_2026_10_26_V2.sections.flatMap((section) => section.fields);
+  const BANK_FACT_IDS = [
+    "bank.lookup_status",
+    "bank.bank_code",
+    "bank.bank_name",
+    "bank.bic",
+    "bank.lookup_source",
+    "bank.directory_version",
+    "bank.identified_at",
+    "bank.identification_origin",
+  ];
+
+  test("v1 is untouched and v2 is the current version", () => {
+    expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_10_26_V2);
+    expect(CURRENT_FORM_CATALOG).toBe(FORM_CATALOG_2026_10_26_V2);
+    expect(RELEASED_FORM_CATALOGS.map((entry) => [entry.version, entry.legacyBound])).toEqual([
+      [FORM_VERSION_2026_10_26_V1, true],
+      [FORM_VERSION_2026_10_26_V2, false],
+    ]);
+  });
+
+  test("v2 = v1 + exactly the bank identification facts, placed right after the IBAN", () => {
+    expect(v2Fields.filter((field) => !BANK_FACT_IDS.includes(field.id))).toEqual(v1Fields);
+    const ids = v2Fields.map((field) => field.id);
+    expect(ids.slice(ids.indexOf("bank.iban") + 1, ids.indexOf("bank.iban") + 1 + BANK_FACT_IDS.length)).toEqual(BANK_FACT_IDS);
+    expect(v2Fields).toHaveLength(v1Fields.length + BANK_FACT_IDS.length);
+  });
+
+  test("everything except the bank section is identical to v1", () => {
+    const withoutBank = (catalog: typeof FORM_CATALOG_2026_10_26_V2) => ({
+      ...catalog,
+      sections: catalog.sections.filter((section) => section.id !== "bank_tax"),
+    });
+    expect(withoutBank(FORM_CATALOG_2026_10_26_V2)).toEqual(withoutBank(FORM_CATALOG_2026_10_26_V1));
+  });
+
+  test("the bank facts are recorded facts, never questions, and are never required", () => {
+    for (const id of BANK_FACT_IDS) {
+      const field = v2Fields.find((candidate) => candidate.id === id)!;
+      expect(field.kind, id).toBe("derived");
+      expect(field.required, id).toBeUndefined();
+    }
+  });
+
+  test("the four situations are distinguishable: identified, not found, not applicable, not recorded", () => {
+    const status = v2Fields.find((field) => field.id === "bank.lookup_status")!;
+    expect(status.options?.map((option) => option.value)).toEqual(["identified", "not_found", "not_applicable"]);
+    expect(status.empty_label).toBe("nicht erfasst"); // lookup_status absent = not recorded
+    for (const id of ["bank.bank_code", "bank.bank_name", "bank.bic"]) {
+      expect(v2Fields.find((field) => field.id === id)!.applies_when).toEqual({ field: "bank.lookup_status", eq: "identified" });
+    }
+    for (const id of ["bank.lookup_source", "bank.directory_version", "bank.identified_at", "bank.identification_origin"]) {
+      expect(v2Fields.find((field) => field.id === id)!.applies_when).toEqual({ field: "bank.lookup_status", answered: true });
+    }
+  });
+
+  test("the wording equals what the bank step shows and the BANK-02 labels", () => {
+    const notice = normalize(read("components/onboarding/bank-identification-notice.tsx"));
+    expect(notice).toContain('<dt className="text-brand-muted">Bank</dt>');
+    expect(notice).toContain('<dt className="text-brand-muted">BIC</dt>');
+    const status = v2Fields.find((field) => field.id === "bank.lookup_status")!;
+    expect(status.options?.find((option) => option.value === "not_found")?.label).toBe(BANK_NOT_FOUND_LABEL);
+    expect(status.options?.find((option) => option.value === "not_applicable")?.label).toBe(BANK_NOT_APPLICABLE_LABEL);
+    expect(v2Fields.find((field) => field.id === "bank.bic")!.empty_label).toBe(BANK_NO_BIC_LABEL);
+    expect(v2Fields.find((field) => field.id === "bank.bank_name")!.label).toBe("Bank");
+    expect(v2Fields.find((field) => field.id === "bank.bic")!.label).toBe("BIC");
+  });
+
+  test("every source column is named in the BANK-02 / EIN-01C migrations (the integration tests prove the values flow)", () => {
+    const migrations = [
+      read("supabase/migrations/20261025100000_bank_identification.sql"),
+      read("supabase/migrations/20261027090000_bank_identification_origin.sql"),
+    ].join("\n");
+    for (const id of BANK_FACT_IDS) {
+      const column = v2Fields.find((field) => field.id === id)!.source.column;
+      expect(migrations, column).toContain(`add column ${column}`.replace("add column", "").trim());
+    }
+  });
+
+  test("the lookup source and origin values are the ones the database allows", () => {
+    const migrations = read("supabase/migrations/20261025100000_bank_identification.sql") + read("supabase/migrations/20261027090000_bank_identification_origin.sql");
+    const origin = v2Fields.find((field) => field.id === "bank.identification_origin")!;
+    for (const option of origin.options ?? []) {
+      expect(migrations).toContain(`'${option.value}'`);
+    }
+    expect(migrations).toContain("'bundesbank_blz'");
+    for (const option of v2Fields.find((field) => field.id === "bank.lookup_status")!.options ?? []) {
+      expect(migrations).toContain(`'${option.value}'`);
+    }
+  });
+
+  test("the origin wording never claims the applicant saw or read the identification", () => {
+    const origin = v2Fields.find((field) => field.id === "bank.identification_origin")!;
+    for (const option of origin.options ?? []) {
+      expect(option.label).not.toMatch(/gesehen|gelesen|bestätigt|angezeigt|zugestimmt/i);
+    }
   });
 });

@@ -4,6 +4,8 @@ import { OnboardingShell } from "@/components/onboarding/onboarding-shell";
 import { ReviewForm, type ReviewFormDraft } from "@/components/onboarding/review-form";
 import { getStepById } from "@/lib/onboarding/steps";
 import { loadReviewDraft } from "@/lib/applicants/review-service";
+import { CURRENT_FORM_CATALOG, ONBOARDING_FORM_VERSION } from "@/lib/onboarding/form-catalog";
+import { catalogSha256 } from "@/lib/onboarding/form-catalog-hash";
 
 export const metadata: Metadata = {
   title: "Prüfen und absenden | PowerPeople",
@@ -77,7 +79,11 @@ export default async function ReviewPage({
 
   return (
     <OnboardingShell currentStep={activeStep} furthestReachedStepNumber={result.currentStep}>
-      <ReviewForm resumeTokenId={resumeTokenId} draft={clientDraft} />
+      <ReviewForm
+        resumeTokenId={resumeTokenId}
+        draft={clientDraft}
+        formCatalog={{ version: ONBOARDING_FORM_VERSION, sha256: catalogSha256(CURRENT_FORM_CATALOG) }}
+      />
     </OnboardingShell>
   );
 }

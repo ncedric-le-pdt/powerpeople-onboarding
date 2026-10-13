@@ -12,6 +12,7 @@ import { renderFormCatalogSeedSql } from "@/lib/onboarding/form-catalog-hash";
 
 const SEED_MIGRATION_FILES: Record<string, string> = {
   "2026-10-26-v1": "20261026091000_form_catalog_2026_10_26_v1.sql",
+  "2026-10-26-v2": "20261027092000_form_catalog_2026_10_26_v2.sql",
 };
 
 const MIGRATIONS_DIR = path.join(process.cwd(), "supabase", "migrations");

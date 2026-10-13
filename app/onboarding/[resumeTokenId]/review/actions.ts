@@ -9,10 +9,13 @@ import {
 } from "@/lib/onboarding/review-schema";
 import { verifyApplicantSession } from "@/lib/applicants/session-verification";
 import {
+  FORM_OUTDATED_MESSAGE,
   loadReviewDraft,
   submitApplicantOnboarding,
   type SubmitRefusalCode,
 } from "@/lib/applicants/review-service";
+import { CURRENT_FORM_CATALOG, ONBOARDING_FORM_VERSION } from "@/lib/onboarding/form-catalog";
+import { catalogSha256 } from "@/lib/onboarding/form-catalog-hash";
 
 const RESUME_TOKEN_COOKIE_NAME = "pp_onboarding_v1";
 const resumeTokenIdSchema = z.uuid();
@@ -39,12 +42,26 @@ export type SubmitReviewActionResult =
   | { success: true; status: "submitted"; submittedAt: string | null }
   | { success: false; error: string; code?: SubmitRefusalCode };
 
+// The catalog the Review page was rendered from (computed on the server when the page was
+// built). Structure only here; whether it is still the catalog this server serves is decided
+// below, after the session is verified.
+const formEvidenceSchema = z.object({
+  formVersion: z.string().min(1).max(64),
+  catalogSha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
 export async function submitReviewAction(
   resumeTokenId: string,
   input: ReviewFormValues,
+  renderedForm: { formVersion: string; catalogSha256: string },
 ): Promise<SubmitReviewActionResult> {
   const parsedResumeTokenId = resumeTokenIdSchema.safeParse(resumeTokenId);
   if (!parsedResumeTokenId.success) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const parsedRenderedForm = formEvidenceSchema.safeParse(renderedForm);
+  if (!parsedRenderedForm.success) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
@@ -73,6 +90,17 @@ export async function submitReviewAction(
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
+  // The applicant confirmed the declarations of the catalog version their page showed. If this
+  // server no longer serves exactly that catalog (a deployment in between), nothing is submitted
+  // and the applicant reloads: the evidence can never record a version other than the one shown.
+  const currentCatalogSha256 = catalogSha256(CURRENT_FORM_CATALOG);
+  if (
+    parsedRenderedForm.data.formVersion !== ONBOARDING_FORM_VERSION ||
+    parsedRenderedForm.data.catalogSha256 !== currentCatalogSha256
+  ) {
+    return { success: false, error: FORM_OUTDATED_MESSAGE, code: "form_outdated" };
+  }
+
   const reviewDraft = await loadReviewDraft(
     session.applicantId,
     parsedResumeTokenId.data,
@@ -95,7 +123,13 @@ export async function submitReviewAction(
     reviewDraft.hasQualifyingDocument,
   );
 
-  const result = await submitApplicantOnboarding(session.applicantId, payload);
+  const result = await submitApplicantOnboarding(session.applicantId, payload, {
+    formVersion: ONBOARDING_FORM_VERSION,
+    catalogSha256: currentCatalogSha256,
+    // The URL id of the session whose cookie was just verified - the database checks that it is
+    // still the applicant's current session.
+    sessionResumeTokenId: parsedResumeTokenId.data,
+  });
 
   if (!result.success) {
     // T6 / BANK-01: the database is the only authority for the employment and

@@ -1,0 +1,32 @@
+55a56,68
+>   -- EIN-01C: a bank identification is only ever recorded for the IBAN it describes. The binding
+>   -- trigger already guarantees this for the stored row; this is the same rule asserted again
+>   -- where the evidence is written, so a pair that does not belong together reads "not recorded"
+>   -- instead of being attached to the wrong IBAN.
+>   if v_profile ->> 'bank_lookup_status' is not null
+>      and not public.internal_bank_identification_describes_iban(
+>            v_profile ->> 'iban', v_profile ->> 'bank_lookup_status', v_profile ->> 'bank_code') then
+>     v_profile := v_profile || jsonb_build_object(
+>       'bank_code', null, 'bank_name', null, 'bic', null, 'bank_lookup_status', null,
+>       'bank_lookup_source', null, 'bank_directory_version', null, 'bank_identified_at', null,
+>       'bank_identification_origin', null);
+>   end if;
+> 
+83a97,99
+>       end if;
+>       if v_raw is not null and v_field ->> 'type' = 'timestamp' then
+>         v_raw := to_jsonb(public.internal_snapshot_iso((v_raw #>> '{}')::timestamptz));
+98a115,123
+>           if v_raw is null and v_field ? 'empty_label' then
+>             v_out := v_out || jsonb_build_object('empty_label', v_field ->> 'empty_label');
+>           end if;
+>           if v_raw is not null and v_field ->> 'type' = 'enum' then
+>             select o ->> 'label' into v_option_label
+>             from jsonb_array_elements(coalesce(v_field -> 'options', '[]'::jsonb)) o
+>             where o -> 'value' = v_raw limit 1;
+>             v_out := v_out || jsonb_build_object('value_label', coalesce(to_jsonb(v_option_label), 'null'::jsonb));
+>           end if;
+105a131,133
+>           if v_field ? 'empty_label' then
+>             v_out := v_out || jsonb_build_object('empty_label', v_field ->> 'empty_label');
+>           end if;

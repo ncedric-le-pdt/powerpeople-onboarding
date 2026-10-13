@@ -93,13 +93,16 @@ describe("loadReviewDraft — Sozialversicherungsnummer (Ticket P1-A2)", () => {
 
     const { draft, rows } = await loadBankTaxRows();
 
+    // EIN-01C: a valid IBAN also shows the bank behind it (BANK-02) between IBAN and Steuer-ID.
     expect(rows.map((row) => row.label)).toEqual([
       "Kontoinhaber",
       "IBAN",
+      "Bank",
+      "BIC",
       "Steuer-ID",
       "Sozialversicherungsnummer",
     ]);
-    expect(rows[3].value).toBe("••••••••J003");
+    expect(rows[5].value).toBe("••••••••J003");
     expect(JSON.stringify(draft)).not.toContain(SOCIAL_SECURITY_NUMBER);
   });
 
@@ -403,4 +406,99 @@ describe("loadReviewDraft — bankNeedsAttention (BANK-01)", () => {
       expect(await bankFlag({ accountHolder: "", iban: "x" }, status)).toBe(false);
     },
   );
+});
+
+describe("loadReviewDraft — bank facts on the Review page (EIN-01C)", () => {
+  beforeEach(() => {
+    loadBankDetailsDraftMock.mockReset();
+    loadPersonalDataDraftMock.mockResolvedValue(allNullDraft());
+  });
+
+  const EMPTY = {
+    status: null,
+    bankCode: null,
+    bankName: null,
+    bic: null,
+    directoryVersion: null,
+    identifiedAt: null,
+  };
+  const draftWith = (iban: string | null, bankIdentification: typeof EMPTY | Record<string, unknown> = EMPTY) =>
+    loadBankDetailsDraftMock.mockResolvedValue({
+      accountHolder: "Max Mustermann",
+      iban,
+      taxId: null,
+      socialSecurityNumber: null,
+      bankIdentification,
+    });
+  const valueOf = (rows: { label: string; value: string }[], label: string) =>
+    rows.find((row) => row.label === label)?.value;
+
+  test("a stored identification is shown exactly as stored (what was determined when the IBAN was saved)", async () => {
+    draftWith("DE89370400440532013000", {
+      status: "identified",
+      bankCode: "37040044",
+      bankName: "Gespeicherte Testbank",
+      bic: "TESTDEFFXXX",
+      directoryVersion: "2020-01-01",
+      identifiedAt: "2026-10-01T10:00:00Z",
+    });
+    const { rows } = await loadBankTaxRows();
+    expect(valueOf(rows, "Bank")).toBe("Gespeicherte Testbank");
+    expect(valueOf(rows, "BIC")).toBe("TESTDEFFXXX");
+  });
+
+  test("a stored bank without a published BIC says so", async () => {
+    draftWith("DE89370400440532013000", {
+      status: "identified",
+      bankCode: "37040044",
+      bankName: "Testbank",
+      bic: null,
+      directoryVersion: "2020-01-01",
+      identifiedAt: "2026-10-01T10:00:00Z",
+    });
+    const { rows } = await loadBankTaxRows();
+    expect(valueOf(rows, "BIC")).toBe("Nicht veröffentlicht");
+  });
+
+  test("a draft saved before BANK-02 (no identification stored) shows the bank derived from the IBAN", async () => {
+    draftWith("DE89370400440532013000");
+    const { rows } = await loadBankTaxRows();
+    expect(valueOf(rows, "Bank")).toMatch(/\S/);
+    expect(valueOf(rows, "Bank")).not.toBe("–");
+  });
+
+  test("a stored identification that does not describe the IBAN is not shown for it", async () => {
+    draftWith("DE02120300000000202051", {
+      status: "identified",
+      bankCode: "37040044",
+      bankName: "Falsche Bank",
+      bic: "FALSDEFFXXX",
+      directoryVersion: "2020-01-01",
+      identifiedAt: "2026-10-01T10:00:00Z",
+    });
+    const { rows, draft } = await loadBankTaxRows();
+    expect(valueOf(rows, "Bank")).not.toBe("Falsche Bank");
+    expect(JSON.stringify(draft)).not.toContain("FALSDEFF");
+  });
+
+  test("an unknown German bank and a foreign IBAN are stated as such, nothing is invented", async () => {
+    draftWith("DE37999999990123456789");
+    const german = (await loadBankTaxRows()).rows;
+    expect(valueOf(german, "Bank")).toBe("Bank nicht automatisch erkannt");
+    expect(valueOf(german, "BIC")).toBe("–");
+    draftWith("GB29NWBK60161331926819");
+    expect(valueOf((await loadBankTaxRows()).rows, "Bank")).toBe("Nicht ermittelt (nur für deutsche IBANs)");
+  });
+
+  test("without a valid IBAN there is no bank row at all", async () => {
+    draftWith(null);
+    expect((await loadBankTaxRows()).rows.map((row) => row.label)).toEqual([
+      "Kontoinhaber",
+      "IBAN",
+      "Steuer-ID",
+      "Sozialversicherungsnummer",
+    ]);
+    draftWith("DE00 not an iban");
+    expect((await loadBankTaxRows()).rows.map((row) => row.label)).not.toContain("Bank");
+  });
 });

@@ -11,6 +11,9 @@ import {
 } from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import { maskTrailing4 } from "@/lib/utils/masking";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
+import { CURRENT_FORM_CATALOG, ONBOARDING_FORM_VERSION } from "@/lib/onboarding/form-catalog";
+import { catalogSha256 } from "@/lib/onboarding/form-catalog-hash";
+import { FORM_OUTDATED_MESSAGE } from "@/lib/onboarding/review-schema";
 
 vi.mock("@/app/onboarding/[resumeTokenId]/review/actions", () => ({
   submitReviewAction: vi.fn(),
@@ -184,8 +187,11 @@ function buildDraft(overrides: Partial<ReviewFormDraft> = {}): ReviewFormDraft {
   };
 }
 
-function renderReview(draft: ReviewFormDraft = buildDraft()) {
-  return render(<ReviewForm resumeTokenId={RESUME_TOKEN_ID} draft={draft} />);
+// What the Review page computes on the server and hands to the form.
+const FORM_CATALOG = { version: ONBOARDING_FORM_VERSION, sha256: catalogSha256(CURRENT_FORM_CATALOG) };
+
+function renderReview(draft: ReviewFormDraft = buildDraft(), formCatalog = FORM_CATALOG) {
+  return render(<ReviewForm resumeTokenId={RESUME_TOKEN_ID} draft={draft} formCatalog={formCatalog} />);
 }
 
 function pdfFile(name = "nachweis.pdf") {
@@ -799,11 +805,16 @@ describe("ReviewForm — submission", () => {
     await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
 
     await waitFor(() =>
-      expect(mockedSubmitAction).toHaveBeenCalledWith(RESUME_TOKEN_ID, {
-        informationCorrect: true,
-        privacyNoticeAcknowledged: true,
-        documentAuthenticityConfirmed: false,
-      }),
+      expect(mockedSubmitAction).toHaveBeenCalledWith(
+        RESUME_TOKEN_ID,
+        {
+          informationCorrect: true,
+          privacyNoticeAcknowledged: true,
+          documentAuthenticityConfirmed: false,
+        },
+        // EIN-01C: the catalog the page was rendered from travels with the submission.
+        { formVersion: ONBOARDING_FORM_VERSION, catalogSha256: FORM_CATALOG.sha256 },
+      ),
     );
   });
 
@@ -1224,5 +1235,81 @@ describe("ReviewForm — authoritative employment refusal (T6)", () => {
     await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/konnten nicht gespeichert werden/);
     expect(refreshMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("ReviewForm — declarations come from the versioned catalog (EIN-01C)", () => {
+  test("every presented confirmation shows exactly the catalog wording, in catalog order, without duplicates", () => {
+    renderReview(buildDraft({ hasQualifyingDocument: true }));
+    const checkboxes = screen.getAllByRole("checkbox");
+    expect(checkboxes.map((box) => box.id)).toEqual([
+      "informationCorrect",
+      "documentAuthenticityConfirmed",
+      "privacyNoticeAcknowledged",
+    ]);
+    for (const declaration of CURRENT_FORM_CATALOG.declarations) {
+      const label = document.querySelector(
+        `label[for="${declaration.id === "declaration.information_correct" ? "informationCorrect" : declaration.id === "declaration.document_authenticity" ? "documentAuthenticityConfirmed" : "privacyNoticeAcknowledged"}"]`,
+      );
+      expect(label?.textContent).toBe(declaration.wording_plain);
+    }
+  });
+
+  test("'Datenschutz' is the heading of the privacy confirmation, not a fourth confirmation", () => {
+    renderReview(buildDraft({ hasQualifyingDocument: true }));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    const privacy = CURRENT_FORM_CATALOG.declarations[2];
+    const heading = screen.getByRole("heading", { name: privacy.group_heading! });
+    expect(heading.closest("section")?.querySelector("#privacyNoticeAcknowledged")).not.toBeNull();
+    expect(screen.getByText(privacy.group_help!)).toBeInTheDocument();
+  });
+
+  test("the privacy wording links to the document the catalog names, opening in a new tab", () => {
+    renderReview();
+    const privacy = CURRENT_FORM_CATALOG.declarations[2];
+    const link = privacy.wording_segments.find((segment) => "link" in segment) as { link: string; href: string };
+    const anchor = screen.getByRole("link", { name: link.link });
+    expect(anchor).toHaveAttribute("href", link.href);
+    expect(anchor).toHaveAttribute("target", "_blank");
+  });
+
+  test("the authenticity confirmation is presented only when a qualifying document exists", () => {
+    renderReview(buildDraft({ hasQualifyingDocument: false }));
+    expect(screen.queryByLabelText(CURRENT_FORM_CATALOG.declarations[1].wording_plain)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+  });
+
+  test("a refusal because the form changed asks the applicant to reload and shows the message", async () => {
+    const user = userEvent.setup();
+    mockedSubmitAction.mockResolvedValue({ success: false, error: FORM_OUTDATED_MESSAGE, code: "form_outdated" });
+    refreshMock.mockClear();
+    renderReview();
+    await user.click(document.getElementById("informationCorrect")!);
+    await user.click(document.getElementById("privacyNoticeAcknowledged")!);
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+    expect(await screen.findByText(FORM_OUTDATED_MESSAGE)).toBeInTheDocument();
+    expect(refreshMock).toHaveBeenCalled();
+  });
+
+  test("the Review page shows the bank facts of the submission (Bank, BIC) next to the IBAN", () => {
+    renderReview(
+      buildDraft({
+        sections: DEFAULT_SECTIONS.map((section) =>
+          section.id === "bank-tax"
+            ? {
+                ...section,
+                rows: [
+                  ...section.rows.slice(0, 2),
+                  { label: "Bank", value: "Commerzbank" },
+                  { label: "BIC", value: "COBADEFFXXX" },
+                  ...section.rows.slice(2),
+                ],
+              }
+            : section,
+        ),
+      }),
+    );
+    expect(screen.getByText("Commerzbank")).toBeInTheDocument();
+    expect(screen.getByText("COBADEFFXXX")).toBeInTheDocument();
   });
 });
