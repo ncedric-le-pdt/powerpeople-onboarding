@@ -129,6 +129,7 @@ export default async function EmploymentPage({
               verifiedAt: document.verifiedAt,
               rejectedAt: document.rejectedAt,
               rejectionReason: document.rejectionReason,
+              side: document.side ?? null,
             }))
         : [];
     }

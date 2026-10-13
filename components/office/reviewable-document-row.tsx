@@ -2,9 +2,14 @@
 
 import { useState } from "react";
 import { DocumentActions } from "@/components/office/document-actions";
+import {
+  DocumentReconciliationAction,
+  RECONCILIATION_NOTICE_STYLES,
+  type ReconciliationNotice,
+} from "@/components/office/document-reconciliation-action";
 import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
 import { useApplicantExportState } from "@/components/office/applicant-export-state";
-import { describeExportStatusOverride, type DocumentExportState } from "@/lib/office/document-export-state";
+import { describeExportStatusOverride, RECONCILIATION_LABEL, type DocumentExportState } from "@/lib/office/document-export-state";
 import {
   displayValue,
   formatDocumentStatusLabel,
@@ -20,6 +25,8 @@ type ReviewableDocumentRowProps = {
   columnCount: number;
   /** Server-rendered Zvoove export state of this document; null when it could not be loaded. */
   exportState?: DocumentExportState | null;
+  /** The backend can run the Zvoove reconciliation check for this applicant (exported, target type known). */
+  reconciliationAvailable?: boolean;
   /** This rejected document's rejection email failed or went stale and can be retried. */
   notificationUnsent?: boolean;
   /**
@@ -63,10 +70,12 @@ export function ReviewableDocumentRow({
   document,
   columnCount,
   exportState = null,
+  reconciliationAvailable = false,
   notificationUnsent = false,
   lohnRejectionReason = null,
 }: ReviewableDocumentRowProps) {
   const [override, setOverride] = useState<ReviewedOverride | null>(null);
+  const [reconciliationNotice, setReconciliationNotice] = useState<ReconciliationNotice | null>(null);
   const { reportReviewed, exportStates } = useApplicantExportState();
 
   const reviewed = override !== null && override.baseStatus === document.status ? override.state : null;
@@ -81,7 +90,7 @@ export function ReviewableDocumentRow({
   return (
     <>
       <tr>
-        <td className="py-2 pr-4 font-medium text-brand-charcoal">{formatDocumentTypeLabel(document.documentType)}</td>
+        <td className="py-2 pr-4 font-medium text-brand-charcoal">{formatDocumentTypeLabel(document.documentType, document.side)}</td>
         <td className="py-2 pr-4 text-brand-muted">{document.isRequired ? "Ja" : "Nein"}</td>
         <td className="py-2 pr-4 text-brand-muted">
           <span className="flex items-center gap-1.5">
@@ -109,6 +118,38 @@ export function ReviewableDocumentRow({
           />
         </td>
       </tr>
+      {exportOverride?.label === RECONCILIATION_LABEL && document.documentId && (
+        <tr>
+          <td colSpan={columnCount} className="pb-2 pl-0 pr-4 text-sm">
+            <p className="text-brand-muted">
+              Die Übertragung dieses Dokuments an zvoove ist unklar: zvoove hat nicht eindeutig geantwortet, die Datei kann dort
+              trotzdem angekommen sein. Das Dokument ist bereits geprüft und wird nicht automatisch erneut gesendet, damit keine
+              doppelten Dateien entstehen.
+            </p>
+            {reconciliationAvailable && (
+              <div className="mt-2">
+                <DocumentReconciliationAction
+                  applicantId={applicantId}
+                  documentId={document.documentId}
+                  onNotice={setReconciliationNotice}
+                />
+              </div>
+            )}
+          </td>
+        </tr>
+      )}
+      {reconciliationNotice && (
+        <tr>
+          <td colSpan={columnCount} className="pb-2 pl-0 pr-4">
+            <p
+              role={reconciliationNotice.tone === "error" ? "alert" : "status"}
+              className={`text-sm ${RECONCILIATION_NOTICE_STYLES[reconciliationNotice.tone]}`}
+            >
+              {reconciliationNotice.message}
+            </p>
+          </td>
+        </tr>
+      )}
       {lohnRejectionReason !== null && (
         <tr>
           <td colSpan={columnCount} className="pb-2 pl-0 pr-4 text-sm">

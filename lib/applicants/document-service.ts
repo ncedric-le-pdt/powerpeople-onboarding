@@ -2,6 +2,8 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { toPublicStorageUrl } from "@/lib/supabase/urls";
 import { DOCUMENT_REQUIREMENT_DEFINITIONS, isActiveDocumentType } from "@/lib/onboarding/document-requirements";
+import { ALLOWED_DOCUMENT_MIME_TYPES, MAX_DOCUMENT_FILE_SIZE_BYTES } from "@/lib/onboarding/document-limits";
+import { toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -14,8 +16,8 @@ const GENERIC_ERROR_MESSAGE =
 // landed in Storage after upload, so it needs its own copies of the same
 // limits to compare against.
 const DOCUMENT_BUCKET = "applicant-documents";
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
-const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/jpeg", "image/png"]);
+const MAX_FILE_SIZE_BYTES = MAX_DOCUMENT_FILE_SIZE_BYTES;
+const ALLOWED_MIME_TYPES = new Set<string>(ALLOWED_DOCUMENT_MIME_TYPES);
 const DOWNLOAD_URL_EXPIRY_SECONDS = 300;
 
 // Canonical requirement order, taken from DOCUMENT_REQUIREMENT_DEFINITIONS
@@ -75,6 +77,8 @@ export type ApplicantDocumentRecord = {
   verifiedAt: string | null;
   rejectedAt: string | null;
   rejectionReason: string | null;
+  /** Front/back of a permit document; null for other types and for files uploaded without a side. */
+  side?: DocumentSide | null;
 };
 
 export type DocumentCompletion = {
@@ -225,7 +229,7 @@ export async function loadApplicantDocumentsDraft(
     const { data: documentRows, error: documentsError } = await supabase
       .from("applicant_documents")
       .select(
-        "id, requirement_id, document_type, storage_path, original_filename, mime_type, file_size, status, uploaded_at, verified_at, rejected_at, rejection_reason",
+        "id, requirement_id, document_type, storage_path, original_filename, mime_type, file_size, status, uploaded_at, verified_at, rejected_at, rejection_reason, side",
       )
       .eq("applicant_id", applicantId)
       .in("requirement_id", requirements.map((r) => r.id))
@@ -280,6 +284,7 @@ export async function loadApplicantDocumentsDraft(
         verifiedAt: row.verified_at,
         rejectedAt: row.rejected_at,
         rejectionReason: row.rejection_reason,
+        side: toDocumentSide(row.side),
       }))
       .sort((a, b) => {
         const aIndex = a.requirementId ? requirementOrderIndex.get(a.requirementId) ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
@@ -309,6 +314,8 @@ export type PrepareDocumentUploadInput = {
   mimeType: string;
   fileSize: number;
   replacedDocumentId?: string | null;
+  /** Front/back of a permit document (see lib/onboarding/document-sides.ts). */
+  side?: DocumentSide | null;
 };
 
 export type PrepareDocumentUploadResult =
@@ -342,6 +349,7 @@ export async function prepareDocumentUpload(
     p_mime_type: input.mimeType,
     p_file_size: input.fileSize,
     p_replaced_document_id: input.replacedDocumentId ?? null,
+    p_side: input.side ?? null,
   });
 
   if (error) {
@@ -402,6 +410,33 @@ export async function supersedeDocument(
     console.error("Failed to supersede document", {
       code: error.code ?? "UNKNOWN",
     });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return { success: true };
+}
+
+/**
+ * Labels an existing, unlabeled permit file as Vorderseite/Rückseite via
+ * set_document_side. A label only — the file, its status and its review
+ * are untouched; refused once Office verified the file or when that side
+ * is already taken.
+ */
+export async function setDocumentSide(
+  applicantId: string,
+  documentId: string,
+  side: DocumentSide,
+): Promise<SimpleDocumentMutationResult> {
+  const supabase = createAdminClient();
+
+  const { error } = await supabase.rpc("set_document_side", {
+    p_applicant_id: applicantId,
+    p_document_id: documentId,
+    p_side: side,
+  });
+
+  if (error) {
+    console.error("Failed to set document side", { code: error.code ?? "UNKNOWN" });
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 

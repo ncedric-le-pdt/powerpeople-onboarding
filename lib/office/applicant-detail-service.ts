@@ -1,4 +1,5 @@
 import "server-only";
+import { toDocumentSide } from "@/lib/onboarding/document-sides";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Branch } from "@/lib/data/branches";
 import {
@@ -26,6 +27,8 @@ export type OfficeApplicantDocumentItem = {
   originalFilename: string | null;
   uploadedAt: string | null;
   rejectionReason: string | null;
+  /** Front/back of a permit document; null for every other type and for files uploaded without a side. */
+  side?: "front" | "back" | null;
 };
 
 export type OfficeApplicantDetail = {
@@ -197,6 +200,7 @@ type OfficeGetApplicantDocumentsRpcRow = {
   original_filename: string | null;
   uploaded_at: string | null;
   rejection_reason: string | null;
+  side?: string | null;
 };
 
 // Same canonical-order idea as lib/applicants/document-service.ts's
@@ -298,6 +302,7 @@ function mapDocumentRow(row: OfficeGetApplicantDocumentsRpcRow): OfficeApplicant
     originalFilename: row.original_filename,
     uploadedAt: row.uploaded_at,
     rejectionReason: row.rejection_reason,
+    side: toDocumentSide(row.side),
   };
 }
 

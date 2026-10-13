@@ -92,6 +92,54 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
     expect(result).toEqual([]);
   });
 
+  test("a permit document's front/back side is part of its label in the history", async () => {
+    mockTables({
+      applicant_profiles: IN_BRANCH,
+      applicant_zvoove_export_attempts: {
+        data: [
+          {
+            id: "att-1",
+            applicant_id: APPLICANT_ID,
+            created_at: "2026-10-12T12:24:48Z",
+            resolved_at: "2026-10-12T12:25:07Z",
+            status: "partial_success",
+            scope: "full",
+            personalnummer: "100007136",
+            error_code: null,
+            attempted_fields: [],
+            initiated_by: null,
+          },
+        ],
+        error: null,
+      },
+      applicant_zvoove_document_exports: {
+        data: [
+          { id: "e1", export_attempt_id: "att-1", applicant_document_id: "d-front", document_route: "AE", status: "success", error_code: null, error_http_status: null, created_at: "2026-10-12T12:25:05Z" },
+          { id: "e2", export_attempt_id: "att-1", applicant_document_id: "d-back", document_route: "AE", status: "reconciliation_required", error_code: "server_error", error_http_status: 500, created_at: "2026-10-12T12:25:06Z" },
+          { id: "e3", export_attempt_id: "att-1", applicant_document_id: "d-old", document_route: "AE", status: "success", error_code: null, error_http_status: null, created_at: "2026-10-12T12:25:07Z" },
+        ],
+        error: null,
+      },
+      applicant_documents: {
+        data: [
+          { id: "d-front", document_type: "residence_permit", side: "front" },
+          { id: "d-back", document_type: "residence_permit", side: "back" },
+          { id: "d-old", document_type: "residence_permit", side: null },
+        ],
+        error: null,
+      },
+      office_users: { data: [], error: null },
+    });
+
+    const [attempt] = await getOfficeApplicantZvooveExportHistory(APPLICANT_ID, "Mannheim");
+
+    expect(attempt.documents.map((d) => d.documentTypeLabel)).toEqual([
+      "Aufenthaltstitel – Vorderseite",
+      "Aufenthaltstitel – Rückseite",
+      "Aufenthaltstitel",
+    ]);
+  });
+
   test("maps attempts and their document exports, resolving document_type to its German label", async () => {
     mockTables({
       applicant_profiles: IN_BRANCH,
@@ -317,8 +365,13 @@ describe("getOfficeZvooveExportAttemptDetails", () => {
       p_attempt_id: ATTEMPT_ID,
       p_office_branch: "Mannheim",
     });
-    // No direct table reads — branch isolation lives in the RPC.
-    expect(fromMock).not.toHaveBeenCalled();
+    // Branch isolation lives in the RPC: the attempt itself is never read
+    // from a table. The only direct reads are the display-only side labels
+    // of document rows the RPC already returned (by their ids).
+    expect(fromMock).not.toHaveBeenCalledWith("applicant_zvoove_export_attempts");
+    for (const [table] of fromMock.mock.calls) {
+      expect(["applicant_zvoove_document_exports", "applicant_documents"]).toContain(table);
+    }
     expect(entry).toEqual({
       attemptId: ATTEMPT_ID,
       createdAt: "2026-09-28T08:00:00Z",

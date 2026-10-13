@@ -289,7 +289,7 @@ test.describe("Incremental Zvoove export", () => {
     // Exported: the row's single status is Exportiert, no longer Geprüft.
     await expect(documentRow(page, "Infektionsschutz").getByText("Exportiert")).toBeVisible();
     await expect(documentRow(page, "Infektionsschutz").getByText("Geprüft")).toHaveCount(0);
-    await expect(documentRow(page, "Arbeitserlaubnis").getByText("Prüfung erforderlich")).toBeVisible();
+    await expect(documentRow(page, "Arbeitserlaubnis").getByText("Zvoove-Übertragung unklar – Abgleich erforderlich")).toBeVisible();
     // The uploaded, unreviewed Aufenthaltstitel is not something that should have been transferred.
     await expect(documentRow(page, "Aufenthaltstitel").getByText("Hochgeladen")).toBeVisible();
     // Nothing is transferable yet: exported and blocked documents are never offered.

@@ -35,6 +35,7 @@ export type ClientDocumentRecord = {
   verifiedAt: string | null;
   rejectedAt: string | null;
   rejectionReason: string | null;
+  side?: "front" | "back" | null;
 };
 
 type DocumentsFormProps = {

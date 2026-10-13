@@ -82,6 +82,7 @@ export async function exportDocumentsForApplicant(
       officeBranch: claim.branch,
       resolvedResourceType: identity.resourceType,
       resolvedResourceId: identity.resourceId,
+      claimAcquiredAtMs: claim.acquiredAtMs,
     });
 
     if (phase.outcome === "phase_error") {

@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { ZvooveErrorCode } from "../errors";
+import type { DocumentFailureStage } from "./errors";
 
 // Thin TypeScript wrappers over the T11 document-export database objects
 // — mirrors export-claim-rpc.ts's own "no business logic here, only shape
@@ -28,6 +29,10 @@ export type RecordDocumentExportResultInput = {
   zvooveKontaktId?: number;
   zvooveContactId?: number;
   zvooveContactDbId?: number;
+  // Where a non-success outcome arose, and the size of the document that
+  // was sent — pure diagnostics, never applicant-derived text.
+  failureStage?: DocumentFailureStage;
+  fileSizeBytes?: number;
 };
 
 /**
@@ -58,6 +63,8 @@ export async function recordDocumentExportResult(
     p_zvoove_kontakt_id: input.zvooveKontaktId ?? null,
     p_zvoove_contact_id: input.zvooveContactId ?? null,
     p_zvoove_contact_db_id: input.zvooveContactDbId ?? null,
+    p_failure_stage: input.failureStage ?? null,
+    p_file_size_bytes: input.fileSizeBytes ?? null,
   });
 
   if (error) {
@@ -79,6 +86,7 @@ export type SettledDocumentExportKey = {
 
 export type SettledDocumentExport = {
   status: "success" | "reconciliation_required";
+  createdAt: string;
   zvooveKontaktId: number | null;
   zvooveContactId: number | null;
   zvooveContactDbId: number | null;
@@ -102,7 +110,7 @@ export async function findSettledDocumentExport(
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("applicant_zvoove_document_exports")
-    .select("status, zvoove_kontakt_id, zvoove_contact_id, zvoove_contact_db_id")
+    .select("status, created_at, zvoove_kontakt_id, zvoove_contact_id, zvoove_contact_db_id")
     .eq("applicant_document_id", key.applicantDocumentId)
     .eq("sha256_checksum", key.sha256Checksum)
     .eq("resolved_resource_type", key.resolvedResourceType)
@@ -123,6 +131,7 @@ export async function findSettledDocumentExport(
 
   return {
     status: data.status as "success" | "reconciliation_required",
+    createdAt: data.created_at,
     zvooveKontaktId: data.zvoove_kontakt_id,
     zvooveContactId: data.zvoove_contact_id,
     zvooveContactDbId: data.zvoove_contact_db_id,
@@ -203,4 +212,97 @@ export async function getLohnRejectedDocumentIds(applicantId: string): Promise<S
   }
 
   return new Set((data ?? []).map((row: { applicant_document_id: string }) => row.applicant_document_id));
+}
+
+export type ResolveByEvidenceInput = {
+  claimToken: string;
+  applicantId: string;
+  applicantDocumentId: string;
+  sha256Checksum: string;
+  resolvedResourceType: "candidate" | "employee";
+  resolvedResourceId: string;
+  documentRoute: string;
+  resolvedBy: string;
+  note: string;
+} & (
+  | { outcome: "attested_absent" }
+  | { outcome: "adopted_existing"; zvooveContactId: number; zvooveContactDbId: number; zvooveKontaktId?: number }
+);
+
+export type ResolveByEvidenceResult =
+  | { resolved: true; resolution: "released" | "adopted" }
+  | { resolved: false; reason: "too_recent" | "not_awaiting" | "rejected" };
+
+/**
+ * Settles one uncertain document export from evidence the application has
+ * just read from Zvoove, through zvoove_resolve_document_export_by_evidence.
+ * The database re-checks everything that matters (the caller's own export
+ * claim, the Office user's branch, the current target, the uncertain row,
+ * its minimum age), so a stale or forged call changes nothing. Never
+ * throws; a refusal is reported as `resolved: false` with a closed reason.
+ */
+export async function resolveDocumentExportByEvidence(input: ResolveByEvidenceInput): Promise<ResolveByEvidenceResult> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("zvoove_resolve_document_export_by_evidence", {
+    p_claim_token: input.claimToken,
+    p_applicant_id: input.applicantId,
+    p_applicant_document_id: input.applicantDocumentId,
+    p_sha256_checksum: input.sha256Checksum,
+    p_resolved_resource_type: input.resolvedResourceType,
+    p_resolved_resource_id: input.resolvedResourceId,
+    p_document_route: input.documentRoute,
+    p_resolved_by: input.resolvedBy,
+    p_outcome: input.outcome,
+    p_note: input.note,
+    p_zvoove_kontakt_id: input.outcome === "adopted_existing" ? (input.zvooveKontaktId ?? null) : null,
+    p_zvoove_contact_id: input.outcome === "adopted_existing" ? input.zvooveContactId : null,
+    p_zvoove_contact_db_id: input.outcome === "adopted_existing" ? input.zvooveContactDbId : null,
+  });
+
+  if (error) {
+    console.error("zvoove_resolve_document_export_by_evidence_failed", { code: error.code ?? "UNKNOWN" });
+    if (error.code === "P0006") return { resolved: false, reason: "too_recent" };
+    if (error.code === "P0003") return { resolved: false, reason: "not_awaiting" };
+    return { resolved: false, reason: "rejected" };
+  }
+
+  const row = (data as { resolution: string }[] | null)?.[0];
+  if (row?.resolution === "released" || row?.resolution === "adopted") {
+    return { resolved: true, resolution: row.resolution };
+  }
+  return { resolved: false, reason: "rejected" };
+}
+
+/**
+ * Whether an earlier attempt for this exact (document version, target,
+ * route) may have left a file in Zvoove: it was uncertain, reached the
+ * upload or read-back stage, or was released by an Office attestation.
+ * A new upload for such a document is preceded by a presence check
+ * (see document-export-service.ts) so a retry can never duplicate it.
+ * Fails closed: a lookup error counts as "may have".
+ */
+export async function hasPriorUploadAttempt(key: SettledDocumentExportKey): Promise<boolean> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("applicant_zvoove_document_exports")
+    .select("status, failure_stage, reconciliation_outcome")
+    .eq("applicant_document_id", key.applicantDocumentId)
+    .eq("sha256_checksum", key.sha256Checksum)
+    .eq("resolved_resource_type", key.resolvedResourceType)
+    .eq("resolved_resource_id", key.resolvedResourceId)
+    .eq("document_route", key.documentRoute)
+    .neq("status", "success");
+
+  if (error) {
+    console.error("has_prior_upload_attempt_failed", { code: error.code ?? "UNKNOWN" });
+    return true;
+  }
+
+  return (data ?? []).some(
+    (row: { status: string; failure_stage: string | null; reconciliation_outcome: string | null }) =>
+      row.status === "reconciliation_required" ||
+      row.failure_stage === "file_upload" ||
+      row.failure_stage === "file_readback" ||
+      row.reconciliation_outcome !== null,
+  );
 }

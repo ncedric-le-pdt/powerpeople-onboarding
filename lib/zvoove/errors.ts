@@ -95,5 +95,33 @@ export function zvooveErrorMessage(error: ZvooveError): string {
  * always preferable to a duplicate HR document.
  */
 export function isAmbiguousZvooveError(error: ZvooveError): boolean {
+  if (isDefinitiveRejection(error)) {
+    return false;
+  }
   return error.code === "timeout" || error.code === "network_error" || error.code === "server_error" || error.code === "unexpected_status";
+}
+
+/**
+ * HTTP statuses that mean Zvoove looked at a write request and refused it
+ * as invalid before processing it: 400 (validation), 413 (body too large),
+ * 415 (unsupported media type), 422 (unprocessable). Like 401/403/404/429
+ * above, these are produced by request validation that runs before any
+ * persistence, so the write did not happen: a definitive rejection, not an
+ * uncertain outcome. They keep the `unexpected_status` code (and carry
+ * their numeric status) so already persisted rows and the closed code
+ * vocabulary stay unchanged.
+ *
+ * Deliberately NOT included: every other unmapped status (402, 405, 408,
+ * 409, 410, 3xx, ...) and every 5xx — for those no pre-persistence
+ * guarantee exists, so they stay ambiguous and are never retried blindly.
+ */
+const DEFINITIVE_REJECTION_STATUSES: ReadonlySet<number> = new Set([400, 413, 415, 422]);
+
+export function isDefinitiveRejection(error: ZvooveError): boolean {
+  return error.code === "unexpected_status" && error.status !== undefined && DEFINITIVE_REJECTION_STATUSES.has(error.status);
+}
+
+/** Statuses whose ProblemDetails body is summarized for diagnosis (see http-client.ts). */
+export function isDefinitiveRejectionStatus(status: number): boolean {
+  return DEFINITIVE_REJECTION_STATUSES.has(status);
 }

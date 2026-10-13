@@ -15,3 +15,17 @@ export function uploadInputFor(page: Page, documentLabel: string): Locator {
 export function replaceInputFor(page: Page, documentLabel: string): Locator {
   return page.getByLabel(`${documentLabel} ersetzen`, { exact: false });
 }
+
+/**
+ * The Aufenthaltstitel and the Arbeitserlaubnis are uploaded as two
+ * separate files, Vorderseite and Rückseite
+ * (components/onboarding/document-upload-row.tsx renders one labeled
+ * section per side). Locates one side's "hochladen" control.
+ */
+export function uploadSideInputFor(page: Page, documentLabel: string, side: "Vorderseite" | "Rückseite"): Locator {
+  return page.getByRole("region", { name: `${documentLabel} ${side}` }).getByLabel(`${side} hochladen`);
+}
+
+export function replaceSideInputFor(page: Page, documentLabel: string, side: "Vorderseite" | "Rückseite"): Locator {
+  return page.getByRole("region", { name: `${documentLabel} ${side}` }).getByLabel(`${side} ersetzen`);
+}

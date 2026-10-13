@@ -19,6 +19,7 @@ export type ExportErrorCode =
   | "zvoove_validation_failed"
   | "zvoove_write_failed"
   | "zvoove_verification_failed"
+  | "document_reconciliation_incomplete"
   | "unexpected_error";
 
 // Fixed, hardcoded vocabulary for applicant_zvoove_export_attempts.attempted_fields
@@ -61,6 +62,26 @@ export type DocumentExportIssue = {
 // the action result. Never a filename, storage path, checksum or
 // Zvoove identifier.
 export type DocumentExportState = "exported" | "failed" | "reconciliation_required";
+
+// Where in a document export a non-success outcome arose. Persisted per
+// document-export row (applicant_zvoove_document_exports.failure_stage) so
+// a stuck document can be diagnosed without logs. A fixed vocabulary —
+// never derived from request data.
+//   precheck        before any Zvoove call (stored bytes unusable)
+//   contact_lookup  listing the candidate's Kontakte (candidate only)
+//   contact_create  creating the Kontakt (candidate only)
+//   file_listing    listing existing files before the upload
+//   file_upload     the file upload request itself
+//   file_readback   the upload answered, the content check did not confirm
+export const DOCUMENT_FAILURE_STAGES = [
+  "precheck",
+  "contact_lookup",
+  "contact_create",
+  "file_listing",
+  "file_upload",
+  "file_readback",
+] as const;
+export type DocumentFailureStage = (typeof DOCUMENT_FAILURE_STAGES)[number];
 
 export type DocumentExportStateEntry = {
   documentId: string;

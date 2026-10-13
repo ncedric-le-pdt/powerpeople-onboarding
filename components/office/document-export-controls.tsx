@@ -48,7 +48,7 @@ function describeResult(result: OfficeZvooveDocumentExportResult): ResultDisplay
     case "documents_need_attention":
       return {
         message:
-          "Nicht alle Dokumente konnten übertragen werden. Bitte prüfen Sie den Status der einzelnen Dokumente. Dokumente mit „Prüfung erforderlich“ werden nicht automatisch erneut gesendet.",
+          "Nicht alle Dokumente konnten übertragen werden. Bitte prüfen Sie den Status der einzelnen Dokumente. Dokumente mit „Zvoove-Übertragung unklar“ werden nicht automatisch erneut gesendet; sie lassen sich über „Mit zvoove abgleichen“ klären.",
         severity: "error",
       };
     case "not_authorized":

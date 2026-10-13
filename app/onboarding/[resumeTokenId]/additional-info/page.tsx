@@ -105,6 +105,7 @@ export default async function AdditionalInfoPage({
                 verifiedAt: document.verifiedAt,
                 rejectedAt: document.rejectedAt,
                 rejectionReason: document.rejectionReason,
+                side: document.side ?? null,
               }))
           : [];
 

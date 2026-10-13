@@ -113,8 +113,33 @@ describe("acquireExportClaim — P0002 neutralization", () => {
         zvooveOfficeId: 100,
         branch: "Mannheim",
         personalnummerSource: "external_payroll_employee_number",
+        acquiredAtMs: expect.any(Number),
       },
     });
+  });
+
+  test("the claim carries the local acquisition time, used to keep long phases inside the 5 minute claim lifetime", async () => {
+    const before = Date.now();
+    rpcMock.mockResolvedValue({
+      data: [
+        {
+          export_claim_token: "token-1",
+          export_attempt_id: "attempt-1",
+          applicant_id: APPLICANT_ID,
+          personalnummer: "300006125",
+          resource_type: "candidate",
+          zvoove_resource_id: "300006125",
+          zvoove_office_id: 100,
+          branch: "Mannheim",
+          personalnummer_source: "external_payroll_employee_number",
+        },
+      ],
+      error: null,
+    });
+
+    const result = await acquireExportClaim(APPLICANT_ID, "Mannheim", OFFICE_USER_ID);
+
+    expect(result.outcome === "acquired" && result.claim.acquiredAtMs).toBeGreaterThanOrEqual(before);
   });
 });
 

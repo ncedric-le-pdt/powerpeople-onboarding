@@ -1,4 +1,4 @@
-import { describe, test, expect, vi, beforeEach } from "vitest";
+import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -10,20 +10,27 @@ import {
   findSettledDocumentExport,
   getApplicantDocumentsForExport,
   getLohnRejectedDocumentIds,
+  hasPriorUploadAttempt,
   recordDocumentExportResult,
 } from "@/lib/zvoove/outbound/document-export-rpc";
+import { verifyRemoteDocumentPresence } from "@/lib/zvoove/outbound/document-presence";
 
 vi.mock("@/lib/zvoove/outbound/document-bytes", () => ({
   downloadDocumentBytes: vi.fn(),
   loadStoredDocument: vi.fn(),
   sha256Hex: vi.fn(() => "checksumhash"),
 }));
-vi.mock("@/lib/zvoove/outbound/candidate-document-adapter", () => ({ exportDocumentToCandidate: vi.fn() }));
-vi.mock("@/lib/zvoove/outbound/employee-document-adapter", () => ({ exportDocumentToEmployee: vi.fn() }));
+vi.mock("@/lib/zvoove/outbound/candidate-document-adapter", () => ({ exportDocumentToCandidate: vi.fn(), listCandidateFileIdentities: vi.fn() }));
+vi.mock("@/lib/zvoove/outbound/employee-document-adapter", () => ({ exportDocumentToEmployee: vi.fn(), listEmployeeDocuments: vi.fn() }));
+vi.mock("@/lib/zvoove/outbound/document-presence", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zvoove/outbound/document-presence")>()),
+  verifyRemoteDocumentPresence: vi.fn(),
+}));
 vi.mock("@/lib/zvoove/outbound/document-export-rpc", () => ({
   findSettledDocumentExport: vi.fn(),
   getApplicantDocumentsForExport: vi.fn(),
   getLohnRejectedDocumentIds: vi.fn(),
+  hasPriorUploadAttempt: vi.fn(),
   recordDocumentExportResult: vi.fn(),
 }));
 
@@ -35,6 +42,8 @@ const mockFindSettled = vi.mocked(findSettledDocumentExport);
 const mockGetDocuments = vi.mocked(getApplicantDocumentsForExport);
 const mockRecord = vi.mocked(recordDocumentExportResult);
 const mockLohnRejected = vi.mocked(getLohnRejectedDocumentIds);
+const mockHasPrior = vi.mocked(hasPriorUploadAttempt);
+const mockPresence = vi.mocked(verifyRemoteDocumentPresence);
 
 const PARAMS = {
   claimToken: "claim-1",
@@ -54,9 +63,10 @@ const VERIFIED_GB_DOC = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockLoadStored.mockResolvedValue({ storagePath: "path/1", mimeType: "application/pdf", originalFilename: "belehrung.pdf" });
+  mockLoadStored.mockResolvedValue({ storagePath: "path/1", mimeType: "application/pdf", originalFilename: "belehrung.pdf", fileSize: 5 });
   mockDownload.mockResolvedValue(Buffer.from("bytes"));
   mockFindSettled.mockResolvedValue(null);
+  mockHasPrior.mockResolvedValue(false);
   mockLohnRejected.mockResolvedValue(new Set());
   mockRecord.mockResolvedValue({ recorded: true, id: "export-1" });
 });
@@ -125,7 +135,7 @@ describe("runDocumentExportPhase — documents are judged independently, none bl
     const second = { requirementId: "r2", documentType: "residence_permit", isRequired: false, documentId: "doc-2", status: "verified" as const };
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC, second]);
     mockExportCandidate
-      .mockResolvedValueOnce({ outcome: "failed", errorCode: "timeout" })
+      .mockResolvedValueOnce({ outcome: "failed", errorCode: "timeout", failureStage: "file_upload" })
       .mockResolvedValueOnce({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
 
     const result = await runDocumentExportPhase(PARAMS);
@@ -145,7 +155,7 @@ describe("runDocumentExportPhase — documents are judged independently, none bl
 describe("runDocumentExportPhase — idempotency", () => {
   test("a document already settled at success is skipped — never re-uploaded", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockFindSettled.mockResolvedValue({ status: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+    mockFindSettled.mockResolvedValue({ status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
 
     const result = await runDocumentExportPhase(PARAMS);
 
@@ -156,7 +166,7 @@ describe("runDocumentExportPhase — idempotency", () => {
 
   test("a document already settled at reconciliation_required is skipped but still reported as an issue", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockFindSettled.mockResolvedValue({ status: "reconciliation_required", zvooveKontaktId: null, zvooveContactId: null, zvooveContactDbId: null });
+    mockFindSettled.mockResolvedValue({ status: "reconciliation_required", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: null, zvooveContactId: null, zvooveContactDbId: null });
 
     const result = await runDocumentExportPhase(PARAMS);
 
@@ -209,7 +219,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
   test("a clean failed adapter outcome is recorded and reported as an issue", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockExportCandidate.mockResolvedValue({ outcome: "failed" });
+    mockExportCandidate.mockResolvedValue({ outcome: "failed", failureStage: "file_upload" });
 
     const result = await runDocumentExportPhase(PARAMS);
 
@@ -219,7 +229,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
   test("Ticket T11.1 — a failed candidate adapter outcome's sanitized ZvooveErrorCode reaches recordDocumentExportResult", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockExportCandidate.mockResolvedValue({ outcome: "failed", errorCode: "not_found" });
+    mockExportCandidate.mockResolvedValue({ outcome: "failed", errorCode: "not_found", failureStage: "file_upload" });
 
     await runDocumentExportPhase(PARAMS);
 
@@ -228,7 +238,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
   test("Ticket T11.1 — a reconciliation_required candidate adapter outcome's sanitized ZvooveErrorCode reaches recordDocumentExportResult", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout" });
+    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout", failureStage: "file_upload" });
 
     const result = await runDocumentExportPhase(PARAMS);
 
@@ -238,7 +248,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
   test("Ticket T11.1 — a failed employee adapter outcome's sanitized ZvooveErrorCode reaches recordDocumentExportResult", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "server_error" });
+    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "server_error", failureStage: "file_upload" });
 
     await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
 
@@ -247,7 +257,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
   test("Ticket T11.2 — a failed candidate adapter outcome's numeric errorHttpStatus reaches recordDocumentExportResult alongside errorCode", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockExportCandidate.mockResolvedValue({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 400 });
+    mockExportCandidate.mockResolvedValue({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 400, failureStage: "file_upload" });
 
     await runDocumentExportPhase(PARAMS);
 
@@ -256,7 +266,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
   test("Ticket T11.2 — a reconciliation_required candidate adapter outcome's numeric errorHttpStatus reaches recordDocumentExportResult", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 422 });
+    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "unexpected_status", errorHttpStatus: 422, failureStage: "file_upload" });
 
     await runDocumentExportPhase(PARAMS);
 
@@ -267,7 +277,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
   test("Ticket T11.2 — a failed employee adapter outcome's numeric errorHttpStatus reaches recordDocumentExportResult", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 409 });
+    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 409, failureStage: "file_upload" });
 
     await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
 
@@ -276,7 +286,7 @@ describe("runDocumentExportPhase — recording discipline", () => {
 
   test("Ticket T11.2 — a timeout (no HTTP status) candidate outcome passes errorHttpStatus as undefined, never a fabricated number", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
-    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout" });
+    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout", failureStage: "file_upload" });
 
     await runDocumentExportPhase(PARAMS);
 
@@ -410,8 +420,8 @@ describe("runDocumentExportPhase — Ticket P1: retired identity_document is nev
     mockGetDocuments.mockResolvedValue([VERIFIED_IDENTITY_DOC, VERIFIED_GB_DOC, VERIFIED_IS_DOC]);
     mockFindSettled.mockImplementation(async (params) =>
       params.applicantDocumentId === "doc-id"
-        ? { status: "reconciliation_required", zvooveKontaktId: null, zvooveContactId: null, zvooveContactDbId: null }
-        : { status: "success", zvooveKontaktId: params.documentRoute === "GB" ? 2 : 3, zvooveContactId: 1, zvooveContactDbId: 1 },
+        ? { status: "reconciliation_required", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: null, zvooveContactId: null, zvooveContactDbId: null }
+        : { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: params.documentRoute === "GB" ? 2 : 3, zvooveContactId: 1, zvooveContactDbId: 1 },
     );
 
     const result = await runDocumentExportPhase(PARAMS);
@@ -456,6 +466,412 @@ describe("runDocumentExportPhase — Lohn-rejected versions", () => {
     const result = await runDocumentExportPhase(PARAMS);
 
     expect(result).toEqual({ outcome: "phase_error" });
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("runDocumentExportPhase — failure diagnostics, kept file identity and integrity precheck", () => {
+  test("a failed upload records its stage, HTTP status and the document size", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockDownload.mockResolvedValue(Buffer.alloc(5));
+    mockExportCandidate.mockResolvedValue({ outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 413, failureStage: "file_upload" });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed", errorCode: "unexpected_status", errorHttpStatus: 413, failureStage: "file_upload", fileSizeBytes: 5 }),
+    );
+  });
+
+  test("an uncertain upload (HTTP 500) is recorded reconciliation_required with its stage; the document is not re-sent in the same run", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "server_error", errorHttpStatus: 500, failureStage: "file_upload" });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "reconciliation_required", errorCode: "server_error", errorHttpStatus: 500, failureStage: "file_upload" }),
+    );
+    expect(result).toMatchObject({ outcome: "issues", issues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }] });
+  });
+
+  test("when the upload answered but the read-back failed, the file identity is persisted with the uncertain row", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportCandidate.mockResolvedValue({
+      outcome: "reconciliation_required",
+      errorCode: "invalid_response",
+      failureStage: "file_readback",
+      zvooveKontaktId: 7,
+      zvooveContactId: 7,
+      zvooveContactDbId: 3,
+    });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "reconciliation_required", failureStage: "file_readback", zvooveKontaktId: 7, zvooveContactId: 7, zvooveContactDbId: 3 }),
+    );
+  });
+
+  test("a success carries no stage and no error fields, only the size", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    await runDocumentExportPhase(PARAMS);
+
+    const recorded = mockRecord.mock.calls[0][0];
+    expect(recorded.status).toBe("success");
+    expect(recorded.failureStage).toBeUndefined();
+    expect(recorded.errorCode).toBeUndefined();
+    expect(recorded.fileSizeBytes).toBe(5);
+  });
+
+  test("bytes from Storage that do not match the recorded size are never sent: failed, no Zvoove call, nothing recorded as evidence", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockLoadStored.mockResolvedValue({ storagePath: "p", mimeType: "application/pdf", originalFilename: "x.pdf", fileSize: 999 });
+    mockDownload.mockResolvedValue(Buffer.alloc(5));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "issues", states: [{ documentId: "doc-1", state: "failed" }] });
+  });
+
+  test("an empty read from Storage is never sent", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockLoadStored.mockResolvedValue({ storagePath: "p", mimeType: "application/pdf", originalFilename: "x.pdf", fileSize: null });
+    mockDownload.mockResolvedValue(Buffer.alloc(0));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "issues" });
+  });
+
+  test("existing successful documents stay unchanged: an already settled success is skipped and never re-recorded or re-sent", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockFindSettled.mockResolvedValue({ status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "clear", states: [{ documentId: "doc-1", state: "exported" }], newlyExportedCount: 0 });
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe("runDocumentExportPhase — duplicate guard on retry of an uncertain / upload-stage failed document", () => {
+  beforeEach(() => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockHasPrior.mockResolvedValue(true);
+  });
+
+  test("a first attempt (no earlier uncertain/upload-stage attempt) is uploaded without any presence check", async () => {
+    mockHasPrior.mockResolvedValue(false);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockPresence).not.toHaveBeenCalled();
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+  });
+
+  test("a byte-identical copy already in Zvoove is recorded as exported (adopted) — nothing is uploaded", async () => {
+    mockPresence.mockResolvedValue({ outcome: "found", file: { contactId: 7, contactDbId: 4 }, matchingFiles: 1 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "success", zvooveContactId: 7, zvooveContactDbId: 4, applicantDocumentId: "doc-1" }),
+    );
+    expect(result).toEqual({ outcome: "clear", states: [{ documentId: "doc-1", state: "exported" }], newlyExportedCount: 0 });
+  });
+
+  test("Zvoove cannot be read: nothing is uploaded this run and the document stays retryable (failed, no row written)", async () => {
+    mockPresence.mockResolvedValue({ outcome: "unknown", reason: "listing_failed" });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "issues", states: [{ documentId: "doc-1", state: "failed" }] });
+  });
+
+  test("no identical copy among the readable files: the (already decided) retry proceeds", async () => {
+    mockPresence.mockResolvedValue({ outcome: "no_match", filesChecked: 3 });
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+  });
+
+  test("an adoption that cannot be recorded is reported as reconciliation_required, never as exported", async () => {
+    mockPresence.mockResolvedValue({ outcome: "found", file: { contactId: 7, contactDbId: 4 }, matchingFiles: 1 });
+    mockRecord.mockResolvedValue({ recorded: false });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toMatchObject({ outcome: "issues", states: [{ documentId: "doc-1", state: "reconciliation_required" }] });
+  });
+
+  test("employee targets are checked against the employee document list", async () => {
+    mockPresence.mockResolvedValue({ outcome: "found", file: { contactId: 7, contactDbId: 4 }, matchingFiles: 1 });
+
+    await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+
+    const listFiles = mockPresence.mock.calls[0][0].listFiles;
+    expect(typeof listFiles).toBe("function");
+    expect(mockExportEmployee).not.toHaveBeenCalled();
+  });
+});
+
+describe("runDocumentExportPhase — front/back permit documents", () => {
+  const FRONT = { requirementId: "req-ae", documentType: "residence_permit", isRequired: false, documentId: "doc-front", status: "verified" as const };
+  const BACK = { requirementId: "req-ae", documentType: "residence_permit", isRequired: false, documentId: "doc-back", status: "verified" as const };
+  const WORK_BACK = { requirementId: "req-work", documentType: "work_permit", isRequired: false, documentId: "doc-work-back", status: "verified" as const };
+
+  const SIDES: Record<string, "front" | "back" | null> = { "doc-front": "front", "doc-back": "back", "doc-work-back": "back", "doc-1": null };
+
+  beforeEach(() => {
+    mockLoadStored.mockImplementation(async (_applicantId: string, documentId: string) => ({
+      storagePath: `path/${documentId}`,
+      mimeType: "application/pdf",
+      originalFilename: `scanner-${documentId}-Max-Mustermann.pdf`,
+      fileSize: 5,
+      side: SIDES[documentId] ?? null,
+    }));
+  });
+
+  test("both sides go to the existing AE category, each under its own controlled descriptive name — the applicant's file name is never sent", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 2 });
+    const sent = mockExportCandidate.mock.calls.map((call) => ({ kontaktType: call[0].kontaktType, filename: call[0].filename }));
+    expect(sent).toEqual([
+      { kontaktType: "AE", filename: "Aufenthaltstitel-Vorderseite.pdf" },
+      { kontaktType: "AE", filename: "Aufenthaltstitel-Rueckseite.pdf" },
+    ]);
+    expect(JSON.stringify(sent)).not.toContain("Mustermann");
+  });
+
+  test("the Arbeitserlaubnis back goes to AE as well, as Arbeitserlaubnis-Rueckseite", async () => {
+    mockGetDocuments.mockResolvedValue([WORK_BACK]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "AE", filename: "Arbeitserlaubnis-Rueckseite.pdf" }));
+  });
+
+  test("a document of another type keeps its original file name", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "GB", filename: "scanner-doc-1-Max-Mustermann.pdf" }));
+  });
+
+  test("a partial failure is per side: the front is exported, the failed back is reported on its own and the front is never touched again", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockExportCandidate
+      .mockResolvedValueOnce({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 })
+      .mockResolvedValueOnce({ outcome: "reconciliation_required", errorCode: "server_error", errorHttpStatus: 500, failureStage: "file_upload" });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toMatchObject({
+      outcome: "issues",
+      states: [
+        { documentId: "doc-front", state: "exported" },
+        { documentId: "doc-back", state: "reconciliation_required" },
+      ],
+      newlyExportedCount: 1,
+    });
+    expect(mockRecord.mock.calls.map((call) => [call[0].applicantDocumentId, call[0].status])).toEqual([
+      ["doc-front", "success"],
+      ["doc-back", "reconciliation_required"],
+    ]);
+  });
+
+  test("on the next run only the failed side is attempted: the exported side is skipped as already settled", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockFindSettled.mockImplementation(async (key) =>
+      key.applicantDocumentId === "doc-front"
+        ? { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 }
+        : null,
+    );
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 2 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ filename: "Aufenthaltstitel-Rueckseite.pdf" }));
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+  });
+
+  test("an older permit file without a side is still exported to AE, under a name that keeps it apart from other files", async () => {
+    SIDES["doc-old"] = null;
+    mockGetDocuments.mockResolvedValue([{ ...FRONT, documentId: "doc-old" }]);
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "AE", filename: "Aufenthaltstitel-docold.pdf" }));
+  });
+
+  test("an employee target uploads the same controlled names", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT]);
+    mockExportEmployee.mockResolvedValue({ outcome: "success", zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+
+    expect(mockExportEmployee).toHaveBeenCalledWith(expect.objectContaining({ filename: "Aufenthaltstitel-Vorderseite.pdf" }));
+  });
+});
+
+describe("runDocumentExportPhase — cumulative work stays inside the 5 minute export claim", () => {
+  const DOC_A = { requirementId: "r-a", documentType: "infection_protection_instruction", isRequired: true, documentId: "doc-a", status: "verified" as const };
+  const DOC_B = { requirementId: "r-b", documentType: "residence_permit", isRequired: false, documentId: "doc-b", status: "verified" as const };
+  const DOC_C = { requirementId: "r-c", documentType: "university_enrollment_certificate", isRequired: false, documentId: "doc-c", status: "verified" as const };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-13T10:00:00Z"));
+    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("a claim that is already old: nothing that cannot finish inside the claim is started — not uploaded, nothing recorded, reported retryable", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+
+    const result = await runDocumentExportPhase({ ...PARAMS, claimAcquiredAtMs: Date.now() - 250_000 });
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "issues", states: [{ documentId: "doc-1", state: "failed" }] });
+  });
+
+  test("a fresh claim processes the document normally", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+
+    const result = await runDocumentExportPhase({ ...PARAMS, claimAcquiredAtMs: Date.now() });
+
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+  });
+
+  test("a large document needs more claim time than a small one: at 110 s into the claim the small one is sent, the 10 MB one is deferred", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockDownload.mockResolvedValue(Buffer.alloc(10_002_671));
+    mockLoadStored.mockResolvedValue({ storagePath: "p", mimeType: "application/pdf", originalFilename: "x.pdf", fileSize: 10_002_671 });
+
+    const large = await runDocumentExportPhase({ ...PARAMS, claimAcquiredAtMs: Date.now() - 110_000 });
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(large).toMatchObject({ outcome: "issues" });
+
+    mockDownload.mockResolvedValue(Buffer.alloc(5));
+    mockLoadStored.mockResolvedValue({ storagePath: "p", mimeType: "application/pdf", originalFilename: "x.pdf", fileSize: 5 });
+    const small = await runDocumentExportPhase({ ...PARAMS, claimAcquiredAtMs: Date.now() - 110_000 });
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(small).toMatchObject({ outcome: "clear" });
+  });
+
+  test("documents are judged one after the other against the REAL elapsed time: slow earlier documents defer the later ones", async () => {
+    mockGetDocuments.mockResolvedValue([DOC_A, DOC_B, DOC_C]);
+    mockExportCandidate.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 120_000); // each upload takes two minutes
+      return { outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 3 };
+    });
+
+    const result = await runDocumentExportPhase({ ...PARAMS, claimAcquiredAtMs: Date.now() });
+
+    // A at 0 s, B at 120 s (150 s left >= 65 s), C at 240 s (30 s left < 65 s) -> deferred.
+    expect(mockExportCandidate).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      outcome: "issues",
+      states: [
+        { documentId: "doc-a", state: "exported" },
+        { documentId: "doc-b", state: "exported" },
+        { documentId: "doc-c", state: "failed" },
+      ],
+      newlyExportedCount: 2,
+    });
+    expect(mockRecord.mock.calls.map((call) => call[0].applicantDocumentId)).toEqual(["doc-a", "doc-b"]);
+  });
+
+  test("a retried document's presence check gets only the time that is left after reserving the upload's allowance", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockHasPrior.mockResolvedValue(true);
+    mockPresence.mockResolvedValue({ outcome: "no_match", filesChecked: 1 });
+
+    await runDocumentExportPhase({ ...PARAMS, claimAcquiredAtMs: Date.now() - 100_000 });
+
+    const budget = mockPresence.mock.calls[0][0].timeBudgetMs!;
+    expect(budget).toBeLessThanOrEqual(120_000);
+    // 270 s - 100 s elapsed - 65 s allowance for a small upload
+    expect(budget).toBe(105_000);
+  });
+
+  test("a retried document is deferred when not even a minimal presence check plus the upload fits", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockHasPrior.mockResolvedValue(true);
+
+    // 270 - 196 = 74 s left; allowance 65 s + 10 s minimum check = 75 s > 74 s
+    const result = await runDocumentExportPhase({ ...PARAMS, claimAcquiredAtMs: Date.now() - 196_000 });
+
+    expect(mockPresence).not.toHaveBeenCalled();
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "issues", states: [{ documentId: "doc-1", state: "failed" }] });
+  });
+
+  test("a presence check that throws is never a reason to upload", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockHasPrior.mockResolvedValue(true);
+    mockPresence.mockRejectedValue(new Error("boom"));
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "issues", states: [{ documentId: "doc-1", state: "failed" }] });
+  });
+
+  test.each(["listing_failed", "content_unreadable", "too_many_files", "known_file_mismatch", "time_budget_exceeded"] as const)(
+    "presence 'unknown' (%s) never uploads",
+    async (reason) => {
+      mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+      mockHasPrior.mockResolvedValue(true);
+      mockPresence.mockResolvedValue({ outcome: "unknown", reason });
+
+      await runDocumentExportPhase(PARAMS);
+
+      expect(mockExportCandidate).not.toHaveBeenCalled();
+      expect(mockExportEmployee).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a failed 'prior attempt' lookup is treated as 'may have uploaded' (fail closed): the presence check still runs first", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockHasPrior.mockResolvedValue(true); // hasPriorUploadAttempt returns true on a lookup error
+    mockPresence.mockResolvedValue({ outcome: "unknown", reason: "listing_failed" });
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockPresence).toHaveBeenCalledTimes(1);
     expect(mockExportCandidate).not.toHaveBeenCalled();
   });
 });

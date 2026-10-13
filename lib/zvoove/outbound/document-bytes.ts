@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
 
 // Same bucket name as lib/applicants/document-service.ts /
 // lib/office/applicant-export-service.ts — not re-exported from either
@@ -9,7 +10,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 // worth threading through a shared import.
 const DOCUMENT_BUCKET = "applicant-documents";
 
-export type StoredDocument = { storagePath: string; mimeType: string; originalFilename: string };
+export type StoredDocument = {
+  storagePath: string;
+  mimeType: string;
+  originalFilename: string;
+  fileSize: number | null;
+  documentType?: string | null;
+  side?: DocumentSide | null;
+};
 
 /**
  * Loads exactly the Storage-relevant metadata for one applicant-owned
@@ -20,7 +28,7 @@ export async function loadStoredDocument(applicantId: string, documentId: string
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("applicant_documents")
-    .select("storage_path, mime_type, original_filename")
+    .select("storage_path, mime_type, original_filename, file_size, document_type, side")
     .eq("id", documentId)
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -29,7 +37,14 @@ export async function loadStoredDocument(applicantId: string, documentId: string
     return null;
   }
 
-  return { storagePath: data.storage_path, mimeType: data.mime_type, originalFilename: data.original_filename };
+  return {
+    storagePath: data.storage_path,
+    mimeType: data.mime_type,
+    originalFilename: data.original_filename,
+    fileSize: typeof data.file_size === "number" ? data.file_size : null,
+    documentType: typeof data.document_type === "string" ? data.document_type : null,
+    side: toDocumentSide(data.side),
+  };
 }
 
 /**

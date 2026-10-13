@@ -30,7 +30,7 @@ const EXPORT_UNAVAILABLE_MESSAGE =
   "Die Übertragung ist derzeit nicht möglich. Bitte wenden Sie sich an einen Administrator.";
 const NOT_EXPORT_READY_MESSAGE = "Dieser Bewerber ist nicht mehr exportbereit. Bitte laden Sie die Seite neu.";
 const DOCUMENTS_NEED_ATTENTION_MESSAGE =
-  "Mindestens ein Dokument konnte nicht übertragen werden. Bitte prüfen Sie den Status der Dokumente im Bereich „Dokumente“. Dokumente mit „Prüfung erforderlich“ werden nicht automatisch erneut gesendet.";
+  "Mindestens ein Dokument konnte nicht übertragen werden. Bitte prüfen Sie den Status der Dokumente im Bereich „Dokumente“. Dokumente mit „Zvoove-Übertragung unklar“ werden nicht automatisch erneut gesendet; sie lassen sich über „Mit zvoove abgleichen“ klären.";
 const DATA_INVALID_MESSAGE = "Die Bewerberdaten konnten nicht übertragen werden. Bitte prüfen Sie die Angaben.";
 const IDENTITY_RECONCILIATION_MESSAGE =
   "Die Zvoove-Verknüpfung konnte nicht eindeutig bestätigt werden. Bitte wenden Sie sich an einen Administrator.";

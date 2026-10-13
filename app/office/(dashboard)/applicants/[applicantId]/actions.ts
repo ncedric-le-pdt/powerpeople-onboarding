@@ -38,7 +38,10 @@ import type { StaffFormValues } from "@/lib/staff-edit/section-schemas";
 import type { MissingDocument } from "@/lib/applicants/reminder-service";
 import {
   requestZvooveDocumentExport,
+  requestZvooveDocumentAbsenceAttestation,
+  requestZvooveDocumentReconciliation,
   requestZvooveExport,
+  type OfficeDocumentReconciliationResult,
   type OfficeZvooveDocumentExportResult,
   type OfficeZvooveExportResult,
 } from "@/lib/office/zvoove-export-service";
@@ -284,6 +287,45 @@ export async function exportApplicantDocumentsToZvooveAction(applicantId: string
   }
 
   return requestZvooveDocumentExport(applicantId, session.userId, session.branch);
+}
+
+/**
+ * "Mit zvoove abgleichen" — settles one document whose Zvoove transfer is
+ * uncertain, from evidence read out of Zvoove (never an upload). Identity
+ * and branch come exclusively from the verified session; the note (why
+ * Office reconciles) is mandatory and audited. The claim, the branch and
+ * the uncertain row are enforced again inside the database.
+ */
+export async function reconcileDocumentExportAction(
+  applicantId: string,
+  documentId: string,
+  note: string,
+): Promise<OfficeDocumentReconciliationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, code: "not_authorized" };
+  }
+
+  return requestZvooveDocumentReconciliation(applicantId, documentId, note, session.userId, session.branch);
+}
+
+/**
+ * Attestation: Office states that the file is missing in Zvoove, so the
+ * uncertain document may be sent again. The explicit confirmation and the
+ * reason are mandatory; identity and branch come only from the session.
+ */
+export async function attestDocumentMissingInZvooveAction(
+  applicantId: string,
+  documentId: string,
+  note: string,
+  confirmedMissing: boolean,
+): Promise<OfficeDocumentReconciliationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, code: "not_authorized" };
+  }
+
+  return requestZvooveDocumentAbsenceAttestation(applicantId, documentId, note, confirmedMissing, session.userId, session.branch);
 }
 
 // -----------------------------------------------------------------------

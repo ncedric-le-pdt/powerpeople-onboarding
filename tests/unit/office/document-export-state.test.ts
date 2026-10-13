@@ -38,7 +38,7 @@ describe("describeExportStatusOverride — one visible status: Geprüft -> Expor
   test.each([
     ["exported", "Exportiert", "success"],
     ["failed", "Übertragung fehlgeschlagen", "error"],
-    ["reconciliation_required", "Prüfung erforderlich", "warning"],
+    ["reconciliation_required", "Zvoove-Übertragung unklar – Abgleich erforderlich", "warning"],
   ] as const)("a verified document with export state %s reads %s", (exportState, label, tone) => {
     expect(describeExportStatusOverride({ reviewStatus: "verified", exportState })).toEqual({ label, tone });
   });
