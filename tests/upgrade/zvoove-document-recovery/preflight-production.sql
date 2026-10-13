@@ -4,8 +4,12 @@
 -- on counts. Nothing here reads applicant data (no names, documents, IBANs,
 -- storage paths, checksums or Zvoove identifiers).
 --
---   docker exec -i supabase-db psql -U postgres -d postgres -X -At \
---     -c 'begin read only' -f - < preflight-production.sql
+--   ssh cedric@<host> 'docker exec -i \
+--     -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=5000" \
+--     supabase-db psql -U postgres -d postgres -X -At -v ON_ERROR_STOP=1 \
+--     -c "begin read only" -f -' < tests/upgrade/zvoove-document-recovery/preflight-production.sql
+--
+-- The session is forced read-only, so a write would fail rather than run.
 --
 -- Each block states the EXPECTED result. Any difference means the migration set
 -- would not apply cleanly (or not behave as tested): STOP and investigate.
@@ -80,3 +84,41 @@ select (select count(*) from public.applicant_documents) as documents,
 --    the functions being replaced today.
 select 'record_document_result' as fn,
        has_function_privilege('service_role', 'public.zvoove_export_record_document_result(uuid,uuid,uuid,text,text,text,text,text,text,integer,integer,integer,integer)', 'execute') as service_role_can_execute;
+
+-- 8) Columns the new function bodies read. EXPECTED: 0 rows (nothing missing).
+with req(t, c) as (values
+  ('office_users','branch'), ('applicant_profiles','applicant_id'), ('applicant_profiles','branch'),
+  ('zvoove_links','applicant_id'), ('zvoove_links','resource_type'), ('zvoove_links','zvoove_resource_id'), ('zvoove_links','export_claim_token'),
+  ('applicant_zvoove_export_attempts','claim_token'), ('applicant_zvoove_export_attempts','scope'), ('applicant_zvoove_export_attempts','initiated_by'), ('applicant_zvoove_export_attempts','status'),
+  ('applicant_zvoove_document_exports','created_at'), ('applicant_zvoove_document_exports','sha256_checksum'), ('applicant_zvoove_document_exports','document_route'), ('applicant_zvoove_document_exports','zvoove_contact_id'), ('applicant_zvoove_document_exports','zvoove_contact_db_id'),
+  ('applicant_documents','requirement_id'), ('applicant_documents','document_type'), ('applicant_documents','status'),
+  ('applicant_document_requirements','max_files'))
+select r.t || '.' || r.c as missing_column
+from req r left join information_schema.columns i
+  on i.table_schema = 'public' and i.table_name = r.t and i.column_name = r.c
+where i.column_name is null;
+
+-- 9) Enum values the new function bodies compare against. EXPECTED: 0 rows.
+select 'document_status_enum.' || v as missing_value
+from unnest(array['pending_upload','uploaded','verified','rejected','superseded']) v
+where not exists (select 1 from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'document_status_enum' and e.enumlabel = v)
+union all
+select 'applicant_status_enum.' || v
+from unnest(array['in_progress','submitted']) v
+where not exists (select 1 from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'applicant_status_enum' and e.enumlabel = v);
+
+-- 10) Nothing else depends on the functions that are dropped and recreated (a hand-made view
+--     or function would break). EXPECTED: 0 rows. Names only, no data.
+select 'function ' || p.oid::regprocedure::text as depends_on_replaced
+from pg_proc p
+where p.pronamespace = 'public'::regnamespace
+  and p.proname not in ('office_get_applicant_documents', 'prepare_document_upload', 'zvoove_export_record_document_result', 'zvoove_resolve_document_export_reconciliation')
+  and (p.prosrc ilike '%office_get_applicant_documents%' or p.prosrc ilike '%prepare_document_upload(%'
+       or p.prosrc ilike '%zvoove_export_record_document_result%' or p.prosrc ilike '%zvoove_resolve_document_export_reconciliation%')
+union all
+select 'view ' || schemaname || '.' || viewname from pg_views
+where definition ilike '%office_get_applicant_documents%' or definition ilike '%prepare_document_upload%'
+   or definition ilike '%zvoove_export_record_document_result%';
+
+-- 11) Roles the grants name. EXPECTED: anon, authenticated, service_role.
+select rolname from pg_roles where rolname in ('anon', 'authenticated', 'service_role') order by 1;
