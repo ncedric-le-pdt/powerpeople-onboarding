@@ -117,31 +117,37 @@ documentation and a separate approval. `tests/unit/zvoove/outbound/bank-identifi
 pins this (no identification column in the export read, request schemas
 unchanged, nothing under `lib/zvoove` references the bank directory).
 
-## Submission snapshots (EIN-01B)
+## Submission snapshots (EIN-01B, merged as PR #104)
 
-EIN-01B (branch `feat/ein-01b-submission-snapshot`, not modified here) builds an
-immutable snapshot of the profile at submission from a versioned form catalog
-whose fields name their source column. BANK-02 is compatible with it:
+EIN-01B builds an immutable snapshot of the profile at submission
+(`internal_build_submission_snapshot`) from a versioned, hash-pinned form catalog
+(`lib/onboarding/form-catalog.ts`, version `2026-10-26-v1`) whose fields name
+their source column. The builder reads the profile row and takes **only the
+columns the catalog names**, so the BANK-02 columns are not part of any snapshot
+today, and nothing about them can leak into one by accident. BANK-02 is
+compatible with it as follows:
 
 * The persisted identification is bound to the stored IBAN in the same row, so
-  the snapshot builder, reading the locked profile row at submission, sees a
+  the snapshot builder, reading the locked profile row at submission, will see a
   bank name and BIC that belong to the submitted IBAN, or none.
-* Add `bank.bank_name`, `bank.bic` (and optionally `bank.bank_directory_version`,
-  `bank.bank_lookup_status`) as **fields of a new catalog version**, sourced from
-  `applicant_profiles.bank_name`, `.bic`, ... The catalog is hash-pinned, so this
-  is a new version, not an edit of `2026_10_26_v1`.
+* To record the bank in the evidence, add `bank.bank_name`, `bank.bic` (and
+  optionally `bank.bank_directory_version`, `bank.bank_lookup_status`) as fields
+  of a **new catalog version**, sourced from `applicant_profiles.bank_name`,
+  `.bic`, ... The catalog is immutable and hash-pinned, so this is a new
+  version, not an edit of `2026-10-26-v1`. BANK-02 deliberately does not change
+  the catalog, the snapshot builder or `submit_applicant_onboarding`.
 * The future Einreichungsnachweis PDF must print the values stored in the
   snapshot - the bank identification recorded at submission time - and must never
   recompute it from the current directory. `bank_directory_version` /
   `bank_identified_at` in the snapshot say which edition produced it.
 * A draft saved before BANK-02 and never re-saved has no stored identification.
-  The submit path of the snapshot work should therefore persist the
-  identification for the stored IBAN before building the snapshot (for example
-  by calling `set_bank_identification` with `identifyBankFromIban(iban)` in the
-  submit action), so the evidence records what was shown rather than NULL.
-* Migration order: this migration only adds columns/functions and replaces
-  `update_bank_details`; EIN-01B replaces `submit_applicant_onboarding`.
-  They touch different objects and can be applied in either order.
+  The submit path should therefore persist the identification for the stored
+  IBAN before the snapshot is built (for example by calling
+  `set_bank_identification` with `identifyBankFromIban(iban)` in the submit
+  action), so the evidence records what was shown rather than NULL.
+* Migration order: this migration (20261025100000) only adds columns and
+  functions and replaces `update_bank_details`; EIN-01B (20261026...) replaces
+  `submit_applicant_onboarding`. They touch different objects.
 
 ## Deployment
 
