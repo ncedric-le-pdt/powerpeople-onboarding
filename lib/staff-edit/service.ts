@@ -1,5 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { identifyBankFromIban } from "@/lib/bank/directory";
+import { toIdentificationRpcParams } from "@/lib/bank/resolve";
 import { berlinToday, berlinYear } from "@/lib/utils/berlin-date";
 import {
   STAFF_SECTION_FIELDS,
@@ -254,6 +256,17 @@ export async function saveStaffSection(
   }
 
   const changedKeys = row.changed_fields ?? [];
+
+  // BANK-02: a saved IBAN correction re-identifies the bank. The correction
+  // above was authorized and audited by staff_update_applicant_profile exactly
+  // as before (Office before the export, Lohn after it); this only stores the
+  // bank that belongs to the new IBAN. The database has already cleared any
+  // identification of the old IBAN in the same statement, so a failure here
+  // can leave "not identified", never a stale bank.
+  if (section === "bank" && row.outcome === "saved" && changedKeys.includes("iban")) {
+    await persistBankIdentification(supabase, applicantId, validation.values.iban);
+  }
+
   return {
     success: true,
     outcome: row.outcome,
@@ -262,6 +275,22 @@ export async function saveStaffSection(
     // edits happen before the export, which transfers the corrected data.
     zvooveReminder: actor.role === "lohn" && row.outcome === "saved" && touchesZvooveField(changedKeys),
   };
+}
+
+async function persistBankIdentification(
+  supabase: ReturnType<typeof createAdminClient>,
+  applicantId: string,
+  iban: unknown,
+): Promise<void> {
+  if (typeof iban !== "string") return;
+  const identification = identifyBankFromIban(iban);
+  if (!identification) return;
+
+  const { error } = await supabase.rpc("set_bank_identification", {
+    p_applicant_id: applicantId,
+    ...toIdentificationRpcParams(identification),
+  });
+  if (error) logFailure("set_bank_identification", error);
 }
 
 // -----------------------------------------------------------------------

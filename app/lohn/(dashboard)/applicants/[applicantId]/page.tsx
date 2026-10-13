@@ -7,6 +7,7 @@ import { LohnCrossCheck } from "@/components/lohn/lohn-cross-check";
 import { LohnDocumentsSection } from "@/components/lohn/lohn-documents-section";
 import { Card } from "@/components/ui/card";
 import { getLohnApplicantProfile } from "@/lib/lohn/applicant-profile-service";
+import { getLohnApplicantBank } from "@/lib/lohn/applicant-bank-service";
 import { buildCrossCheck } from "@/lib/lohn/cross-check";
 import {
   getLohnApplicantReview,
@@ -59,11 +60,12 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
   }
   const { review } = result;
 
-  const [documents, ppFields, profileResult, progressResult] = await Promise.all([
+  const [documents, ppFields, profileResult, progressResult, bankResult] = await Promise.all([
     getLohnReviewDocuments(user.userId, applicantId),
     fetchPpExportFields(applicantId),
     getLohnApplicantProfile(user.userId, applicantId),
     getLohnReviewProgress(user.userId, applicantId),
+    getLohnApplicantBank(user.userId, applicantId),
   ]);
 
   // Progress decides whether completion is offered; a failure throws to
@@ -131,7 +133,11 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
         )}
       </section>
 
-      <LohnApplicantProfileSection profile={profileResult.profile} edit={editRenderer} />
+      <LohnApplicantProfileSection
+        profile={profileResult.profile}
+        bank={bankResult.status === "found" ? bankResult.bank : null}
+        edit={editRenderer}
+      />
 
       <LohnDocumentsSection applicantId={applicantId} documents={documents} progress={progressResult.progress} />
     </div>

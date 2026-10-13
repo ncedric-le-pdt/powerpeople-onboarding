@@ -88,6 +88,7 @@ const FULL_DETAIL_ROW = {
 function mockRpcResponses(options: {
   detail?: { data?: unknown; error?: unknown };
   documents?: { data?: unknown; error?: unknown };
+  bank?: { data?: unknown; error?: unknown };
 }) {
   rpcMock.mockImplementation((name: string) => {
     // T3: only the _v2 detail RPC is mocked — a call to the old
@@ -97,6 +98,9 @@ function mockRpcResponses(options: {
     }
     if (name === "office_get_applicant_documents") {
       return Promise.resolve({ data: options.documents?.data ?? [], error: options.documents?.error ?? null });
+    }
+    if (name === "office_get_applicant_bank") {
+      return Promise.resolve({ data: options.bank?.data ?? [], error: options.bank?.error ?? null });
     }
     throw new Error(`unexpected RPC name in test mock: ${name}`);
   });
@@ -139,7 +143,8 @@ describe("getOfficeApplicantDetail", () => {
       p_office_branch: "Mannheim",
     });
     expect(rpcMock.mock.calls.map(([name]) => name)).not.toContain("office_get_applicant_detail");
-    expect(rpcMock).toHaveBeenCalledTimes(2);
+    // detail, documents and (BANK-02) the bank identification
+    expect(rpcMock).toHaveBeenCalledTimes(3);
   });
 
   test("maps all ten T1/T2 employment fields", async () => {
@@ -655,5 +660,63 @@ describe("getOfficeApplicantDetail — document visibility filter", () => {
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
     expect(result.detail.documents).toEqual([]);
+  });
+});
+
+
+describe("getOfficeApplicantDetail - BANK-02 bank identification", () => {
+  const STORED_BANK_ROW = {
+    bank_code: "37040044",
+    bank_name: "Commerzbank",
+    bic: "COBADEFFXXX",
+    bank_lookup_status: "identified",
+    bank_directory_version: "2026-09-07",
+    bank_identified_at: "2026-10-14T09:00:00Z",
+  };
+
+  test("reads the stored identification from office_get_applicant_bank with the same branch check", async () => {
+    mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, bank: { data: [STORED_BANK_ROW] } });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(rpcMock).toHaveBeenCalledWith("office_get_applicant_bank", {
+      p_applicant_id: APPLICANT_ID,
+      p_office_branch: "Mannheim",
+    });
+    expect(result.status).toBe("found");
+    if (result.status !== "found") return;
+    expect(result.detail.bankIdentification).toEqual({
+      status: "identified",
+      bankCode: "37040044",
+      bankName: "Commerzbank",
+      bic: "COBADEFFXXX",
+      directoryVersion: "2026-09-07",
+      identifiedAt: "2026-10-14T09:00:00Z",
+    });
+  });
+
+  test("an applicant saved before BANK-02 has no stored identification (all null)", async () => {
+    mockRpcResponses({
+      detail: { data: [FULL_DETAIL_ROW] },
+      bank: {
+        data: [{ bank_code: null, bank_name: null, bic: null, bank_lookup_status: null, bank_directory_version: null, bank_identified_at: null }],
+      },
+    });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status === "found" && result.detail.bankIdentification.status).toBeNull();
+  });
+
+  test("the bank identification can never break the detail page: an RPC error degrades to 'not identified' and logs only the code", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockRpcResponses({ detail: { data: [FULL_DETAIL_ROW] }, bank: { error: { code: "PGRST202", message: "iban DE89370400440532013000 secret" } } });
+
+    const result = await getOfficeApplicantDetail(APPLICANT_ID, "Mannheim");
+
+    expect(result.status).toBe("found");
+    expect(result.status === "found" && result.detail.bankIdentification.status).toBeNull();
+    expect(consoleError).toHaveBeenCalledWith("Failed to load office applicant bank identification", { code: "PGRST202" });
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain("DE89370400440532013000");
   });
 });

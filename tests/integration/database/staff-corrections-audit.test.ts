@@ -480,7 +480,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Staff Bearbeiten — review round"
   // 4. Where IBAN / Steuer-ID leave the database
   // ---------------------------------------------------------------------
   describe("Office full-value boundary", () => {
-    test("only the detail RPCs (Office + Lohn profile) return IBAN / Steuer-ID / SSN columns; no list, dashboard, invitation or export-history RPC does", async () => {
+    test("only the detail RPCs (Office detail, Lohn profile, Lohn bank card) return IBAN / Steuer-ID / SSN columns; no list, dashboard, invitation or export-history RPC does", async () => {
       const rows = (
         await pool.query(
           `select p.proname, pg_get_function_result(p.oid) as result
@@ -490,7 +490,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Staff Bearbeiten — review round"
            order by 1`,
         )
       ).rows.map((r) => r.proname);
-      expect(rows).toEqual(["lohn_get_applicant_profile", "office_get_applicant_detail", "office_get_applicant_detail_v2"]);
+      // BANK-02: lohn_get_applicant_bank is the Lohn bank card (holder, IBAN, bank); same Lohn access check as
+      // lohn_get_applicant_profile (own branch, exported applicants only).
+      expect(rows).toEqual([
+        "lohn_get_applicant_bank",
+        "lohn_get_applicant_profile",
+        "office_get_applicant_detail",
+        "office_get_applicant_detail_v2",
+      ]);
     });
 
     test("the detail RPC authorizes the branch before returning any value, and anon/authenticated cannot call it", async () => {

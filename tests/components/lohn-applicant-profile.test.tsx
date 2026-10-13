@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
+
+// The Bank card reads the server-only bank directory (Server Component).
+vi.mock("server-only", () => ({}));
 import { render, screen, within } from "@testing-library/react";
 import { LohnApplicantProfileSection } from "@/components/lohn/lohn-applicant-profile";
 import type { LohnApplicantProfile } from "@/lib/lohn/applicant-profile-service";
+import type { LohnApplicantBank } from "@/lib/lohn/applicant-bank-service";
+import { EMPTY_STORED_BANK_IDENTIFICATION } from "@/lib/bank/types";
 
 const TAX_ID = "12345678903";
 const SSN = "12010180A123";
@@ -503,3 +508,89 @@ describe("Versicherung", () => {
     }
   });
 });
+
+describe("LohnApplicantProfileSection - Bank card (BANK-02)", () => {
+  function bank(overrides: Partial<LohnApplicantBank> = {}): LohnApplicantBank {
+    return {
+      accountHolder: "Erika Mustermann",
+      iban: "DE89370400440532013000",
+      bankIdentification: EMPTY_STORED_BANK_IDENTIFICATION,
+      ...overrides,
+    };
+  }
+
+  test("shows Kontoinhaber, IBAN, Bankname and BIC", () => {
+    render(<LohnApplicantProfileSection profile={profile()} bank={bank()} />);
+
+    expect(rowValue("Bank", "Kontoinhaber")).toBe("Erika Mustermann");
+    expect(rowValue("Bank", "IBAN")).toBe("DE89 3704 0044 0532 0130 00");
+    expect(rowValue("Bank", "Bankname")).toBe("Commerzbank");
+    expect(rowValue("Bank", "BIC")).toBe("COBADEFFXXX");
+  });
+
+  test("sits between Beschäftigung and Steuer", () => {
+    render(<LohnApplicantProfileSection profile={profile()} bank={bank()} />);
+
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
+      "Beschäftigung",
+      "Bank",
+      "Steuer",
+      "Versicherung",
+    ]);
+  });
+
+  test("is omitted when the bank section could not be loaded", () => {
+    render(<LohnApplicantProfileSection profile={profile()} bank={null} />);
+
+    expect(screen.queryByRole("heading", { name: "Bank" })).toBeNull();
+  });
+
+  test("uses the stored identification and shows neutral values when there is none", () => {
+    const { rerender } = render(
+      <LohnApplicantProfileSection
+        profile={profile()}
+        bank={bank({
+          bankIdentification: {
+            status: "identified",
+            bankCode: "37040044",
+            bankName: "Commerzbank (gespeichert)",
+            bic: null,
+            directoryVersion: "2026-09-07",
+            identifiedAt: "2026-10-14T09:00:00Z",
+          },
+        })}
+      />,
+    );
+    expect(rowValue("Bank", "Bankname")).toBe("Commerzbank (gespeichert)");
+    expect(rowValue("Bank", "BIC")).toBe("Nicht veröffentlicht");
+
+    rerender(<LohnApplicantProfileSection profile={profile()} bank={bank({ iban: "GB29NWBK60161331926819" })} />);
+    expect(rowValue("Bank", "Bankname")).toBe("Nicht ermittelt (nur für deutsche IBANs)");
+    expect(rowValue("Bank", "BIC")).toBe("–");
+
+    rerender(<LohnApplicantProfileSection profile={profile()} bank={bank({ iban: "DE37999999990123456789" })} />);
+    expect(rowValue("Bank", "Bankname")).toBe("Bank nicht automatisch erkannt");
+  });
+
+  test("a missing account holder and IBAN read 'Nicht angegeben' with neutral bank rows", () => {
+    render(<LohnApplicantProfileSection profile={profile()} bank={bank({ accountHolder: null, iban: null })} />);
+
+    expect(rowValue("Bank", "Kontoinhaber")).toBe("Nicht angegeben");
+    expect(rowValue("Bank", "IBAN")).toBe("Nicht angegeben");
+    expect(rowValue("Bank", "Bankname")).toBe("–");
+  });
+
+  test("the Bank card is read-only: the bank section is corrected through the existing Bankverbindung card, never twice", () => {
+    const edit = {
+      wrap: (section: string, node: React.ReactNode) => <div data-testid={`wrap-${section}`}>{node}</div>,
+      action: <button type="button">Bearbeiten</button>,
+    };
+    render(<LohnApplicantProfileSection profile={profile()} bank={bank()} edit={edit as never} />);
+
+    // Beschäftigung, Steuer and Versicherung are editable; the Bank card is not wrapped and has no button of its own
+    expect(screen.queryByTestId("wrap-bank")).toBeNull();
+    expect(within(card("Bank")).queryByRole("button", { name: "Bearbeiten" })).toBeNull();
+    expect(screen.getByTestId("wrap-tax")).toBeInTheDocument();
+  });
+});
+

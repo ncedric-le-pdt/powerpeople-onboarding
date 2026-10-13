@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+
+// The section is a Server Component that reads the server-only bank directory.
+vi.mock("server-only", () => ({}));
 import { render, screen } from "@testing-library/react";
 import { ApplicantBankSection } from "@/components/office/applicant-bank-section";
 import { buildOfficeApplicantDetail } from "../helpers/office-applicant-detail-fixture";
+import type { StoredBankIdentification } from "@/lib/bank/types";
 
 describe("ApplicantBankSection", () => {
   test("renders the 'Bank' heading, the account holder and the full IBAN in groups of four", () => {
@@ -37,4 +41,65 @@ describe("ApplicantBankSection", () => {
 
     expect(screen.getByRole("button", { name: "Bearbeiten" })).toBeInTheDocument();
   });
+
+  test("shows Kontoinhaber, IBAN, Bankname and BIC - identified live for an applicant saved before BANK-02", () => {
+    render(<ApplicantBankSection detail={buildOfficeApplicantDetail()} />);
+
+    expect(screen.getByText("Bankname")).toBeInTheDocument();
+    expect(screen.getByText("Commerzbank")).toBeInTheDocument();
+    expect(screen.getByText("BIC")).toBeInTheDocument();
+    expect(screen.getByText("COBADEFFXXX")).toBeInTheDocument();
+  });
+
+  test("shows the identification stored with the IBAN", () => {
+    const stored: StoredBankIdentification = {
+      status: "identified",
+      bankCode: "37040044",
+      bankName: "Commerzbank AG (as stored)",
+      bic: "COBADEFFXXX",
+      directoryVersion: "2026-06-08",
+      identifiedAt: "2026-07-01T10:00:00Z",
+    };
+    render(<ApplicantBankSection detail={buildOfficeApplicantDetail({ bankIdentification: stored })} />);
+
+    expect(screen.getByText("Commerzbank AG (as stored)")).toBeInTheDocument();
+  });
+
+  test("never shows the bank of a different IBAN: a stored identification that no longer matches is ignored", () => {
+    const stale: StoredBankIdentification = {
+      status: "identified",
+      bankCode: "12030000",
+      bankName: "Deutsche Kreditbank Berlin",
+      bic: "BYLADEM1001",
+      directoryVersion: "2026-09-07",
+      identifiedAt: "2026-10-01T10:00:00Z",
+    };
+    render(<ApplicantBankSection detail={buildOfficeApplicantDetail({ bankIdentification: stale })} />);
+
+    expect(screen.queryByText("Deutsche Kreditbank Berlin")).not.toBeInTheDocument();
+    expect(screen.getByText("Commerzbank")).toBeInTheDocument();
+  });
+
+  test("a bank without a published BIC says so; an unknown Bankleitzahl is neutral", () => {
+    const { rerender } = render(<ApplicantBankSection detail={buildOfficeApplicantDetail({ iban: "DE52600500090123456789" })} />);
+    expect(screen.getByText("Nicht veröffentlicht")).toBeInTheDocument();
+
+    rerender(<ApplicantBankSection detail={buildOfficeApplicantDetail({ iban: "DE37999999990123456789" })} />);
+    expect(screen.getByText("Bank nicht automatisch erkannt")).toBeInTheDocument();
+    expect(screen.queryByText("Nicht veröffentlicht")).not.toBeInTheDocument();
+  });
+
+  test("a foreign IBAN shows a neutral value and no invented bank", () => {
+    render(<ApplicantBankSection detail={buildOfficeApplicantDetail({ iban: "GB29NWBK60161331926819" })} />);
+
+    expect(screen.getByText("Nicht ermittelt (nur für deutsche IBANs)")).toBeInTheDocument();
+    expect(screen.queryByText("Commerzbank")).not.toBeInTheDocument();
+  });
+
+  test("without an IBAN the bank rows are neutral dashes", () => {
+    render(<ApplicantBankSection detail={buildOfficeApplicantDetail({ iban: null, accountHolder: null })} />);
+
+    expect(screen.getAllByText("–")).toHaveLength(2);
+  });
 });
+

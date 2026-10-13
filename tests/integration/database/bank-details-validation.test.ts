@@ -735,7 +735,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-01 mandatory account holder a
       });
     });
 
-    test("the migration added no CHECK constraint, column or trigger to applicant_profiles", async () => {
+    test("BANK-01 added no CHECK constraint on the holder/IBAN and no BIC or bank name column (BANK-02 adds the latter later, see bank-identification.test.ts)", async () => {
       const { rows: checks } = await pool.query(
         `select conname from pg_constraint
           where conrelid = 'public.applicant_profiles'::regclass and contype = 'c'
@@ -744,9 +744,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-01 mandatory account holder a
       expect(checks).toEqual([]);
       const { rows: columns } = await pool.query(
         `select column_name from information_schema.columns
-          where table_schema = 'public' and table_name = 'applicant_profiles' and column_name ~* '(bic|bank_name)'`,
+          where table_schema = 'public' and table_name = 'applicant_profiles' and column_name ~* '(bic|bank_name)'
+          order by column_name`,
       );
-      expect(columns).toEqual([]);
+      // BANK-02 (20261025100000) introduced exactly these two, derived from the stored IBAN by the server.
+      expect(columns).toEqual([{ column_name: "bank_name" }, { column_name: "bic" }]);
     });
   });
 });

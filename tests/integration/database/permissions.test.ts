@@ -56,6 +56,15 @@ const RPC_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
     },
   },
   {
+    name: "set_bank_identification",
+    args: {
+      p_applicant_id: ZERO_UUID, p_bank_code: null, p_bank_name: null, p_bic: null,
+      p_bank_lookup_status: "not_applicable", p_bank_directory_version: "2026-09-07",
+    },
+  },
+  { name: "office_get_applicant_bank", args: { p_applicant_id: ZERO_UUID, p_office_branch: "Mannheim" } },
+  { name: "lohn_get_applicant_bank", args: { p_lohn_user_id: ZERO_UUID, p_applicant_id: ZERO_UUID } },
+  {
     name: "update_additional_info",
     args: {
       p_applicant_id: ZERO_UUID, p_insurance_type: "gesetzlich", p_insurance_status: "self",
@@ -503,7 +512,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
   // from database default privileges, or lose SECURITY DEFINER / the
   // empty search_path.
   test.each([
-    "public.update_bank_details(uuid, text, text, text, text)",
+    "public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text)",
+    "public.set_bank_identification(uuid, text, text, text, text, text)",
+    "public.office_get_applicant_bank(uuid, public.branch_enum)",
+    "public.lohn_get_applicant_bank(uuid, uuid)",
     "public.assert_applicant_in_progress(uuid)",
     "public.office_get_applicant_detail(uuid, public.branch_enum)",
     "public.office_get_applicant_detail_v2(uuid, public.branch_enum)",

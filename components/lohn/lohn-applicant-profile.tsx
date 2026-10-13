@@ -11,11 +11,17 @@ import {
   NOT_SPECIFIED_LABEL,
 } from "@/lib/office/applicant-detail-labels";
 import type { LohnApplicantProfile } from "@/lib/lohn/applicant-profile-service";
+import type { LohnApplicantBank } from "@/lib/lohn/applicant-bank-service";
+import { bankNameLabel, bicLabel } from "@/lib/bank/types";
+import { resolveBankView } from "@/lib/bank/resolve";
+import { formatIbanForDisplay } from "@/lib/utils/iban";
 import type { StaffEditRenderer } from "@/components/staff-edit/renderer";
 import type { StaffSection } from "@/lib/staff-edit/field-registry";
 
 type LohnApplicantProfileProps = {
   profile: LohnApplicantProfile;
+  /** BANK-02: account holder, IBAN and bank identification; null when it could not be loaded. */
+  bank?: LohnApplicantBank | null;
   /** Staff Bearbeiten for the cards that map to an editable section. */
   edit?: StaffEditRenderer;
 };
@@ -91,10 +97,11 @@ function shortTermEmploymentRow(profile: LohnApplicantProfile): { label: string;
 // part of the Zvoove export and, for non-EU applicants, already shown
 // under Exportierte Daten (an EU applicant has no Aufenthalt information
 // anywhere on this page).
-export function LohnApplicantProfileSection({ profile, edit }: LohnApplicantProfileProps) {
+export function LohnApplicantProfileSection({ profile, bank = null, edit }: LohnApplicantProfileProps) {
   const status = profile.currentStatus;
   const hasEmployer = status === "employed" || status === "working_student";
   const shortTerm = shortTermEmploymentRow(profile);
+  const bankView = bank ? resolveBankView(bank.iban, bank.bankIdentification) : null;
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby="lohn-profile-heading">
@@ -161,6 +168,18 @@ export function LohnApplicantProfileSection({ profile, edit }: LohnApplicantProf
           <Row label={shortTerm.label} value={shortTerm.value} />
           <Row label="Frühestmöglicher Eintrittstermin" value={formatGermanDateOnly(profile.desiredStartDate)} />
         </ProfileCard>
+
+        {bank && bankView && (
+          // Read-only here: the IBAN and the account holder are corrected through Bearbeiten in the
+          // "Bankverbindung" comparison card above (same staff correction, same Lohn-after-export rule);
+          // a second Bearbeiten for the same section would duplicate it.
+          <ProfileCard id="bank" title="Bank">
+            <Row label="Kontoinhaber" value={displayValue(bank.accountHolder)} />
+            <Row label="IBAN" value={displayValue(formatIbanForDisplay(bank.iban))} />
+            <Row label="Bankname" value={bankNameLabel(bankView)} />
+            <Row label="BIC" value={bicLabel(bankView)} />
+          </ProfileCard>
+        )}
 
         <ProfileCard id="tax" title="Steuer" section="tax" edit={edit}>
           <Row label="Steuer-ID" value={displayValue(profile.taxId)} />
