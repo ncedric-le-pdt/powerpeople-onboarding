@@ -5,6 +5,9 @@ import type { AddressPayload } from "@/lib/onboarding/address-schema";
 import type { BankDetailsPayload } from "@/lib/onboarding/bank-details-schema";
 import type { EmploymentPayload } from "@/lib/onboarding/employment-schema";
 import type { AdditionalInfoPayload } from "@/lib/onboarding/additional-info-schema";
+import type { BankIdentification, StoredBankIdentification } from "@/lib/bank/types";
+import { toStoredBankIdentification } from "@/lib/bank/stored";
+import { toIdentificationRpcParams } from "@/lib/bank/resolve";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -226,6 +229,8 @@ export type BankDetailsDraft = {
   iban: string | null;
   taxId: string | null;
   socialSecurityNumber: string | null;
+  /** BANK-02: what was determined for the stored IBAN (all null for rows saved before BANK-02). */
+  bankIdentification: StoredBankIdentification;
 };
 
 /**
@@ -245,7 +250,9 @@ export async function loadBankDetailsDraft(
 
   const { data, error } = await supabase
     .from("applicant_profiles")
-    .select("account_holder, iban, tax_id, social_security_number")
+    .select(
+      "account_holder, iban, tax_id, social_security_number, bank_code, bank_name, bic, bank_lookup_status, bank_directory_version, bank_identified_at",
+    )
     .eq("applicant_id", applicantId)
     .maybeSingle();
 
@@ -265,6 +272,7 @@ export async function loadBankDetailsDraft(
     iban: data.iban,
     taxId: data.tax_id,
     socialSecurityNumber: data.social_security_number,
+    bankIdentification: toStoredBankIdentification(data),
   };
 }
 
@@ -284,6 +292,13 @@ export type SaveBankDetailsResult =
 export async function saveBankDetails(
   applicantId: string,
   payload: BankDetailsPayload,
+  /**
+   * BANK-02: the bank identification the SERVER derived from payload.iban
+   * (never taken from the browser). It is written in the same transaction as
+   * the IBAN; null stores none, so no old identification can outlive a changed
+   * IBAN.
+   */
+  identification: BankIdentification | null = null,
 ): Promise<SaveBankDetailsResult> {
   const supabase = createAdminClient();
 
@@ -293,6 +308,7 @@ export async function saveBankDetails(
     p_iban: payload.iban,
     p_tax_id: payload.taxId,
     p_social_security_number: payload.socialSecurityNumber,
+    ...toIdentificationRpcParams(identification),
   });
 
   if (error) {

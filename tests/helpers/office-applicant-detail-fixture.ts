@@ -1,4 +1,5 @@
 import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
+import { EMPTY_STORED_BANK_IDENTIFICATION } from "@/lib/bank/types";
 
 // Plain object factory (no server-only import — this is a component-test
 // fixture, not a service call) used by every components/office/applicant-*-section
@@ -58,6 +59,7 @@ export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDet
 
     accountHolder: "Anna Muster",
     iban: "DE89370400440532013000",
+    bankIdentification: EMPTY_STORED_BANK_IDENTIFICATION,
     taxId: "12345678901",
     socialSecurityNumber: "65170839J003",
 

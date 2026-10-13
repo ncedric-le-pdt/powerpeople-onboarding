@@ -7,6 +7,7 @@ import { LohnCrossCheck } from "@/components/lohn/lohn-cross-check";
 import { LohnDocumentsSection } from "@/components/lohn/lohn-documents-section";
 import { Card } from "@/components/ui/card";
 import { getLohnApplicantProfile } from "@/lib/lohn/applicant-profile-service";
+import { getLohnApplicantBank, toCrossCheckBank } from "@/lib/lohn/applicant-bank-service";
 import { buildCrossCheck } from "@/lib/lohn/cross-check";
 import {
   getLohnApplicantReview,
@@ -59,11 +60,12 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
   }
   const { review } = result;
 
-  const [documents, ppFields, profileResult, progressResult] = await Promise.all([
+  const [documents, ppFields, profileResult, progressResult, bankResult] = await Promise.all([
     getLohnReviewDocuments(user.userId, applicantId),
     fetchPpExportFields(applicantId),
     getLohnApplicantProfile(user.userId, applicantId),
     getLohnReviewProgress(user.userId, applicantId),
+    getLohnApplicantBank(user.userId, applicantId),
   ]);
 
   // Progress decides whether completion is offered; a failure throws to
@@ -121,7 +123,12 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
         </h2>
         {ppFields ? (
           <LohnCrossCheck
-            result={buildCrossCheck(ppFields, review.zvooveResourceType, profileResult.profile.isEuCitizen)}
+            result={buildCrossCheck(
+              ppFields,
+              review.zvooveResourceType,
+              profileResult.profile.isEuCitizen,
+              bankResult.status === "found" ? toCrossCheckBank(bankResult.bank) : undefined,
+            )}
             edit={editRenderer}
           />
         ) : (

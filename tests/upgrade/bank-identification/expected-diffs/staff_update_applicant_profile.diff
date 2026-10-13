@@ -1,0 +1,37 @@
+1c1
+< CREATE OR REPLACE FUNCTION public.staff_update_applicant_profile(p_actor_user_id uuid, p_actor_role text, p_applicant_id uuid, p_section text, p_values jsonb, p_expected_version timestamp with time zone)
+---
+> CREATE OR REPLACE FUNCTION public.staff_update_applicant_profile(p_actor_user_id uuid, p_actor_role text, p_applicant_id uuid, p_section text, p_values jsonb, p_expected_version timestamp with time zone, p_bank_code text DEFAULT NULL::text, p_bank_name text DEFAULT NULL::text, p_bic text DEFAULT NULL::text, p_bank_lookup_status text DEFAULT NULL::text, p_bank_directory_version text DEFAULT NULL::text)
+39a40,44
+>   end if;
+> 
+>   -- BANK-02: a server-derived bank identification can only accompany the bank section.
+>   if p_bank_lookup_status is not null and p_section <> 'bank' then
+>     raise exception 'invalid request' using errcode = 'P0004', hint = 'identification_not_applicable';
+441a447,472
+>     -- BANK-02: the bank identification the application derived from the NEW IBAN
+>     -- is stored in this same transaction, after the IBAN itself (the binding
+>     -- trigger has just cleared the identification of the old IBAN). It is only
+>     -- written for an IBAN change that really happens here, so an unauthorized
+>     -- call, a blocked or conflicting correction, or an invalid value never gets
+>     -- this far. An identification that cannot be stored (it violates the table's
+>     -- checks) must never block the correction: that sub-block is rolled back on
+>     -- its own and the IBAN is saved without identification. The binding trigger
+>     -- additionally drops one that does not describe the stored IBAN.
+>     if p_bank_lookup_status is not null and 'iban' = any (v_changed) then
+>       begin
+>         update public.applicant_profiles
+>         set
+>           bank_code = p_bank_code,
+>           bank_name = p_bank_name,
+>           bic = p_bic,
+>           bank_lookup_status = p_bank_lookup_status,
+>           bank_lookup_source = 'bundesbank_blz',
+>           bank_directory_version = p_bank_directory_version,
+>           bank_identified_at = now()
+>         where applicant_id = p_applicant_id;
+>       exception when check_violation then
+>         null;
+>       end;
+>     end if;
+> 

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BankDetailsForm } from "@/components/onboarding/bank-details-form";
-import { saveBankDetailsAction } from "@/app/onboarding/[resumeTokenId]/bank-tax/actions";
+import { lookupBankAction, saveBankDetailsAction } from "@/app/onboarding/[resumeTokenId]/bank-tax/actions";
 import type { BankDetailsFormValues } from "@/lib/onboarding/bank-details-schema";
 
 vi.mock("@/app/onboarding/[resumeTokenId]/bank-tax/actions", () => ({
   saveBankDetailsAction: vi.fn(),
+  lookupBankAction: vi.fn(),
 }));
 
 const pushMock = vi.fn();
@@ -16,6 +17,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 const mockedSaveAction = vi.mocked(saveBankDetailsAction);
+const mockedLookupAction = vi.mocked(lookupBankAction);
+
+// BANK-02: every test starts with a directory that knows the Commerzbank.
+beforeEach(() => {
+  mockedLookupAction.mockResolvedValue({ status: "identified", bankName: "Commerzbank", bic: "COBADEFFXXX" });
+});
 
 const RESUME_TOKEN_ID = "11111111-1111-4111-8111-111111111111";
 const VALID_IBAN = "DE89370400440532013000";

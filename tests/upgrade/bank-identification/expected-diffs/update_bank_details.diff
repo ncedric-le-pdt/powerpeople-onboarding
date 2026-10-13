@@ -1,0 +1,20 @@
+1c1
+< CREATE OR REPLACE FUNCTION public.update_bank_details(p_applicant_id uuid, p_account_holder text, p_iban text, p_tax_id text, p_social_security_number text)
+---
+> CREATE OR REPLACE FUNCTION public.update_bank_details(p_applicant_id uuid, p_account_holder text, p_iban text, p_tax_id text, p_social_security_number text, p_bank_code text DEFAULT NULL::text, p_bank_name text DEFAULT NULL::text, p_bic text DEFAULT NULL::text, p_bank_lookup_status text DEFAULT NULL::text, p_bank_directory_version text DEFAULT NULL::text)
+9a10,13
+>   -- BANK-02: the identification is written in the SAME statement as the IBAN
+>   -- it was derived from. Passing none (an older application build) stores
+>   -- none, so an old identification can never stay next to a new IBAN; the
+>   -- binding trigger additionally guards every other writer.
+15c19,26
+<     social_security_number = p_social_security_number
+---
+>     social_security_number = p_social_security_number,
+>     bank_code = case when p_bank_lookup_status is null then null else p_bank_code end,
+>     bank_name = case when p_bank_lookup_status is null then null else p_bank_name end,
+>     bic = case when p_bank_lookup_status is null then null else p_bic end,
+>     bank_lookup_status = p_bank_lookup_status,
+>     bank_lookup_source = case when p_bank_lookup_status is null then null else 'bundesbank_blz' end,
+>     bank_directory_version = case when p_bank_lookup_status is null then null else p_bank_directory_version end,
+>     bank_identified_at = case when p_bank_lookup_status is null then null else now() end

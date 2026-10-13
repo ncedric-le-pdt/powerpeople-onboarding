@@ -3,24 +3,29 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   bankDetailsSchema,
   type BankDetailsFormValues,
 } from "@/lib/onboarding/bank-details-schema";
 import { saveBankDetailsAction } from "@/app/onboarding/[resumeTokenId]/bank-tax/actions";
+import { BankIdentificationNotice } from "@/components/onboarding/bank-identification-notice";
+import { useBankIdentification, type BankLookupSeed } from "@/components/onboarding/use-bank-identification";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 
 type BankDetailsFormProps = {
   resumeTokenId: string;
   initialValues: BankDetailsFormValues;
+  /** BANK-02: the bank of an already saved IBAN, so it shows without a lookup request. */
+  initialBankLookup?: BankLookupSeed | null;
 };
 
 export function BankDetailsForm({
   resumeTokenId,
   initialValues,
+  initialBankLookup = null,
 }: BankDetailsFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
@@ -28,11 +33,17 @@ export function BankDetailsForm({
   const {
     register,
     handleSubmit,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<BankDetailsFormValues>({
     resolver: zodResolver(bankDetailsSchema),
     defaultValues: initialValues,
   });
+
+  // BANK-02: purely informational. The identification shown here is looked up
+  // by Bankleitzahl; saving derives it again on the server from the IBAN.
+  const ibanValue = useWatch({ control, name: "iban" });
+  const bankDisplay = useBankIdentification(resumeTokenId, ibanValue ?? "", initialBankLookup);
 
   const onSubmit = async (data: BankDetailsFormValues) => {
     setServerError(null);
@@ -66,6 +77,8 @@ export function BankDetailsForm({
         disabled={isSubmitting}
         {...register("iban")}
       />
+
+      <BankIdentificationNotice display={bankDisplay} />
 
       <Input
         label="Steuer-ID"

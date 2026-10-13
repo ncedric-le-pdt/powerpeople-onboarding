@@ -2,6 +2,8 @@ import "server-only";
 import { toDocumentSide } from "@/lib/onboarding/document-sides";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Branch } from "@/lib/data/branches";
+import { EMPTY_STORED_BANK_IDENTIFICATION, type StoredBankIdentification } from "@/lib/bank/types";
+import { toStoredBankIdentification, type BankIdentificationRow } from "@/lib/bank/stored";
 import {
   DOCUMENT_REQUIREMENT_DEFINITIONS,
   deriveApplicableDocumentRequirements,
@@ -93,6 +95,13 @@ export type OfficeApplicantDetail = {
    * Änderungsverlauf stores them masked only.
    */
   iban: string | null;
+  /**
+   * BANK-02: the bank identification stored for the IBAN above (bank name,
+   * BIC, how and with which Bundesbank directory it was determined). All null
+   * for applicants saved before BANK-02; render it through resolveBankView
+   * (lib/bank/resolve.ts), never directly.
+   */
+  bankIdentification: StoredBankIdentification;
   taxId: string | null;
   /**
    * The full, unmasked value (Ticket P1-A2): authorized Office staff need
@@ -274,6 +283,8 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
 
     accountHolder: row.account_holder,
     iban: row.iban,
+    // Filled in by getOfficeApplicantDetail from office_get_applicant_bank.
+    bankIdentification: EMPTY_STORED_BANK_IDENTIFICATION,
     taxId: row.tax_id,
     socialSecurityNumber: row.social_security_number,
 
@@ -339,7 +350,7 @@ export async function getOfficeApplicantDetail(
 ): Promise<OfficeApplicantDetailResult> {
   const supabase = createAdminClient();
 
-  const [detailResult, documentsResult] = await Promise.all([
+  const [detailResult, documentsResult, bankResult] = await Promise.all([
     // T3: _v2 is the T1 superset of office_get_applicant_detail (same
     // signature, branch check and P0002/P0004 behavior, plus the ten
     // employment columns). iban/tax_id arrive raw and are shown in full
@@ -349,6 +360,11 @@ export async function getOfficeApplicantDetail(
       p_office_branch: officeBranch,
     }),
     supabase.rpc("office_get_applicant_documents", {
+      p_applicant_id: applicantId,
+      p_office_branch: officeBranch,
+    }),
+    // BANK-02: same branch check as the two calls above.
+    supabase.rpc("office_get_applicant_bank", {
       p_applicant_id: applicantId,
       p_office_branch: officeBranch,
     }),
@@ -384,7 +400,20 @@ export async function getOfficeApplicantDetail(
   }
 
   const documentRows = (documentsResult.data ?? []) as OfficeGetApplicantDocumentsRpcRow[];
-  const mappedDetail = mapDetailRow(detailRow);
+  // The bank identification is an enrichment of the bank section: if it cannot
+  // be read (for example an application build newer than the database), the
+  // page still renders and the bank is identified live from the IBAN instead.
+  if (bankResult.error) {
+    console.error("Failed to load office applicant bank identification", {
+      code: bankResult.error.code ?? "UNKNOWN",
+    });
+  }
+  const bankRows = bankResult.error ? null : (bankResult.data as BankIdentificationRow[] | null);
+
+  const mappedDetail = {
+    ...mapDetailRow(detailRow),
+    bankIdentification: toStoredBankIdentification(bankRows?.[0]),
+  };
 
   // Mannheim pilot ticket (Office document visibility cleanup): a row
   // stays visible only when it's currently applicable to this applicant

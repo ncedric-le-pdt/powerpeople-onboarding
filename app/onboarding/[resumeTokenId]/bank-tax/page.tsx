@@ -5,6 +5,7 @@ import { BankDetailsForm } from "@/components/onboarding/bank-details-form";
 import { getStepById } from "@/lib/onboarding/steps";
 import { loadBankDetailsDraft } from "@/lib/applicants/profile-service";
 import type { BankDetailsFormValues } from "@/lib/onboarding/bank-details-schema";
+import { initialBankLookupSeed } from "@/lib/bank/resolve";
 
 export const metadata: Metadata = {
   title: "Bank- und Steuerangaben | PowerPeople",
@@ -49,6 +50,10 @@ export default async function BankTaxPage({
       <BankDetailsForm
         resumeTokenId={resumeTokenId}
         initialValues={initialValues}
+        initialBankLookup={initialBankLookupSeed(
+          draft?.iban ?? null,
+          draft?.bankIdentification ?? null,
+        )}
       />
     </OnboardingShell>
   );

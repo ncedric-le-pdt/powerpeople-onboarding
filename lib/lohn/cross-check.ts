@@ -20,6 +20,13 @@ import { formatGenderLabel, formatMaritalStatusLabel } from "@/lib/office/applic
  *     empty in PowerPeople, or no proven mapping, e.g. gender "Keine
  *     Angabe").
  *
+ * The one exception is the Bankverbindung group: when the caller passes the
+ * applicant's bank details (BANK-02) it also lists Kontoinhaber, Bankname and BIC
+ * so that Lohn has the complete banking information in ONE card next to the
+ * IBAN. Those three rows are informational: the export never writes them, so
+ * their `sent` is always null and their note says so. Without that argument the
+ * group is exactly the export comparison it always was.
+ *
  * The Aufenthalt (work permit) comparison only applies to explicitly
  * non-EU applicants (isEuCitizen === false). For an EU applicant and for a
  * still-undetermined (NULL) one the whole group is omitted, matching the
@@ -40,6 +47,17 @@ export type CrossCheckGroup = {
   title: string;
   rows: CrossCheckRow[];
 };
+
+/** Banking details that are shown in the Bankverbindung group but never exported (BANK-02). */
+export type CrossCheckBank = {
+  accountHolder: string | null;
+  /** Identified bank name, or the neutral wording for "not identified"; null when there is nothing to show. */
+  bankName: string | null;
+  /** BIC, or the neutral wording; null when there is nothing to show. */
+  bic: string | null;
+};
+
+export const NOT_EXPORTED_NOTE = "Wird nicht an Zvoove übertragen.";
 
 export type CrossCheckResult = {
   groups: CrossCheckGroup[];
@@ -69,6 +87,7 @@ export function buildCrossCheck(
   pp: PpExportFields,
   resourceType: "candidate" | "employee" | null,
   isEuCitizen: boolean | null,
+  bank?: CrossCheckBank,
 ): CrossCheckResult {
   const built = buildCanonicalTargets(pp);
   const targets: CanonicalTargets = built.success ? built.targets : {};
@@ -146,7 +165,16 @@ export function buildCrossCheck(
     {
       key: "bank",
       title: "Bankverbindung",
-      rows: [{ label: "IBAN", powerpeople: groupIban(clean(pp.iban)), sent: groupIban(targets.iban ?? null) }],
+      rows: [
+        ...(bank ? [{ label: "Kontoinhaber", powerpeople: clean(bank.accountHolder), sent: null, note: NOT_EXPORTED_NOTE }] : []),
+        { label: "IBAN", powerpeople: groupIban(clean(pp.iban)), sent: groupIban(targets.iban ?? null) },
+        ...(bank
+          ? [
+              { label: "Bankname", powerpeople: bank.bankName, sent: null, note: NOT_EXPORTED_NOTE },
+              { label: "BIC", powerpeople: bank.bic, sent: null, note: NOT_EXPORTED_NOTE },
+            ]
+          : []),
+      ],
     },
   ];
 

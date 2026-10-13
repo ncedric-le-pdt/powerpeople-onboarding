@@ -1,5 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { identifyBankFromIban } from "@/lib/bank/directory";
+import { toIdentificationRpcParams } from "@/lib/bank/resolve";
 import { berlinToday, berlinYear } from "@/lib/utils/berlin-date";
 import {
   STAFF_SECTION_FIELDS,
@@ -220,6 +222,16 @@ export async function saveStaffSection(
   );
   if (!validation.ok) return { success: false, kind: "validation", fieldErrors: validation.fieldErrors };
 
+  // BANK-02: a corrected IBAN travels with the bank identification the SERVER
+  // derives from it, into the same authorized, audited database transaction -
+  // there is no second write that could fail, race or go stale. The database
+  // ignores it unless the IBAN really changes, and drops one that does not
+  // describe the stored IBAN. Nothing here comes from the browser.
+  const bankIdentification =
+    section === "bank" && typeof validation.values.iban === "string"
+      ? toIdentificationRpcParams(identifyBankFromIban(validation.values.iban))
+      : {};
+
   const { data, error } = await supabase.rpc("staff_update_applicant_profile", {
     p_actor_user_id: actor.userId,
     p_actor_role: actor.role,
@@ -227,6 +239,7 @@ export async function saveStaffSection(
     p_section: section,
     p_values: validation.values,
     p_expected_version: version,
+    ...bankIdentification,
   });
 
   if (error) {
@@ -254,6 +267,7 @@ export async function saveStaffSection(
   }
 
   const changedKeys = row.changed_fields ?? [];
+
   return {
     success: true,
     outcome: row.outcome,
