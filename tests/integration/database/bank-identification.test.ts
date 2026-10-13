@@ -14,7 +14,7 @@ import {
   exportApplicant,
   getEditState,
   listChanges,
-  saveSection,
+  staffUpdateParams,
 } from "../../helpers/staff-edit-fixtures";
 
 // BANK-02: persisted bank identification (20261025100000_bank_identification.sql).
@@ -487,99 +487,248 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-02 bank identification", { ti
   });
 
   // -----------------------------------------------------------------------
-  // Staff corrections: who may edit, and re-identification after a correction
+  // Staff corrections: ONE authorized, audited transaction
   // -----------------------------------------------------------------------
-  describe("staff corrections (existing lifecycle rules, unchanged)", () => {
-    test("Office before the export: a corrected IBAN clears the old identification immediately and set_bank_identification stores the new one", async () => {
-      const id = await submitted();
-      await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(COMMERZBANK) });
-      expect(await stored(id)).toMatchObject(COMMERZBANK);
+  describe("staff corrections: IBAN and bank identification in one authorized transaction", () => {
+    type Actor = { userId: string; role: "office" | "lohn" };
 
-      const result = await saveSection(client, office, id, "bank", { iban: DKB_IBAN }, pool);
-
-      expect(result.outcome).toBe("saved");
-      expect(await stored(id)).toMatchObject({ iban: DKB_IBAN, ...NONE }); // never the old bank, not even for an instant
-
-      expect(expectRpcSuccess(await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(DKB) }))).toBe("identified");
-      expect(await stored(id)).toMatchObject({ iban: DKB_IBAN, ...DKB });
-    });
-
-    test("a correction of only the account holder keeps the identification", async () => {
-      const id = await submitted();
-      await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(COMMERZBANK) });
-
-      const result = await saveSection(client, office, id, "bank", { account_holder: "Erika Neumann" }, pool);
-
-      expect(result.outcome).toBe("saved");
-      expect(await stored(id)).toMatchObject({ iban: COMMERZBANK_IBAN, ...COMMERZBANK });
-    });
-
-    test("Office cannot edit after the export, Lohn cannot before it - and a refused edit leaves the identification untouched", async () => {
-      const id = await submitted();
-      await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(COMMERZBANK) });
-
-      // before the export Lohn is outside its population
-      const lohnBefore = await callStaffUpdate(client, {
-        actorUserId: lohn.userId,
-        role: "lohn",
-        applicantId: id,
-        section: "bank",
-        values: { account_holder: "Erika Mustermann", iban: DKB_IBAN },
-        version: "2026-01-01T00:00:00+00:00",
+    /** The application's call: the correction with the identification derived on the server. */
+    async function correct(
+      actor: Actor,
+      applicantId: string,
+      values: Record<string, unknown>,
+      id: Identification | null,
+      version?: string,
+    ) {
+      const expectedVersion = version ?? (await getEditState(client, actor.userId, actor.role, applicantId)).version;
+      return client.rpc("staff_update_applicant_profile", {
+        ...staffUpdateParams({ actorUserId: actor.userId, role: actor.role, applicantId, section: "bank", values, version: expectedVersion }),
+        ...identificationParams(id),
       });
-      expect(lohnBefore.error).not.toBeNull();
-      expect(await stored(id)).toMatchObject({ iban: COMMERZBANK_IBAN, ...COMMERZBANK });
+    }
 
-      await exportApplicant(client, id, office.userId);
+    const bankValues = (iban: string, holder = "Max Mustermann") => ({ account_holder: holder, iban });
 
-      const officeAfter = await saveSection(client, office, id, "bank", { iban: DKB_IBAN }, pool);
-      expect(officeAfter.outcome).toBe("blocked");
-      expect(await stored(id)).toMatchObject({ iban: COMMERZBANK_IBAN, ...COMMERZBANK });
+    async function identifiedSubmitted(id: Identification = COMMERZBANK): Promise<string> {
+      const applicantId = await submitted();
+      await client.rpc("set_bank_identification", { p_applicant_id: applicantId, ...identificationParams(id) });
+      return applicantId;
+    }
+
+    async function snapshot(applicantId: string) {
+      return { row: await stored(applicantId), events: await countEvents(pool, applicantId) };
+    }
+
+    test("Office before the export: the corrected IBAN and its identification are saved together; the old bank is never visible", async () => {
+      const id = await identifiedSubmitted();
+      const events = await countEvents(pool, id);
+
+      const rows = expectRpcSuccess(await correct(office, id, bankValues(DKB_IBAN), DKB)) as Array<{ outcome: string; changed_fields: string[] }>;
+
+      expect(rows[0]).toMatchObject({ outcome: "saved", changed_fields: ["iban"] });
+      expect(await stored(id)).toMatchObject({ iban: DKB_IBAN, ...DKB, source: "bundesbank_blz" });
+      expect(await countEvents(pool, id)).toBe(events + 1);
     });
 
-    test("Lohn after the export: a corrected IBAN is saved and the old identification is cleared; the new one can then be stored", async () => {
-      const id = await submitted();
-      await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(COMMERZBANK) });
+    test("Lohn after the export: the same single call", async () => {
+      const id = await identifiedSubmitted();
       await exportApplicant(client, id, office.userId);
 
-      const result = await saveSection(client, lohn, id, "bank", { iban: ING_IBAN }, pool);
+      const rows = expectRpcSuccess(await correct(lohn, id, bankValues(ING_IBAN), ING)) as Array<{ outcome: string }>;
 
-      expect(result.outcome).toBe("saved");
-      expect(await stored(id)).toMatchObject({ iban: ING_IBAN, ...NONE });
-      expect(expectRpcSuccess(await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(ING) }))).toBe("identified");
+      expect(rows[0].outcome).toBe("saved");
       expect(await stored(id)).toMatchObject({ iban: ING_IBAN, ...ING });
     });
 
-    test("a correction in between makes a late identification harmless: it is not persisted for the wrong IBAN", async () => {
-      const id = await submitted();
-      await saveSection(client, office, id, "bank", { iban: DKB_IBAN }, pool);
-      await saveSection(client, office, id, "bank", { iban: ING_IBAN }, pool);
+    test("an unknown bank and a foreign IBAN are corrected and stored with their neutral identification", async () => {
+      const id = await identifiedSubmitted();
+      expectRpcSuccess(await correct(office, id, bankValues(UNKNOWN_BLZ_IBAN), UNKNOWN));
+      expect(await stored(id)).toMatchObject({ iban: UNKNOWN_BLZ_IBAN, ...UNKNOWN });
 
-      // the identification for the FIRST correction arrives late
+      expectRpcSuccess(await correct(office, id, bankValues(FOREIGN_IBAN), FOREIGN));
+      expect(await stored(id)).toMatchObject({ iban: FOREIGN_IBAN, ...FOREIGN });
+    });
+
+    test("an old application build (the six-argument call) corrects the IBAN and stores no identification - never the old bank", async () => {
+      const id = await identifiedSubmitted();
+      const state = await getEditState(client, office.userId, "office", id);
+
+      const rows = expectRpcSuccess(
+        await callStaffUpdate(client, { actorUserId: office.userId, role: "office", applicantId: id, section: "bank", values: bankValues(DKB_IBAN), version: state.version }),
+      ) as Array<{ outcome: string }>;
+
+      expect(rows[0].outcome).toBe("saved");
+      expect(await stored(id)).toMatchObject({ iban: DKB_IBAN, ...NONE });
+    });
+
+    test.each([
+      ["Office after the export", async (id: string) => correct(office, id, bankValues(DKB_IBAN), DKB, "2026-01-01T00:00:00+00:00"), "exported"],
+      ["Lohn before the export", async (id: string) => correct(lohn, id, bankValues(DKB_IBAN), DKB, "2026-01-01T00:00:00+00:00"), "not_exported"],
+    ])("%s: refused, and neither the IBAN, the holder, the identification nor the history changes", async (_label, attempt, when) => {
+      const id = await identifiedSubmitted();
+      if (when === "exported") await exportApplicant(client, id, office.userId);
+      const before = await snapshot(id);
+
+      const result = await attempt(id);
+
+      if (when === "exported") {
+        const rows = expectRpcSuccess(result) as Array<{ outcome: string; block_reason: string }>;
+        expect(rows[0]).toMatchObject({ outcome: "blocked", block_reason: "exported_locked" });
+      } else {
+        expectRpcError(result, "P0002");
+      }
+      expect(await snapshot(id)).toEqual(before);
+    });
+
+    test("another branch's staff, a wrong role for the id, and anon change nothing", async () => {
+      const id = await identifiedSubmitted();
+      await exportApplicant(client, id, office.userId);
+      const before = await snapshot(id);
+      const version = (await getEditState(client, lohn.userId, "lohn", id)).version;
+
+      expectRpcError(await correct(otherBranchLohn, id, bankValues(DKB_IBAN), DKB, version), "P0002");
+      expectRpcError(await correct({ userId: office.userId, role: "lohn" }, id, bankValues(DKB_IBAN), DKB, version), "42501");
+      expectPermissionDenied(
+        await createTestAnonClient().rpc("staff_update_applicant_profile", {
+          ...staffUpdateParams({ actorUserId: lohn.userId, role: "lohn", applicantId: id, section: "bank", values: bankValues(DKB_IBAN), version }),
+          ...identificationParams(DKB),
+        }),
+      );
+
+      expect(await snapshot(id)).toEqual(before);
+    });
+
+    test("an invalid IBAN is refused (P0004) and nothing is half-saved: no new IBAN, no new identification, no history", async () => {
+      const id = await identifiedSubmitted();
+      const before = await snapshot(id);
+
+      expectRpcError(await correct(office, id, bankValues("DE89370400440532013001"), DKB), "P0004");
+      expectRpcError(await correct(office, id, bankValues(DKB_IBAN, "   "), DKB), "P0004");
+
+      expect(await snapshot(id)).toEqual(before);
+    });
+
+    test("a stale form (version conflict) is rejected without touching the identification", async () => {
+      const id = await identifiedSubmitted();
+      const staleVersion = (await getEditState(client, office.userId, "office", id)).version;
+      expectRpcSuccess(await correct(office, id, bankValues(ING_IBAN), ING)); // a newer correction wins
+      const before = await snapshot(id);
+
+      const rows = expectRpcSuccess(await correct(office, id, bankValues(DKB_IBAN), DKB, staleVersion)) as Array<{ outcome: string }>;
+
+      expect(rows[0].outcome).toBe("conflict");
+      expect(await snapshot(id)).toEqual(before);
+      expect(await stored(id)).toMatchObject({ iban: ING_IBAN, ...ING });
+    });
+
+    test("an identification that belongs to a different IBAN (a stale result) is dropped; the correction itself is saved", async () => {
+      const id = await identifiedSubmitted();
+
+      const rows = expectRpcSuccess(await correct(office, id, bankValues(DKB_IBAN), COMMERZBANK)) as Array<{ outcome: string }>;
+
+      expect(rows[0].outcome).toBe("saved");
+      expect(await stored(id)).toMatchObject({ iban: DKB_IBAN, ...NONE });
+    });
+
+    test.each([
+      ["a bank name missing for 'identified'", { ...DKB, bank_name: null }],
+      ["a malformed BIC", { ...DKB, bic: "not-a-bic" }],
+      ["a malformed directory version", { ...DKB, version: "latest" }],
+      ["an unknown status", { ...DKB, status: "guessed" }],
+    ])("an identification that cannot be stored (%s) never blocks the correction: the IBAN is saved without identification", async (_label, bad) => {
+      const id = await identifiedSubmitted();
+
+      const rows = expectRpcSuccess(await correct(office, id, bankValues(DKB_IBAN), bad)) as Array<{ outcome: string }>;
+
+      expect(rows[0].outcome).toBe("saved");
+      expect(await stored(id)).toMatchObject({ iban: DKB_IBAN, ...NONE });
+    });
+
+    test("an identification is refused for any other section (P0004) and nothing changes", async () => {
+      const id = await identifiedSubmitted();
+      const before = await snapshot(id);
+      const state = await getEditState(client, office.userId, "office", id);
+
+      const result = await client.rpc("staff_update_applicant_profile", {
+        ...staffUpdateParams({ actorUserId: office.userId, role: "office", applicantId: id, section: "tax", values: { tax_id: null }, version: state.version }),
+        ...identificationParams(DKB),
+      });
+
+      expect(expectRpcError(result, "P0004").hint).toBe("identification_not_applicable");
+      expect(await snapshot(id)).toEqual(before);
+    });
+
+    test("correcting only the account holder keeps the stored identification untouched (same timestamp)", async () => {
+      const id = await identifiedSubmitted();
+      const before = await stored(id);
+
+      const rows = expectRpcSuccess(await correct(office, id, bankValues(COMMERZBANK_IBAN, "Erika Neumann"), DKB)) as Array<{ outcome: string; changed_fields: string[] }>;
+
+      expect(rows[0]).toMatchObject({ outcome: "saved", changed_fields: ["account_holder"] });
+      const after = await stored(id);
+      expect(after).toMatchObject({ iban: COMMERZBANK_IBAN, ...COMMERZBANK });
+      expect(after.identified_at).toEqual(before.identified_at);
+    });
+
+    test("saving the section without any change is 'no_change' and never rewrites the identification", async () => {
+      const id = await identifiedSubmitted();
+      const before = await snapshot(id);
+
+      const rows = expectRpcSuccess(await correct(office, id, bankValues(COMMERZBANK_IBAN), DKB)) as Array<{ outcome: string }>;
+
+      expect(rows[0].outcome).toBe("no_change");
+      expect(await snapshot(id)).toEqual(before);
+    });
+
+    test("a correction within the same Bankleitzahl keeps a valid identification and records the new account", async () => {
+      const id = await identifiedSubmitted();
+      expectRpcSuccess(await correct(office, id, bankValues(COMMERZBANK_OTHER_ACCOUNT), COMMERZBANK));
+      expect(await stored(id)).toMatchObject({ iban: COMMERZBANK_OTHER_ACCOUNT, ...COMMERZBANK });
+    });
+
+    test("concurrent corrections: exactly one wins, the other is a conflict, and the identification belongs to the winner's IBAN", async () => {
+      for (let round = 0; round < 3; round += 1) {
+        const id = await identifiedSubmitted();
+        const version = (await getEditState(client, office.userId, "office", id)).version;
+
+        const [a, b] = await Promise.all([
+          correct(office, id, bankValues(DKB_IBAN), DKB, version),
+          correct(office, id, bankValues(ING_IBAN), ING, version),
+        ]);
+
+        const outcomes = [a, b].map((r) => (expectRpcSuccess(r) as Array<{ outcome: string }>)[0].outcome).sort();
+        expect(outcomes).toEqual(["conflict", "saved"]);
+        const row = await stored(id);
+        expect(row).toMatchObject(row.iban === DKB_IBAN ? DKB : ING);
+        expect(row.iban === DKB_IBAN || row.iban === ING_IBAN).toBe(true);
+        expect(await countEvents(pool, id)).toBe(1);
+      }
+    });
+
+    test("an identification arriving late for an IBAN that has since been corrected again is never stored (set_bank_identification)", async () => {
+      const id = await identifiedSubmitted();
+      expectRpcSuccess(await correct(office, id, bankValues(DKB_IBAN), DKB));
+      expectRpcSuccess(await correct(office, id, bankValues(ING_IBAN), ING));
+
       const late = await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(DKB) });
 
       expect(late.data).toBeNull();
-      expect(await stored(id)).toMatchObject({ iban: ING_IBAN, ...NONE });
+      expect(await stored(id)).toMatchObject({ iban: ING_IBAN, ...ING });
     });
 
-    test("audit: the correction history records the IBAN change (masked) and never the bank identification; identifying writes no history", async () => {
-      const id = await submitted();
-      await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(COMMERZBANK) });
-      const eventsBefore = await countEvents(pool, id);
+    test("audit: one event per saved correction lists only the changed holder/IBAN fields (IBAN masked) and never the bank identification", async () => {
+      const id = await identifiedSubmitted();
 
-      await saveSection(client, office, id, "bank", { iban: DKB_IBAN }, pool);
-      expect(await countEvents(pool, id)).toBe(eventsBefore + 1);
-
-      await client.rpc("set_bank_identification", { p_applicant_id: id, ...identificationParams(DKB) });
-      expect(await countEvents(pool, id)).toBe(eventsBefore + 1); // identification adds no event
+      expectRpcSuccess(await correct(office, id, bankValues(DKB_IBAN), DKB));
+      expectRpcSuccess(await correct(office, id, bankValues(DKB_IBAN, "Erika Neumann"), DKB));
 
       const history = await listChanges(client, office.userId, "office", id);
-      const keys = history.flatMap((event) => event.fields.map((field) => field.field_key));
-      expect(keys).toEqual(["iban"]);
+      expect(history).toHaveLength(2);
+      expect(history.map((event) => event.fields.map((field) => field.field_key)).sort()).toEqual([["account_holder"], ["iban"]]);
       const text = JSON.stringify(history);
       expect(text).not.toContain(COMMERZBANK_IBAN);
       expect(text).not.toContain(DKB_IBAN);
-      expect(text).not.toMatch(/Commerzbank|Deutsche Kreditbank|COBADEFFXXX|BYLADEM1001|bank_name|bank_code/);
+      expect(text).not.toMatch(/Commerzbank|Deutsche Kreditbank|COBADEFFXXX|BYLADEM1001|bank_name|bank_code|bic/i);
     });
 
     test("edit state is unchanged: Office may edit before the export and Lohn after it", async () => {
@@ -622,7 +771,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-02 bank identification", { ti
       expect(await stored(id)).toMatchObject({ ...COMMERZBANK });
     });
 
-    test("EXECUTE: service_role only on every new or replaced function; the binding trigger function is not callable by clients", async () => {
+    test("EXECUTE: service_role only on every new or replaced function; the internal binding functions are not callable by clients", async () => {
       const { rows } = await pool.query(
         `select p.oid::regprocedure::text as sig,
                 has_function_privilege('service_role', p.oid, 'EXECUTE') as service_role,
@@ -632,21 +781,34 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-02 bank identification", { ti
                 p.proconfig as config
            from pg_proc p
           where p.pronamespace = 'public'::regnamespace
-            and p.proname in ('update_bank_details', 'set_bank_identification', 'office_get_applicant_bank', 'lohn_get_applicant_bank', 'internal_applicant_profiles_bank_binding')
+            and p.proname in ('update_bank_details', 'set_bank_identification', 'office_get_applicant_bank', 'lohn_get_applicant_bank', 'internal_applicant_profiles_bank_binding', 'internal_bank_identification_describes_iban')
           order by p.proname`,
       );
-      expect(rows).toHaveLength(5);
+      expect(rows).toHaveLength(6);
       for (const row of rows) {
         expect(row.anon, row.sig).toBe(false);
         expect(row.authenticated, row.sig).toBe(false);
-        if (row.sig.includes("internal_applicant_profiles_bank_binding")) {
-          expect(row.security_definer).toBe(false); // plain trigger function, runs as the writer
+        if (row.sig.includes("internal_applicant_profiles_bank_binding") || row.sig.includes("internal_bank_identification_describes_iban")) {
+          expect(row.security_definer).toBe(false); // plain helper/trigger function, runs as the caller
         } else {
           expect(row.service_role, row.sig).toBe(true);
           expect(row.security_definer, row.sig).toBe(true);
           expect(row.config, row.sig).toEqual(['search_path=""']);
         }
       }
+    });
+
+    test("the replaced staff_update_applicant_profile keeps its privileges: service_role only, SECURITY DEFINER, empty search_path, one signature", async () => {
+      const { rows } = await pool.query(
+        `select p.oid::regprocedure::text as sig, p.prosecdef, p.proconfig,
+                has_function_privilege('service_role', p.oid, 'EXECUTE') as service_role,
+                has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+                has_function_privilege('authenticated', p.oid, 'EXECUTE') as authenticated,
+                exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0) as public_execute
+           from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'staff_update_applicant_profile'`,
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ prosecdef: true, proconfig: ['search_path=""'], service_role: true, anon: false, authenticated: false, public_execute: false });
     });
 
     test("anon and authenticated cannot read the identification columns, directly or through PostgREST", async () => {

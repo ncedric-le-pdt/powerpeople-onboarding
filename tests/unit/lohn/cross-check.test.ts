@@ -190,3 +190,52 @@ describe("buildCrossCheck", () => {
     expect(row(empty, "IBAN")).toMatchObject({ powerpeople: null, sent: null });
   });
 });
+
+describe("buildCrossCheck - banking rows (BANK-02)", () => {
+  const BANK = { accountHolder: "Anna Muster", bankName: "Commerzbank", bic: "COBADEFFXXX" };
+
+  test("without bank details the Bankverbindung group is exactly the export comparison it always was", () => {
+    const group = buildCrossCheck(FIELDS, "candidate", false).groups.find((g) => g.key === "bank")!;
+    expect(group.rows.map((r) => r.label)).toEqual(["IBAN"]);
+  });
+
+  test("with bank details ONE group holds Kontoinhaber, IBAN, Bankname and BIC, in that order", () => {
+    const result = buildCrossCheck(FIELDS, "candidate", false, BANK);
+    expect(result.groups.filter((g) => g.key === "bank")).toHaveLength(1);
+    const group = result.groups.find((g) => g.key === "bank")!;
+    expect(group.title).toBe("Bankverbindung");
+    expect(group.rows.map((r) => r.label)).toEqual(["Kontoinhaber", "IBAN", "Bankname", "BIC"]);
+    // the IBAN is in exactly one row of the whole comparison
+    expect(result.groups.flatMap((g) => g.rows).filter((r) => r.label === "IBAN")).toHaveLength(1);
+  });
+
+  test("the IBAN row keeps comparing PowerPeople with what the export sends", () => {
+    const iban = row(buildCrossCheck(FIELDS, "candidate", false, BANK), "IBAN");
+    expect(iban).toMatchObject({ powerpeople: "DE89 3704 0044 0532 0130 00", sent: "DE89 3704 0044 0532 0130 00" });
+    expect(iban.note).toBeUndefined();
+  });
+
+  test("holder, bank name and BIC are informational: never sent, and the note says so", () => {
+    const result = buildCrossCheck(FIELDS, "candidate", false, BANK);
+    for (const [label, value] of [["Kontoinhaber", "Anna Muster"], ["Bankname", "Commerzbank"], ["BIC", "COBADEFFXXX"]] as const) {
+      expect(row(result, label)).toEqual({ label, powerpeople: value, sent: null, note: "Wird nicht an Zvoove übertragen." });
+    }
+  });
+
+  test("neutral values pass through unchanged and nothing is invented", () => {
+    const result = buildCrossCheck(FIELDS, "candidate", false, { accountHolder: null, bankName: "Bank nicht automatisch erkannt", bic: "–" });
+    expect(row(result, "Kontoinhaber").powerpeople).toBeNull();
+    expect(row(result, "Bankname").powerpeople).toBe("Bank nicht automatisch erkannt");
+    const none = buildCrossCheck(FIELDS, "candidate", false, { accountHolder: "A", bankName: null, bic: null });
+    expect(row(none, "Bankname").powerpeople).toBeNull();
+  });
+
+  test("the bank details never change what is exported or when the export is blocked", () => {
+    const without = buildCrossCheck(FIELDS, "candidate", false);
+    const withBank = buildCrossCheck(FIELDS, "candidate", false, BANK);
+    expect(withBank.exportBlocked).toBe(without.exportBlocked);
+    const rowsOf = (r: typeof without) => r.groups.filter((g) => g.key !== "bank");
+    expect(rowsOf(withBank)).toEqual(rowsOf(without));
+    expect(row(buildCrossCheck({ ...FIELDS, iban: "DE89370400440532013001" }, "candidate", false, BANK), "IBAN").sent).toBeNull();
+  });
+});

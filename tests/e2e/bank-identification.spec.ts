@@ -195,7 +195,7 @@ test.describe("BANK-02 Office and Lohn", () => {
     expect(text).not.toMatch(/Commerzbank|Deutsche Kreditbank|COBADEFFXXX|BYLADEM1001/);
   });
 
-  test("after the export Office can no longer edit the bank section; Lohn sees all four fields and can correct the IBAN", async ({
+  test("after the export Office can no longer edit the bank section; Lohn sees all four fields in one card and can correct the IBAN", async ({
     browser,
     serviceClient,
     dbPool,
@@ -215,29 +215,29 @@ test.describe("BANK-02 Office and Lohn", () => {
     const lohnPage = await (await browser.newContext()).newPage();
     await loginLohn(lohnPage);
     await lohnPage.goto(`/lohn/applicants/${applicantId}`);
-    // The Bank card (not editable itself) shows all four values; the existing "Bankverbindung" comparison
-    // card is where Lohn corrects the IBAN.
-    const lohnBank = (page: Page) => page.getByRole("region", { name: "Bank", exact: true });
-    const bank = lohnBank(lohnPage);
-    await expect(bank.getByText("Kontoinhaber", { exact: true })).toBeVisible();
-    await expect(bank.getByText("Max Mustermann", { exact: true })).toBeVisible();
-    await expect(bank.getByText("DE89 3704 0044 0532 0130 00")).toBeVisible();
-    await expect(bank.getByText("Bankname", { exact: true })).toBeVisible();
-    await expect(bank.getByText("Commerzbank", { exact: true })).toBeVisible();
-    await expect(bank.getByText("BIC", { exact: true })).toBeVisible();
-    await expect(bank.getByText("COBADEFFXXX", { exact: true })).toBeVisible();
 
-    await expect(bank.getByRole("button", { name: "Bearbeiten" })).toHaveCount(0);
+    // ONE banking section: the Bankverbindung comparison card holds all four fields
+    const bank = lohnPage.locator('section[aria-labelledby="crosscheck-bank"]');
+    await expect(bank.getByRole("heading", { name: "Bankverbindung" })).toBeVisible();
+    await expect(lohnPage.getByRole("heading", { name: "Bank", exact: true })).toHaveCount(0);
+    await expect(bank.getByRole("row", { name: /^Kontoinhaber/ }).getByText("Max Mustermann")).toBeVisible();
+    await expect(bank.getByRole("row", { name: /^IBAN/ }).getByText("DE89 3704 0044 0532 0130 00")).toHaveCount(2); // PowerPeople | An Zvoove übertragen
+    await expect(bank.getByRole("row", { name: /^Bankname/ }).getByText("Commerzbank")).toBeVisible();
+    await expect(bank.getByRole("row", { name: /^BIC/ }).getByText("COBADEFFXXX")).toBeVisible();
+    // the IBAN is shown nowhere else on the page
+    expect((await lohnPage.locator("main").innerText()).split("DE89 3704 0044 0532 0130 00").length - 1).toBe(2);
 
-    const crossCheckBank = lohnPage.locator('section[aria-labelledby="crosscheck-bank"]');
-    await crossCheckBank.getByRole("button", { name: "Bearbeiten" }).click();
+    // correction through the existing Bearbeiten of that same card
+    await expect(bank.getByRole("button", { name: "Bearbeiten" })).toHaveCount(1);
+    await bank.getByRole("button", { name: "Bearbeiten" }).click();
     const form = lohnPage.getByRole("form", { name: "Bank bearbeiten" });
     await form.getByLabel(/^IBAN/).fill(DKB_IBAN);
     await form.getByRole("button", { name: "Speichern" }).click();
     // an IBAN correction by Lohn comes with the manual-alignment reminder for Zvoove (unchanged behavior)
     await expect(lohnPage.getByRole("status").filter({ hasText: ZVOOVE_ALIGNMENT_REMINDER })).toBeVisible();
-    await expect(lohnBank(lohnPage).getByText("Deutsche Kreditbank Berlin", { exact: true })).toBeVisible();
-    await expect(lohnBank(lohnPage).getByText("BYLADEM1001", { exact: true })).toBeVisible();
+    await expect(bank.getByRole("row", { name: /^Bankname/ }).getByText("Deutsche Kreditbank Berlin")).toBeVisible();
+    await expect(bank.getByRole("row", { name: /^BIC/ }).getByText("BYLADEM1001")).toBeVisible();
+    await expect(bank.getByText("Commerzbank")).toHaveCount(0);
 
     const { rows } = await dbPool.query("select bank_name, bank_lookup_status from public.applicant_profiles where applicant_id = $1", [applicantId]);
     expect(rows[0]).toEqual({ bank_name: "Deutsche Kreditbank Berlin", bank_lookup_status: "identified" });

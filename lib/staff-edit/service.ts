@@ -222,6 +222,16 @@ export async function saveStaffSection(
   );
   if (!validation.ok) return { success: false, kind: "validation", fieldErrors: validation.fieldErrors };
 
+  // BANK-02: a corrected IBAN travels with the bank identification the SERVER
+  // derives from it, into the same authorized, audited database transaction -
+  // there is no second write that could fail, race or go stale. The database
+  // ignores it unless the IBAN really changes, and drops one that does not
+  // describe the stored IBAN. Nothing here comes from the browser.
+  const bankIdentification =
+    section === "bank" && typeof validation.values.iban === "string"
+      ? toIdentificationRpcParams(identifyBankFromIban(validation.values.iban))
+      : {};
+
   const { data, error } = await supabase.rpc("staff_update_applicant_profile", {
     p_actor_user_id: actor.userId,
     p_actor_role: actor.role,
@@ -229,6 +239,7 @@ export async function saveStaffSection(
     p_section: section,
     p_values: validation.values,
     p_expected_version: version,
+    ...bankIdentification,
   });
 
   if (error) {
@@ -257,16 +268,6 @@ export async function saveStaffSection(
 
   const changedKeys = row.changed_fields ?? [];
 
-  // BANK-02: a saved IBAN correction re-identifies the bank. The correction
-  // above was authorized and audited by staff_update_applicant_profile exactly
-  // as before (Office before the export, Lohn after it); this only stores the
-  // bank that belongs to the new IBAN. The database has already cleared any
-  // identification of the old IBAN in the same statement, so a failure here
-  // can leave "not identified", never a stale bank.
-  if (section === "bank" && row.outcome === "saved" && changedKeys.includes("iban")) {
-    await persistBankIdentification(supabase, applicantId, validation.values.iban);
-  }
-
   return {
     success: true,
     outcome: row.outcome,
@@ -275,22 +276,6 @@ export async function saveStaffSection(
     // edits happen before the export, which transfers the corrected data.
     zvooveReminder: actor.role === "lohn" && row.outcome === "saved" && touchesZvooveField(changedKeys),
   };
-}
-
-async function persistBankIdentification(
-  supabase: ReturnType<typeof createAdminClient>,
-  applicantId: string,
-  iban: unknown,
-): Promise<void> {
-  if (typeof iban !== "string") return;
-  const identification = identifyBankFromIban(iban);
-  if (!identification) return;
-
-  const { error } = await supabase.rpc("set_bank_identification", {
-    p_applicant_id: applicantId,
-    ...toIdentificationRpcParams(identification),
-  });
-  if (error) logFailure("set_bank_identification", error);
 }
 
 // -----------------------------------------------------------------------

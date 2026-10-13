@@ -1,7 +1,9 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { toStoredBankIdentification, type BankIdentificationRow } from "@/lib/bank/stored";
-import type { StoredBankIdentification } from "@/lib/bank/types";
+import { bankNameLabel, bicLabel, type StoredBankIdentification } from "@/lib/bank/types";
+import { resolveBankView } from "@/lib/bank/resolve";
+import type { CrossCheckBank } from "@/lib/lohn/cross-check";
 
 // The bank section for the Lohn applicant page (BANK-02): account holder,
 // IBAN, and the bank identification stored with that IBAN.
@@ -61,5 +63,19 @@ export async function getLohnApplicantBank(
       iban: row.iban,
       bankIdentification: toStoredBankIdentification(row),
     },
+  };
+}
+
+/**
+ * The banking rows of the Lohn Bankverbindung card: holder, and the bank
+ * identified for the stored IBAN (stored identification if it still describes
+ * the IBAN, otherwise identified live; neutral wording when there is none).
+ */
+export function toCrossCheckBank(bank: LohnApplicantBank): CrossCheckBank {
+  const view = resolveBankView(bank.iban, bank.bankIdentification);
+  return {
+    accountHolder: bank.accountHolder,
+    bankName: view.state === "none" ? null : bankNameLabel(view),
+    bic: view.state === "none" ? null : bicLabel(view),
   };
 }

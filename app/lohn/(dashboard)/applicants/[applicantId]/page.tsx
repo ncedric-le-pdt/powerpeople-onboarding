@@ -7,7 +7,7 @@ import { LohnCrossCheck } from "@/components/lohn/lohn-cross-check";
 import { LohnDocumentsSection } from "@/components/lohn/lohn-documents-section";
 import { Card } from "@/components/ui/card";
 import { getLohnApplicantProfile } from "@/lib/lohn/applicant-profile-service";
-import { getLohnApplicantBank } from "@/lib/lohn/applicant-bank-service";
+import { getLohnApplicantBank, toCrossCheckBank } from "@/lib/lohn/applicant-bank-service";
 import { buildCrossCheck } from "@/lib/lohn/cross-check";
 import {
   getLohnApplicantReview,
@@ -123,7 +123,12 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
         </h2>
         {ppFields ? (
           <LohnCrossCheck
-            result={buildCrossCheck(ppFields, review.zvooveResourceType, profileResult.profile.isEuCitizen)}
+            result={buildCrossCheck(
+              ppFields,
+              review.zvooveResourceType,
+              profileResult.profile.isEuCitizen,
+              bankResult.status === "found" ? toCrossCheckBank(bankResult.bank) : undefined,
+            )}
             edit={editRenderer}
           />
         ) : (
@@ -133,11 +138,7 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
         )}
       </section>
 
-      <LohnApplicantProfileSection
-        profile={profileResult.profile}
-        bank={bankResult.status === "found" ? bankResult.bank : null}
-        edit={editRenderer}
-      />
+      <LohnApplicantProfileSection profile={profileResult.profile} edit={editRenderer} />
 
       <LohnDocumentsSection applicantId={applicantId} documents={documents} progress={progressResult.progress} />
     </div>

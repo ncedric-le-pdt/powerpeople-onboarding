@@ -514,6 +514,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
   test.each([
     "public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text)",
     "public.set_bank_identification(uuid, text, text, text, text, text)",
+    "public.staff_update_applicant_profile(uuid, text, uuid, text, jsonb, timestamptz, text, text, text, text, text)",
     "public.office_get_applicant_bank(uuid, public.branch_enum)",
     "public.lohn_get_applicant_bank(uuid, uuid)",
     "public.assert_applicant_in_progress(uuid)",

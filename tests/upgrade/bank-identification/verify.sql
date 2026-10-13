@@ -25,9 +25,13 @@ select upgrade_check.expect('profiles: every old column identical, the seven new
        or t.bank_lookup_source is not null or t.bank_directory_version is not null or t.bank_identified_at is not null));
 
 -- 2) functions: only update_bank_details was replaced; everything else keeps flags, owner and privileges
-select upgrade_check.expect('no pre-existing function was dropped except the replaced update_bank_details signature',
+select upgrade_check.expect('no pre-existing function was dropped except the two replaced signatures (update_bank_details, staff_update_applicant_profile)',
   not exists (select 1 from upgrade_check.functions_before b where to_regprocedure(b.sig) is null
-              and b.sig <> 'update_bank_details(uuid,text,text,text,text)'));
+              and b.sig not in ('update_bank_details(uuid,text,text,text,text)',
+                                'staff_update_applicant_profile(uuid,text,uuid,text,jsonb,timestamp with time zone)')));
+select upgrade_check.expect('staff_update_applicant_profile: the 6-argument signature is replaced by the 11-argument one (old callers keep working through defaults)',
+  to_regprocedure('public.staff_update_applicant_profile(uuid,text,uuid,text,jsonb,timestamptz)') is null
+  and to_regprocedure('public.staff_update_applicant_profile(uuid,text,uuid,text,jsonb,timestamptz,text,text,text,text,text)') is not null);
 select upgrade_check.expect('update_bank_details: the 5-argument signature is replaced by the 10-argument one',
   to_regprocedure('public.update_bank_details(uuid,text,text,text,text)') is null
   and to_regprocedure('public.update_bank_details(uuid,text,text,text,text,text,text,text,text,text)') is not null);
@@ -41,13 +45,17 @@ select upgrade_check.expect('every other function keeps its SECURITY DEFINER fla
     ) now_acl
     where p.prosecdef is distinct from b.prosecdef or p.proconfig::text is distinct from b.cfg
        or pg_get_userbyid(p.proowner) is distinct from b.owner or now_acl.acl is distinct from b.acl));
-select upgrade_check.expect('exactly four functions are new: set_bank_identification, office_get_applicant_bank, lohn_get_applicant_bank, the binding trigger function (plus the 10-argument update_bank_details)',
-  (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and not exists (select 1 from upgrade_check.functions_before b where b.sig = p.oid::regprocedure::text)) = 5);
-select upgrade_check.expect('the new client-callable functions are SECURITY DEFINER, search_path empty, service_role only',
-  (select count(*) = 4 and bool_and(p.prosecdef and p.proconfig = array['search_path=""'] and has_function_privilege('service_role', p.oid, 'EXECUTE')
-     and not has_function_privilege('anon', p.oid, 'EXECUTE') and not has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+select upgrade_check.expect('exactly seven functions are new: the two replaced signatures, set_bank_identification, office_get_applicant_bank, lohn_get_applicant_bank and the two internal binding functions',
+  (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and not exists (select 1 from upgrade_check.functions_before b where b.sig = p.oid::regprocedure::text)) = 7);
+select upgrade_check.expect('the new or replaced client-callable functions are SECURITY DEFINER, search_path empty, service_role only',
+  (select count(*) = 5 and bool_and(p.prosecdef and p.proconfig = array['search_path=""'] and has_function_privilege('service_role', p.oid, 'EXECUTE')
+     and not has_function_privilege('anon', p.oid, 'EXECUTE') and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
+     and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0))
    from pg_proc p where p.pronamespace = 'public'::regnamespace
-     and p.proname in ('update_bank_details', 'set_bank_identification', 'office_get_applicant_bank', 'lohn_get_applicant_bank')));
+     and p.proname in ('update_bank_details', 'staff_update_applicant_profile', 'set_bank_identification', 'office_get_applicant_bank', 'lohn_get_applicant_bank')));
+select upgrade_check.expect('the internal binding functions are not callable by clients',
+  (select count(*) = 2 and bool_and(not has_function_privilege('anon', p.oid, 'EXECUTE') and not has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+   from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('internal_applicant_profiles_bank_binding', 'internal_bank_identification_describes_iban')));
 
 -- 3) constraints and trigger are in place and validated
 select upgrade_check.expect('seven new columns, all constraints validated, the binding trigger exists',
