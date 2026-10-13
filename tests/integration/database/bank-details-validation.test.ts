@@ -89,13 +89,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-01 mandatory account holder a
     const { rows } = await pool.query(
       `select p.proname from pg_proc p
         where p.pronamespace = 'public'::regnamespace
-          and p.proname in ('update_bank_details', 'submit_applicant_onboarding', 'staff_update_applicant_profile')
+          and p.proname in ('update_bank_details', 'internal_submit_applicant_onboarding', 'staff_update_applicant_profile')
           and pg_get_functiondef(p.oid) like '%BANK-01%'
         order by p.proname`,
     );
+    // EIN-01B: the submit body (with its BANK-01 gate) lives in the internal function; the public
+    // five-argument and v2 entry points are thin wrappers around it.
     expect(rows.map((row) => row.proname)).toEqual([
+      "internal_submit_applicant_onboarding",
       "staff_update_applicant_profile",
-      "submit_applicant_onboarding",
       "update_bank_details",
     ]);
   });
