@@ -64,6 +64,7 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 import { loadReviewDraft } from "@/lib/applicants/review-service";
+import { identifyBankFromIban } from "@/lib/bank/directory";
 
 const APPLICANT_ID = "11111111-1111-4111-8111-111111111111";
 const RESUME_TOKEN_ID = "22222222-2222-4222-8222-222222222222";
@@ -488,6 +489,51 @@ describe("loadReviewDraft — bank facts on the Review page (EIN-01C)", () => {
     expect(valueOf(german, "BIC")).toBe("–");
     draftWith("GB29NWBK60161331926819");
     expect(valueOf((await loadBankTaxRows()).rows, "Bank")).toBe("Nicht ermittelt (nur für deutsche IBANs)");
+  });
+
+  test("the Review draft carries fingerprints (hashes only) of the bank information it shows", async () => {
+    draftWith("DE89370400440532013000");
+    const { draft } = await loadBankTaxRows();
+    expect(draft.reviewedBank.accountSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(draft.reviewedBank.bankSha256).toMatch(/^[0-9a-f]{64}$/);
+    const serialized = JSON.stringify(draft.reviewedBank);
+    expect(serialized).not.toMatch(/Mustermann|DE89|Commerzbank/);
+  });
+
+  test("a stored identification and the same facts derived live give the SAME bank fingerprint (so the guard passes after the server derives it)", async () => {
+    draftWith("DE89370400440532013000");
+    const derived = (await loadBankTaxRows()).draft.reviewedBank;
+    const live = identifyBankFromIban("DE89370400440532013000") as { bankName: string; bic: string | null };
+    draftWith("DE89370400440532013000", {
+      status: "identified",
+      bankCode: "37040044",
+      bankName: live.bankName,
+      bic: live.bic,
+      directoryVersion: "2020-01-01",
+      identifiedAt: "2026-10-01T10:00:00Z",
+    });
+    const stored = (await loadBankTaxRows()).draft.reviewedBank;
+    expect(stored).toEqual(derived);
+  });
+
+  test("a changed IBAN changes the account fingerprint; changed bank facts change the bank fingerprint", async () => {
+    draftWith("DE89370400440532013000");
+    const first = (await loadBankTaxRows()).draft.reviewedBank;
+    draftWith("DE02120300000000202051");
+    const otherIban = (await loadBankTaxRows()).draft.reviewedBank;
+    expect(otherIban.accountSha256).not.toBe(first.accountSha256);
+    expect(otherIban.bankSha256).not.toBe(first.bankSha256);
+    draftWith("DE89370400440532013000", {
+      status: "identified",
+      bankCode: "37040044",
+      bankName: "Eine ganz andere Bank",
+      bic: null,
+      directoryVersion: "2020-01-01",
+      identifiedAt: "2026-10-01T10:00:00Z",
+    });
+    const otherFacts = (await loadBankTaxRows()).draft.reviewedBank;
+    expect(otherFacts.accountSha256).toBe(first.accountSha256);
+    expect(otherFacts.bankSha256).not.toBe(first.bankSha256);
   });
 
   test("without a valid IBAN there is no bank row at all", async () => {

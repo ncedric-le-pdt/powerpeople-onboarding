@@ -37,6 +37,7 @@ nothing is recomputed from live data.
 | 5 | A draft saved before BANK-02 had an IBAN but no identification | Derived on the server before the snapshot, with origin `derived_at_submission` (below) |
 | 6 | The Review page did not show the bank | Bank and BIC rows next to the masked IBAN |
 | 7 | The snapshot builder rendered `timestamptz` with the session time zone | New field type `timestamp`, always the fixed UTC format |
+| 8 | Bank information could change between rendering the Review page and submitting it (IBAN corrected in another tab; a newer directory edition for a draft whose bank is derived) and the new state would be recorded next to a confirmation given for the old | The page fingerprints what it showed; the strict RPC re-checks the stored state under the profile row lock and refuses (`review_outdated`) before the snapshot is built (below) |
 
 ## Catalog versioning
 
@@ -67,7 +68,7 @@ version is created; this repository contains no draft wording for such a change.
 | `bank.lookup_status` | always (a recorded fact) | `identified` / `not_found` / `not_applicable`; absent = **not recorded** |
 | `bank.bank_code`, `bank.bank_name`, `bank.bic` | status = identified | copied; a BIC the directory does not publish reads "Nicht veröffentlicht" |
 | `bank.lookup_source`, `bank.directory_version`, `bank.identified_at` | status recorded | source, Bundesbank edition, time of the identification |
-| `bank.identification_origin` | status recorded | `applicant_step` (stored when the bank step was saved), `derived_at_submission` (derived for a draft saved before BANK-02), or not recorded |
+| `bank.identification_origin` | status recorded | `applicant_step` ("Beim Speichern der Bankangaben ermittelt"), `derived_at_submission` ("Bei der Einreichung aus der gespeicherten IBAN ermittelt"), or not recorded ("nicht erfasst") |
 
 Rules: values are **copied from the stored identification of the submitted IBAN**; the builder never
 looks a bank up; a pair that does not describe the IBAN reads "not recorded"; nothing is invented;
@@ -89,6 +90,34 @@ Bundesbank directory and stores it through `derive_missing_bank_identification`:
 | Directory has no entry / foreign IBAN | `not_found` / `not_applicable` is stored |
 | Anything fails (read, RPC, exception) | logged by error code only; the submission continues and the snapshot records "not recorded" |
 
+## Bank information that changes after the Review page was rendered
+
+The Review page shows holder, masked IBAN, bank and BIC. For a draft saved before BANK-02 the bank is
+derived live; the submission derives it again. Everything can move between the two moments, so the
+server fingerprints what it showed and the database checks it atomically with the snapshot:
+
+* `ReviewDraft.reviewedBank` = two SHA-256 fingerprints (hashes only; no IBAN, name or BIC reaches the
+  browser through them): `accountSha256` over holder + IBAN as stored, `bankSha256` over lookup status +
+  bank name + BIC as shown (`effectiveBankFacts`: the stored identification when it describes the IBAN,
+  else derived live). Serialisation: `<UTF-8 byte length>:<value>` per value, `~` for missing, joined by
+  `|` (`lib/applicants/review-fingerprint.ts` = `public.internal_review_fingerprint`; a test compares
+  both implementations on awkward values: umlauts, emoji, NULL, empty, separators).
+* The browser echoes them with "Absenden". `submit_applicant_onboarding_v2` (10 arguments, the two new
+  ones optional) takes the profile row lock, recomputes both from the stored row and refuses with
+  `P0003` / `review_outdated` if they differ - before anything is written. The lock is held until commit,
+  so the compared state is the state the snapshot is built from.
+* Only an applicant still in progress is checked (a replay stays idempotent).
+* The bank fingerprint is compared only when an identification is **stored**. When none could be derived
+  the snapshot records "not recorded" and claims nothing, so an unavailable identification never blocks a
+  valid submission.
+* The directory *edition* is deliberately not part of what was shown: the same facts from another edition
+  are the same information, and the snapshot records the edition actually stored. Different facts are a
+  change and are refused; the reloaded page shows them and the applicant confirms again.
+* The refusal reloads the page (`form_outdated`-style): the applicant sees the current bank and submits.
+* The labels of the provenance describe how an identification came to be; they never say the applicant
+  read it: "Bank erkannt", "Beim Speichern der Bankangaben ermittelt", "Bei der Einreichung aus der
+  gespeicherten IBAN ermittelt".
+
 ## Submission consistency guarantees
 
 1. Only the applicant's own record can be submitted: identity comes from the resume-token cookie plus
@@ -107,7 +136,9 @@ Bundesbank directory and stores it through `derive_missing_bank_identification`:
 
 Migrate first, then deploy the application (as for the previous releases). The migrations are additive
 and forward-only: `20261027090000` (bank origin + `derive_missing_bank_identification`),
-`20261027091000` (builder support), `20261027092000` (catalog v2 seed). The previous application build
+`20261027091000` (builder support), `20261027092000` (catalog v2 seed) and `20261028090000` (the
+reviewed-bank guard: `internal_review_fingerprint`, and `submit_applicant_onboarding_v2` replaced by its
+10-argument form - the 8-argument form has no caller but the EIN-01C application). The previous application build
 keeps working on the migrated database (five-argument RPC, v1 evidence). The new application requires
 the migrations (it calls `submit_applicant_onboarding_v2` with catalog `2026-10-26-v2`). The upgrade test
 `tests/upgrade/ein-01c-bank-evidence/run.sh <local db container>` runs against a *local* database at the

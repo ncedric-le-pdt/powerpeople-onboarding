@@ -177,6 +177,8 @@ The bank facts of a submission are recorded in the immutable submission snapshot
   blocks the submission: the snapshot then records "not recorded".
 * **The Review page** shows Bank and BIC next to the masked IBAN (the stored identification,
   or derived live for such a draft), so the applicant sees the bank facts of what they submit.
+  If the holder, the IBAN or those bank facts change after the page was rendered, the submission is
+  refused (`review_outdated`) and the reloaded page shows the current information.
 * Snapshots created under catalog `2026-10-26-v1` (EIN-01B, legacy five-argument callers)
   have no bank fields and are never altered.
 

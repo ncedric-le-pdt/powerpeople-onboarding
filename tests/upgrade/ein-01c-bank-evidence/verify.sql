@@ -1,5 +1,5 @@
--- Runs AFTER the three EIN-01C migrations (20261027090000, 20261027091000, 20261027092000)
--- were applied to the seeded pre-migration database.
+-- Runs AFTER the four EIN-01C migrations (20261027090000, 20261027091000, 20261027092000,
+-- 20261028090000) were applied to the seeded pre-migration database.
 \set ON_ERROR_STOP on
 
 create or replace function upgrade_check.expect(p_name text, p_ok boolean) returns void language plpgsql as $$
@@ -26,8 +26,11 @@ select upgrade_check.expect('profiles: every old column identical, the new origi
   and not exists (select 1 from public.applicant_profiles t join upgrade_check.ids i on t.applicant_id in (i.app1, i.app2, i.app3, i.app4, i.app5) where t.bank_identification_origin is not null));
 
 -- 2) functions
-select upgrade_check.expect('no function was dropped, no signature changed',
-  not exists (select 1 from upgrade_check.functions_before b where to_regprocedure(b.sig) is null));
+select upgrade_check.expect('no function was dropped except the one replaced signature: the 8-argument submit_applicant_onboarding_v2 became the 10-argument one (it has no caller but the EIN-01C application)',
+  not exists (select 1 from upgrade_check.functions_before b where to_regprocedure(b.sig) is null
+              and b.sig <> 'submit_applicant_onboarding_v2(uuid,boolean,boolean,boolean,text,text,text,uuid)')
+  and to_regprocedure('public.submit_applicant_onboarding_v2(uuid,boolean,boolean,boolean,text,text,text,uuid)') is null
+  and to_regprocedure('public.submit_applicant_onboarding_v2(uuid,boolean,boolean,boolean,text,text,text,uuid,text,text)') is not null);
 select upgrade_check.expect('every pre-existing function keeps its SECURITY DEFINER flag, search_path, owner and privileges',
   not exists (
     select 1 from upgrade_check.functions_before b
@@ -38,11 +41,18 @@ select upgrade_check.expect('every pre-existing function keeps its SECURITY DEFI
     ) now_acl
     where p.prosecdef is distinct from b.prosecdef or p.proconfig::text is distinct from b.cfg
        or pg_get_userbyid(p.proowner) is distinct from b.owner or now_acl.acl is distinct from b.acl));
-select upgrade_check.expect('exactly one function is new: derive_missing_bank_identification, SECURITY DEFINER, search_path empty, service_role only',
-  (select count(*) = 1 and bool_and(p.proname = 'derive_missing_bank_identification' and p.prosecdef and p.proconfig = array['search_path=""']
-     and has_function_privilege('service_role', p.oid, 'EXECUTE')
-     and not has_function_privilege('anon', p.oid, 'EXECUTE') and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
-     and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0))
+select upgrade_check.expect('exactly three signatures are new: derive_missing_bank_identification and the 10-argument v2 are SECURITY DEFINER, search_path empty, service_role only; internal_review_fingerprint is callable by nobody',
+  (select count(*) = 3
+      and bool_and(case p.proname
+            when 'internal_review_fingerprint' then
+              not has_function_privilege('service_role', p.oid, 'EXECUTE') and not has_function_privilege('anon', p.oid, 'EXECUTE')
+              and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
+            else
+              p.prosecdef and p.proconfig = array['search_path=""'] and has_function_privilege('service_role', p.oid, 'EXECUTE')
+              and not has_function_privilege('anon', p.oid, 'EXECUTE') and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
+              and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0)
+          end)
+      and array_agg(p.proname::text order by p.proname) = array['derive_missing_bank_identification', 'internal_review_fingerprint', 'submit_applicant_onboarding_v2']
    from pg_proc p where p.pronamespace = 'public'::regnamespace
      and not exists (select 1 from upgrade_check.functions_before b where b.sig = p.oid::regprocedure::text)));
 select upgrade_check.expect('the snapshot builder stays unreachable for every client role',
@@ -70,6 +80,7 @@ declare
   v_count int;
   v_snapshot jsonb;
   v_before text;
+  v_hint text;
 begin
   select * into v_ids from upgrade_check.ids;
   select catalog_jcs_sha256 into v_hash2 from public.onboarding_form_versions where form_version = '2026-10-26-v2';
@@ -105,9 +116,25 @@ begin
     and exists (select 1 from jsonb_path_query(v_snapshot, '$.sections[*].fields[*] ? (@.id == "bank.bank_name")') f where f ->> 'value' = 'Commerzbank')
     and exists (select 1 from jsonb_path_query(v_snapshot, '$.sections[*].fields[*] ? (@.id == "bank.identification_origin")') f where f ->> 'value' = 'derived_at_submission'));
 
+  -- the reviewed-bank guard on pre-existing data: a page that showed other information is refused,
+  -- nothing is written, and the page that shows what is stored submits
+  begin
+    perform public.submit_applicant_onboarding_v2(v_ids.app2, true, true, false, '2026-09-04-v1', '2026-10-26-v2', v_hash2,
+      (select resume_token_id from public.applicants where id = v_ids.app2),
+      repeat('0', 64), repeat('1', 64));
+    raise exception 'UPGRADE CHECK FAILED: a stale review was accepted';
+  exception when sqlstate 'P0003' then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    perform upgrade_check.expect('a stale Review page is refused with review_outdated and nothing is written',
+      v_hint = 'review_outdated'
+      and not exists (select 1 from public.applicant_submissions where applicant_id = v_ids.app2)
+      and (select status from public.applicants where id = v_ids.app2) = 'in_progress');
+  end;
   -- a pre-existing identification without a recorded origin reads "not recorded" for the origin only
   perform public.submit_applicant_onboarding_v2(v_ids.app2, true, true, false, '2026-09-04-v1', '2026-10-26-v2', v_hash2,
-    (select resume_token_id from public.applicants where id = v_ids.app2));
+    (select resume_token_id from public.applicants where id = v_ids.app2),
+    (select public.internal_review_fingerprint(array[p.account_holder, p.iban]) from public.applicant_profiles p where p.applicant_id = v_ids.app2),
+    (select public.internal_review_fingerprint(array[p.bank_lookup_status, p.bank_name, p.bic]) from public.applicant_profiles p where p.applicant_id = v_ids.app2));
   select s.snapshot into v_snapshot from public.applicant_submissions s where s.applicant_id = v_ids.app2;
   perform upgrade_check.expect('v2 snapshot of a pre-existing identification: bank facts are copied, the origin is explicitly not recorded',
     exists (select 1 from jsonb_path_query(v_snapshot, '$.sections[*].fields[*] ? (@.id == "bank.bank_name")') f where f ->> 'value' = 'Commerzbank')

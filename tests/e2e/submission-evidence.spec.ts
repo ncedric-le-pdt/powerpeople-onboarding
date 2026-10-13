@@ -143,6 +143,58 @@ test.describe("Submission evidence (EIN-01C)", () => {
     expect(fieldOf(snapshot, "bank.identification_origin").value).toBe("applicant_step");
   });
 
+  test("bank information changed after the page was rendered: the stale page is refused, the reloaded page shows the new bank, and only then is it recorded", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    const saveBank = (iban: string, bankName: string) =>
+      serviceClient.rpc("update_bank_details", {
+        p_applicant_id: applicant.applicantId,
+        p_account_holder: "Max Mustermann",
+        p_iban: iban,
+        p_tax_id: null,
+        p_social_security_number: null,
+        p_bank_code: iban.slice(4, 12),
+        p_bank_name: bankName,
+        p_bic: "TESTDEFFXXX",
+        p_bank_lookup_status: "identified",
+        p_bank_directory_version: "2026-09-07",
+      });
+    await seedProfile(serviceClient, applicant.applicantId, () => saveBank(COMMERZBANK_IBAN, "E2E Alte Bank"));
+
+    // The applicant opens the Review page and confirms ...
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
+    await expect(page.getByText("E2E Alte Bank")).toBeVisible();
+    await page.getByRole("checkbox", { name: CURRENT_FORM_CATALOG.declarations[0].wording_plain }).check();
+    await page.getByRole("checkbox", { name: CURRENT_FORM_CATALOG.declarations[2].wording_plain }).check();
+
+    // ... while the IBAN is corrected in another tab.
+    expectRpcSuccess((await saveBank("DE02120300000000202051", "E2E Neue Bank")) as never);
+
+    await page.getByRole("button", { name: "Angaben verbindlich absenden" }).click();
+    await expect(page.getByText(/Ihre Bankangaben haben sich seit dem Laden dieser Seite geändert/)).toBeVisible({
+      timeout: 15_000,
+    });
+    // Nothing was recorded for the stale confirmation ...
+    const { rows: none } = await dbPool.query("select 1 from public.applicant_submissions where applicant_id = $1", [applicant.applicantId]);
+    expect(none).toHaveLength(0);
+    // ... and the reloaded page now shows what is actually stored.
+    await expect(page.getByText("E2E Neue Bank")).toBeVisible();
+    await expect(page.getByText("E2E Alte Bank")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Angaben verbindlich absenden" }).click();
+    await expect(page.getByText("Vielen Dank. Ihre Angaben wurden erfolgreich übermittelt.")).toBeVisible({ timeout: 15_000 });
+    const { rows } = await dbPool.query("select snapshot from public.applicant_submissions where applicant_id = $1", [applicant.applicantId]);
+    expect(fieldOf(rows[0].snapshot, "bank.iban").value).toBe("DE02120300000000202051");
+    expect(fieldOf(rows[0].snapshot, "bank.bank_name").value).toBe("E2E Neue Bank");
+  });
+
   test("a foreign IBAN is recorded as 'not applicable' - no bank is invented - and the submission succeeds", async ({
     page,
     context,

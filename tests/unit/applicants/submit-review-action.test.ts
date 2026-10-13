@@ -26,7 +26,12 @@ const { catalogSha256 } = await import("@/lib/onboarding/form-catalog-hash");
 
 // What the Review page hands the browser (computed on the server when it renders) and the
 // browser sends back with "Absenden".
-const RENDERED = { formVersion: ONBOARDING_FORM_VERSION, catalogSha256: catalogSha256(CURRENT_FORM_CATALOG) };
+const RENDERED = {
+  formVersion: ONBOARDING_FORM_VERSION,
+  catalogSha256: catalogSha256(CURRENT_FORM_CATALOG),
+  reviewedAccountSha256: "b".repeat(64),
+  reviewedBankSha256: "c".repeat(64),
+};
 
 const TOKEN_ID = "88888888-8888-4888-8888-888888888888";
 const INPUT = { informationCorrect: true, privacyNoticeAcknowledged: true, documentAuthenticityConfirmed: false };
@@ -96,6 +101,8 @@ describe("submitReviewAction (T6)", () => {
       formVersion: ONBOARDING_FORM_VERSION,
       catalogSha256: catalogSha256(CURRENT_FORM_CATALOG),
       sessionResumeTokenId: TOKEN_ID,
+      // Echoed to the database, which compares them with the stored bank information.
+      reviewedBank: { accountSha256: "b".repeat(64), bankSha256: "c".repeat(64) },
     });
   });
 
@@ -118,6 +125,9 @@ describe("submitReviewAction (T6)", () => {
     { formVersion: "", catalogSha256: RENDERED.catalogSha256 },
     { formVersion: RENDERED.formVersion, catalogSha256: "not-a-hash" },
     { formVersion: RENDERED.formVersion, catalogSha256: RENDERED.catalogSha256.toUpperCase() },
+    { ...RENDERED, reviewedAccountSha256: undefined },
+    { ...RENDERED, reviewedBankSha256: "short" },
+    { ...RENDERED, reviewedAccountSha256: "B".repeat(64) },
   ])("malformed catalog evidence %j is a generic failure and never reaches the service", async (rendered) => {
     const result = await submitReviewAction(TOKEN_ID, INPUT, rendered as never);
     expect(result.success).toBe(false);

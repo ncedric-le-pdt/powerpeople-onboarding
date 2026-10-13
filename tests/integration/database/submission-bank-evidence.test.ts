@@ -262,7 +262,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
       expect(fieldOf(snapshot, "bank.identified_at").value).toBe(stored.identified_at_utc);
       expect(fieldOf(snapshot, "bank.identification_origin")).toMatchObject({
         value: "applicant_step",
-        value_label: "beim Speichern der Bankangaben ermittelt",
+        value_label: "Beim Speichern der Bankangaben ermittelt",
       });
       // The pair belongs together: the snapshot's IBAN and the stored identification describe the same bank code.
       expect(fieldOf(snapshot, "bank.iban").value.replace(/\s/g, "").slice(4, 12)).toBe(fieldOf(snapshot, "bank.bank_code").value);
@@ -484,7 +484,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
       expect(fieldOf(snapshot, "bank.bank_name").value).toBe("Commerzbank");
       expect(fieldOf(snapshot, "bank.identification_origin")).toMatchObject({
         value: "derived_at_submission",
-        value_label: "bei der Einreichung aus der gespeicherten IBAN ermittelt",
+        value_label: "Bei der Einreichung aus der gespeicherten IBAN ermittelt",
       });
     });
 

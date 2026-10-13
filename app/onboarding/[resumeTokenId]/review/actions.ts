@@ -45,15 +45,25 @@ export type SubmitReviewActionResult =
 // The catalog the Review page was rendered from (computed on the server when the page was
 // built). Structure only here; whether it is still the catalog this server serves is decided
 // below, after the session is verified.
+const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const formEvidenceSchema = z.object({
   formVersion: z.string().min(1).max(64),
-  catalogSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  catalogSha256: sha256Schema,
+  // Fingerprints of the bank information the page showed. Only echoed to the database, which
+  // compares them with the stored state; a wrong value can only make the submission fail.
+  reviewedAccountSha256: sha256Schema,
+  reviewedBankSha256: sha256Schema,
 });
 
 export async function submitReviewAction(
   resumeTokenId: string,
   input: ReviewFormValues,
-  renderedForm: { formVersion: string; catalogSha256: string },
+  renderedForm: {
+    formVersion: string;
+    catalogSha256: string;
+    reviewedAccountSha256: string;
+    reviewedBankSha256: string;
+  },
 ): Promise<SubmitReviewActionResult> {
   const parsedResumeTokenId = resumeTokenIdSchema.safeParse(resumeTokenId);
   if (!parsedResumeTokenId.success) {
@@ -129,6 +139,10 @@ export async function submitReviewAction(
     // The URL id of the session whose cookie was just verified - the database checks that it is
     // still the applicant's current session.
     sessionResumeTokenId: parsedResumeTokenId.data,
+    reviewedBank: {
+      accountSha256: parsedRenderedForm.data.reviewedAccountSha256,
+      bankSha256: parsedRenderedForm.data.reviewedBankSha256,
+    },
   });
 
   if (!result.success) {

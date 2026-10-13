@@ -324,11 +324,14 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
     const result = await submitReviewAction(resumeTokenId, values, {
       formVersion: formCatalog.version,
       catalogSha256: formCatalog.sha256,
+      // What this page showed about the bank; the database refuses if it changed since.
+      reviewedAccountSha256: draft.reviewedBank.accountSha256,
+      reviewedBankSha256: draft.reviewedBank.bankSha256,
     });
     if (!result.success) {
-      if (result.code === "form_outdated") {
-        // The form changed since this page was loaded: reload so the applicant sees
-        // (and confirms) the current wording before submitting.
+      if (result.code === "form_outdated" || result.code === "review_outdated") {
+        // The form (or the bank information) changed since this page was loaded: reload so the
+        // applicant sees - and confirms - what is current before submitting.
         setServerError(result.error);
         router.refresh();
         return;

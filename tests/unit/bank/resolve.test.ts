@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import {
+  effectiveBankFacts,
   initialBankLookupSeed,
   isIdentificationBoundToIban,
   resolveBankView,
@@ -204,5 +205,67 @@ describe("toStoredBankIdentification", () => {
     expect(toStoredBankIdentification(undefined)).toEqual(EMPTY_STORED_BANK_IDENTIFICATION);
     expect(toStoredBankIdentification({ ...row, bank_lookup_status: null })).toEqual(EMPTY_STORED_BANK_IDENTIFICATION);
     expect(toStoredBankIdentification({ ...row, bank_lookup_status: "weird" })).toEqual(EMPTY_STORED_BANK_IDENTIFICATION);
+  });
+});
+
+describe("effectiveBankFacts (what the Review page shows, in the shape the database stores)", () => {
+  const storedBank = (over: Partial<StoredBankIdentification>): StoredBankIdentification => ({
+    status: "identified",
+    bankCode: "37040044",
+    bankName: "Gespeicherte Bank",
+    bic: "TESTDEFFXXX",
+    directoryVersion: "2020-01-01",
+    identifiedAt: "2026-10-01T10:00:00Z",
+    ...over,
+  });
+
+  test("a stored identification that describes the IBAN is used exactly as stored (an old edition stays old)", () => {
+    expect(effectiveBankFacts(COMMERZBANK, storedBank({}))).toEqual({
+      status: "identified",
+      bankName: "Gespeicherte Bank",
+      bic: "TESTDEFFXXX",
+    });
+  });
+
+  test("a stored bank without a published BIC keeps the BIC null", () => {
+    expect(effectiveBankFacts(COMMERZBANK, storedBank({ bic: null })).bic).toBeNull();
+  });
+
+  test("a stored not_found / not_applicable carries no name and no BIC, even if columns were filled", () => {
+    expect(effectiveBankFacts(UNKNOWN_BLZ, storedBank({ status: "not_found", bankCode: "99999999", bankName: "X", bic: "Y" }))).toEqual({
+      status: "not_found",
+      bankName: null,
+      bic: null,
+    });
+    expect(effectiveBankFacts(GB, storedBank({ status: "not_applicable", bankCode: null }))).toEqual({
+      status: "not_applicable",
+      bankName: null,
+      bic: null,
+    });
+  });
+
+  test("a stored identification of ANOTHER bank is ignored; the facts are derived from the IBAN", () => {
+    const facts = effectiveBankFacts(DKB, storedBank({}));
+    expect(facts.bankName).not.toBe("Gespeicherte Bank");
+    expect(facts).toEqual({
+      status: "identified",
+      bankName: identifyBankFromIban(DKB) && (identifyBankFromIban(DKB) as { bankName: string }).bankName,
+      bic: (identifyBankFromIban(DKB) as { bic: string | null }).bic,
+    });
+  });
+
+  test("a draft saved before BANK-02 (nothing stored) is derived live, exactly like the database would store it", () => {
+    const live = identifyBankFromIban(COMMERZBANK) as { bankName: string; bic: string | null };
+    expect(effectiveBankFacts(COMMERZBANK, EMPTY_STORED_BANK_IDENTIFICATION)).toEqual({
+      status: "identified",
+      bankName: live.bankName,
+      bic: live.bic,
+    });
+    expect(effectiveBankFacts(UNKNOWN_BLZ, null)).toEqual({ status: "not_found", bankName: null, bic: null });
+    expect(effectiveBankFacts(GB, null)).toEqual({ status: "not_applicable", bankName: null, bic: null });
+  });
+
+  test.each([null, "", "not an iban"])("no usable IBAN (%j) -> no facts at all", (iban) => {
+    expect(effectiveBankFacts(iban, EMPTY_STORED_BANK_IDENTIFICATION)).toEqual({ status: null, bankName: null, bic: null });
   });
 });

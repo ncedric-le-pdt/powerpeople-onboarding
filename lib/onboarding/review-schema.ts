@@ -75,3 +75,9 @@ export function toSubmitReviewPayload(
 // re-exports it for the server side.
 export const FORM_OUTDATED_MESSAGE =
   "Das Formular wurde aktualisiert. Bitte laden Sie die Seite neu und bestätigen Sie Ihre Angaben erneut.";
+
+// EIN-01C: shown when the bank information (account holder, IBAN, bank facts) changed after the
+// Review page was rendered. Nothing was submitted; the reloaded page shows the current
+// information, which the applicant then confirms.
+export const REVIEW_OUTDATED_MESSAGE =
+  "Ihre Bankangaben haben sich seit dem Laden dieser Seite geändert. Bitte prüfen Sie die Angaben erneut und senden Sie sie dann ab.";

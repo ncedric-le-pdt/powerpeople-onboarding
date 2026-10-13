@@ -13,7 +13,7 @@ import { maskTrailing4 } from "@/lib/utils/masking";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
 import { CURRENT_FORM_CATALOG, ONBOARDING_FORM_VERSION } from "@/lib/onboarding/form-catalog";
 import { catalogSha256 } from "@/lib/onboarding/form-catalog-hash";
-import { FORM_OUTDATED_MESSAGE } from "@/lib/onboarding/review-schema";
+import { FORM_OUTDATED_MESSAGE, REVIEW_OUTDATED_MESSAGE } from "@/lib/onboarding/review-schema";
 
 vi.mock("@/app/onboarding/[resumeTokenId]/review/actions", () => ({
   submitReviewAction: vi.fn(),
@@ -184,8 +184,12 @@ function buildDraft(overrides: Partial<ReviewFormDraft> = {}): ReviewFormDraft {
     hasQualifyingDocument: overrides.hasQualifyingDocument ?? false,
     employmentNeedsAttention: overrides.employmentNeedsAttention ?? false,
     bankNeedsAttention: overrides.bankNeedsAttention ?? false,
+    reviewedBank: overrides.reviewedBank ?? REVIEWED_BANK,
   };
 }
+
+// Fingerprints of the bank information the page shows (computed on the server).
+const REVIEWED_BANK = { accountSha256: "b".repeat(64), bankSha256: "c".repeat(64) };
 
 // What the Review page computes on the server and hands to the form.
 const FORM_CATALOG = { version: ONBOARDING_FORM_VERSION, sha256: catalogSha256(CURRENT_FORM_CATALOG) };
@@ -813,7 +817,13 @@ describe("ReviewForm — submission", () => {
           documentAuthenticityConfirmed: false,
         },
         // EIN-01C: the catalog the page was rendered from travels with the submission.
-        { formVersion: ONBOARDING_FORM_VERSION, catalogSha256: FORM_CATALOG.sha256 },
+        {
+          formVersion: ONBOARDING_FORM_VERSION,
+          catalogSha256: FORM_CATALOG.sha256,
+          // ... and so do the fingerprints of the bank information it showed.
+          reviewedAccountSha256: REVIEWED_BANK.accountSha256,
+          reviewedBankSha256: REVIEWED_BANK.bankSha256,
+        },
       ),
     );
   });
@@ -1288,6 +1298,18 @@ describe("ReviewForm — declarations come from the versioned catalog (EIN-01C)"
     await user.click(document.getElementById("privacyNoticeAcknowledged")!);
     await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
     expect(await screen.findByText(FORM_OUTDATED_MESSAGE)).toBeInTheDocument();
+    expect(refreshMock).toHaveBeenCalled();
+  });
+
+  test("a refusal because the bank information changed after the page was rendered asks the applicant to review again", async () => {
+    const user = userEvent.setup();
+    mockedSubmitAction.mockResolvedValue({ success: false, error: REVIEW_OUTDATED_MESSAGE, code: "review_outdated" });
+    refreshMock.mockClear();
+    renderReview();
+    await user.click(document.getElementById("informationCorrect")!);
+    await user.click(document.getElementById("privacyNoticeAcknowledged")!);
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+    expect(await screen.findByText(REVIEW_OUTDATED_MESSAGE)).toBeInTheDocument();
     expect(refreshMock).toHaveBeenCalled();
   });
 

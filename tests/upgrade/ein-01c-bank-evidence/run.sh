@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# True upgrade test for the three EIN-01C migrations:
+# True upgrade test for the four EIN-01C migrations:
 #   20261027090000_bank_identification_origin.sql
 #   20261027091000_snapshot_builder_bank_support.sql
 #   20261027092000_form_catalog_2026_10_26_v2.sql
+#   20261028090000_submit_v2_reviewed_bank_guard.sql
 #
 # Prerequisite: a LOCAL Supabase database that has every migration BEFORE 20261027090000
 # applied and nothing newer (through 20261026100000_submit_creates_snapshot, i.e. BANK-02 and
@@ -45,8 +46,8 @@ echo "== seed historical data and snapshot"
 psql_in < "$here/seed.sql"
 dump_defs "$tmp/before"
 
-echo "== apply the three migrations (one transaction each)"
-for file in 20261027090000_bank_identification_origin.sql 20261027091000_snapshot_builder_bank_support.sql 20261027092000_form_catalog_2026_10_26_v2.sql; do
+echo "== apply the four migrations (one transaction each)"
+for file in 20261027090000_bank_identification_origin.sql 20261027091000_snapshot_builder_bank_support.sql 20261027092000_form_catalog_2026_10_26_v2.sql 20261028090000_submit_v2_reviewed_bank_guard.sql; do
   psql_in -1 < "$mig/$file"
   echo "applied $file"
 done

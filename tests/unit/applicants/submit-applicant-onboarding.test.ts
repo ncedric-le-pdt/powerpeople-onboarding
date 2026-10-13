@@ -30,12 +30,14 @@ const {
   EMPLOYMENT_NEEDS_ATTENTION_MESSAGE,
   BANK_DETAILS_NEED_ATTENTION_MESSAGE,
   FORM_OUTDATED_MESSAGE,
+  REVIEW_OUTDATED_MESSAGE,
 } = await import("@/lib/applicants/review-service");
 
 const EVIDENCE = {
   formVersion: "2026-10-26-v2",
   catalogSha256: "a".repeat(64),
   sessionResumeTokenId: "11111111-1111-4111-8111-111111111111",
+  reviewedBank: { accountSha256: "b".repeat(64), bankSha256: "c".repeat(64) },
 };
 
 const PAYLOAD = {
@@ -73,6 +75,8 @@ describe("submitApplicantOnboarding — strict v2 RPC (EIN-01C)", () => {
       p_form_version: EVIDENCE.formVersion,
       p_catalog_sha256: EVIDENCE.catalogSha256,
       p_session_resume_token_id: EVIDENCE.sessionResumeTokenId,
+      p_reviewed_account_sha256: EVIDENCE.reviewedBank.accountSha256,
+      p_reviewed_bank_sha256: EVIDENCE.reviewedBank.bankSha256,
     });
     // Never the five-argument legacy entry point, and no IP / user agent / network data.
     expect(rpcMock.mock.calls.map((call) => call[0])).not.toContain("submit_applicant_onboarding");
@@ -101,8 +105,23 @@ describe("submitApplicantOnboarding — strict v2 RPC (EIN-01C)", () => {
     },
   );
 
+  test("P0003 / review_outdated -> review_outdated: the bank information changed after the page was rendered, nothing was submitted", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0003", hint: "review_outdated", message: "internal detail" } });
+    const result = await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE);
+    expect(result).toEqual({ success: false, error: REVIEW_OUTDATED_MESSAGE, code: "review_outdated" });
+    expect(REVIEW_OUTDATED_MESSAGE).toMatch(/Bankangaben.*geändert/);
+    expect(JSON.stringify(result)).not.toMatch(/P0003|internal/);
+    expect(selectMock).not.toHaveBeenCalled();
+  });
+
+  test("review_outdated under another error code is NOT the reload case", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0004", hint: "review_outdated", message: "x" } });
+    expect(await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).toEqual({ success: false, error: GENERIC });
+  });
+
   test.each([
     ["P0003", "session_changed"],
+    ["P0004", "review_evidence_incomplete"],
     ["P0004", "evidence_required"],
     ["P0004", "form_version_unknown"],
     ["P0004", "legacy_binding_missing"],

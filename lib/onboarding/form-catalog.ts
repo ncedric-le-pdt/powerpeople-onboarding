@@ -630,8 +630,9 @@ const BANK_IDENTIFICATION_FIELDS: CatalogField[] = [
     source: { table: "profile", column: "bank_identification_origin" },
     applies_when: BANK_LOOKUP_RECORDED,
     options: [
-      { value: "applicant_step", label: "beim Speichern der Bankangaben ermittelt" },
-      { value: "derived_at_submission", label: "bei der Einreichung aus der gespeicherten IBAN ermittelt" },
+      // Approved technical labels (provenance only, never proof that the applicant read the value).
+      { value: "applicant_step", label: "Beim Speichern der Bankangaben ermittelt" },
+      { value: "derived_at_submission", label: "Bei der Einreichung aus der gespeicherten IBAN ermittelt" },
     ],
     empty_label: "nicht erfasst",
   },

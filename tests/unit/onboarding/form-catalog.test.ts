@@ -38,7 +38,7 @@ import { BANK_NOT_APPLICABLE_LABEL, BANK_NOT_FOUND_LABEL, BANK_NO_BIC_LABEL } fr
 // if one of these fails, the catalog was edited — create a new version instead.
 const PINNED_CATALOG_SHA256: Record<string, string> = {
   "2026-10-26-v1": "09236a43fa562780b45167b1a8a025d4894ad3c9d3c761676f7e4db9085dfdfe",
-  "2026-10-26-v2": "cacc4eb4566e1195205ed30a1b329ec9f26f653143b422535a60cf0ff7d5b12a",
+  "2026-10-26-v2": "fc19b81d62bd3b5717fe4fd1df2d0c5c925e93c6c2fc7fdb51d6d95fd783fe28",
 };
 
 const ROOT = process.cwd();

@@ -37,9 +37,10 @@ import {
   INSURANCE_TYPE_OPTIONS,
   INSURANCE_STATUS_OPTIONS,
 } from "@/lib/onboarding/additional-info-options";
-import { FORM_OUTDATED_MESSAGE, type SubmitReviewPayload } from "@/lib/onboarding/review-schema";
+import { FORM_OUTDATED_MESSAGE, REVIEW_OUTDATED_MESSAGE, type SubmitReviewPayload } from "@/lib/onboarding/review-schema";
 import { maskTrailing4 } from "@/lib/utils/masking";
-import { resolveBankView } from "@/lib/bank/resolve";
+import { effectiveBankFacts, resolveBankView } from "@/lib/bank/resolve";
+import { reviewedBankFingerprints, type ReviewedBankFingerprints } from "@/lib/applicants/review-fingerprint";
 import { ensureBankIdentification } from "@/lib/bank/ensure-identification";
 import { bankNameLabel, bicLabel } from "@/lib/bank/types";
 
@@ -106,6 +107,14 @@ export type ReviewDraft = {
    * submit_applicant_onboarding (P0004, hint bank_details_invalid).
    */
   bankNeedsAttention: boolean;
+  /**
+   * EIN-01C: fingerprints of the bank information THIS page shows (holder + IBAN, bank facts).
+   * They travel to the browser and back with "Absenden"; the submit RPC refuses when the stored
+   * state no longer matches, so bank information that changed after this page was rendered is
+   * never recorded next to the applicant's confirmation of the old information. Hashes only -
+   * no IBAN, name or BIC.
+   */
+  reviewedBank: ReviewedBankFingerprints;
 };
 
 // ---------------------------------------------------------------------
@@ -583,6 +592,11 @@ export async function loadReviewDraft(
       employmentNeedsRevisitToday(employment, berlinToday()),
     bankNeedsAttention:
       applicantState.status === "in_progress" && bankDetailsNeedAttention(bankDetails),
+    reviewedBank: reviewedBankFingerprints({
+      accountHolder: bankDetails.accountHolder,
+      iban: bankDetails.iban,
+      bank: effectiveBankFacts(bankDetails.iban, bankDetails.bankIdentification),
+    }),
   };
 }
 
@@ -599,9 +613,12 @@ export type SubmitRefusalCode =
   | "bank_details_need_attention"
   // The questionnaire changed between rendering the Review page and submitting it, or the
   // page was rendered for a catalog this server no longer serves: reload and confirm again.
-  | "form_outdated";
+  | "form_outdated"
+  // The bank information (holder, IBAN, bank facts) changed after this Review page was
+  // rendered: nothing was submitted; the reloaded page shows the current information.
+  | "review_outdated";
 
-export { FORM_OUTDATED_MESSAGE };
+export { FORM_OUTDATED_MESSAGE, REVIEW_OUTDATED_MESSAGE };
 
 /**
  * What a submission proves about the form it was made with. All three values are produced or
@@ -613,6 +630,8 @@ export type SubmissionFormEvidence = {
   catalogSha256: string;
   /** The verified resumeTokenId (public lookup id) of the session that is submitting. */
   sessionResumeTokenId: string;
+  /** Fingerprints of the bank information the Review page showed (echoed by the browser, checked by the database). */
+  reviewedBank: ReviewedBankFingerprints;
 };
 
 // BANK-01: submit_applicant_onboarding refuses a first submission with
@@ -656,6 +675,8 @@ export async function submitApplicantOnboarding(
     p_form_version: evidence.formVersion,
     p_catalog_sha256: evidence.catalogSha256,
     p_session_resume_token_id: evidence.sessionResumeTokenId,
+    p_reviewed_account_sha256: evidence.reviewedBank.accountSha256,
+    p_reviewed_bank_sha256: evidence.reviewedBank.bankSha256,
   });
 
   if (rpcError) {
@@ -663,6 +684,10 @@ export async function submitApplicantOnboarding(
       code: rpcError.code ?? "UNKNOWN",
       ...(rpcError.hint ? { hint: rpcError.hint } : {}),
     });
+    // The bank information changed after the Review page was rendered: nothing was written.
+    if (rpcError.code === "P0003" && rpcError.hint === "review_outdated") {
+      return { success: false, error: REVIEW_OUTDATED_MESSAGE, code: "review_outdated" };
+    }
     // The database refused the catalog the browser proved: nothing was written.
     if (rpcError.code === "P0004" && (rpcError.hint === "catalog_mismatch" || rpcError.hint === "privacy_version_mismatch")) {
       return { success: false, error: FORM_OUTDATED_MESSAGE, code: "form_outdated" };
