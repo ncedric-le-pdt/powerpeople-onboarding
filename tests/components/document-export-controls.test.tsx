@@ -110,10 +110,10 @@ describe("Status column — Geprüft becomes Exportiert (one status, review data
     expect(screen.getByRole("button", { name: BUTTON })).toBeInTheDocument();
   });
 
-  test("reconciliation_required reads Prüfung erforderlich", () => {
+  test("reconciliation_required reads Zvoove-Übertragung unklar – Abgleich erforderlich", () => {
     renderSection({ documents: [GB_VERIFIED], exportStates: states({ "doc-gb": "reconciliation_required" }), workflowStatus: "exported" });
 
-    expect(within(rowFor("Infektionsschutz")).getByText("Prüfung erforderlich")).toBeInTheDocument();
+    expect(within(rowFor("Infektionsschutz")).getByText("Zvoove-Übertragung unklar – Abgleich erforderlich")).toBeInTheDocument();
   });
 
   test("rejected, unreviewed and missing documents keep their existing review label", () => {
@@ -236,7 +236,7 @@ describe("Neue Dokumente an zvoove übertragen — result handling (never depend
     expect(refreshMock).not.toHaveBeenCalled();
   });
 
-  test("reconciliation_required shows Prüfung erforderlich and is not offered again", async () => {
+  test("reconciliation_required shows Zvoove-Übertragung unklar – Abgleich erforderlich and is not offered again", async () => {
     const user = userEvent.setup();
     exportDocumentsActionMock.mockResolvedValue(
       result({
@@ -251,7 +251,7 @@ describe("Neue Dokumente an zvoove übertragen — result handling (never depend
     await user.click(screen.getByRole("button", { name: BUTTON }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("nicht automatisch erneut gesendet");
-    expect(within(rowFor("Infektionsschutz")).getByText("Prüfung erforderlich")).toBeInTheDocument();
+    expect(within(rowFor("Infektionsschutz")).getByText("Zvoove-Übertragung unklar – Abgleich erforderlich")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: BUTTON })).not.toBeInTheDocument();
   });
 

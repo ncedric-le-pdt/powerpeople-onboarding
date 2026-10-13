@@ -2,12 +2,14 @@
 
 import { cookies } from "next/headers";
 import { z } from "zod";
+import { ALLOWED_DOCUMENT_MIME_TYPES, MAX_DOCUMENT_FILE_SIZE_BYTES } from "@/lib/onboarding/document-limits";
 import { verifyApplicantSession } from "@/lib/applicants/session-verification";
 import {
   createDocumentUploadAuthorization,
   confirmStoredDocumentUpload,
   confirmStoredDocumentReplacement,
   supersedeDocument,
+  setDocumentSide,
   createDocumentDownloadUrl,
   completeDocumentsStep,
   completeNachreichung,
@@ -22,8 +24,8 @@ const resumeTokenIdSchema = z.uuid();
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
 
-const ALLOWED_MIME_TYPES = ["application/pdf", "image/jpeg", "image/png"] as const;
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = ALLOWED_DOCUMENT_MIME_TYPES;
+const MAX_FILE_SIZE_BYTES = MAX_DOCUMENT_FILE_SIZE_BYTES;
 const MAX_FILENAME_LENGTH = 255;
 
 const prepareUploadInputSchema = z.object({
@@ -32,10 +34,16 @@ const prepareUploadInputSchema = z.object({
   mimeType: z.enum(ALLOWED_MIME_TYPES),
   fileSize: z.number().int().positive().max(MAX_FILE_SIZE_BYTES),
   replacedDocumentId: z.uuid().nullish(),
+  side: z.enum(["front", "back"]).nullish(),
 });
 
 const documentIdInputSchema = z.object({
   documentId: z.uuid(),
+});
+
+const setSideInputSchema = z.object({
+  documentId: z.uuid(),
+  side: z.enum(["front", "back"]),
 });
 
 const replacementConfirmInputSchema = z.object({
@@ -177,6 +185,29 @@ export async function supersedeDocumentAction(
   }
 
   return supersedeDocument(applicantId, parsedInput.data.documentId);
+}
+
+/** Labels one of the applicant's own unlabeled permit files as Vorderseite/Rückseite (see setDocumentSide). */
+export async function setDocumentSideAction(
+  resumeTokenId: string,
+  input: { documentId: string; side: "front" | "back" },
+): Promise<SimpleDocumentMutationResult> {
+  const parsedResumeTokenId = resumeTokenIdSchema.safeParse(resumeTokenId);
+  if (!parsedResumeTokenId.success) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const parsedInput = setSideInputSchema.safeParse(input);
+  if (!parsedInput.success) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const applicantId = await resolveApplicantId(parsedResumeTokenId.data);
+  if (!applicantId) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return setDocumentSide(applicantId, parsedInput.data.documentId, parsedInput.data.side);
 }
 
 /** Creates a short-lived signed download URL for the applicant's own document (see createDocumentDownloadUrl). */

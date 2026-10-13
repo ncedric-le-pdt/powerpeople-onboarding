@@ -1,6 +1,11 @@
 import "server-only";
 import { exportApplicantToZvoove } from "@/lib/zvoove/outbound/export-service";
 import { exportDocumentsForApplicant, type DocumentsOnlyExportOutcome } from "@/lib/zvoove/outbound/document-only-export-service";
+import {
+  attestDocumentAbsent,
+  reconcileUncertainDocumentExport,
+  type DocumentReconciliationOutcome,
+} from "@/lib/zvoove/outbound/document-reconciliation-service";
 import type { DocumentExportStateEntry, ExportErrorCode, ExportOutcome } from "@/lib/zvoove/outbound/errors";
 import type { Branch } from "@/lib/data/branches";
 
@@ -113,6 +118,7 @@ function mapErrorCode(errorCode: ExportErrorCode): { code: OfficeZvooveExportCod
       return { code: "data_invalid", nextAction: "correct_data" };
     case "zvoove_read_failed":
     case "zvoove_link_reconciliation_failed":
+    case "document_reconciliation_incomplete":
     case "unexpected_error":
       return { code: "unexpected_error", nextAction: "manual_review" };
   }
@@ -308,4 +314,134 @@ export async function requestZvooveDocumentExport(
 
   const outcome = await exportDocumentsForApplicant(applicantId, officeBranch, officeUserId);
   return mapDocumentsOnlyOutcome(outcome);
+}
+
+// ---------------------------------------------------------------------
+// Reconciliation of one uncertain document ("Zvoove-Übertragung unklar").
+// ---------------------------------------------------------------------
+
+export const MIN_RECONCILIATION_NOTE_LENGTH = 5;
+export const MAX_RECONCILIATION_NOTE_LENGTH = 800;
+
+// Closed, Office-facing vocabulary — no raw error code, resource id/type,
+// claim token or Zvoove identifier crosses this boundary.
+export type OfficeDocumentReconciliationCode =
+  | "adopted_existing"
+  | "released"
+  | "no_match_found"
+  | "not_releasable"
+  | "too_recent"
+  | "unclear"
+  | "not_reconcilable"
+  | "concurrent_export"
+  | "not_authorized"
+  | "invalid_request"
+  | "export_unavailable"
+  | "not_exported"
+  | "unexpected_error";
+
+export type OfficeDocumentReconciliationResult = {
+  success: boolean;
+  code: OfficeDocumentReconciliationCode;
+  /** The document's new export state, for the row — present only when the database settled it. */
+  documentState?: DocumentExportStateEntry;
+};
+
+/** Pure translation of the recovery outcome to the Office-safe result. */
+export function mapDocumentReconciliationOutcome(outcome: DocumentReconciliationOutcome): OfficeDocumentReconciliationResult {
+  switch (outcome.status) {
+    case "adopted_existing":
+      return { success: true, code: "adopted_existing", documentState: { documentId: outcome.documentId, state: "exported" } };
+    case "released":
+      return { success: true, code: "released", documentState: { documentId: outcome.documentId, state: "failed" } };
+    case "no_match_found":
+      return { success: false, code: "no_match_found" };
+    case "not_releasable":
+      return { success: false, code: "not_releasable" };
+    case "too_recent":
+      return { success: false, code: "too_recent" };
+    case "unclear":
+      return { success: false, code: "unclear" };
+    case "not_reconcilable":
+      return { success: false, code: "not_reconcilable" };
+    case "concurrent_export":
+      return { success: false, code: "concurrent_export" };
+    case "claim_denied":
+      return {
+        success: false,
+        code: outcome.errorCode === "applicant_not_exportable" ? "not_exported" : "export_unavailable",
+      };
+    case "failed":
+      return { success: false, code: outcome.errorCode === "document_reconciliation_incomplete" ? "unclear" : "unexpected_error" };
+  }
+}
+
+/**
+ * Entry point for "Mit zvoove abgleichen" (search only: finds and adopts a
+ * file, never concludes absence). officeUserId/officeBranch must be the
+ * server-verified caller's own session values; the note (why Office
+ * reconciles) is mandatory and goes into the audit trail.
+ */
+export async function requestZvooveDocumentReconciliation(
+  applicantId: string,
+  documentId: string,
+  note: string,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<OfficeDocumentReconciliationResult> {
+  const trimmedNote = note.trim();
+  if (
+    !UUID_PATTERN.test(applicantId) ||
+    !UUID_PATTERN.test(documentId) ||
+    trimmedNote.length < MIN_RECONCILIATION_NOTE_LENGTH ||
+    trimmedNote.length > MAX_RECONCILIATION_NOTE_LENGTH
+  ) {
+    return { success: false, code: "invalid_request" };
+  }
+
+  const outcome = await reconcileUncertainDocumentExport({
+    applicantId,
+    documentId,
+    officeBranch,
+    officeUserId,
+    note: trimmedNote,
+  });
+  return mapDocumentReconciliationOutcome(outcome);
+}
+
+/**
+ * Entry point for the attestation "Datei fehlt in zvoove — erneut
+ * übertragen". The Office user must explicitly confirm (confirmedMissing)
+ * that the file does not exist in Zvoove — having checked, or having got it
+ * confirmed by someone with Zvoove access — and give a reason. The system
+ * does not infer this itself. The minimum age, the branch, the claim and
+ * the current target are enforced again inside the database.
+ */
+export async function requestZvooveDocumentAbsenceAttestation(
+  applicantId: string,
+  documentId: string,
+  note: string,
+  confirmedMissing: boolean,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<OfficeDocumentReconciliationResult> {
+  const trimmedNote = note.trim();
+  if (
+    confirmedMissing !== true ||
+    !UUID_PATTERN.test(applicantId) ||
+    !UUID_PATTERN.test(documentId) ||
+    trimmedNote.length < MIN_RECONCILIATION_NOTE_LENGTH ||
+    trimmedNote.length > MAX_RECONCILIATION_NOTE_LENGTH
+  ) {
+    return { success: false, code: "invalid_request" };
+  }
+
+  const outcome = await attestDocumentAbsent({
+    applicantId,
+    documentId,
+    officeBranch,
+    officeUserId,
+    note: trimmedNote,
+  });
+  return mapDocumentReconciliationOutcome(outcome);
 }

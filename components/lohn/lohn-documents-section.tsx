@@ -141,7 +141,7 @@ function DocumentCard({ applicantId, document }: { applicantId: string; document
     <li className="flex flex-col gap-2 px-4 py-3 sm:px-5" data-testid={`lohn-document-${doc.documentId}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-medium text-brand-charcoal">{formatDocumentTypeLabel(doc.documentType)}</p>
+          <p className="font-medium text-brand-charcoal">{formatDocumentTypeLabel(doc.documentType, doc.side)}</p>
           <p className="break-words text-xs text-brand-muted">
             {doc.originalFilename ?? "–"} · {OFFICE_STATUS_LABELS[doc.status]}
           </p>
@@ -282,7 +282,7 @@ export function LohnDocumentsSection({ applicantId, documents, progress }: LohnD
           <ul className="flex flex-col divide-y divide-brand-border rounded-xl border border-brand-border bg-white">
             {history.map((doc) => (
               <li key={doc.documentId} className="flex flex-col gap-0.5 px-4 py-3 text-sm sm:px-5">
-                <span className="font-medium text-brand-charcoal">{formatDocumentTypeLabel(doc.documentType)}</span>
+                <span className="font-medium text-brand-charcoal">{formatDocumentTypeLabel(doc.documentType, doc.side)}</span>
                 <span className="break-words text-xs text-brand-muted">
                   {doc.originalFilename ?? "–"} · exportiert {formatGermanDateTime(doc.exportedAt)}
                   {zvooveReference(doc) ? ` · ${zvooveReference(doc)}` : ""}

@@ -1,6 +1,7 @@
 import "server-only";
 import { getZvooveConfig } from "./config";
-import { type ZvooveError, zvooveError } from "./errors";
+import { type ZvooveError, zvooveError, isDefinitiveRejectionStatus } from "./errors";
+import { transferTimeoutMs } from "./transfer-timeout";
 import { summarizeProblemDetails, type ZvooveProblemSummary } from "./problem-details";
 
 // Conservative fixed timeout for a synchronous server-to-server GET.
@@ -254,7 +255,7 @@ export async function zvoovePostMultipart(
   form.append(fileFieldName, new Blob([new Uint8Array(file.buffer)], { type: file.mimeType }), file.filename);
 
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutHandle = setTimeout(() => controller.abort(), transferTimeoutMs(file.buffer.length));
 
   let response: Response;
   try {
@@ -301,7 +302,8 @@ const PROBLEM_BODY_READ_TIMEOUT_MS = 2_000;
 
 /**
  * Best-effort diagnostic enrichment for a rejected POST (candidate
- * Kontakt create / file upload investigation): only for HTTP 400 with a
+ * Kontakt create / file upload investigation): only for a definitive
+ * rejection status (400, 413, 415, 422) with a
  * JSON/problem+json Content-Type, attaches a sanitized, whitelisted
  * summary (problem-details.ts) of the documented ProblemDetails body.
  *
@@ -311,7 +313,7 @@ const PROBLEM_BODY_READ_TIMEOUT_MS = 2_000;
  * original error unchanged (i.e. `problem` absent).
  */
 async function withProblemSummary(error: ZvooveError, response: Response): Promise<ZvooveError> {
-  if (response.status !== 400) {
+  if (!isDefinitiveRejectionStatus(response.status)) {
     return error;
   }
   const problem = await readProblemSummary(response);
@@ -372,7 +374,10 @@ async function readBoundedText(response: Response): Promise<string | null> {
  * regardless of its declared content type, so `.json()` is never called;
  * the body is always read as an ArrayBuffer and returned as a Buffer.
  */
-export async function zvooveGetBinary(path: string): Promise<{ success: true; data: Buffer } | { success: false; error: ZvooveError }> {
+export async function zvooveGetBinary(
+  path: string,
+  options: { timeoutMs?: number } = {},
+): Promise<{ success: true; data: Buffer } | { success: false; error: ZvooveError }> {
   let config;
   try {
     config = getZvooveConfig();
@@ -381,7 +386,7 @@ export async function zvooveGetBinary(path: string): Promise<{ success: true; da
   }
 
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutHandle = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
 
   let response: Response;
   try {

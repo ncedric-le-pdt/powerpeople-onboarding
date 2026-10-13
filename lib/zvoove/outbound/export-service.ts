@@ -224,6 +224,7 @@ async function finalizeStructuredSuccess(
     officeBranch: claim.branch,
     resolvedResourceType,
     resolvedResourceId,
+    claimAcquiredAtMs: claim.acquiredAtMs,
   });
 
   if (documentPhase.outcome === "clear") {

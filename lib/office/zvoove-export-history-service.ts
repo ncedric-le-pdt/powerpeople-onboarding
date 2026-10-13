@@ -1,4 +1,5 @@
 import "server-only";
+import { DOCUMENT_SIDE_LABEL, toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Branch } from "@/lib/data/branches";
@@ -14,11 +15,45 @@ const DOCUMENT_TYPE_LABELS = new Map(
   DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition.label]),
 );
 
-function formatDocumentTypeLabel(documentType: string | null): string {
+function formatDocumentTypeLabel(documentType: string | null, side: DocumentSide | null = null): string {
   if (!documentType) {
     return "Unbekanntes Dokument";
   }
-  return DOCUMENT_TYPE_LABELS.get(documentType) ?? documentType;
+  const label = DOCUMENT_TYPE_LABELS.get(documentType) ?? documentType;
+  return side ? `${label} – ${DOCUMENT_SIDE_LABEL[side]}` : label;
+}
+
+/**
+ * Front/back side of the document behind each document-export row — display
+ * only. The attempt RPC does not return it, so it is read with two plain
+ * selects; any failure just means no side label is shown.
+ */
+async function loadSidesByDocumentExportId(
+  supabase: ReturnType<typeof createAdminClient>,
+  documentExportIds: string[],
+): Promise<Map<string, DocumentSide | null>> {
+  const result = new Map<string, DocumentSide | null>();
+  if (documentExportIds.length === 0) {
+    return result;
+  }
+  try {
+    const { data: exportRows } = await supabase
+      .from("applicant_zvoove_document_exports")
+      .select("id, applicant_document_id")
+      .in("id", documentExportIds);
+    const documentIds = [...new Set((exportRows ?? []).map((row) => row.applicant_document_id as string))];
+    if (documentIds.length === 0) {
+      return result;
+    }
+    const { data: documents } = await supabase.from("applicant_documents").select("id, side").in("id", documentIds);
+    const sideByDocumentId = new Map((documents ?? []).map((doc) => [doc.id as string, toDocumentSide(doc.side)]));
+    for (const row of exportRows ?? []) {
+      result.set(row.id as string, sideByDocumentId.get(row.applicant_document_id as string) ?? null);
+    }
+  } catch {
+    // display-only enrichment
+  }
+  return result;
 }
 
 /**
@@ -208,6 +243,11 @@ export async function getOfficeZvooveExportAttemptDetails(
     throw new Error(GENERIC_ERROR_MESSAGE);
   }
 
+  const sideByDocumentExportId = await loadSidesByDocumentExportId(
+    supabase,
+    attempt.documents.map((doc) => doc.document_export_id),
+  );
+
   return {
     attemptId: attempt.attempt_id,
     createdAt: attempt.created_at,
@@ -220,7 +260,7 @@ export async function getOfficeZvooveExportAttemptDetails(
     actorName: attempt.actor_name,
     documents: attempt.documents.map((doc) => ({
       documentExportId: doc.document_export_id,
-      documentTypeLabel: formatDocumentTypeLabel(doc.document_type),
+      documentTypeLabel: formatDocumentTypeLabel(doc.document_type, sideByDocumentExportId.get(doc.document_export_id) ?? null),
       route: doc.document_route,
       status: doc.status,
       errorCode: doc.error_code,
@@ -281,10 +321,11 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
   const documentIds = [...new Set(documentExportRows.map((row) => row.applicant_document_id))];
 
   let documentTypeById = new Map<string, string>();
+  let documentSideById = new Map<string, DocumentSide | null>();
   if (documentIds.length > 0) {
     const { data: documents, error: documentsError } = await supabase
       .from("applicant_documents")
-      .select("id, document_type")
+      .select("id, document_type, side")
       .in("id", documentIds);
 
     if (documentsError) {
@@ -293,6 +334,7 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
     }
 
     documentTypeById = new Map((documents ?? []).map((doc) => [doc.id as string, doc.document_type as string]));
+    documentSideById = new Map((documents ?? []).map((doc) => [doc.id as string, toDocumentSide(doc.side)]));
   }
 
   const actorIds = [...new Set(attemptRows.map((row) => row.initiated_by).filter((id): id is string => Boolean(id)))];
@@ -316,7 +358,10 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
     const list = documentsByAttempt.get(row.export_attempt_id) ?? [];
     list.push({
       documentExportId: row.id,
-      documentTypeLabel: formatDocumentTypeLabel(documentTypeById.get(row.applicant_document_id) ?? null),
+      documentTypeLabel: formatDocumentTypeLabel(
+        documentTypeById.get(row.applicant_document_id) ?? null,
+        documentSideById.get(row.applicant_document_id) ?? null,
+      ),
       route: row.document_route,
       status: row.status,
       errorCode: row.error_code,

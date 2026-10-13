@@ -1,3 +1,4 @@
+import { DOCUMENT_SIDE_LABEL } from "@/lib/onboarding/document-sides";
 import {
   GENDER_OPTIONS,
   MARITAL_STATUS_DISPLAY_OPTIONS,
@@ -133,8 +134,9 @@ const DOCUMENT_TYPE_LABELS = new Map(
 );
 
 /** Falls back to the raw document_type for any type not in the current catalog (shouldn't happen, never hidden). */
-export function formatDocumentTypeLabel(documentType: string): string {
-  return DOCUMENT_TYPE_LABELS.get(documentType) ?? documentType;
+export function formatDocumentTypeLabel(documentType: string, side?: "front" | "back" | null): string {
+  const label = DOCUMENT_TYPE_LABELS.get(documentType) ?? documentType;
+  return side ? `${label} – ${DOCUMENT_SIDE_LABEL[side]}` : label;
 }
 
 // Mirrors components/onboarding/document-upload-row.tsx's private
@@ -237,6 +239,8 @@ const ZVOOVE_EXPORT_ERROR_EXPLANATIONS: Record<ExportErrorCode, string> = {
   zvoove_validation_failed: "Die Daten entsprachen nicht den Vorgaben von zvoove. Es wurde nichts übertragen.",
   zvoove_write_failed: "Das Schreiben nach zvoove ist fehlgeschlagen. Ob zvoove die Daten übernommen hat, ist unklar.",
   zvoove_verification_failed: "Nach dem Schreiben konnte das Ergebnis nicht aus zvoove zurückgelesen werden.",
+  document_reconciliation_incomplete:
+    "Der Abgleich eines Dokuments mit zvoove konnte nicht abgeschlossen werden. Es wurde nichts verändert.",
   unexpected_error: "Es ist ein unerwarteter Fehler aufgetreten.",
 };
 

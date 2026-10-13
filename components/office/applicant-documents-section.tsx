@@ -39,7 +39,7 @@ const TABLE_COLUMN_COUNT = 5;
  *
  * The Status column shows ONE status per document: Geprüft until the
  * document has been transferred to Zvoove, then Exportiert (or
- * Übertragung fehlgeschlagen / Prüfung erforderlich) — a presentation
+ * Übertragung fehlgeschlagen / Zvoove-Übertragung unklar) — a presentation
  * rule over the unchanged review status and the per-document export
  * evidence. For an already exported applicant with verified, not yet
  * transferred documents, DocumentExportControls offers the single "Neue
@@ -158,6 +158,7 @@ export function ApplicantDocumentsSection({
                       exportState={
                         exportStates && document.documentId ? (exportStates.states[document.documentId] ?? "not_exported") : null
                       }
+                      reconciliationAvailable={exportStates?.resourceType != null && workflowStatus === "exported"}
                     />
                     {requirementHistory.length > 0 && (
                       <tr>

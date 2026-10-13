@@ -1,8 +1,11 @@
 import "server-only";
 import { zvooveGet, zvooveGetBinary, zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
+import { transferTimeoutMs } from "../transfer-timeout";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { sha256Hex } from "./document-bytes";
+import type { DocumentFailureStage } from "./errors";
+import type { RemoteFileIdentity } from "./document-presence";
 import {
   employeeDocumentsPagedResponseSchema,
   uploadEmployeeFileResponseSchema,
@@ -36,7 +39,7 @@ function toIdentity(entry: EmployeeDocumentEntry): IdentityPair | null {
   return { contactId: entry.contactId, contactDbId: entry.contactDbId };
 }
 
-async function listEmployeeDocuments(employeeResourceId: string): Promise<IdentityPair[] | null> {
+export async function listEmployeeDocuments(employeeResourceId: string): Promise<RemoteFileIdentity[] | null> {
   const result = await zvooveGet(`/temp-staffing-de/v5/employees/${encodeURIComponent(employeeResourceId)}/documents`);
   if (!result.success) {
     return null;
@@ -48,8 +51,15 @@ async function listEmployeeDocuments(employeeResourceId: string): Promise<Identi
   return parsed.data.data.map(toIdentity).filter((identity): identity is IdentityPair => identity !== null);
 }
 
-async function downloadAndMatches(contactId: number, contactDbId: number, expectedSha256: string): Promise<boolean | null> {
-  const result = await zvooveGetBinary(`/temp-staffing-de/v1/documents/${contactId}/${contactDbId}/content`);
+async function downloadAndMatches(
+  contactId: number,
+  contactDbId: number,
+  expectedSha256: string,
+  expectedBytes: number,
+): Promise<boolean | null> {
+  const result = await zvooveGetBinary(`/temp-staffing-de/v1/documents/${contactId}/${contactDbId}/content`, {
+    timeoutMs: transferTimeoutMs(expectedBytes),
+  });
   if (!result.success) {
     return null;
   }
@@ -58,8 +68,16 @@ async function downloadAndMatches(contactId: number, contactDbId: number, expect
 
 export type EmployeeDocumentExportResult =
   | { outcome: "success"; zvooveContactId: number; zvooveContactDbId: number }
-  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number }
-  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
+  | {
+      outcome: "reconciliation_required";
+      errorCode?: ZvooveErrorCode;
+      errorHttpStatus?: number;
+      failureStage: DocumentFailureStage;
+      /** Present when the upload answered with a file identity whose content was not confirmed (stage file_readback). */
+      zvooveContactId?: number;
+      zvooveContactDbId?: number;
+    };
 
 export async function exportDocumentToEmployee(params: {
   employeeResourceId: string;
@@ -70,7 +88,7 @@ export async function exportDocumentToEmployee(params: {
 }): Promise<EmployeeDocumentExportResult> {
   const before = await listEmployeeDocuments(params.employeeResourceId);
   if (before === null) {
-    return { outcome: "failed" };
+    return { outcome: "failed", failureStage: "file_listing" };
   }
 
   const uploadResult = await zvoovePostMultipart(
@@ -85,20 +103,20 @@ export async function exportDocumentToEmployee(params: {
       before,
       keyOf: (identity) => `${identity.contactId}#${identity.contactDbId}`,
       listCurrent: () => listEmployeeDocuments(params.employeeResourceId),
-      verify: (identity) => downloadAndMatches(identity.contactId, identity.contactDbId, params.expectedSha256),
+      verify: (identity) => downloadAndMatches(identity.contactId, identity.contactDbId, params.expectedSha256, params.fileBuffer.length),
       identityOf: (identity) => identity,
     });
     if (reconciled.outcome === "success") {
       return { outcome: "success", zvooveContactId: reconciled.identity.contactId, zvooveContactDbId: reconciled.identity.contactDbId };
     }
-    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus, failureStage: "file_upload" };
   };
 
   if (!uploadResult.success) {
     if (isAmbiguousZvooveError(uploadResult.error)) {
       return reconcileUpload(uploadResult.error.code, uploadResult.error.status);
     }
-    return { outcome: "failed", errorCode: uploadResult.error.code, errorHttpStatus: uploadResult.error.status };
+    return { outcome: "failed", errorCode: uploadResult.error.code, errorHttpStatus: uploadResult.error.status, failureStage: "file_upload" };
   }
 
   const parsedUpload = uploadEmployeeFileResponseSchema.safeParse(uploadResult.data);
@@ -109,7 +127,12 @@ export async function exportDocumentToEmployee(params: {
     return reconcileUpload("invalid_response");
   }
 
-  const matches = await downloadAndMatches(parsedUpload.data.contactId, parsedUpload.data.contactDbId, params.expectedSha256);
+  const matches = await downloadAndMatches(
+    parsedUpload.data.contactId,
+    parsedUpload.data.contactDbId,
+    params.expectedSha256,
+    params.fileBuffer.length,
+  );
   if (matches === true) {
     return { outcome: "success", zvooveContactId: parsedUpload.data.contactId, zvooveContactDbId: parsedUpload.data.contactDbId };
   }
@@ -117,5 +140,13 @@ export async function exportDocumentToEmployee(params: {
   // Checksum mismatch or a failed content-read after an otherwise-
   // definitive upload response — see the candidate adapter's identical
   // reasoning for reusing "invalid_response" here (Ticket T11.1).
-  return { outcome: "reconciliation_required", errorCode: "invalid_response" };
+  // The upload answered with a file identity, so it is kept (see the
+  // candidate adapter): the file exists and a recovery verifies exactly it.
+  return {
+    outcome: "reconciliation_required",
+    errorCode: "invalid_response",
+    failureStage: "file_readback",
+    zvooveContactId: parsedUpload.data.contactId,
+    zvooveContactDbId: parsedUpload.data.contactDbId,
+  };
 }

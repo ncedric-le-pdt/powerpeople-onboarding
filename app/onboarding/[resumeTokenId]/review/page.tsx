@@ -70,6 +70,7 @@ export default async function ReviewPage({
         verifiedAt: document.verifiedAt,
         rejectedAt: document.rejectedAt,
         rejectionReason: document.rejectionReason,
+        side: document.side ?? null,
       })),
     },
   };

@@ -2,8 +2,11 @@ import "server-only";
 import { getZvooveContactOperatorId } from "../config";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveError, type ZvooveErrorCode } from "../errors";
+import { transferTimeoutMs } from "../transfer-timeout";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { sha256Hex } from "./document-bytes";
+import type { DocumentFailureStage } from "./errors";
+import type { RemoteFileIdentity } from "./document-presence";
 import type { CandidateKontaktType } from "./document-routing";
 import {
   candidateContactCreateResponseSchema,
@@ -24,22 +27,38 @@ import {
  * auto-delete a historical Zvoove file.
  */
 
-async function listContacts(candidateResourceId: string): Promise<ZvooveCandidateContact[] | null> {
-  const result = await zvooveGet(`/temp-staffing-de/v1/candidates/${encodeURIComponent(candidateResourceId)}/contacts`);
-  if (!result.success) {
-    return null;
-  }
-  const parsed = candidateContactListSchema.safeParse(result.data);
-  return parsed.success ? parsed.data : null;
+type ListFailure = { errorCode: ZvooveErrorCode; errorHttpStatus?: number };
+type ListResult<T> = { ok: true; data: T[] } | { ok: false; failure: ListFailure };
+
+function failureOf(error: ZvooveError): ListFailure {
+  return { errorCode: error.code, ...(error.status !== undefined ? { errorHttpStatus: error.status } : {}) };
 }
 
-async function listContactFiles(candidateResourceId: string): Promise<ZvooveCandidateContactFile[] | null> {
+async function listContacts(candidateResourceId: string): Promise<ListResult<ZvooveCandidateContact>> {
+  const result = await zvooveGet(`/temp-staffing-de/v1/candidates/${encodeURIComponent(candidateResourceId)}/contacts`);
+  if (!result.success) {
+    return { ok: false, failure: failureOf(result.error) };
+  }
+  const parsed = candidateContactListSchema.safeParse(result.data);
+  return parsed.success ? { ok: true, data: parsed.data } : { ok: false, failure: { errorCode: "invalid_response" } };
+}
+
+async function listContactFiles(candidateResourceId: string): Promise<ListResult<ZvooveCandidateContactFile>> {
   const result = await zvooveGet(`/temp-staffing-de/v2/candidates/${encodeURIComponent(candidateResourceId)}/contacts/files`);
   if (!result.success) {
-    return null;
+    return { ok: false, failure: failureOf(result.error) };
   }
   const parsed = candidateContactFileListSchema.safeParse(result.data);
-  return parsed.success ? parsed.data : null;
+  return parsed.success ? { ok: true, data: parsed.data } : { ok: false, failure: { errorCode: "invalid_response" } };
+}
+
+/**
+ * Candidate file identities for read-only presence checks (see
+ * document-presence.ts). Null when the list could not be read.
+ */
+export async function listCandidateFileIdentities(candidateResourceId: string): Promise<RemoteFileIdentity[] | null> {
+  const files = await listContactFiles(candidateResourceId);
+  return files.ok ? files.data.map((file) => ({ contactId: file.contactId, contactDbId: file.contactDbId })) : null;
 }
 
 type CandidateDocumentWriteStage = "candidate_contact_create" | "candidate_contact_file_upload";
@@ -71,8 +90,15 @@ function logRejectedWrite(stage: CandidateDocumentWriteStage, route: CandidateKo
   });
 }
 
-async function downloadAndMatches(contactId: number, contactDbId: number, expectedSha256: string): Promise<boolean | null> {
-  const result = await zvooveGetBinary(`/temp-staffing-de/v1/documents/${contactId}/${contactDbId}/content`);
+async function downloadAndMatches(
+  contactId: number,
+  contactDbId: number,
+  expectedSha256: string,
+  expectedBytes: number,
+): Promise<boolean | null> {
+  const result = await zvooveGetBinary(`/temp-staffing-de/v1/documents/${contactId}/${contactDbId}/content`, {
+    timeoutMs: transferTimeoutMs(expectedBytes),
+  });
   if (!result.success) {
     return null;
   }
@@ -81,8 +107,8 @@ async function downloadAndMatches(contactId: number, contactDbId: number, expect
 
 type ResolveKontaktResult =
   | { outcome: "resolved"; kontaktId: number }
-  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number }
-  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
+  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage };
 
 /**
  * Resolves an existing Kontakt of the target type, or creates exactly one
@@ -122,10 +148,12 @@ type ResolveKontaktResult =
  * genuinely unavailable there, not merely omitted.
  */
 async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: CandidateKontaktType): Promise<ResolveKontaktResult> {
-  const before = await listContacts(candidateResourceId);
-  if (before === null) {
-    return { outcome: "failed" };
+  const beforeResult = await listContacts(candidateResourceId);
+  if (!beforeResult.ok) {
+    // Nothing was written: a clean failure, with the reason preserved.
+    return { outcome: "failed", ...beforeResult.failure, failureStage: "contact_lookup" };
   }
+  const before = beforeResult.data;
 
   const existing = before.find((contact) => contact.contactTypeId === kontaktType);
   if (existing) {
@@ -137,7 +165,7 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     // Fail closed before any write: nothing was sent, so this is a clean,
     // safely-retryable failure once the configuration is fixed.
     console.error("zvoove_contact_operator_id_not_configured", { route: kontaktType });
-    return { outcome: "failed", errorCode: "configuration_error" };
+    return { outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" };
   }
 
   const createResult = await zvoovePostJson(`/temp-staffing-de/v2/candidates/${encodeURIComponent(candidateResourceId)}/contacts`, {
@@ -152,14 +180,17 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     const reconciled = await reconcileAmbiguousWrite<ZvooveCandidateContact, number>({
       before,
       keyOf: (contact) => String(contact.id),
-      listCurrent: () => listContacts(candidateResourceId),
+      listCurrent: async () => {
+        const current = await listContacts(candidateResourceId);
+        return current.ok ? current.data : null;
+      },
       verify: (contact) => Promise.resolve(contact.contactTypeId === kontaktType),
       identityOf: (contact) => contact.id,
     });
     if (reconciled.outcome === "success") {
       return { outcome: "resolved", kontaktId: reconciled.identity };
     }
-    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus, failureStage: "contact_create" };
   };
 
   if (!createResult.success) {
@@ -167,7 +198,7 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
     if (isAmbiguousZvooveError(createResult.error)) {
       return reconcileCreate(createResult.error.code, createResult.error.status);
     }
-    return { outcome: "failed", errorCode: createResult.error.code, errorHttpStatus: createResult.error.status };
+    return { outcome: "failed", errorCode: createResult.error.code, errorHttpStatus: createResult.error.status, failureStage: "contact_create" };
   }
 
   const parsedId = candidateContactCreateResponseSchema.safeParse(createResult.data);
@@ -187,10 +218,63 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
 
 export type CandidateDocumentExportResult =
   | { outcome: "success"; zvooveKontaktId: number; zvooveContactId: number; zvooveContactDbId: number }
-  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number }
-  | { outcome: "reconciliation_required"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number };
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
+  | {
+      outcome: "reconciliation_required";
+      errorCode?: ZvooveErrorCode;
+      errorHttpStatus?: number;
+      failureStage: DocumentFailureStage;
+      /**
+       * Present when the upload answered with a file identity but its
+       * content could not be confirmed (stage file_readback): the file
+       * exists in Zvoove. Recording it lets the recovery verify exactly
+       * that file instead of searching, and keeps the row from being
+       * released as "absent".
+       */
+      zvooveKontaktId?: number;
+      zvooveContactId?: number;
+      zvooveContactDbId?: number;
+    };
+
+/**
+ * One diagnostic line for every non-success outcome of a document write:
+ * which stage, which route, what Zvoove answered and how large the file
+ * was. Never a candidate/applicant id, Personalnummer, filename, MIME
+ * type, bytes, checksum or any response body. Complements
+ * logRejectedWrite, which additionally carries the ProblemDetails summary
+ * for a rejected request.
+ */
+function logExportFailure(
+  result: Exclude<CandidateDocumentExportResult, { outcome: "success" }>,
+  route: CandidateKontaktType,
+  fileSizeBytes: number,
+): void {
+  console.error("zvoove_document_export_failure", {
+    outcome: result.outcome,
+    stage: result.failureStage,
+    route,
+    ...(result.errorCode ? { errorCode: result.errorCode } : {}),
+    ...(result.errorHttpStatus !== undefined ? { httpStatus: result.errorHttpStatus } : {}),
+    fileSizeBytes,
+  });
+}
 
 export async function exportDocumentToCandidate(params: {
+  candidateResourceId: string;
+  kontaktType: CandidateKontaktType;
+  fileBuffer: Buffer;
+  filename: string;
+  mimeType: string;
+  expectedSha256: string;
+}): Promise<CandidateDocumentExportResult> {
+  const result = await exportDocumentToCandidateUnlogged(params);
+  if (result.outcome !== "success") {
+    logExportFailure(result, params.kontaktType, params.fileBuffer.length);
+  }
+  return result;
+}
+
+async function exportDocumentToCandidateUnlogged(params: {
   candidateResourceId: string;
   kontaktType: CandidateKontaktType;
   fileBuffer: Buffer;
@@ -203,10 +287,12 @@ export async function exportDocumentToCandidate(params: {
     return kontakt;
   }
 
-  const beforeFiles = await listContactFiles(params.candidateResourceId);
-  if (beforeFiles === null) {
-    return { outcome: "failed" };
+  const beforeFilesResult = await listContactFiles(params.candidateResourceId);
+  if (!beforeFilesResult.ok) {
+    // Nothing was uploaded yet: a clean failure, with the reason preserved.
+    return { outcome: "failed", ...beforeFilesResult.failure, failureStage: "file_listing" };
   }
+  const beforeFiles = beforeFilesResult.data;
 
   const uploadResult = await zvoovePostMultipart(
     `/temp-staffing-de/v2/candidates/${encodeURIComponent(params.candidateResourceId)}/contacts/files`,
@@ -219,8 +305,11 @@ export async function exportDocumentToCandidate(params: {
     const reconciled = await reconcileAmbiguousWrite<ZvooveCandidateContactFile, { contactId: number; contactDbId: number }>({
       before: beforeFiles,
       keyOf: (file) => `${file.contactId}#${file.contactDbId}`,
-      listCurrent: () => listContactFiles(params.candidateResourceId),
-      verify: (file) => downloadAndMatches(file.contactId, file.contactDbId, params.expectedSha256),
+      listCurrent: async () => {
+        const current = await listContactFiles(params.candidateResourceId);
+        return current.ok ? current.data : null;
+      },
+      verify: (file) => downloadAndMatches(file.contactId, file.contactDbId, params.expectedSha256, params.fileBuffer.length),
       identityOf: (file) => ({ contactId: file.contactId, contactDbId: file.contactDbId }),
     });
     if (reconciled.outcome === "success") {
@@ -231,7 +320,7 @@ export async function exportDocumentToCandidate(params: {
         zvooveContactDbId: reconciled.identity.contactDbId,
       };
     }
-    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus };
+    return { outcome: "reconciliation_required", errorCode: triggerErrorCode, errorHttpStatus: triggerHttpStatus, failureStage: "file_upload" };
   };
 
   if (!uploadResult.success) {
@@ -239,7 +328,7 @@ export async function exportDocumentToCandidate(params: {
     if (isAmbiguousZvooveError(uploadResult.error)) {
       return reconcileUpload(uploadResult.error.code, uploadResult.error.status);
     }
-    return { outcome: "failed", errorCode: uploadResult.error.code, errorHttpStatus: uploadResult.error.status };
+    return { outcome: "failed", errorCode: uploadResult.error.code, errorHttpStatus: uploadResult.error.status, failureStage: "file_upload" };
   }
 
   const parsedUpload = uploadCandidateContactFileResponseSchema.safeParse(uploadResult.data);
@@ -254,7 +343,12 @@ export async function exportDocumentToCandidate(params: {
   // treated as success" discipline export-service.ts already applies to
   // the structured PUT (a fresh verification GET always follows, even
   // after a successful PUT).
-  const matches = await downloadAndMatches(parsedUpload.data.contactId, parsedUpload.data.contactDbId, params.expectedSha256);
+  const matches = await downloadAndMatches(
+    parsedUpload.data.contactId,
+    parsedUpload.data.contactDbId,
+    params.expectedSha256,
+    params.fileBuffer.length,
+  );
   if (matches === true) {
     return {
       outcome: "success",
@@ -268,5 +362,14 @@ export async function exportDocumentToCandidate(params: {
   // after an otherwise-definitive upload response — not proof of failure,
   // reuses "invalid_response" for the same reason the unparseable-body
   // case above does: the response we got was not the one we could trust.
-  return { outcome: "reconciliation_required", errorCode: "invalid_response" };
+  // The upload DID answer with a file identity, so it is kept: the file
+  // exists in Zvoove and a later recovery verifies exactly that file.
+  return {
+    outcome: "reconciliation_required",
+    errorCode: "invalid_response",
+    failureStage: "file_readback",
+    zvooveKontaktId: kontakt.kontaktId,
+    zvooveContactId: parsedUpload.data.contactId,
+    zvooveContactDbId: parsedUpload.data.contactDbId,
+  };
 }

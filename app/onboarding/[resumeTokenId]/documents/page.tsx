@@ -112,6 +112,7 @@ export default async function DocumentsPage({
       verifiedAt: document.verifiedAt,
       rejectedAt: document.rejectedAt,
       rejectionReason: document.rejectionReason,
+      side: document.side ?? null,
     }));
 
   // Only a submitted applicant with an open request has a Nachreichung

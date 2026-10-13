@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { clsx } from "clsx";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
 import {
@@ -15,9 +15,19 @@ import {
   confirmDocumentUploadAction,
   confirmDocumentReplacementAction,
   supersedeDocumentAction,
+  setDocumentSideAction,
   createDocumentDownloadUrlAction,
 } from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
+import {
+  ALLOWED_DOCUMENT_MIME_TYPES,
+  COMPRESSION_HELP_STEPS,
+  COMPRESSION_PRIVACY_WARNING,
+  DOCUMENT_UPLOAD_REQUIREMENTS_TEXT,
+  MAX_DOCUMENT_FILE_SIZE_BYTES,
+  oversizedFileMessage,
+} from "@/lib/onboarding/document-limits";
+import { DOCUMENT_SIDE_LABEL, DOCUMENT_SIDES, isSidedDocumentType, type DocumentSide } from "@/lib/onboarding/document-sides";
 import { Button } from "@/components/ui/button";
 import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
 
@@ -33,9 +43,9 @@ const GENERIC_ERROR_MESSAGE =
 // and bucket configuration remain the authoritative enforcement layer;
 // this only saves the applicant a round trip for an obviously invalid
 // file.
-const ALLOWED_MIME_TYPES = ["application/pdf", "image/jpeg", "image/png"] as const;
+const ALLOWED_MIME_TYPES = ALLOWED_DOCUMENT_MIME_TYPES;
 type AllowedMimeType = (typeof ALLOWED_MIME_TYPES)[number];
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_SIZE_BYTES = MAX_DOCUMENT_FILE_SIZE_BYTES;
 
 function isAllowedMimeType(type: string): type is AllowedMimeType {
   return (ALLOWED_MIME_TYPES as readonly string[]).includes(type);
@@ -74,7 +84,7 @@ function validateFileLocally(file: File): string | null {
     return "Dieser Dateityp wird nicht unterstützt. Bitte wählen Sie eine PDF-, JPEG- oder PNG-Datei.";
   }
   if (file.size > MAX_FILE_SIZE_BYTES) {
-    return "Die Datei ist zu groß. Die maximale Dateigröße beträgt 10 MB.";
+    return oversizedFileMessage(file.size);
   }
   return null;
 }
@@ -173,6 +183,9 @@ export function DocumentUploadRow({
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [lastConfirmedId, setLastConfirmedId] = useState<string | null>(null);
+  // Set when the last chosen file was refused for its size, so the
+  // compression help is shown next to the error.
+  const [showCompressionHelp, setShowCompressionHelp] = useState(false);
 
   const [busyDocumentId, setBusyDocumentId] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string | null>>({});
@@ -224,11 +237,14 @@ export function DocumentUploadRow({
     file: File,
     mode: "new" | "replace",
     replacedDocumentId?: string,
+    side?: DocumentSide,
   ) {
     setUploadError(null);
+    setShowCompressionHelp(false);
 
     const localError = validateFileLocally(file);
     if (localError || !isAllowedMimeType(file.type)) {
+      setShowCompressionHelp(file.size > MAX_FILE_SIZE_BYTES);
       setUploadPhase("error");
       setUploadError(localError ?? GENERIC_ERROR_MESSAGE);
       return;
@@ -243,6 +259,9 @@ export function DocumentUploadRow({
       mimeType: file.type,
       fileSize: file.size,
       replacedDocumentId: mode === "replace" ? (replacedDocumentId ?? null) : null,
+      // A replacement keeps the side of the file it replaces (the database
+      // enforces that); a new file of a permit document names its side.
+      side: mode === "new" ? (side ?? null) : null,
     });
 
     if (!prepared.success) {
@@ -289,6 +308,13 @@ export function DocumentUploadRow({
     void handleFileSelected(file, "new");
   }
 
+  function handleSideFileInputChange(event: React.ChangeEvent<HTMLInputElement>, side: DocumentSide) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    void handleFileSelected(file, "new", undefined, side);
+  }
+
   function handleReplaceInputChange(
     event: React.ChangeEvent<HTMLInputElement>,
     documentId: string,
@@ -307,6 +333,20 @@ export function DocumentUploadRow({
     setRowErrors((prev) => ({ ...prev, [documentId]: null }));
     setBusyDocumentId(documentId);
     const result = await supersedeDocumentAction(resumeTokenId, { documentId });
+    setBusyDocumentId(null);
+
+    if (!result.success) {
+      setRowErrors((prev) => ({ ...prev, [documentId]: result.error }));
+      return;
+    }
+
+    onDocumentsChanged();
+  }
+
+  async function handleSetSide(documentId: string, side: DocumentSide) {
+    setRowErrors((prev) => ({ ...prev, [documentId]: null }));
+    setBusyDocumentId(documentId);
+    const result = await setDocumentSideAction(resumeTokenId, { documentId, side });
     setBusyDocumentId(null);
 
     if (!result.success) {
@@ -353,6 +393,95 @@ export function DocumentUploadRow({
   const canUploadNew =
     !readOnly && !isAwaitingLaterUploadChoice && activeDocuments.length < requirement.maxFiles;
 
+  const sided = isSidedDocumentType(requirement.documentType);
+  const sidedDocuments = activeDocuments.filter((document) => document.side === "front" || document.side === "back");
+  const legacyDocuments = sided ? activeDocuments.filter((document) => !document.side) : [];
+  // Only a hint, never a block: one uploaded side still satisfies the
+  // requirement exactly as one file always did.
+  const oneSideMissing = sided && activeDocuments.length > 0 && sidedDocuments.length === 1 && legacyDocuments.length === 0;
+
+  // One uploaded file: status, download, replace, remove. Shared by the
+  // plain list and by the front/back sections of the permit documents.
+  function renderDocumentItem(document: ClientDocumentRecord, replaceLabel: string) {
+    const replaceInputId = `${replaceInputIdPrefix}-${document.id}`;
+    return (
+      <li
+        key={document.id}
+        className="flex flex-col gap-2 rounded-lg bg-brand-bg-secondary p-3 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-brand-charcoal">
+            {document.originalFilename}
+          </p>
+          <p className="flex items-center gap-1.5 text-xs text-brand-muted">
+            <DocumentStatusIcon status={document.status} />
+            {statusLabel(document.status)}
+          </p>
+          {document.status === "rejected" && document.rejectionReason && (
+            <p className="text-xs text-brand-muted">
+              Grund: {document.rejectionReason}
+            </p>
+          )}
+          {rowErrors[document.id] && (
+            <p role="alert" className="text-xs text-red-600">
+              {rowErrors[document.id]}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {DOWNLOADABLE_STATUSES.has(document.status) && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="px-3 py-1.5 text-xs"
+              disabled={isRowBusy}
+              aria-busy={busyDocumentId === document.id}
+              onClick={() => handleDownload(document.id)}
+            >
+              Herunterladen
+            </Button>
+          )}
+
+          {!readOnly && REPLACEABLE_STATUSES.has(document.status) && (
+            <div>
+              <label
+                htmlFor={replaceInputId}
+                className={clsx(
+                  "inline-flex cursor-pointer items-center justify-center rounded-lg px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ring-brand-pink/30 outline-none transition hover:bg-brand-pink/5 focus-visible:ring-2 focus-visible:ring-brand-pink",
+                  isRowBusy && "pointer-events-none opacity-60",
+                )}
+              >
+                {replaceLabel}
+              </label>
+              <input
+                id={replaceInputId}
+                type="file"
+                accept="application/pdf,image/jpeg,image/png"
+                className="sr-only"
+                disabled={isRowBusy}
+                onChange={(event) => handleReplaceInputChange(event, document.id)}
+              />
+            </div>
+          )}
+
+          {!readOnly && REMOVABLE_STATUSES.has(document.status) && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="px-3 py-1.5 text-xs"
+              disabled={isRowBusy}
+              aria-busy={busyDocumentId === document.id}
+              onClick={() => handleRemove(document.id)}
+            >
+              Entfernen
+            </Button>
+          )}
+        </div>
+      </li>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-brand-border p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -388,10 +517,13 @@ export function DocumentUploadRow({
       )}
 
       <p className="text-xs text-brand-muted">
-        {requirement.maxFiles === 1
-          ? "Maximal 1 Datei"
-          : `Maximal ${requirement.maxFiles} Dateien`}
+        {sided
+          ? "Vorderseite und Rückseite getrennt hochladen (je eine Datei)."
+          : requirement.maxFiles === 1
+            ? "Maximal 1 Datei"
+            : `Maximal ${requirement.maxFiles} Dateien`}
       </p>
+      <p className="text-xs text-brand-muted">{DOCUMENT_UPLOAD_REQUIREMENTS_TEXT}</p>
 
       {isAwaitingLaterUploadChoice && (
         <div className="flex flex-col gap-2 rounded-lg bg-brand-bg-secondary p-3">
@@ -429,91 +561,100 @@ export function DocumentUploadRow({
         </p>
       )}
 
-      {activeDocuments.length > 0 && (
+      {!sided && activeDocuments.length > 0 && (
         <ul className="flex flex-col gap-2">
-          {activeDocuments.map((document) => {
-            const replaceInputId = `${replaceInputIdPrefix}-${document.id}`;
-            return (
-              <li
-                key={document.id}
-                className="flex flex-col gap-2 rounded-lg bg-brand-bg-secondary p-3 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-brand-charcoal">
-                    {document.originalFilename}
-                  </p>
-                  <p className="flex items-center gap-1.5 text-xs text-brand-muted">
-                    <DocumentStatusIcon status={document.status} />
-                    {statusLabel(document.status)}
-                  </p>
-                  {document.status === "rejected" && document.rejectionReason && (
-                    <p className="text-xs text-brand-muted">
-                      Grund: {document.rejectionReason}
-                    </p>
-                  )}
-                  {rowErrors[document.id] && (
-                    <p role="alert" className="text-xs text-red-600">
-                      {rowErrors[document.id]}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {DOWNLOADABLE_STATUSES.has(document.status) && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      className="px-3 py-1.5 text-xs"
-                      disabled={isRowBusy}
-                      aria-busy={busyDocumentId === document.id}
-                      onClick={() => handleDownload(document.id)}
-                    >
-                      Herunterladen
-                    </Button>
-                  )}
-
-                  {!readOnly && REPLACEABLE_STATUSES.has(document.status) && (
-                    <div>
-                      <label
-                        htmlFor={replaceInputId}
-                        className={clsx(
-                          "inline-flex cursor-pointer items-center justify-center rounded-lg px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ring-brand-pink/30 outline-none transition hover:bg-brand-pink/5 focus-visible:ring-2 focus-visible:ring-brand-pink",
-                          isRowBusy && "pointer-events-none opacity-60",
-                        )}
-                      >
-                        {`${label} ersetzen`}
-                      </label>
-                      <input
-                        id={replaceInputId}
-                        type="file"
-                        accept="application/pdf,image/jpeg,image/png"
-                        className="sr-only"
-                        disabled={isRowBusy}
-                        onChange={(event) => handleReplaceInputChange(event, document.id)}
-                      />
-                    </div>
-                  )}
-
-                  {!readOnly && REMOVABLE_STATUSES.has(document.status) && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      className="px-3 py-1.5 text-xs"
-                      disabled={isRowBusy}
-                      aria-busy={busyDocumentId === document.id}
-                      onClick={() => handleRemove(document.id)}
-                    >
-                      Entfernen
-                    </Button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
+          {activeDocuments.map((document) => renderDocumentItem(document, `${label} ersetzen`))}
         </ul>
       )}
 
-      {canUploadNew && (
+      {sided && !isAwaitingLaterUploadChoice && (
+        <div className="flex flex-col gap-3">
+          {DOCUMENT_SIDES.map((side) => {
+            const sideDocument = activeDocuments.find((document) => document.side === side);
+            const sideLabel = DOCUMENT_SIDE_LABEL[side];
+            const sideInputId = `${newFileInputId}-${side}`;
+            const canUploadSide = canUploadNew && !sideDocument;
+            return (
+              <section key={side} aria-label={`${label} ${sideLabel}`} className="flex flex-col gap-2 rounded-lg border border-brand-border/70 p-3">
+                <h4 className="text-sm font-semibold text-brand-charcoal">{sideLabel}</h4>
+                {sideDocument ? (
+                  <ul className="flex flex-col gap-2">{renderDocumentItem(sideDocument, `${sideLabel} ersetzen`)}</ul>
+                ) : (
+                  <p className="flex items-center gap-1.5 text-sm text-brand-muted">
+                    <DocumentStatusIcon status={null} />
+                    Noch nicht hochgeladen.
+                  </p>
+                )}
+                {canUploadSide && (
+                  <div>
+                    <label
+                      htmlFor={sideInputId}
+                      className={clsx(
+                        "inline-flex cursor-pointer items-center justify-center rounded-lg bg-brand-pink px-4 py-2 text-sm font-semibold text-white outline-none transition hover:bg-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2",
+                        isRowBusy && "pointer-events-none opacity-60",
+                      )}
+                    >
+                      {`${sideLabel} hochladen`}
+                    </label>
+                    <input
+                      id={sideInputId}
+                      type="file"
+                      accept="application/pdf,image/jpeg,image/png"
+                      className="sr-only"
+                      disabled={isRowBusy}
+                      onChange={(event) => handleSideFileInputChange(event, side)}
+                    />
+                  </div>
+                )}
+              </section>
+            );
+          })}
+          {legacyDocuments.length > 0 && (
+            <section aria-label={`${label} ohne Seitenangabe`} className="flex flex-col gap-2 rounded-lg border border-brand-border/70 p-3">
+              <h4 className="text-sm font-semibold text-brand-charcoal">Frühere Datei ohne Seitenangabe</h4>
+              <p className="text-xs text-brand-muted">
+                Sagen Sie uns, welche Seite diese Datei zeigt. Dadurch wird nur die Beschriftung geändert, die Datei bleibt unverändert.
+              </p>
+              <ul className="flex flex-col gap-2">
+                {legacyDocuments.map((document) => (
+                  <Fragment key={document.id}>
+                    {renderDocumentItem(document, "Datei ersetzen")}
+                    {!readOnly && (document.status === "uploaded" || document.status === "rejected") && (
+                      <li className="flex flex-wrap gap-2">
+                        {DOCUMENT_SIDES.filter((side) => !activeDocuments.some((other) => other.side === side)).map((side) => (
+                          <Button
+                            key={side}
+                            type="button"
+                            variant="secondary"
+                            className="px-3 py-1.5 text-xs"
+                            disabled={isRowBusy}
+                            onClick={() => handleSetSide(document.id, side)}
+                          >
+                            {`Als ${DOCUMENT_SIDE_LABEL[side]} kennzeichnen`}
+                          </Button>
+                        ))}
+                      </li>
+                    )}
+                  </Fragment>
+                ))}
+              </ul>
+            </section>
+          )}
+          {canUploadNew && activeDocuments.length === requirement.maxFiles - 1 && legacyDocuments.length > 0 && (
+            <p className="text-xs text-brand-muted">
+              Für diese Unterlagen ist nur noch Platz für eine weitere Datei. Kennzeichnen Sie die bereits hochgeladene Datei oder entfernen Sie sie,
+              wenn Sie beide Seiten getrennt hochladen möchten.
+            </p>
+          )}
+          {oneSideMissing && (
+            <p className="text-sm text-brand-muted">
+              Bitte laden Sie nach Möglichkeit Vorder- und Rückseite hoch. Das ist keine Pflicht; fehlende Seiten können Sie auch später nachreichen.
+            </p>
+          )}
+        </div>
+      )}
+
+      {!sided && canUploadNew && (
         <div>
           <label
             htmlFor={newFileInputId}
@@ -551,6 +692,18 @@ export function DocumentUploadRow({
         <p role="alert" className="text-sm text-red-600">
           {uploadError}
         </p>
+      )}
+
+      {showCompressionHelp && (
+        <div className="flex flex-col gap-2 rounded-lg bg-brand-bg-secondary p-3 text-sm text-brand-charcoal">
+          <p className="font-medium">So machen Sie die Datei kleiner:</p>
+          <ul className="list-disc pl-5">
+            {COMPRESSION_HELP_STEPS.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ul>
+          <p className="font-medium text-amber-800">{COMPRESSION_PRIVACY_WARNING}</p>
+        </div>
       )}
     </div>
   );
