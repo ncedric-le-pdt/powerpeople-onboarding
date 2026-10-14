@@ -116,7 +116,7 @@ describe("Belehrungen employee page", () => {
     return element;
   }
 
-  test("shows exactly Name, Personalnummer, E-Mail and Telefonnummer", async () => {
+  test("shows exactly Name, Personalnummer, E-Mail and Telefon", async () => {
     employeeMock.mockResolvedValue({
       applicantId: APPLICANT_ID,
       firstName: "Erika",
@@ -132,11 +132,35 @@ describe("Belehrungen employee page", () => {
       "Name",
       "Personalnummer",
       "E-Mail",
-      "Telefonnummer",
+      "Telefon",
     ]);
     expect(screen.getByText("100234")).toBeInTheDocument();
     expect(screen.getByText("erika@example.invalid")).toBeInTheDocument();
     expect(screen.getByText("+49 170 1234567")).toBeInTheDocument();
+  });
+
+  test("lays the four fields out horizontally on desktop (4 columns), 2 on tablet, 1 on mobile, and wraps long values", async () => {
+    employeeMock.mockResolvedValue({
+      applicantId: APPLICANT_ID,
+      firstName: "Erika",
+      lastName: "Muster",
+      personalnummer: "100234",
+      email: "a-very-long-address-without-any-break-opportunity@subdomain.example-company-name.invalid",
+      phone: "+49 170 1234567",
+    });
+    await renderEmployee(APPLICANT_ID);
+
+    const list = screen.getAllByRole("term")[0].closest("dl")!;
+    expect(list.className).toContain("grid-cols-1");
+    expect(list.className).toContain("sm:grid-cols-2");
+    expect(list.className).toContain("lg:grid-cols-4");
+
+    // Label above value inside each field; value wraps instead of overflowing.
+    const email = screen.getByText(/a-very-long-address/);
+    expect(email.tagName).toBe("DD");
+    expect(email.className).toContain("overflow-wrap:anywhere");
+    expect(email.parentElement!.className).toContain("min-w-0");
+    expect(email.previousElementSibling!.textContent).toBe("E-Mail");
   });
 
   test("missing email/phone render as a dash", async () => {

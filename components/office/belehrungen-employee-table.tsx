@@ -22,6 +22,14 @@ const DATE_COLUMN: Record<BelehrungenView, { header: string; pick: (item: Office
  * detail page), Personalnummer and one view-specific date. Deliberately
  * no email/phone here — those appear on the detail page only.
  *
+ * The whole row is clickable through a "stretched link": the name link
+ * is the row's only interactive element for navigation and its ::after
+ * overlay covers the <tr> (which is `relative`). That keeps the table
+ * semantic, keeps one real focusable link for keyboard users, and needs
+ * no onClick handler, so nothing can double-navigate or bubble. The
+ * checkbox cell is lifted above the overlay (`relative z-10`), so
+ * clicking a checkbox never navigates.
+ *
  * The Exportiert view is selectable (checkbox per row plus select-all
  * on the current page). B1 only prepares this: nothing is sent and no
  * action button exists. B2 attaches "Belehrung senden" (single and bulk,
@@ -80,9 +88,12 @@ export function BelehrungenEmployeeTable({ view, items }: BelehrungenEmployeeTab
             {items.map((item) => {
               const name = formatApplicantName(item.firstName, item.lastName);
               return (
-                <tr key={item.applicantId} className="transition hover:bg-brand-bg-secondary/60">
+                <tr
+                  key={item.applicantId}
+                  className="relative cursor-pointer transition hover:bg-brand-bg-secondary/60 focus-within:bg-brand-bg-secondary/60"
+                >
                   {selectable && (
-                    <td className="px-4 py-3 sm:px-5">
+                    <td className="relative z-10 px-4 py-3 sm:px-5">
                       <input
                         type="checkbox"
                         aria-label={`${name} auswählen`}
@@ -95,7 +106,7 @@ export function BelehrungenEmployeeTable({ view, items }: BelehrungenEmployeeTab
                   <td className="px-4 py-3 sm:px-5">
                     <Link
                       href={`/office/belehrungen/${item.applicantId}`}
-                      className="font-medium text-brand-charcoal outline-none hover:text-brand-pink focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+                      className="font-medium text-brand-charcoal outline-none after:absolute after:inset-0 hover:text-brand-pink focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
                     >
                       {name}
                     </Link>

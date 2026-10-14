@@ -125,6 +125,18 @@ describe("OfficeSidebar", () => {
     },
   );
 
+  test("the BELEHRUNGEN section is separated from the main navigation by a clear vertical gap, without extra separators", () => {
+    mockedUsePathname.mockReturnValue("/office");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const main = screen.getAllByRole("navigation")[0];
+    const section = screen.getByRole("navigation", { name: "BELEHRUNGEN" });
+    expect(main.nextElementSibling).toBe(section);
+    expect(section.className).toContain("mt-8");
+    expect(section.className).not.toMatch(/border-t|divide-/);
+    expect(section.querySelector("hr")).toBeNull();
+  });
+
   test("the existing main navigation items are unchanged", () => {
     mockedUsePathname.mockReturnValue("/office");
     render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
