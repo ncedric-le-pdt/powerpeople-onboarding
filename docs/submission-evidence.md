@@ -3,8 +3,8 @@
 At the moment an applicant submits, the database records an **immutable snapshot** of what
 was submitted: the questions as worded, the answers, the confirmations with their wording,
 the documents at that time, the bank facts, and how the applicant came to be in the session
-that submitted. A later ticket renders the Einreichungsnachweis PDF from that snapshot only;
-nothing is recomputed from live data.
+that submitted. The Einreichungsnachweis PDF (EIN-02, see `docs/submission-receipt.md`) is rendered
+from that snapshot only; nothing is recomputed from live data.
 
 | Ticket | What it added |
 |---|---|

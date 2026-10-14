@@ -13,11 +13,19 @@ export type LeakReport = {
   orphanedDocuments: number;
   recoveryTokens: number;
   storageObjects: number;
+  receiptStorageObjects: number;
 };
 
 export async function countSyntheticLeaks(dbPool: Pool): Promise<LeakReport> {
-  const [applicants, orphanedProfiles, orphanedDocumentRequirements, orphanedDocuments, recoveryTokens, storageObjects] =
-    await Promise.all([
+  const [
+    applicants,
+    orphanedProfiles,
+    orphanedDocumentRequirements,
+    orphanedDocuments,
+    recoveryTokens,
+    storageObjects,
+    receiptStorageObjects,
+  ] = await Promise.all([
       dbPool.query(
         `select count(*)::int as count from public.applicants where email like '%example.invalid%'`,
       ),
@@ -43,6 +51,10 @@ export async function countSyntheticLeaks(dbPool: Pool): Promise<LeakReport> {
       dbPool.query(
         `select count(*)::int as count from storage.objects where bucket_id = 'applicant-documents'`,
       ),
+      // Einreichungsnachweis PDFs (EIN-02), same reasoning as above.
+      dbPool.query(
+        `select count(*)::int as count from storage.objects where bucket_id = 'submission-receipts'`,
+      ),
     ]);
 
   return {
@@ -52,6 +64,7 @@ export async function countSyntheticLeaks(dbPool: Pool): Promise<LeakReport> {
     orphanedDocuments: orphanedDocuments.rows[0].count,
     recoveryTokens: recoveryTokens.rows[0].count,
     storageObjects: storageObjects.rows[0].count,
+    receiptStorageObjects: receiptStorageObjects.rows[0].count,
   };
 }
 

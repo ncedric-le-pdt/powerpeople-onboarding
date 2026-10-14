@@ -8,6 +8,7 @@ import type { Pool } from "pg";
 const SYNTHETIC_EMAIL_DOMAIN = "example.invalid";
 
 const DOCUMENTS_BUCKET = "applicant-documents";
+const RECEIPTS_BUCKET = "submission-receipts";
 
 /**
  * Generates a unique synthetic applicant email under example.invalid,
@@ -118,12 +119,42 @@ export class TestApplicantTracker {
     }
 
     if (this.applicantIds.size > 0) {
+      // The Einreichungsnachweis (EIN-02) is generated automatically after a real submission. Export
+      // evidence naming a receipt is durable (the receipt foreign key is RESTRICT, like documents'), so
+      // it goes before the applicant; the private PDF objects are removed AFTER the applicant, by
+      // listing the applicant's folder: a generation that finishes concurrently either finalized
+      // before (listed here) or fails to finalize once the row is gone and removes its own object.
+      try {
+        await dbPool.query(
+          `delete from public.applicant_zvoove_document_exports
+            where submission_receipt_id in (select id from public.submission_receipts where applicant_id = any($1::uuid[]))`,
+          [Array.from(this.applicantIds)],
+        );
+      } catch (error) {
+        errors.push(error);
+      }
+      const trackedIds = Array.from(this.applicantIds);
       try {
         await deleteApplicantsRetryingDeadlocks(dbPool, Array.from(this.applicantIds));
       } catch (error) {
         errors.push(error);
       }
       this.applicantIds.clear();
+
+      for (const applicantId of trackedIds) {
+        try {
+          const folder = storageClient.storage.from(RECEIPTS_BUCKET);
+          const { data: objects, error: listError } = await folder.list(applicantId);
+          if (listError) {
+            errors.push(listError);
+          } else if (objects && objects.length > 0) {
+            const { error } = await folder.remove(objects.map((object) => `${applicantId}/${object.name}`));
+            if (error) errors.push(error);
+          }
+        } catch (error) {
+          errors.push(error);
+        }
+      }
     }
 
     if (errors.length > 0) {

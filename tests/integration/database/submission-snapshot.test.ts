@@ -499,7 +499,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submission snapshot (EIN-01B)", ()
       await expect(pool.query("update public.applicant_submissions set evidence_level = 'confirmed' where applicant_id = $1", [a.applicantId])).rejects.toThrow(/immutable/);
       await expect(pool.query("update public.applicant_submissions set snapshot_canonical = '{}' where applicant_id = $1", [a.applicantId])).rejects.toThrow(/immutable/);
       await expect(pool.query("delete from public.applicant_submissions where applicant_id = $1", [a.applicantId])).rejects.toThrow(/immutable/);
-      await expect(pool.query("truncate public.applicant_submissions")).rejects.toThrow(/immutable/);
+      // Refused by the immutability trigger; since EIN-02 also by the foreign key from
+      // submission_receipts (PostgreSQL refuses to truncate a referenced table before any trigger runs).
+      await expect(pool.query("truncate public.applicant_submissions")).rejects.toThrow(/immutable|cannot truncate a table referenced/);
+      await expect(pool.query("truncate public.applicant_submissions cascade")).rejects.toThrow(/immutable/);
       await expect(pool.query("update public.applicant_access_events set access_method = 'unknown' where applicant_id = $1", [a.applicantId])).rejects.toThrow(/immutable/);
       await expect(pool.query("delete from public.applicant_access_events where applicant_id = $1", [a.applicantId])).rejects.toThrow(/immutable/);
       await expect(pool.query("truncate public.applicant_access_events")).rejects.toThrow(/immutable/);

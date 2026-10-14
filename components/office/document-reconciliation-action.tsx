@@ -5,14 +5,19 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
   attestDocumentMissingInZvooveAction,
+  attestReceiptMissingInZvooveAction,
   reconcileDocumentExportAction,
+  reconcileReceiptExportAction,
 } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import { useApplicantExportState } from "@/components/office/applicant-export-state";
 import type { OfficeDocumentReconciliationCode } from "@/lib/office/zvoove-export-service";
 
 type DocumentReconciliationActionProps = {
   applicantId: string;
+  /** The document id - or, with target "receipt", the Einreichungsnachweis' own id (used for element ids only). */
   documentId: string;
+  /** What is reconciled: an applicant document (default) or the system-generated Einreichungsnachweis. */
+  target?: "document" | "receipt";
   /**
    * Reports the outcome message to the document row, which keeps showing it
    * after a successful action has changed the row's status (this component
@@ -99,7 +104,12 @@ type Mode = "search" | "attest";
  * Shown only where the backend can enforce its checks (see
  * ReviewableDocumentRow).
  */
-export function DocumentReconciliationAction({ applicantId, documentId, onNotice }: DocumentReconciliationActionProps) {
+export function DocumentReconciliationAction({
+  applicantId,
+  documentId,
+  target = "document",
+  onNotice,
+}: DocumentReconciliationActionProps) {
   const router = useRouter();
   const { reportExportStates } = useApplicantExportState();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -132,10 +142,17 @@ export function DocumentReconciliationAction({ applicantId, documentId, onNotice
     setIsSubmitting(true);
     let result;
     try {
-      result =
-        mode === "attest"
-          ? await attestDocumentMissingInZvooveAction(applicantId, documentId, trimmed, confirmed)
-          : await reconcileDocumentExportAction(applicantId, documentId, trimmed);
+      if (target === "receipt") {
+        result =
+          mode === "attest"
+            ? await attestReceiptMissingInZvooveAction(applicantId, trimmed, confirmed)
+            : await reconcileReceiptExportAction(applicantId, trimmed);
+      } else {
+        result =
+          mode === "attest"
+            ? await attestDocumentMissingInZvooveAction(applicantId, documentId, trimmed, confirmed)
+            : await reconcileDocumentExportAction(applicantId, documentId, trimmed);
+      }
     } catch {
       setIsSubmitting(false);
       setMode(null);

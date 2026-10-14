@@ -8,6 +8,12 @@ import { TestApplicantTracker } from "../../helpers/test-data";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
+// The tracker also clears the applicant's private receipt folder after the delete (EIN-02); this
+// replay has none, so an empty storage stub is enough.
+const noReceiptStorage = {
+  storage: { from: () => ({ list: async () => ({ data: [], error: null }), remove: async () => ({ error: null }) }) },
+} as unknown as SupabaseClient;
+
 // Regression for the E2E "left synthetic data behind" failure: the
 // tracker's applicant delete (parent first, cascading to
 // applicant_recovery_tokens) used to lose a deadlock against a still
@@ -44,7 +50,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("TestApplicantTracker cleanup vs. a
       await consumer.query("update public.applicant_recovery_tokens set consumed_at = now() where id = $1", [tokenId]);
 
       // The tracker's cleanup starts and blocks on the token row.
-      const cleanup = tracker.cleanup({} as SupabaseClient, dbPool);
+      const cleanup = tracker.cleanup(noReceiptStorage, dbPool);
       await new Promise((resolve) => setTimeout(resolve, 300));
 
       // Step 2: lock the applicant row, completing the cycle. Postgres
