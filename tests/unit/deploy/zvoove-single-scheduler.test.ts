@@ -19,7 +19,12 @@ describe("discovery is the only Zvoove scheduler (retired legacy onboarding cycl
     const timers = readdirSync(SYSTEMD_DIR)
       .filter((name) => name.endsWith(".timer"))
       .sort();
-    expect(timers).toEqual(["powerpeople-document-reminders.timer", "powerpeople-zvoove-discovery.timer"]);
+    // The submission-receipt recovery timer (EIN-02) is not a Zvoove scheduler: it generates PDFs.
+    expect(timers).toEqual([
+      "powerpeople-document-reminders.timer",
+      "powerpeople-submission-receipts.timer",
+      "powerpeople-zvoove-discovery.timer",
+    ]);
 
     const zvooveTimers = timers.filter((name) => name.includes("zvoove"));
     expect(zvooveTimers).toEqual(["powerpeople-zvoove-discovery.timer"]);

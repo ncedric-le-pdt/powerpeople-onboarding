@@ -68,6 +68,7 @@ export function ZvooveAttemptDetails({ attempt }: ZvooveAttemptDetailsProps) {
               {formatZvooveDocumentExportStatusLabel(doc.status)}
               {doc.errorHttpStatus !== null && ` · HTTP-Status: ${doc.errorHttpStatus}`}
               {doc.errorCode && ` · Fehlercode: ${doc.errorCode}`}
+              {` · ${formatGermanDateTime(doc.resolvedAt ?? doc.createdAt)}`}
               {doc.errorCode && (
                 <span className="block text-red-600">{formatZvooveDocumentErrorExplanation(doc.errorCode)}</span>
               )}

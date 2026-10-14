@@ -3,18 +3,26 @@ import type { Pool } from "pg";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { TestApplicantTracker } from "../../helpers/test-data";
 
-const storageClient = {} as SupabaseClient;
+// The receipt clean-up lists each applicant's private PDF folder after the delete: nothing there.
+const storageClient = {
+  storage: { from: () => ({ list: async () => ({ data: [], error: null }), remove: async () => ({ error: null }) }) },
+} as unknown as SupabaseClient;
 
+// Only the applicant DELETE attempts are scripted (and counted): the receipt clean-up queries that
+// run before it (Einreichungsnachweis storage paths / export evidence) are answered with nothing.
 function fakePool(outcomes: Array<"ok" | { code: string }>): { pool: Pool; query: ReturnType<typeof vi.fn> } {
-  const query = vi.fn();
+  const deletes = vi.fn();
   for (const outcome of outcomes) {
     if (outcome === "ok") {
-      query.mockResolvedValueOnce({ rows: [] });
+      deletes.mockResolvedValueOnce({ rows: [] });
     } else {
-      query.mockRejectedValueOnce(Object.assign(new Error(`pg ${outcome.code}`), { code: outcome.code }));
+      deletes.mockRejectedValueOnce(Object.assign(new Error(`pg ${outcome.code}`), { code: outcome.code }));
     }
   }
-  return { pool: { query } as unknown as Pool, query };
+  const query = vi.fn((sql: string, params?: unknown[]) =>
+    sql.includes("delete from public.applicants") ? deletes(sql, params) : Promise.resolve({ rows: [] }),
+  );
+  return { pool: { query } as unknown as Pool, query: deletes };
 }
 
 describe("TestApplicantTracker.cleanup — applicant delete", () => {

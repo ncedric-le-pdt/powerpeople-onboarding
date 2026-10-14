@@ -95,6 +95,31 @@ describe("ZvooveAttemptDetails", () => {
     expect(item).toHaveTextContent("zvoove hat die Anfrage mit einem unerwarteten Status beantwortet.");
   });
 
+  test("the Einreichungsnachweis is listed individually with route, status, error and time", () => {
+    render(
+      <ZvooveAttemptDetails
+        attempt={{
+          ...BASE,
+          status: "partial_success",
+          documents: [
+            {
+              documentExportId: "dddddddd-2222-2222-2222-222222222222",
+              documentTypeLabel: "Einreichungsnachweis",
+              route: "PE",
+              status: "reconciliation_required",
+              errorCode: "server_error",
+              errorHttpStatus: 500,
+              createdAt: "2026-09-28T08:00:03Z",
+              resolvedAt: "2026-09-28T08:00:05Z",
+            },
+          ],
+        }}
+      />,
+    );
+    const item = screen.getByText("Einreichungsnachweis").closest("li");
+    expect(item).toHaveTextContent("PE · Abstimmung erforderlich · HTTP-Status: 500 · Fehlercode: server_error · 28.09.2026");
+  });
+
   test("partial_success without its own document rows explains that open documents come from an earlier attempt", () => {
     render(<ZvooveAttemptDetails attempt={{ ...BASE, status: "partial_success", documents: [] }} />);
     expect(screen.getByText(/Offene Dokumente stammen aus einer früheren Übertragung/)).toBeInTheDocument();

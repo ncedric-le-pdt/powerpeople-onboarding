@@ -28,6 +28,12 @@ import {
   type OfficeDocumentReminderEntry,
 } from "@/lib/office/document-reminder-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
+import {
+  authorizeHistoricalReceiptGeneration,
+  retryOfficeReceiptGeneration,
+  type OfficeHistoricalReceiptAuthorizationResult,
+  type OfficeReceiptRetryResult,
+} from "@/lib/office/submission-receipt-service";
 import { listStaffChanges, loadStaffSection, saveStaffSection } from "@/lib/staff-edit/service";
 import type {
   StaffHistoryActionResult,
@@ -40,6 +46,8 @@ import {
   requestZvooveDocumentExport,
   requestZvooveDocumentAbsenceAttestation,
   requestZvooveDocumentReconciliation,
+  requestZvooveReceiptAbsenceAttestation,
+  requestZvooveReceiptReconciliation,
   requestZvooveExport,
   type OfficeDocumentReconciliationResult,
   type OfficeZvooveDocumentExportResult,
@@ -105,6 +113,36 @@ export async function requestDocumentDownloadAction(
   }
 
   return getOfficeDocumentDownloadUrl(applicantId, documentId, session.branch);
+}
+
+/**
+ * Recovery for the Einreichungsnachweis (pending / failed / interrupted generation). Branch and
+ * session come from the verified Office session; the generation routine is idempotent and
+ * lease-fenced, so this can neither create a second receipt nor regenerate a finalized one.
+ */
+export async function retryReceiptGenerationAction(applicantId: string): Promise<OfficeReceiptRetryResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  return retryOfficeReceiptGeneration(applicantId, session.branch);
+}
+
+/**
+ * Records the decision to generate the Einreichungsnachweis of a HISTORICAL submission. Not wired to
+ * any button yet: it exists so the decision is an explicit, audited, branch-checked act.
+ */
+export async function authorizeHistoricalReceiptAction(
+  applicantId: string,
+  reason: string,
+): Promise<OfficeHistoricalReceiptAuthorizationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  return authorizeHistoricalReceiptGeneration(applicantId, session.userId, reason);
 }
 
 export async function transitionWorkflowAction(
@@ -371,4 +409,31 @@ export async function getStaffChangeHistoryAction(applicantId: string): Promise<
   } catch {
     return { success: false, error: STAFF_HISTORY_ERROR_MESSAGE };
   }
+}
+
+/** "Mit zvoove abgleichen" for an uncertain Einreichungsnachweis transfer (search only). */
+export async function reconcileReceiptExportAction(
+  applicantId: string,
+  note: string,
+): Promise<OfficeDocumentReconciliationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, code: "not_authorized" };
+  }
+
+  return requestZvooveReceiptReconciliation(applicantId, note, session.userId, session.branch);
+}
+
+/** "Datei fehlt in zvoove" for the Einreichungsnachweis: an explicit, recorded Office attestation. */
+export async function attestReceiptMissingInZvooveAction(
+  applicantId: string,
+  note: string,
+  confirmedMissing: boolean,
+): Promise<OfficeDocumentReconciliationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, code: "not_authorized" };
+  }
+
+  return requestZvooveReceiptAbsenceAttestation(applicantId, note, confirmedMissing, session.userId, session.branch);
 }

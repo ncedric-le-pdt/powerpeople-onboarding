@@ -46,3 +46,16 @@ export function candidateKontaktTypeFor(documentType: string): CandidateKontaktT
 export function employeeDocumentRouteFor(documentType: string): string {
   return documentType;
 }
+
+/**
+ * The Einreichungsnachweis is a system-generated document, not an applicant-uploaded one, so it is
+ * deliberately NOT part of CANDIDATE_DOCUMENT_ROUTE (that table maps applicant document types and
+ * stays exactly as business-confirmed). Its intended Zvoove classification is Kontakt type PE with
+ * subject PE; the adapter already uses the Kontakt type as the subject. This mapping is NOT yet
+ * verified against the tenant: see receipt-export-gate.ts.
+ */
+export const RECEIPT_KONTAKT_TYPE = "PE" as const;
+export type ReceiptKontaktType = typeof RECEIPT_KONTAKT_TYPE;
+
+/** Every Kontakt type the candidate adapter may create or reuse. */
+export type AnyKontaktType = CandidateKontaktType | ReceiptKontaktType;

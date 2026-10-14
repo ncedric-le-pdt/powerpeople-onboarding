@@ -15,7 +15,13 @@ const DOCUMENT_TYPE_LABELS = new Map(
   DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition.label]),
 );
 
+/** The system-generated Einreichungsnachweis shows up in the history under its own name. */
+export const RECEIPT_HISTORY_TYPE = "submission_receipt";
+
 function formatDocumentTypeLabel(documentType: string | null, side: DocumentSide | null = null): string {
+  if (documentType === RECEIPT_HISTORY_TYPE) {
+    return "Einreichungsnachweis";
+  }
   if (!documentType) {
     return "Unbekanntes Dokument";
   }
@@ -41,7 +47,7 @@ async function loadSidesByDocumentExportId(
       .from("applicant_zvoove_document_exports")
       .select("id, applicant_document_id")
       .in("id", documentExportIds);
-    const documentIds = [...new Set((exportRows ?? []).map((row) => row.applicant_document_id as string))];
+    const documentIds = [...new Set((exportRows ?? []).map((row) => row.applicant_document_id as string | null).filter((id): id is string => id !== null))];
     if (documentIds.length === 0) {
       return result;
     }
@@ -114,6 +120,8 @@ export type ZvooveDocumentExportEntry = {
   errorCode: string | null;
   errorHttpStatus: number | null;
   createdAt: string;
+  /** When this row's outcome was settled (null for rows recorded before it was tracked). */
+  resolvedAt?: string | null;
 };
 
 export type ZvooveExportAttemptEntry = {
@@ -152,12 +160,14 @@ const ATTEMPT_COLUMNS = "id, created_at, resolved_at, status, scope, personalnum
 type DocumentExportRow = {
   id: string;
   export_attempt_id: string;
-  applicant_document_id: string;
+  applicant_document_id: string | null;
+  submission_receipt_id: string | null;
   document_route: string;
   status: ZvooveDocumentExportStatus;
   error_code: string | null;
   error_http_status: number | null;
   created_at: string;
+  resolved_at: string | null;
 };
 
 /**
@@ -266,6 +276,7 @@ export async function getOfficeZvooveExportAttemptDetails(
       errorCode: doc.error_code,
       errorHttpStatus: doc.error_http_status,
       createdAt: doc.created_at,
+      ...(doc.resolved_at !== undefined ? { resolvedAt: doc.resolved_at } : {}),
     })),
   };
 }
@@ -288,6 +299,7 @@ type AttemptDetailsRpcAttempt = {
     error_code: string | null;
     error_http_status: number | null;
     created_at: string;
+    resolved_at?: string | null;
   }[];
 };
 
@@ -308,7 +320,7 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
 
   const { data: documentExports, error: documentExportsError } = await supabase
     .from("applicant_zvoove_document_exports")
-    .select("id, export_attempt_id, applicant_document_id, document_route, status, error_code, error_http_status, created_at")
+    .select("id, export_attempt_id, applicant_document_id, submission_receipt_id, document_route, status, error_code, error_http_status, created_at, resolved_at")
     .in("export_attempt_id", attemptIds)
     .order("created_at", { ascending: true });
 
@@ -318,7 +330,9 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
   }
 
   const documentExportRows = (documentExports ?? []) as DocumentExportRow[];
-  const documentIds = [...new Set(documentExportRows.map((row) => row.applicant_document_id))];
+  const documentIds = [
+    ...new Set(documentExportRows.map((row) => row.applicant_document_id).filter((id): id is string => id !== null)),
+  ];
 
   let documentTypeById = new Map<string, string>();
   let documentSideById = new Map<string, DocumentSide | null>();
@@ -358,15 +372,18 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
     const list = documentsByAttempt.get(row.export_attempt_id) ?? [];
     list.push({
       documentExportId: row.id,
-      documentTypeLabel: formatDocumentTypeLabel(
-        documentTypeById.get(row.applicant_document_id) ?? null,
-        documentSideById.get(row.applicant_document_id) ?? null,
-      ),
+      documentTypeLabel: row.submission_receipt_id
+        ? formatDocumentTypeLabel(RECEIPT_HISTORY_TYPE)
+        : formatDocumentTypeLabel(
+            documentTypeById.get(row.applicant_document_id ?? "") ?? null,
+            documentSideById.get(row.applicant_document_id ?? "") ?? null,
+          ),
       route: row.document_route,
       status: row.status,
       errorCode: row.error_code,
       errorHttpStatus: row.error_http_status,
       createdAt: row.created_at,
+      resolvedAt: row.resolved_at,
     });
     documentsByAttempt.set(row.export_attempt_id, list);
   }

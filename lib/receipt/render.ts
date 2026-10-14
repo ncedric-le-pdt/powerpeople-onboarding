@@ -1,0 +1,245 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import fontkit from "@pdf-lib/fontkit";
+import { PDFDocument } from "pdf-lib";
+import {
+  formatBerlinDate,
+  formatBerlinDateTime,
+  formatFieldValue,
+  describeAccessEvent,
+  formatFileSize,
+  formatUtcDateTime,
+  DOCUMENT_SIDE_LABELS,
+  DOCUMENT_STATUS_LABELS,
+} from "./format";
+import { PdfWriter } from "./pdf-writer";
+import type { SubmissionSnapshot } from "./snapshot";
+
+// Einreichungsnachweis renderer. Input: the immutable submission snapshot (already integrity-
+// verified by parseStoredSnapshot). It reads no mutable data, performs no lookups and never asks
+// the current catalog for wording: every label, option text and declaration wording printed here
+// was captured in the snapshot at submit time. Output is deterministic - same snapshot and
+// generator version give byte-identical bytes (fixed embedded font names, document dates taken from
+// the snapshot, no random ids).
+
+/** Bump on ANY change to the layout or wording of the receipt. Recorded with every stored PDF. */
+export const RECEIPT_GENERATOR_VERSION = "receipt-pdf/1";
+
+const FONT_DIR = path.join(process.cwd(), "lib", "receipt", "fonts");
+
+let cachedFonts: Promise<{ regular: Uint8Array; bold: Uint8Array }> | null = null;
+function loadFontBytes() {
+  cachedFonts ??= Promise.all([
+    readFile(path.join(FONT_DIR, "NotoSans_400Regular.ttf")),
+    readFile(path.join(FONT_DIR, "NotoSans_700Bold.ttf")),
+  ]).then(([regular, bold]) => ({ regular, bold }));
+  // A failed read must not poison later attempts.
+  cachedFonts.catch(() => {
+    cachedFonts = null;
+  });
+  return cachedFonts;
+}
+
+export type RenderMeta = {
+  /** applicant_submissions.id - printed as the Nachweis-ID. */
+  submissionId: string;
+  /** applicant_submissions.snapshot_sha256 - printed, so the PDF names the exact evidence. */
+  snapshotSha256: string;
+};
+
+function fieldText(snapshot: SubmissionSnapshot, id: string): string | null {
+  for (const section of snapshot.sections) {
+    const field = section.fields.find((candidate) => candidate.id === id);
+    if (field && field.status === "answered" && typeof field.value === "string" && field.value.trim() !== "") {
+      return field.value;
+    }
+  }
+  return null;
+}
+
+export async function renderSubmissionReceipt(snapshot: SubmissionSnapshot, meta: RenderMeta): Promise<Uint8Array> {
+  const fontBytes = await loadFontBytes();
+
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  doc.registerFontkit(fontkit);
+  // Full embedding on purpose: pdf-lib's glyph subsetting of these TTFs drops glyph outlines in
+  // some viewers (letters vanish), and a complete font keeps every Unicode name drawable.
+  const regular = await doc.embedFont(fontBytes.regular, { subset: false, customName: "PPREGA+NotoSans-Regular" });
+  const bold = await doc.embedFont(fontBytes.bold, { subset: false, customName: "PPBOLD+NotoSans-Bold" });
+
+  const writer = new PdfWriter(doc, { regular, bold });
+  const legacy = snapshot.capture.evidence_level === "legacy_unconfirmed";
+  const submittedAt = new Date(snapshot.submitted_at);
+
+  // ---- Title and identification -------------------------------------------------------------
+  writer.title("Einreichungsnachweis", "Nachweis über die Einreichung der Onboarding-Angaben");
+
+  if (legacy) {
+    writer.notice(
+      "Altbestand – nicht bestätigt: Diese Einreichung wurde über einen Aufruf erfasst, der weder die angezeigte " +
+        "Formularfassung noch die einreichende Sitzung bestätigen konnte. Die unten wiedergegebenen Texte und " +
+        "Bestätigungen entsprechen der Fassung, die für diese Einreichung zugeordnet wurde; sie sind nicht als vom " +
+        "System bestätigter Stand der angezeigten Seite zu verstehen.",
+    );
+  }
+
+  const firstName = fieldText(snapshot, "personal.first_name");
+  const lastName = fieldText(snapshot, "personal.last_name");
+  const name = [firstName, lastName].filter((part): part is string => part !== null).join(" ");
+
+  writer.heading("Vorgang");
+  writer.row("Bewerber:in", name || "–");
+  writer.row("E-Mail-Adresse", fieldText(snapshot, "registration.email") ?? "–");
+  writer.row("Eingereicht am", formatBerlinDateTime(snapshot.submitted_at), {
+    note: formatUtcDateTime(snapshot.submitted_at),
+  });
+  writer.row("Nachweis-ID", meta.submissionId);
+  writer.row("Formularfassung", snapshot.form_version);
+  writer.row(
+    "Nachweisstufe",
+    legacy ? "Altbestand (nicht bestätigt)" : "Bestätigt (Formularfassung und Sitzung nachgewiesen)",
+  );
+
+  // ---- Questionnaire sections -----------------------------------------------------------------
+  for (const section of snapshot.sections) {
+    writer.heading(section.title);
+    if (section.intro) writer.paragraph(section.intro, { muted: true });
+
+    const groupHeading = new Map(section.groups.map((group) => [group.id, group]));
+    let currentGroup: string | null = null;
+    for (const field of section.fields) {
+      const groupId = field.group ?? null;
+      if (groupId !== currentGroup) {
+        currentGroup = groupId;
+        const group = groupId ? groupHeading.get(groupId) : undefined;
+        if (group) {
+          writer.subheading(group.heading);
+          if (group.help) writer.paragraph(group.help, { muted: true, size: 8.5 });
+        }
+      }
+      const formatted = formatFieldValue(field);
+      writer.row(field.label, formatted.value, formatted.note ? { note: formatted.note } : {});
+    }
+  }
+
+  // ---- Documents as of submission -------------------------------------------------------------
+  writer.heading("Hochgeladene Dokumente");
+  writer.paragraph(
+    "Stand zum Zeitpunkt der Einreichung. Die Dokumentinhalte sind nicht Bestandteil dieses Nachweises; " +
+      "der Prüfstatus kann sich seitdem geändert haben.",
+    { muted: true, size: 8.5 },
+  );
+  if (snapshot.documents.as_of_submission.length === 0) {
+    writer.paragraph("Zum Zeitpunkt der Einreichung war kein Dokument hochgeladen.");
+  } else {
+    writer.table(
+      [
+        { header: "Dokument", weight: 3 },
+        { header: "Dateiname", weight: 3.4 },
+        { header: "Größe", weight: 1.2 },
+        { header: "Status", weight: 1.6 },
+        { header: "Hochgeladen am", weight: 2.4 },
+      ],
+      snapshot.documents.as_of_submission.map((document) => [
+        document.side && DOCUMENT_SIDE_LABELS[document.side]
+          ? `${document.label} (${DOCUMENT_SIDE_LABELS[document.side]})`
+          : document.label,
+        document.original_filename ?? "–",
+        formatFileSize(document.file_size),
+        DOCUMENT_STATUS_LABELS[document.status] ?? document.status,
+        document.uploaded_at ? formatBerlinDateTime(document.uploaded_at) : "–",
+      ]),
+    );
+  }
+  if (snapshot.documents.outstanding.length > 0) {
+    writer.subheading("Zum Zeitpunkt der Einreichung noch nicht hochgeladen");
+    for (const outstanding of snapshot.documents.outstanding) {
+      writer.row(outstanding.label, outstanding.is_required ? "Erforderlich" : "Optional");
+    }
+  }
+
+  // ---- Declarations -----------------------------------------------------------------------------
+  writer.heading("Erklärungen und Bestätigungen");
+  writer.paragraph(
+    "Ausdrückliche Bestätigungen der Bewerber:in beim Absenden. Der Wortlaut ist die Fassung, die ihr zum " +
+      "Zeitpunkt der Einreichung angezeigt wurde.",
+    { muted: true, size: 8.5 },
+  );
+  for (const declaration of snapshot.declarations) {
+    if (declaration.group_heading) writer.subheading(declaration.group_heading);
+    if (declaration.group_help) writer.paragraph(declaration.group_help, { muted: true, size: 8.5 });
+    writer.paragraph(`„${declaration.wording_plain}“`);
+    if (declaration.status === "confirmed" && declaration.confirmed_at) {
+      writer.row("Bestätigung", "Ausdrücklich bestätigt", {
+        note: `${formatBerlinDateTime(declaration.confirmed_at)} (${formatUtcDateTime(declaration.confirmed_at)})`,
+      });
+    } else {
+      writer.row("Bestätigung", "Nicht vorgelegt", {
+        note: "Die Erklärung wurde nicht angezeigt, weil sie auf diese Einreichung nicht zutraf (kein Dokument hochgeladen).",
+      });
+    }
+    writer.gap(4);
+  }
+  writer.subheading("Datenschutzhinweis");
+  writer.row("Bestätigte Version", snapshot.privacy_notice.version);
+  if (snapshot.privacy_notice.consistent_with_catalog === false) {
+    writer.row("Hinweis", "Die bestätigte Version weicht von der Version ab, auf die sich der Wortlaut bezieht.");
+  } else {
+    if (snapshot.privacy_notice.document_path) writer.row("Dokument", snapshot.privacy_notice.document_path);
+    if (snapshot.privacy_notice.document_sha256) writer.row("Dokument SHA-256", snapshot.privacy_notice.document_sha256);
+  }
+
+  // ---- Technical evidence -----------------------------------------------------------------------
+  writer.heading("Technische Nachweise");
+  writer.paragraph(
+    "Die Angaben unten beschreiben aufgezeichnete Ereignisse. Mit „abgeleitet“ gekennzeichnete Angaben wurden " +
+      "nicht direkt aufgezeichnet, sondern aus anderen Daten geschlossen. Sie belegen keine Identität.",
+    { muted: true, size: 8.5 },
+  );
+  writer.row("Anlage des Vorgangs", describeAccessEvent(snapshot.access.origin));
+  writer.row("Erster Zugang (Sitzung)", describeAccessEvent(snapshot.access.first_session));
+  writer.row("Einreichende Sitzung", describeAccessEvent(snapshot.access.submission_session));
+  writer.row("Aufgebaute Sitzungen", String(snapshot.access.sessions_established));
+  writer.row(
+    "Identitätsprüfung",
+    snapshot.identity_assurance.level === "none" ? "Keine" : snapshot.identity_assurance.level,
+    snapshot.identity_assurance.statement ? { note: snapshot.identity_assurance.statement } : {},
+  );
+  writer.row(
+    "Netzwerkdaten (IP-Adresse, Browser)",
+    snapshot.network.status === "not_collected" ? "Nicht erhoben" : snapshot.network.status,
+  );
+  writer.row("Erfasste Fragen", `${snapshot.capture.fields_applicable} anwendbar von ${snapshot.capture.fields_total}`);
+
+  writer.heading("Integrität");
+  writer.row("Snapshot SHA-256", meta.snapshotSha256);
+  writer.row("Katalog SHA-256", snapshot.catalog_sha256);
+  writer.row("Erzeugt mit", RECEIPT_GENERATOR_VERSION);
+  writer.paragraph(
+    "Dieser Nachweis wurde aus dem unveränderlichen Einreichungs-Snapshot erzeugt. Spätere Änderungen an den " +
+      "Stammdaten verändern ihn nicht.",
+    { muted: true, size: 8.5 },
+  );
+  if (writer.hadUnrenderableCharacters) {
+    writer.paragraph(
+      "Hinweis: Einzelne Zeichen konnten in diesem Dokument nicht dargestellt werden und sind durch „?“ ersetzt. " +
+        "Der unveränderte Wert ist im gespeicherten Snapshot enthalten.",
+      { muted: true, size: 8.5 },
+    );
+  }
+
+  writer.stampPages(
+    `Einreichungsnachweis · eingereicht ${formatBerlinDate(snapshot.submitted_at)} · ${meta.snapshotSha256.slice(0, 12)} · Vertraulich`,
+    `Einreichungsnachweis${name ? ` · ${name}` : ""}`,
+  );
+
+  doc.setTitle("Einreichungsnachweis");
+  doc.setSubject("Nachweis über die Einreichung der Onboarding-Angaben");
+  doc.setProducer(`PowerPeople ${RECEIPT_GENERATOR_VERSION}`);
+  doc.setCreator("PowerPeople Onboarding");
+  doc.setAuthor("PowerPeople");
+  doc.setCreationDate(submittedAt);
+  doc.setModificationDate(submittedAt);
+
+  return doc.save({ useObjectStreams: false });
+}

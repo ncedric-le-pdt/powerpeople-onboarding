@@ -6,7 +6,8 @@ import { downloadDocumentBytes, loadStoredDocument, sha256Hex } from "./document
 import { exportDocumentToCandidate, listCandidateFileIdentities } from "./candidate-document-adapter";
 import { exportDocumentToEmployee, listEmployeeDocuments } from "./employee-document-adapter";
 import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./document-presence";
-import { transferTimeoutMs } from "../transfer-timeout";
+import { runReceiptExportStep } from "./receipt-export";
+import { CLAIM_BUDGET_MS, MIN_PRESENCE_CHECK_MS, documentWorkAllowanceMs } from "./document-export-budget";
 import {
   findSettledDocumentExport,
   getApplicantDocumentsForExport,
@@ -61,15 +62,8 @@ type PreparedDocument = {
 // candidate path adds lookups, listing and a bounded reconciliation, and a
 // retried document may first need a (bounded) presence check. Documents
 // that do not fit are NOT attempted — they are reported as not transferred
-// and stay retryable; nothing is recorded for them.
+// and stay retryable; nothing is recorded for them. (Constants: document-export-budget.ts.)
 // ---------------------------------------------------------------------
-const CLAIM_BUDGET_MS = 270_000; // 4.5 min of the 5 min claim lifetime
-const PER_DOCUMENT_OVERHEAD_MS = 45_000; // lookups, listing, bounded reconciliation, recording
-const MIN_PRESENCE_CHECK_MS = 10_000;
-
-function documentWorkAllowanceMs(bytes: number): number {
-  return 2 * transferTimeoutMs(bytes) + PER_DOCUMENT_OVERHEAD_MS;
-}
 
 /**
  * Resolves one eligible document to its route + bytes + checksum, or
@@ -318,6 +312,21 @@ async function runDocumentExportPhaseUnsafe(params: {
     if (state !== "exported") {
       issues.push({ documentType: prepared.documentType, outcome: state });
     }
+  }
+
+  // The system-generated Einreichungsnachweis follows the applicant's documents (inert while the
+  // PE gate is closed; see receipt-export-gate.ts). It never affects the documents above.
+  const receiptStep = await runReceiptExportStep({
+    claimToken: params.claimToken,
+    applicantId: params.applicantId,
+    officeBranch: params.officeBranch,
+    resolvedResourceType: params.resolvedResourceType,
+    resolvedResourceId: params.resolvedResourceId,
+    claimDeadlineMs: (params.claimAcquiredAtMs ?? phaseStartedAt) + CLAIM_BUDGET_MS,
+  });
+  newlyExportedCount += receiptStep.newlyExportedCount;
+  if (receiptStep.issue) {
+    issues.push(receiptStep.issue);
   }
 
   return issues.length > 0 ? { outcome: "issues", issues, states, newlyExportedCount } : { outcome: "clear", states, newlyExportedCount };

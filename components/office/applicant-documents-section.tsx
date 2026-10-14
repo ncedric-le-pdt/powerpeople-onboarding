@@ -4,6 +4,8 @@ import { ReviewableDocumentRow } from "@/components/office/reviewable-document-r
 import { MissingDocumentsRequestDialog } from "@/components/office/missing-documents-request-dialog";
 import { DocumentReminderHistoryDialog } from "@/components/office/document-reminder-history-dialog";
 import { DocumentExportControls } from "@/components/office/document-export-controls";
+import { ReceiptDocumentRow } from "@/components/office/receipt-document-row";
+import type { SubmissionReceiptView } from "@/lib/receipt/receipt-view";
 import type { DocumentExportStates } from "@/lib/office/document-export-state";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import { displayValue, formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
@@ -24,6 +26,10 @@ type ApplicantDocumentsSectionProps = {
   unsentRejectionNotificationDocumentIds?: string[];
   /** Document id -> Lohn's rejection reason, for versions Lohn rejected after Office verified them. */
   lohnRejections?: Record<string, string>;
+  /** Einreichungsnachweis (system-generated); null when it could not be loaded. Shown as the first row. */
+  receipt?: SubmissionReceiptView | null;
+  /** Server-computed: the receipt is finalized, not yet transferred and its Zvoove export is enabled. */
+  receiptTransferable?: boolean;
 };
 
 const TABLE_COLUMN_COUNT = 5;
@@ -62,7 +68,12 @@ export function ApplicantDocumentsSection({
   workflowStatus = null,
   unsentRejectionNotificationDocumentIds = [],
   lohnRejections = {},
+  receipt = null,
+  receiptTransferable = false,
 }: ApplicantDocumentsSectionProps) {
+  // An applicant without a snapshot (not submitted, or submitted before the evidence model) has no
+  // receipt to show; the row appears once there is one, in any of its lifecycle states.
+  const showReceipt = receipt !== null && receipt.state !== "not_available";
   const historyByRequirement = new Map<string, OfficeDocumentHistoryItem[]>();
   for (const item of history) {
     const existing = historyByRequirement.get(item.requirementId);
@@ -114,8 +125,9 @@ export function ApplicantDocumentsSection({
         documents={documents}
         exportStates={exportStates}
         workflowStatus={workflowStatus}
+        receiptTransferable={receiptTransferable}
       />
-      {documents.length === 0 ? (
+      {documents.length === 0 && !showReceipt ? (
         <p className="text-sm text-brand-muted">
           Für diese:n Bewerber:in liegen noch keine Dokumentanforderungen vor.
         </p>
@@ -142,6 +154,14 @@ export function ApplicantDocumentsSection({
               </tr>
             </thead>
             <tbody className="divide-y divide-brand-border">
+              {showReceipt && receipt && (
+                <ReceiptDocumentRow
+                  applicantId={applicantId}
+                  receipt={receipt}
+                  columnCount={TABLE_COLUMN_COUNT}
+                  reconciliationAvailable={exportStates?.resourceType != null && workflowStatus === "exported"}
+                />
+              )}
               {documents.map((document) => {
                 const requirementHistory = historyByRequirement.get(document.requirementId) ?? [];
                 const rowKey = `${document.requirementId}-${document.documentId ?? "none"}`;

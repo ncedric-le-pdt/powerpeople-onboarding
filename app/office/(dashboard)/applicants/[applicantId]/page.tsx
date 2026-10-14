@@ -33,6 +33,8 @@ import {
 } from "@/lib/office/document-review-service";
 import { listLohnRejectedDocuments } from "@/lib/office/lohn-rejection-service";
 import { getOfficeDocumentExportStates } from "@/lib/office/document-export-state-service";
+import { getOfficeSubmissionReceipt } from "@/lib/office/submission-receipt-service";
+import { isReceiptExportEnabled } from "@/lib/zvoove/outbound/receipt-export-gate";
 import { ApplicantExportStateProvider } from "@/components/office/applicant-export-state";
 import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
 import {
@@ -122,13 +124,14 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
   const { detail } = result;
   const history = await getOfficeApplicantDocumentHistory(applicantId, session.branch);
   const navigationContext = parseApplicantNavigationContext(await searchParams);
-  const [workflow, workflowHistory, navigation, documentExportStates, unsentRejectionNotifications, lohnRejections] = await Promise.all([
+  const [workflow, workflowHistory, navigation, documentExportStates, unsentRejectionNotifications, lohnRejections, receipt] = await Promise.all([
     getOfficeApplicantWorkflow(applicantId, session.branch),
     getOfficeApplicantWorkflowHistory(applicantId, session.branch),
     loadNavigation(applicantId, session.branch, navigationContext),
     getOfficeDocumentExportStates(applicantId, session.branch),
     listUnsentRejectionNotificationDocumentIds(applicantId, session.branch),
     listLohnRejectedDocuments(applicantId),
+    getOfficeSubmissionReceipt(applicantId, session.branch),
   ]);
 
   // Staff Bearbeiten: the database decides on every action; this only drives
@@ -177,6 +180,12 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           workflowStatus={workflow?.status ?? null}
           unsentRejectionNotificationDocumentIds={unsentRejectionNotifications}
           lohnRejections={lohnRejections}
+          receipt={receipt}
+          receiptTransferable={
+            receipt?.state === "finalized" &&
+            (receipt.exportState === "not_exported" || receipt.exportState === "failed") &&
+            isReceiptExportEnabled(documentExportStates?.resourceType ?? null)
+          }
         />
         <ApplicantSubmissionSection detail={detail} />
       </div>
