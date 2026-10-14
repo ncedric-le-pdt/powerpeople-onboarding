@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { describeExportStatusOverride, isDocumentTransferable } from "@/lib/office/document-export-state";
+import { describeExportStatusOverride, describePairHolds, isDocumentTransferable } from "@/lib/office/document-export-state";
 
 describe("isDocumentTransferable", () => {
   const base = { documentType: "infection_protection_instruction", reviewStatus: "verified", exportState: "not_exported", resourceType: "candidate" } as const;
@@ -52,5 +52,88 @@ describe("describeExportStatusOverride — one visible status: Geprüft -> Expor
     for (const exportState of ["exported", "failed", "reconciliation_required", "not_exported"] as const) {
       expect(describeExportStatusOverride({ reviewStatus, exportState })).toBeNull();
     }
+  });
+});
+
+describe("isDocumentTransferable — front/back pairs", () => {
+  test("a verified side that waits for its other side is not offered", () => {
+    expect(
+      isDocumentTransferable({ documentType: "residence_permit", reviewStatus: "verified", exportState: "not_exported", resourceType: "candidate", heldForPair: true }),
+    ).toBe(false);
+  });
+
+  test("a complete pair is offered", () => {
+    expect(
+      isDocumentTransferable({ documentType: "residence_permit", reviewStatus: "verified", exportState: "not_exported", resourceType: "candidate", heldForPair: false }),
+    ).toBe(true);
+  });
+});
+
+describe("describePairHolds — why a Vorseite/Rückseite is not sent yet", () => {
+  const doc = (over: Partial<Parameters<typeof describePairHolds>[0][number]>) => ({
+    requirementId: "req-ae",
+    documentType: "residence_permit",
+    documentId: "x",
+    status: "verified" as const,
+    side: null,
+    ...over,
+  });
+
+  test("both sides verified: nothing is held", () => {
+    expect(describePairHolds([doc({ documentId: "f", side: "front" }), doc({ documentId: "b", side: "back" })])).toEqual([]);
+  });
+
+  test("Rückseite missing: the verified Vorseite is held, with a clear reason", () => {
+    expect(describePairHolds([doc({ documentId: "f", side: "front" })])).toEqual([
+      { kind: "incomplete", documentTypeLabel: "Aufenthaltstitel", reasons: ["Rückseite fehlt"], heldDocumentIds: ["f"] },
+    ]);
+  });
+
+  test("Vorseite not reviewed yet", () => {
+    expect(describePairHolds([doc({ documentId: "f", side: "front", status: "uploaded" }), doc({ documentId: "b", side: "back" })])).toEqual([
+      { kind: "incomplete", documentTypeLabel: "Aufenthaltstitel", reasons: ["Vorseite ist noch nicht geprüft"], heldDocumentIds: ["b"] },
+    ]);
+  });
+
+  test("the Arbeitserlaubnis is described with its own name", () => {
+    expect(
+      describePairHolds([doc({ requirementId: "req-w", documentType: "work_permit", documentId: "wf", side: "front" })])[0].documentTypeLabel,
+    ).toBe("Arbeitserlaubnis");
+  });
+
+  test("nothing verified yet is ordinary review, not a hold", () => {
+    expect(describePairHolds([doc({ documentId: "f", side: "front", status: "uploaded" })])).toEqual([]);
+  });
+
+  test("an older file without a side and any other document type are never held", () => {
+    expect(describePairHolds([doc({ documentId: "old" }), doc({ documentType: "school_certificate", requirementId: "s", documentId: "s1", side: "front" })])).toEqual([]);
+  });
+});
+
+describe("describePairHolds — a side that was already exported on its own", () => {
+  const doc = (documentId: string, side: "front" | "back") => ({
+    requirementId: "req-ae",
+    documentType: "residence_permit",
+    documentId,
+    status: "verified" as const,
+    side,
+  });
+
+  test("both verified, only the Vorseite exported earlier: held, with an explanation, both rows non-transferable", () => {
+    const holds = describePairHolds([doc("f", "front"), doc("b", "back")], { f: "exported", b: "not_exported" });
+
+    expect(holds).toEqual([
+      {
+        kind: "partially_exported",
+        documentTypeLabel: "Aufenthaltstitel",
+        reasons: ["Vorseite wurde bereits einzeln an zvoove übertragen"],
+        heldDocumentIds: ["f", "b"],
+      },
+    ]);
+  });
+
+  test("a combined export (both exported) or nothing exported is not a hold", () => {
+    expect(describePairHolds([doc("f", "front"), doc("b", "back")], { f: "exported", b: "exported" })).toEqual([]);
+    expect(describePairHolds([doc("f", "front"), doc("b", "back")], { f: "not_exported", b: "not_exported" })).toEqual([]);
   });
 });

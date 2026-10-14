@@ -98,7 +98,7 @@ describe("LohnDocumentsSection", () => {
       />,
     );
 
-    expect(within(screen.getByTestId("lohn-document-d-front")).getByText("Aufenthaltstitel – Vorderseite")).toBeInTheDocument();
+    expect(within(screen.getByTestId("lohn-document-d-front")).getByText("Aufenthaltstitel – Vorseite")).toBeInTheDocument();
     expect(within(screen.getByTestId("lohn-document-d-back")).getByText("Aufenthaltstitel – Rückseite")).toBeInTheDocument();
     expect(within(screen.getByTestId("lohn-document-d-old")).getByText("Aufenthaltstitel")).toBeInTheDocument();
   });

@@ -198,6 +198,53 @@ describe("generateApplicantExport", () => {
     expect(downloadMock).toHaveBeenCalledWith("applicants/1/d1.pdf");
   });
 
+  test("a Vorseite / Rückseite is named for what it is inside the ZIP; every other document keeps its original name", async () => {
+    const doc = (documentId: string, documentType: string, side: "front" | "back" | null) => ({
+      requirementId: `r-${documentType}`,
+      documentType,
+      isRequired: true,
+      documentId,
+      status: "verified" as const,
+      originalFilename: "scanner-Max-Mustermann.pdf",
+      uploadedAt: "2026-08-01T00:00:00Z",
+      rejectionReason: null,
+      side,
+    });
+    const detail = buildOfficeApplicantDetail({
+      applicantId: APPLICANT_ID,
+      documents: [
+        doc("d-front", "residence_permit", "front"),
+        doc("d-back", "residence_permit", "back"),
+        doc("d-work", "work_permit", "front"),
+        doc("d-gb", "infection_protection_instruction", null),
+      ],
+    });
+    getOfficeApplicantDetailMock.mockResolvedValue({ status: "found", detail });
+    inMock.mockResolvedValue({
+      data: [
+        { id: "d-front", storage_path: "p1", original_filename: "scanner-Max-Mustermann.pdf", side: "front", document_type: "residence_permit", mime_type: "application/pdf" },
+        { id: "d-back", storage_path: "p2", original_filename: "scanner-Max-Mustermann.pdf", side: "back", document_type: "residence_permit", mime_type: "image/jpeg" },
+        { id: "d-work", storage_path: "p3", original_filename: "scanner-Max-Mustermann.pdf", side: "front", document_type: "work_permit", mime_type: "image/png" },
+        { id: "d-gb", storage_path: "p4", original_filename: "Belehrung.pdf", side: null, document_type: "infection_protection_instruction", mime_type: "application/pdf" },
+      ],
+      error: null,
+    });
+    downloadMock.mockResolvedValue({ data: fakeBlob("bytes"), error: null });
+
+    const result = await generateApplicantExport(APPLICANT_ID, OFFICE_USER_ID, "Mannheim");
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const names = Object.keys((await JSZip.loadAsync(result.zipBuffer)).files).filter((name) => name.startsWith("Dokumente/") && !name.endsWith("/"));
+    expect(names.sort()).toEqual([
+      "Dokumente/Arbeitserlaubnis-Vorseite.png",
+      "Dokumente/Aufenthaltstitel-Rueckseite.jpg",
+      "Dokumente/Aufenthaltstitel-Vorseite.pdf",
+      "Dokumente/Belehrung.pdf",
+    ]);
+    expect(names.join()).not.toContain("Mustermann");
+  });
+
   test("skips a document that was never uploaded (documentId null) — never queries Storage for it", async () => {
     const detail = buildOfficeApplicantDetail({
       applicantId: APPLICANT_ID,

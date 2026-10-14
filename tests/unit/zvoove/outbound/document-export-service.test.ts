@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
 import { runDocumentExportPhase } from "@/lib/zvoove/outbound/document-export-service";
-import { downloadDocumentBytes, loadStoredDocument } from "@/lib/zvoove/outbound/document-bytes";
+import { downloadDocumentBytes, loadStoredDocument, sha256Hex } from "@/lib/zvoove/outbound/document-bytes";
+import { CombinedPdfError, combinedEvidenceChecksum, combinePermitFilesToPdf } from "@/lib/zvoove/outbound/combined-permit-pdf";
 import { exportDocumentToCandidate } from "@/lib/zvoove/outbound/candidate-document-adapter";
 import { exportDocumentToEmployee } from "@/lib/zvoove/outbound/employee-document-adapter";
 import {
@@ -19,6 +21,10 @@ vi.mock("@/lib/zvoove/outbound/document-bytes", () => ({
   downloadDocumentBytes: vi.fn(),
   loadStoredDocument: vi.fn(),
   sha256Hex: vi.fn(() => "checksumhash"),
+}));
+vi.mock("@/lib/zvoove/outbound/combined-permit-pdf", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zvoove/outbound/combined-permit-pdf")>()),
+  combinePermitFilesToPdf: vi.fn(),
 }));
 vi.mock("@/lib/zvoove/outbound/candidate-document-adapter", () => ({ exportDocumentToCandidate: vi.fn(), listCandidateFileIdentities: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/employee-document-adapter", () => ({ exportDocumentToEmployee: vi.fn(), listEmployeeDocuments: vi.fn() }));
@@ -44,6 +50,7 @@ const mockRecord = vi.mocked(recordDocumentExportResult);
 const mockLohnRejected = vi.mocked(getLohnRejectedDocumentIds);
 const mockHasPrior = vi.mocked(hasPriorUploadAttempt);
 const mockPresence = vi.mocked(verifyRemoteDocumentPresence);
+const mockCombine = vi.mocked(combinePermitFilesToPdf);
 
 const PARAMS = {
   claimToken: "claim-1",
@@ -632,45 +639,418 @@ describe("runDocumentExportPhase — duplicate guard on retry of an uncertain / 
   });
 });
 
-describe("runDocumentExportPhase — front/back permit documents", () => {
-  const FRONT = { requirementId: "req-ae", documentType: "residence_permit", isRequired: false, documentId: "doc-front", status: "verified" as const };
-  const BACK = { requirementId: "req-ae", documentType: "residence_permit", isRequired: false, documentId: "doc-back", status: "verified" as const };
-  const WORK_BACK = { requirementId: "req-work", documentType: "work_permit", isRequired: false, documentId: "doc-work-back", status: "verified" as const };
+describe("runDocumentExportPhase — front/back permit documents leave as ONE combined PDF", () => {
+  const FRONT = { requirementId: "req-ae", documentType: "residence_permit", isRequired: false, documentId: "doc-front", status: "verified" as const, side: "front" as const };
+  const BACK = { requirementId: "req-ae", documentType: "residence_permit", isRequired: false, documentId: "doc-back", status: "verified" as const, side: "back" as const };
+  const WORK_FRONT = { requirementId: "req-work", documentType: "work_permit", isRequired: false, documentId: "doc-work-front", status: "verified" as const, side: "front" as const };
+  const WORK_BACK = { requirementId: "req-work", documentType: "work_permit", isRequired: false, documentId: "doc-work-back", status: "verified" as const, side: "back" as const };
 
-  const SIDES: Record<string, "front" | "back" | null> = { "doc-front": "front", "doc-back": "back", "doc-work-back": "back", "doc-1": null };
+  const SIDES: Record<string, "front" | "back" | null> = {
+    "doc-front": "front",
+    "doc-back": "back",
+    "doc-work-front": "front",
+    "doc-work-back": "back",
+    "doc-1": null,
+  };
+  // The bytes of a document; replacing a side is modelled by changing them.
+  let contents: Record<string, string>;
+  const COMBINED = Buffer.from("combined-pdf");
 
   beforeEach(() => {
+    contents = {};
+    vi.mocked(sha256Hex).mockImplementation((buffer: Buffer) => createHash("sha256").update(buffer).digest("hex"));
+    mockCombine.mockResolvedValue(COMBINED);
     mockLoadStored.mockImplementation(async (_applicantId: string, documentId: string) => ({
-      storagePath: `path/${documentId}`,
+      storagePath: documentId,
       mimeType: "application/pdf",
       originalFilename: `scanner-${documentId}-Max-Mustermann.pdf`,
-      fileSize: 5,
+      fileSize: (contents[documentId] ?? `bytes-${documentId}`).length,
       side: SIDES[documentId] ?? null,
     }));
+    mockDownload.mockImplementation(async (storagePath: string) => Buffer.from(contents[storagePath] ?? `bytes-${storagePath}`));
   });
 
-  test("both sides go to the existing AE category, each under its own controlled descriptive name — the applicant's file name is never sent", async () => {
+  afterEach(() => {
+    vi.mocked(sha256Hex).mockImplementation(() => "checksumhash");
+  });
+
+  const SUCCESS = { outcome: "success" as const, zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 };
+
+  test("both sides verified: ONE upload to the existing AE category, named Aufenthaltstitel.pdf — the applicant's file names are never sent", async () => {
     mockGetDocuments.mockResolvedValue([FRONT, BACK]);
-    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 });
+    mockExportCandidate.mockResolvedValue(SUCCESS);
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 2 });
-    const sent = mockExportCandidate.mock.calls.map((call) => ({ kontaktType: call[0].kontaktType, filename: call[0].filename }));
-    expect(sent).toEqual([
-      { kontaktType: "AE", filename: "Aufenthaltstitel-Vorderseite.pdf" },
-      { kontaktType: "AE", filename: "Aufenthaltstitel-Rueckseite.pdf" },
-    ]);
-    expect(JSON.stringify(sent)).not.toContain("Mustermann");
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockExportCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ kontaktType: "AE", filename: "Aufenthaltstitel.pdf", mimeType: "application/pdf", fileBuffer: COMBINED }),
+    );
+    expect(JSON.stringify(mockExportCandidate.mock.calls[0][0].filename)).not.toContain("Mustermann");
+    expect(result).toEqual({
+      outcome: "clear",
+      states: [
+        { documentId: "doc-front", state: "exported" },
+        { documentId: "doc-back", state: "exported" },
+      ],
+      newlyExportedCount: 1,
+    });
   });
 
-  test("the Arbeitserlaubnis back goes to AE as well, as Arbeitserlaubnis-Rueckseite", async () => {
-    mockGetDocuments.mockResolvedValue([WORK_BACK]);
-    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 });
+  test("the pair is merged Vorseite first, Rückseite second", async () => {
+    // the back is listed first by the database on purpose
+    mockGetDocuments.mockResolvedValue([BACK, FRONT]);
+    contents["doc-front"] = "FRONT-BYTES";
+    contents["doc-back"] = "BACK-BYTES";
+    mockExportCandidate.mockResolvedValue(SUCCESS);
 
     await runDocumentExportPhase(PARAMS);
 
-    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "AE", filename: "Arbeitserlaubnis-Rueckseite.pdf" }));
+    const sources = mockCombine.mock.calls[0][0].map((source) => source.bytes.toString());
+    expect(sources).toEqual(["FRONT-BYTES", "BACK-BYTES"]);
+  });
+
+  test("the Arbeitserlaubnis pair goes to the same AE category as Arbeitserlaubnis.pdf", async () => {
+    mockGetDocuments.mockResolvedValue([WORK_FRONT, WORK_BACK]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "AE", filename: "Arbeitserlaubnis.pdf" }));
+  });
+
+  test("both pairs of an applicant make two uploads, not four", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK, WORK_FRONT, WORK_BACK]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate.mock.calls.map((call) => call[0].filename)).toEqual(["Aufenthaltstitel.pdf", "Arbeitserlaubnis.pdf"]);
+    expect(result).toMatchObject({ newlyExportedCount: 2 });
+  });
+
+  test("the export row is anchored on the front and records BOTH source documents with their content hashes", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    const recorded = mockRecord.mock.calls[0][0];
+    const frontSha = createHash("sha256").update("bytes-doc-front").digest("hex");
+    const backSha = createHash("sha256").update("bytes-doc-back").digest("hex");
+    expect(recorded).toMatchObject({
+      applicantDocumentId: "doc-front",
+      status: "success",
+      sha256Checksum: combinedEvidenceChecksum(frontSha, backSha),
+      sourceDocuments: [
+        { documentId: "doc-front", side: "front", sha256: frontSha },
+        { documentId: "doc-back", side: "back", sha256: backSha },
+      ],
+      combinedContentSha256: createHash("sha256").update(COMBINED).digest("hex"),
+      fileSizeBytes: COMBINED.length,
+    });
+  });
+
+  test("the upload is verified against the bytes of the combined PDF", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedSha256: createHash("sha256").update(COMBINED).digest("hex") }),
+    );
+  });
+
+  test.each([
+    ["the back is missing", [FRONT]],
+    ["the front is missing", [BACK]],
+    ["the back is uploaded but not yet verified", [FRONT, { ...BACK, status: "uploaded" as const }]],
+    ["the back was rejected", [FRONT, { ...BACK, status: "rejected" as const }]],
+    ["the front is not yet verified", [{ ...FRONT, status: "uploaded" as const }, BACK]],
+  ])("an incomplete pair is not exported — %s: nothing is read, merged, uploaded or recorded", async (_name, documents) => {
+    mockGetDocuments.mockResolvedValue(documents);
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "clear", states: [], newlyExportedCount: 0 });
+    expect(mockLoadStored).not.toHaveBeenCalled();
+    expect(mockCombine).not.toHaveBeenCalled();
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  test("a side that Lohn rejected counts as unverified: the pair is not exported", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockLohnRejected.mockResolvedValue(new Set(["doc-back"]));
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toEqual({ outcome: "clear", states: [], newlyExportedCount: 0 });
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+  });
+
+  test("an incomplete pair never blocks an unrelated document", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, VERIFIED_GB_DOC]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "GB" }));
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+  });
+
+  test("a pair that was already exported is skipped — one settled row covers both sides", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockFindSettled.mockImplementation(async (key) =>
+      key.applicantDocumentId === "doc-front"
+        ? { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 }
+        : null,
+    );
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      outcome: "clear",
+      states: [
+        { documentId: "doc-front", state: "exported" },
+        { documentId: "doc-back", state: "exported" },
+      ],
+      newlyExportedCount: 0,
+    });
+  });
+
+  test.each(["doc-front", "doc-back"])("replacing %s changes the idempotency key: the exported pair is exported again as a new version", async (replaced) => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+    await runDocumentExportPhase(PARAMS);
+    const exportedKey = mockRecord.mock.calls[0][0].sha256Checksum;
+
+    // the key under which the first version settled is the only settled one
+    mockFindSettled.mockImplementation(async (key) =>
+      key.applicantDocumentId === "doc-front" && key.sha256Checksum === exportedKey
+        ? { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 }
+        : null,
+    );
+    mockExportCandidate.mockClear();
+    mockRecord.mockClear();
+
+    // unchanged files -> still settled
+    await runDocumentExportPhase(PARAMS);
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+
+    // the applicant replaces one side with a different file
+    contents[replaced] = "a completely different scan";
+    const next = replaced === "doc-front" ? { ...FRONT } : { ...BACK };
+    mockGetDocuments.mockResolvedValue(replaced === "doc-front" ? [next, BACK] : [FRONT, next]);
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockRecord.mock.calls[0][0].sha256Checksum).not.toBe(exportedKey);
+  });
+
+  test("an uncertain upload (HTTP 500) is recorded for the pair, reported ONCE and shown on both sides", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "server_error", errorHttpStatus: 500, failureStage: "file_upload" });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({
+      applicantDocumentId: "doc-front",
+      status: "reconciliation_required",
+      sourceDocuments: [expect.objectContaining({ documentId: "doc-front" }), expect.objectContaining({ documentId: "doc-back" })],
+    });
+    expect(result).toEqual({
+      outcome: "issues",
+      issues: [{ documentType: "residence_permit", outcome: "reconciliation_required" }],
+      states: [
+        { documentId: "doc-front", state: "reconciliation_required" },
+        { documentId: "doc-back", state: "reconciliation_required" },
+      ],
+      newlyExportedCount: 0,
+    });
+  });
+
+  test("no blind retry: a pair stuck at reconciliation_required is not uploaded again", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockFindSettled.mockImplementation(async (key) =>
+      key.applicantDocumentId === "doc-front"
+        ? { status: "reconciliation_required", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: null, zvooveContactId: null, zvooveContactDbId: null }
+        : null,
+    );
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      outcome: "issues",
+      issues: [{ documentType: "residence_permit", outcome: "reconciliation_required" }],
+      states: [
+        { documentId: "doc-front", state: "reconciliation_required" },
+        { documentId: "doc-back", state: "reconciliation_required" },
+      ],
+    });
+  });
+
+  test("a retry after a failed upload first looks for the combined PDF in Zvoove; a copy that is there is adopted, nothing is sent", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockHasPrior.mockResolvedValue(true);
+    mockPresence.mockResolvedValue({ outcome: "found", file: { contactId: 7, contactDbId: 4 }, matchingFiles: 1 });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockPresence).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedSha256: createHash("sha256").update(COMBINED).digest("hex"), expectedBytes: COMBINED.length }),
+    );
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({
+      applicantDocumentId: "doc-front",
+      status: "success",
+      zvooveContactId: 7,
+      sourceDocuments: [expect.objectContaining({ documentId: "doc-front" }), expect.objectContaining({ documentId: "doc-back" })],
+    });
+    expect(result).toMatchObject({ outcome: "clear", states: [{ state: "exported" }, { state: "exported" }] });
+  });
+
+  test("a retry whose Zvoove listing cannot be read sends nothing", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockHasPrior.mockResolvedValue(true);
+    mockPresence.mockResolvedValue({ outcome: "unknown", reason: "listing_failed" });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "issues", issues: [{ documentType: "residence_permit", outcome: "failed" }] });
+  });
+
+  test("an unreadable side (damaged or encrypted file) fails the pair once and uploads nothing", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockCombine.mockRejectedValue(new CombinedPdfError("unreadable_file"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      outcome: "issues",
+      issues: [{ documentType: "residence_permit", outcome: "failed" }],
+      states: [
+        { documentId: "doc-front", state: "failed" },
+        { documentId: "doc-back", state: "failed" },
+      ],
+      newlyExportedCount: 0,
+    });
+  });
+
+  test("a side whose stored bytes do not match the recorded size is never sent", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockLoadStored.mockImplementation(async (_applicantId: string, documentId: string) => ({
+      storagePath: documentId,
+      mimeType: "application/pdf",
+      originalFilename: "x.pdf",
+      fileSize: 9999,
+      side: SIDES[documentId] ?? null,
+    }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockCombine).not.toHaveBeenCalled();
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "issues" });
+  });
+
+  test("when the database cannot record a successful pair upload it is reported as unclear on both sides, never as exported", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+    mockRecord.mockResolvedValue({ recorded: false });
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(result).toMatchObject({
+      outcome: "issues",
+      states: [
+        { documentId: "doc-front", state: "reconciliation_required" },
+        { documentId: "doc-back", state: "reconciliation_required" },
+      ],
+    });
+  });
+
+  test("an employee target gets the same single combined PDF, under the document-type route", async () => {
+    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+    mockExportEmployee.mockResolvedValue({ outcome: "success", zvooveContactId: 2, zvooveContactDbId: 3 });
+
+    await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+
+    expect(mockExportEmployee).toHaveBeenCalledTimes(1);
+    expect(mockExportEmployee).toHaveBeenCalledWith(
+      expect.objectContaining({ filename: "Aufenthaltstitel.pdf", mimeType: "application/pdf", fileBuffer: COMBINED }),
+    );
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ applicantDocumentId: "doc-front", documentRoute: "residence_permit", resolvedResourceType: "employee" });
+  });
+
+  describe("evidence from before combined PDFs existed", () => {
+    const legacyKey = (documentId: string) => createHash("sha256").update(`bytes-${documentId}`).digest("hex");
+
+    test("both sides already exported as separate files: the permit is not sent a second time", async () => {
+      mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+      mockFindSettled.mockImplementation(async (key) =>
+        key.sha256Checksum === legacyKey(key.applicantDocumentId)
+          ? { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 }
+          : null,
+      );
+
+      const result = await runDocumentExportPhase(PARAMS);
+
+      expect(mockExportCandidate).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ outcome: "clear", states: [{ state: "exported" }, { state: "exported" }], newlyExportedCount: 0 });
+    });
+
+    test("exactly one side already exported on its own: no combined upload (it would duplicate that side), nothing recorded", async () => {
+      mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+      mockFindSettled.mockImplementation(async (key) =>
+        key.applicantDocumentId === "doc-front" && key.sha256Checksum === legacyKey("doc-front")
+          ? { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 }
+          : null,
+      );
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const result = await runDocumentExportPhase(PARAMS);
+
+      expect(mockExportCandidate).not.toHaveBeenCalled();
+      expect(mockRecord).not.toHaveBeenCalled();
+      expect(result).toEqual({ outcome: "clear", states: [], newlyExportedCount: 0 });
+    });
+
+    test("a side whose earlier single upload was uncertain blocks the pair", async () => {
+      mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+      mockFindSettled.mockImplementation(async (key) =>
+        key.applicantDocumentId === "doc-back" && key.sha256Checksum === legacyKey("doc-back")
+          ? { status: "reconciliation_required", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: null, zvooveContactId: null, zvooveContactDbId: null }
+          : null,
+      );
+
+      const result = await runDocumentExportPhase(PARAMS);
+
+      expect(mockExportCandidate).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        outcome: "issues",
+        issues: [{ documentType: "residence_permit", outcome: "reconciliation_required" }],
+        states: [
+          { documentId: "doc-front", state: "failed" },
+          { documentId: "doc-back", state: "reconciliation_required" },
+        ],
+      });
+    });
   });
 
   test("a document of another type keeps its original file name", async () => {
@@ -679,64 +1059,19 @@ describe("runDocumentExportPhase — front/back permit documents", () => {
 
     await runDocumentExportPhase(PARAMS);
 
+    expect(mockCombine).not.toHaveBeenCalled();
     expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "GB", filename: "scanner-doc-1-Max-Mustermann.pdf" }));
   });
 
-  test("a partial failure is per side: the front is exported, the failed back is reported on its own and the front is never touched again", async () => {
-    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
-    mockExportCandidate
-      .mockResolvedValueOnce({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 })
-      .mockResolvedValueOnce({ outcome: "reconciliation_required", errorCode: "server_error", errorHttpStatus: 500, failureStage: "file_upload" });
-
-    const result = await runDocumentExportPhase(PARAMS);
-
-    expect(result).toMatchObject({
-      outcome: "issues",
-      states: [
-        { documentId: "doc-front", state: "exported" },
-        { documentId: "doc-back", state: "reconciliation_required" },
-      ],
-      newlyExportedCount: 1,
-    });
-    expect(mockRecord.mock.calls.map((call) => [call[0].applicantDocumentId, call[0].status])).toEqual([
-      ["doc-front", "success"],
-      ["doc-back", "reconciliation_required"],
-    ]);
-  });
-
-  test("on the next run only the failed side is attempted: the exported side is skipped as already settled", async () => {
-    mockGetDocuments.mockResolvedValue([FRONT, BACK]);
-    mockFindSettled.mockImplementation(async (key) =>
-      key.applicantDocumentId === "doc-front"
-        ? { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 }
-        : null,
-    );
-    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 2 });
-
-    const result = await runDocumentExportPhase(PARAMS);
-
-    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
-    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ filename: "Aufenthaltstitel-Rueckseite.pdf" }));
-    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
-  });
-
-  test("an older permit file without a side is still exported to AE, under a name that keeps it apart from other files", async () => {
+  test("an older permit file without a side is still exported on its own to AE, under a name that keeps it apart from other files", async () => {
     SIDES["doc-old"] = null;
-    mockGetDocuments.mockResolvedValue([{ ...FRONT, documentId: "doc-old" }]);
-    mockExportCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 });
+    mockGetDocuments.mockResolvedValue([{ ...FRONT, documentId: "doc-old", side: null }]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
 
     await runDocumentExportPhase(PARAMS);
 
+    expect(mockCombine).not.toHaveBeenCalled();
     expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "AE", filename: "Aufenthaltstitel-docold.pdf" }));
-  });
-
-  test("an employee target uploads the same controlled names", async () => {
-    mockGetDocuments.mockResolvedValue([FRONT]);
-    mockExportEmployee.mockResolvedValue({ outcome: "success", zvooveContactId: 2, zvooveContactDbId: 3 });
-
-    await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
-
-    expect(mockExportEmployee).toHaveBeenCalledWith(expect.objectContaining({ filename: "Aufenthaltstitel-Vorderseite.pdf" }));
   });
 });
 

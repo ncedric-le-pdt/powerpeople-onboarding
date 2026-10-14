@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { ZvooveErrorCode } from "../errors";
 import type { DocumentFailureStage } from "./errors";
+import { toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
 
 // Thin TypeScript wrappers over the T11 document-export database objects
 // — mirrors export-claim-rpc.ts's own "no business logic here, only shape
@@ -33,6 +34,20 @@ export type RecordDocumentExportResultInput = {
   // was sent — pure diagnostics, never applicant-derived text.
   failureStage?: DocumentFailureStage;
   fileSizeBytes?: number;
+  // Present only for a combined front + back PDF: the two source documents
+  // behind this one export (applicantDocumentId is the front). Recorded in
+  // the same transaction as the export row.
+  sourceDocuments?: CombinedExportSource[];
+  // SHA-256 of the combined PDF itself (sha256Checksum is derived from the
+  // source hashes, not from these bytes). Audit only.
+  combinedContentSha256?: string;
+};
+
+export type CombinedExportSource = {
+  documentId: string;
+  side: DocumentSide;
+  /** SHA-256 of that source file's stored bytes. */
+  sha256: string;
 };
 
 /**
@@ -65,6 +80,14 @@ export async function recordDocumentExportResult(
     p_zvoove_contact_db_id: input.zvooveContactDbId ?? null,
     p_failure_stage: input.failureStage ?? null,
     p_file_size_bytes: input.fileSizeBytes ?? null,
+    p_source_documents: input.sourceDocuments
+      ? input.sourceDocuments.map((source) => ({
+          document_id: source.documentId,
+          side: source.side,
+          sha256: source.sha256,
+          combined_content_sha256: input.combinedContentSha256 ?? null,
+        }))
+      : null,
   });
 
   if (error) {
@@ -144,6 +167,8 @@ export type ExportableDocument = {
   isRequired: boolean;
   documentId: string | null;
   status: "pending_upload" | "uploaded" | "verified" | "rejected" | null;
+  /** Front/back side of a permit file; null for every other document and for older unlabeled files. */
+  side?: DocumentSide | null;
 };
 
 /**
@@ -175,6 +200,7 @@ export async function getApplicantDocumentsForExport(
     is_required: boolean;
     document_id: string | null;
     status: "pending_upload" | "uploaded" | "verified" | "rejected" | null;
+    side?: string | null;
   }[];
 
   return rows.map((row) => ({
@@ -183,6 +209,7 @@ export async function getApplicantDocumentsForExport(
     isRequired: row.is_required,
     documentId: row.document_id,
     status: row.status,
+    side: toDocumentSide(row.side),
   }));
 }
 

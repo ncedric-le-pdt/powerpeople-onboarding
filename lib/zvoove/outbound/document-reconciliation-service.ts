@@ -2,7 +2,7 @@ import "server-only";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt } from "./export-claim-rpc";
 import { resolvePersonalnummerIdentity } from "./personalnummer-identity-resolver";
 import { candidateKontaktTypeFor, employeeDocumentRouteFor } from "./document-routing";
-import { downloadDocumentBytes, loadStoredDocument, sha256Hex } from "./document-bytes";
+import { buildCombinedPermit, loadSource } from "./document-source";
 import { listCandidateFileIdentities } from "./candidate-document-adapter";
 import { listEmployeeDocuments } from "./employee-document-adapter";
 import { verifyRemoteDocumentPresence, type PresenceResult, type RemoteFileIdentity } from "./document-presence";
@@ -154,59 +154,95 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
     if (documents === null || lohnRejected === null) {
       return await finish({ status: "unclear", reason: "verification_incomplete" }, { status: "failed", errorCode: "document_reconciliation_incomplete" });
     }
-    const eligible = evaluateDocumentEligibility(
+    const eligibility = evaluateDocumentEligibility(
       documents.map((doc) => (doc.documentId !== null && lohnRejected.has(doc.documentId) ? { ...doc, status: "rejected" as const } : doc)),
-    ).toExport.find((doc) => doc.documentId === params.documentId);
-    if (!eligible) {
+    );
+    const single = eligibility.toExport.find((doc) => doc.documentId === params.documentId);
+    // A front or back side is reconciled through the combined PDF it is
+    // part of: that is the upload whose outcome may be unclear.
+    const pair = eligibility.pairs.find((p) => p.front.documentId === params.documentId || p.back.documentId === params.documentId);
+    const documentType = single?.documentType ?? pair?.documentType;
+    if (!documentType) {
       return await notReconcilable();
     }
 
     const route =
-      identity.resourceType === "candidate" ? candidateKontaktTypeFor(eligible.documentType) : employeeDocumentRouteFor(eligible.documentType);
+      identity.resourceType === "candidate" ? candidateKontaktTypeFor(documentType) : employeeDocumentRouteFor(documentType);
     if (route === null) {
       return await notReconcilable();
     }
 
-    const stored = await loadStoredDocument(claim.applicantId, params.documentId);
-    const bytes = stored ? await downloadDocumentBytes(stored.storagePath) : null;
-    if (!stored || !bytes || bytes.length === 0 || (typeof stored.fileSize === "number" && bytes.length !== stored.fileSize)) {
-      return await finish({ status: "unclear", reason: "verification_incomplete" }, { status: "failed", errorCode: "document_reconciliation_incomplete" });
-    }
-    const checksum = sha256Hex(bytes);
+    const incompleteVerification = () =>
+      finish({ status: "unclear", reason: "verification_incomplete" }, { status: "failed", errorCode: "document_reconciliation_incomplete" });
 
-    const settled = await findSettledDocumentExport({
-      applicantDocumentId: params.documentId,
-      sha256Checksum: checksum,
-      resolvedResourceType: identity.resourceType,
-      resolvedResourceId: identity.resourceId,
-      documentRoute: route,
-    });
+    // The upload under review: its anchor document, idempotency key and the
+    // bytes whose copy in Zvoove is looked for.
+    let target: { anchorId: string; checksum: string; contentChecksum: string; byteLength: number } | null = null;
+    let settled: Awaited<ReturnType<typeof findSettledDocumentExport>> = null;
+
+    const lookup = (anchorId: string, checksum: string) =>
+      findSettledDocumentExport({
+        applicantDocumentId: anchorId,
+        sha256Checksum: checksum,
+        resolvedResourceType: identity.resourceType,
+        resolvedResourceId: identity.resourceId,
+        documentRoute: route,
+      });
+
+    if (pair) {
+      const combined = await buildCombinedPermit(claim.applicantId, pair.documentType, pair.front.documentId, pair.back.documentId);
+      if (!combined) {
+        return await incompleteVerification();
+      }
+      const combinedSettled = await lookup(pair.front.documentId, combined.evidenceChecksum);
+      if (combinedSettled?.status === "reconciliation_required") {
+        settled = combinedSettled;
+        target = {
+          anchorId: pair.front.documentId,
+          checksum: combined.evidenceChecksum,
+          contentChecksum: combined.contentSha256,
+          byteLength: combined.bytes.length,
+        };
+      }
+    }
+
+    // A single file: any document that is not part of a pair, and a side of
+    // a pair whose uncertain upload predates combined PDFs.
+    if (!target) {
+      const source = await loadSource(claim.applicantId, documentType, params.documentId);
+      if (!source) {
+        return await incompleteVerification();
+      }
+      settled = await lookup(params.documentId, source.sha256);
+      target = { anchorId: params.documentId, checksum: source.sha256, contentChecksum: source.sha256, byteLength: source.bytes.length };
+    }
+
     if (!settled || settled.status !== "reconciliation_required") {
       return await notReconcilable();
     }
+    const checksum = target.checksum;
 
     const knownFile: RemoteFileIdentity | null =
       settled.zvooveContactId !== null && settled.zvooveContactDbId !== null
         ? { contactId: settled.zvooveContactId, contactDbId: settled.zvooveContactDbId }
         : null;
 
-    const incomplete = () =>
-      finish({ status: "unclear", reason: "verification_incomplete" }, { status: "failed", errorCode: "document_reconciliation_incomplete" });
+    const incomplete = incompleteVerification;
 
     const presence = await verifyRemoteDocumentPresence({
       listFiles:
         identity.resourceType === "candidate"
           ? () => listCandidateFileIdentities(identity.resourceId)
           : () => listEmployeeDocuments(identity.resourceId),
-      expectedSha256: checksum,
-      expectedBytes: bytes.length,
+      expectedSha256: target.contentChecksum,
+      expectedBytes: target.byteLength,
       knownFile,
     });
 
     const base = {
       claimToken: claim.claimToken,
       applicantId: claim.applicantId,
-      applicantDocumentId: params.documentId,
+      applicantDocumentId: target.anchorId,
       sha256Checksum: checksum,
       resolvedResourceType: identity.resourceType,
       resolvedResourceId: identity.resourceId,

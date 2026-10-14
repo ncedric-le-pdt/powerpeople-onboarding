@@ -1,5 +1,5 @@
 import "server-only";
-import { DOCUMENT_SIDE_LABEL, toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
+import { staffCombinedDocumentLabel, staffDocumentLabel, toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Branch } from "@/lib/data/branches";
@@ -18,7 +18,8 @@ const DOCUMENT_TYPE_LABELS = new Map(
 /** The system-generated Einreichungsnachweis shows up in the history under its own name. */
 export const RECEIPT_HISTORY_TYPE = "submission_receipt";
 
-function formatDocumentTypeLabel(documentType: string | null, side: DocumentSide | null = null): string {
+/** `side`: the file's side; "combined": one PDF made of Vorseite + Rückseite. */
+function formatDocumentTypeLabel(documentType: string | null, side: DocumentSide | "combined" | null = null): string {
   if (documentType === RECEIPT_HISTORY_TYPE) {
     return "Einreichungsnachweis";
   }
@@ -26,7 +27,61 @@ function formatDocumentTypeLabel(documentType: string | null, side: DocumentSide
     return "Unbekanntes Dokument";
   }
   const label = DOCUMENT_TYPE_LABELS.get(documentType) ?? documentType;
-  return side ? `${label} – ${DOCUMENT_SIDE_LABEL[side]}` : label;
+  return side === "combined" ? staffCombinedDocumentLabel(label) : staffDocumentLabel(label, side);
+}
+
+type ExportIdentityRow = {
+  id: string;
+  applicant_document_id: string | null;
+  sha256_checksum: string;
+  resolved_resource_type: string;
+  resolved_resource_id: string;
+  document_route: string;
+};
+
+const identityKey = (row: {
+  applicant_document_id?: string;
+  anchor_document_id?: string;
+  sha256_checksum?: string;
+  combined_checksum?: string;
+  resolved_resource_type: string;
+  resolved_resource_id: string;
+  document_route: string;
+}) =>
+  [
+    row.applicant_document_id ?? row.anchor_document_id,
+    row.sha256_checksum ?? row.combined_checksum,
+    row.resolved_resource_type,
+    row.resolved_resource_id,
+    row.document_route,
+  ].join("|");
+
+/**
+ * Ids of the document-export rows that are one combined Vorseite + Rückseite
+ * PDF (they have source documents recorded) — display only, so any failure
+ * just means the plain label is shown.
+ */
+async function loadCombinedExportIds(supabase: SupabaseClient, allRows: ExportIdentityRow[]): Promise<Set<string>> {
+  const combined = new Set<string>();
+  const rows = allRows.filter((row): row is ExportIdentityRow & { applicant_document_id: string } => row.applicant_document_id !== null);
+  if (rows.length === 0) {
+    return combined;
+  }
+  try {
+    const { data } = await supabase
+      .from("applicant_zvoove_document_export_sources")
+      .select("anchor_document_id, combined_checksum, resolved_resource_type, resolved_resource_id, document_route")
+      .in("anchor_document_id", [...new Set(rows.map((row) => row.applicant_document_id))]);
+    const keys = new Set((data ?? []).map((row) => identityKey(row)));
+    for (const row of rows) {
+      if (keys.has(identityKey(row))) {
+        combined.add(row.id);
+      }
+    }
+  } catch {
+    // display-only enrichment
+  }
+  return combined;
 }
 
 /**
@@ -37,15 +92,15 @@ function formatDocumentTypeLabel(documentType: string | null, side: DocumentSide
 async function loadSidesByDocumentExportId(
   supabase: ReturnType<typeof createAdminClient>,
   documentExportIds: string[],
-): Promise<Map<string, DocumentSide | null>> {
-  const result = new Map<string, DocumentSide | null>();
+): Promise<Map<string, DocumentSide | "combined" | null>> {
+  const result = new Map<string, DocumentSide | "combined" | null>();
   if (documentExportIds.length === 0) {
     return result;
   }
   try {
     const { data: exportRows } = await supabase
       .from("applicant_zvoove_document_exports")
-      .select("id, applicant_document_id")
+      .select("id, applicant_document_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route")
       .in("id", documentExportIds);
     const documentIds = [...new Set((exportRows ?? []).map((row) => row.applicant_document_id as string | null).filter((id): id is string => id !== null))];
     if (documentIds.length === 0) {
@@ -53,8 +108,12 @@ async function loadSidesByDocumentExportId(
     }
     const { data: documents } = await supabase.from("applicant_documents").select("id, side").in("id", documentIds);
     const sideByDocumentId = new Map((documents ?? []).map((doc) => [doc.id as string, toDocumentSide(doc.side)]));
+    const combinedIds = await loadCombinedExportIds(supabase, (exportRows ?? []) as ExportIdentityRow[]);
     for (const row of exportRows ?? []) {
-      result.set(row.id as string, sideByDocumentId.get(row.applicant_document_id as string) ?? null);
+      result.set(
+        row.id as string,
+        combinedIds.has(row.id as string) ? "combined" : (sideByDocumentId.get(row.applicant_document_id as string) ?? null),
+      );
     }
   } catch {
     // display-only enrichment
@@ -162,6 +221,9 @@ type DocumentExportRow = {
   export_attempt_id: string;
   applicant_document_id: string | null;
   submission_receipt_id: string | null;
+  sha256_checksum: string;
+  resolved_resource_type: string;
+  resolved_resource_id: string;
   document_route: string;
   status: ZvooveDocumentExportStatus;
   error_code: string | null;
@@ -320,7 +382,9 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
 
   const { data: documentExports, error: documentExportsError } = await supabase
     .from("applicant_zvoove_document_exports")
-    .select("id, export_attempt_id, applicant_document_id, submission_receipt_id, document_route, status, error_code, error_http_status, created_at, resolved_at")
+    .select(
+      "id, export_attempt_id, applicant_document_id, submission_receipt_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route, status, error_code, error_http_status, created_at, resolved_at",
+    )
     .in("export_attempt_id", attemptIds)
     .order("created_at", { ascending: true });
 
@@ -351,6 +415,8 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
     documentSideById = new Map((documents ?? []).map((doc) => [doc.id as string, toDocumentSide(doc.side)]));
   }
 
+  const combinedExportIds = await loadCombinedExportIds(supabase, documentExportRows);
+
   const actorIds = [...new Set(attemptRows.map((row) => row.initiated_by).filter((id): id is string => Boolean(id)))];
   let actorNameById = new Map<string, string>();
   if (actorIds.length > 0) {
@@ -376,7 +442,7 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
         ? formatDocumentTypeLabel(RECEIPT_HISTORY_TYPE)
         : formatDocumentTypeLabel(
             documentTypeById.get(row.applicant_document_id ?? "") ?? null,
-            documentSideById.get(row.applicant_document_id ?? "") ?? null,
+            combinedExportIds.has(row.id) ? "combined" : (documentSideById.get(row.applicant_document_id ?? "") ?? null),
           ),
       route: row.document_route,
       status: row.status,

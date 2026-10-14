@@ -1,5 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { controlledExportFilename, isSidedDocumentType, toDocumentSide, DOCUMENT_SIDE_LABEL } from "@/lib/onboarding/document-sides";
+import {
+  combinedExportFilename,
+  controlledExportFilename,
+  isSidedDocumentType,
+  staffCombinedDocumentLabel,
+  staffDocumentLabel,
+  toDocumentSide,
+  DOCUMENT_SIDE_LABEL,
+  STAFF_DOCUMENT_SIDE_LABEL,
+} from "@/lib/onboarding/document-sides";
 import {
   MAX_DOCUMENT_FILE_SIZE_BYTES,
   MAX_DOCUMENT_FILE_SIZE_LABEL,
@@ -31,15 +40,41 @@ describe("document sides", () => {
   test("labels", () => {
     expect(DOCUMENT_SIDE_LABEL).toEqual({ front: "Vorderseite", back: "Rückseite" });
   });
+
+  test("staff (Office, Lohn) read Vorseite / Rückseite; the applicant-facing label is unchanged", () => {
+    expect(STAFF_DOCUMENT_SIDE_LABEL).toEqual({ front: "Vorseite", back: "Rückseite" });
+    expect(DOCUMENT_SIDE_LABEL.front).toBe("Vorderseite");
+  });
+
+  test.each([
+    ["Aufenthaltstitel", "front", "Aufenthaltstitel – Vorseite"],
+    ["Aufenthaltstitel", "back", "Aufenthaltstitel – Rückseite"],
+    ["Arbeitserlaubnis", "front", "Arbeitserlaubnis – Vorseite"],
+    ["Arbeitserlaubnis", "back", "Arbeitserlaubnis – Rückseite"],
+    ["Aufenthaltstitel", null, "Aufenthaltstitel"],
+    ["Aufenthaltstitel", undefined, "Aufenthaltstitel"],
+  ] as const)("staffDocumentLabel(%s, %s) -> %s", (label, side, expected) => {
+    expect(staffDocumentLabel(label, side)).toBe(expected);
+  });
+
+  test("a combined pair is labelled with both sides", () => {
+    expect(staffCombinedDocumentLabel("Aufenthaltstitel")).toBe("Aufenthaltstitel – Vorseite + Rückseite");
+  });
+
+  test("the combined export file is named after the document, without a side", () => {
+    expect(combinedExportFilename("residence_permit")).toBe("Aufenthaltstitel.pdf");
+    expect(combinedExportFilename("work_permit")).toBe("Arbeitserlaubnis.pdf");
+    expect(combinedExportFilename("school_certificate")).toBeNull();
+  });
 });
 
 describe("controlledExportFilename — descriptive, ASCII, independent of the applicant's own file name", () => {
   const base = { mimeType: "application/pdf", documentId: "1a2b3c4d-0000-4000-8000-000000000000" };
 
   test.each([
-    ["residence_permit", "front", "application/pdf", "Aufenthaltstitel-Vorderseite.pdf"],
+    ["residence_permit", "front", "application/pdf", "Aufenthaltstitel-Vorseite.pdf"],
     ["residence_permit", "back", "image/jpeg", "Aufenthaltstitel-Rueckseite.jpg"],
-    ["work_permit", "front", "image/png", "Arbeitserlaubnis-Vorderseite.png"],
+    ["work_permit", "front", "image/png", "Arbeitserlaubnis-Vorseite.png"],
     ["work_permit", "back", "application/pdf", "Arbeitserlaubnis-Rueckseite.pdf"],
   ] as const)("%s %s %s -> %s", (documentType, side, mimeType, expected) => {
     expect(controlledExportFilename({ documentType, side, mimeType, documentId: base.documentId })).toBe(expected);

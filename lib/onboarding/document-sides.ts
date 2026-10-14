@@ -29,10 +29,30 @@ export const DOCUMENT_SIDE_LABEL: Record<DocumentSide, string> = {
   back: "Rückseite",
 };
 
+/**
+ * Staff-facing wording (Office, Lohn, Exportverlauf, ZIP download). The
+ * applicant-facing label above is unchanged; staff see the shorter
+ * "Vorseite" so a row reads "Aufenthaltstitel – Vorseite".
+ */
+export const STAFF_DOCUMENT_SIDE_LABEL: Record<DocumentSide, string> = {
+  front: "Vorseite",
+  back: "Rückseite",
+};
+
+/** "Aufenthaltstitel – Vorseite"; the plain label when the file has no side. */
+export function staffDocumentLabel(typeLabel: string, side: DocumentSide | null | undefined): string {
+  return side ? `${typeLabel} – ${STAFF_DOCUMENT_SIDE_LABEL[side]}` : typeLabel;
+}
+
+/** Label of a front + back pair that was sent to Zvoove as one PDF. */
+export function staffCombinedDocumentLabel(typeLabel: string): string {
+  return `${typeLabel} – ${STAFF_DOCUMENT_SIDE_LABEL.front} + ${STAFF_DOCUMENT_SIDE_LABEL.back}`;
+}
+
 // ASCII-only so the name survives every multipart/Content-Disposition
 // encoding on the way to Zvoove ("Rückseite" is shown as Rueckseite).
 const FILENAME_SIDE: Record<DocumentSide, string> = {
-  front: "Vorderseite",
+  front: "Vorseite",
   back: "Rueckseite",
 };
 
@@ -40,6 +60,15 @@ const FILENAME_TYPE: Record<string, string> = {
   residence_permit: "Aufenthaltstitel",
   work_permit: "Arbeitserlaubnis",
 };
+
+/**
+ * "Aufenthaltstitel.pdf" / "Arbeitserlaubnis.pdf" — the name of the single
+ * PDF that combines Vorseite and Rückseite. Null for any type without sides.
+ */
+export function combinedExportFilename(documentType: string): string | null {
+  const typeName = FILENAME_TYPE[documentType];
+  return typeName ? `${typeName}.pdf` : null;
+}
 
 const FILENAME_EXTENSION: Record<string, string> = {
   "application/pdf": "pdf",
@@ -54,7 +83,7 @@ const FILENAME_EXTENSION: Record<string, string> = {
  * for every other document type: those keep the original file name, as
  * before.
  *
- *   Aufenthaltstitel-Vorderseite.pdf / Aufenthaltstitel-Rueckseite.jpg
+ *   Aufenthaltstitel-Vorseite.pdf / Aufenthaltstitel-Rueckseite.jpg
  *   Aufenthaltstitel-1a2b3c4d.pdf   (an older file without a side; the
  *                                    short id keeps two such files apart)
  *
