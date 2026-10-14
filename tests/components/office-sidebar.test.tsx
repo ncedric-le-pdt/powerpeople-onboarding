@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
 import { OfficeSidebar } from "@/components/office/office-sidebar";
@@ -99,6 +99,54 @@ describe("OfficeSidebar", () => {
     expect(link).toHaveAttribute("href", "/office/invitations");
     expect(link).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Bewerber:innen" })).not.toHaveAttribute("aria-current");
+  });
+
+  test("renders a bold BELEHRUNGEN section heading with the Belehrungen item beneath it", () => {
+    mockedUsePathname.mockReturnValue("/office");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const heading = screen.getByRole("heading", { name: "BELEHRUNGEN" });
+    expect(heading.className).toMatch(/font-bold/);
+
+    const section = screen.getByRole("navigation", { name: "BELEHRUNGEN" });
+    const link = within(section).getByRole("link", { name: "Belehrungen" });
+    expect(link).toHaveAttribute("href", "/office/belehrungen");
+    expect(link).not.toHaveAttribute("aria-current");
+  });
+
+  test.each(["/office/belehrungen", "/office/belehrungen/11111111-1111-1111-1111-111111111111"])(
+    "marks the Belehrungen link active on %s and leaves the main navigation inactive",
+    (pathname) => {
+      mockedUsePathname.mockReturnValue(pathname);
+      render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+      expect(screen.getByRole("link", { name: "Belehrungen" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+    },
+  );
+
+  test("the existing main navigation items are unchanged", () => {
+    mockedUsePathname.mockReturnValue("/office");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    const hrefs = within(screen.getAllByRole("navigation")[0])
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href"));
+    expect(hrefs).toEqual([
+      "/office",
+      "/office/applicants",
+      "/office/updates",
+      "/office/invitations",
+      "/office/export-history",
+      "/office/communication-history",
+    ]);
+  });
+
+  test("does not mark the Belehrungen link active for an unrelated path that merely shares the prefix text", () => {
+    mockedUsePathname.mockReturnValue("/office/belehrungen-archiv");
+    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("link", { name: "Belehrungen" })).not.toHaveAttribute("aria-current");
   });
 
   test("does not render a backdrop when closed", () => {

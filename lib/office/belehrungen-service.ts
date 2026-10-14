@@ -1,0 +1,149 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type { Branch } from "@/lib/data/branches";
+import {
+  BELEHRUNGEN_PAGE_SIZE,
+  type BelehrungenCounts,
+  type BelehrungenView,
+  type OfficeBelehrungEmployee,
+  type OfficeBelehrungListItem,
+  type OfficeBelehrungListResult,
+} from "@/lib/office/belehrungen-types";
+
+// Row-level data comes exclusively from the three SECURITY DEFINER,
+// service_role-only RPCs added in 20261102090000_belehrungen_module_
+// foundation.sql; each re-enforces the branch scope itself. Like every
+// other Office service, a failed load throws a generic Error for
+// app/office/error.tsx — it is never turned into zero counts or an
+// empty list, which would look like "nothing exported".
+
+type SummaryRow = {
+  count_exportiert: number | string;
+  count_geschickt: number | string;
+  count_noch_offen: number | string;
+  count_abgegeben: number | string;
+};
+
+type ListRpcItem = {
+  applicant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  personalnummer: string;
+  exported_at: string;
+  cycle_status: OfficeBelehrungListItem["cycleStatus"];
+  invited_at: string | null;
+  folgebelehrung_completed_at: string | null;
+  sicherheitsbelehrung_completed_at: string | null;
+  submitted_at: string | null;
+  next_renewal_due_on: string | null;
+};
+
+type ListRow = { items: ListRpcItem[]; total_count: number | string };
+
+type EmployeeRow = {
+  applicant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  personalnummer: string;
+  email: string | null;
+  phone: string | null;
+};
+
+export async function getOfficeBelehrungenCounts(officeBranch: Branch): Promise<BelehrungenCounts> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_get_belehrungen_summary", {
+    p_office_branch: officeBranch,
+  });
+
+  const rows = data as SummaryRow[] | null;
+  const row = rows?.length === 1 ? rows[0] : undefined;
+  if (error || !row) {
+    console.error("Failed to load Belehrungen summary", { code: error?.code ?? "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to load Belehrungen summary");
+  }
+
+  return {
+    exportiert: Number(row.count_exportiert),
+    geschickt: Number(row.count_geschickt),
+    noch_offen: Number(row.count_noch_offen),
+    abgegeben: Number(row.count_abgegeben),
+  };
+}
+
+export async function listOfficeBelehrungen(
+  officeBranch: Branch,
+  view: BelehrungenView,
+  page: number,
+): Promise<OfficeBelehrungListResult> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_list_belehrungen", {
+    p_view: view,
+    p_page: page,
+    p_page_size: BELEHRUNGEN_PAGE_SIZE,
+    p_office_branch: officeBranch,
+  });
+
+  const rows = data as ListRow[] | null;
+  const row = rows?.length === 1 ? rows[0] : undefined;
+  if (error || !row || !Array.isArray(row.items) || row.total_count == null) {
+    console.error("Failed to list Belehrungen", { code: error?.code ?? "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to list Belehrungen");
+  }
+
+  return {
+    items: row.items.map((item) => ({
+      applicantId: item.applicant_id,
+      firstName: item.first_name,
+      lastName: item.last_name,
+      personalnummer: item.personalnummer,
+      exportedAt: item.exported_at,
+      cycleStatus: item.cycle_status,
+      invitedAt: item.invited_at,
+      folgebelehrungCompletedAt: item.folgebelehrung_completed_at,
+      sicherheitsbelehrungCompletedAt: item.sicherheitsbelehrung_completed_at,
+      submittedAt: item.submitted_at,
+      nextRenewalDueOn: item.next_renewal_due_on,
+    })),
+    totalCount: Number(row.total_count),
+    page,
+    pageSize: BELEHRUNGEN_PAGE_SIZE,
+  };
+}
+
+/**
+ * The simplified employee record (name, Personalnummer, email, phone).
+ * Returns null — rendered as a real 404 — for an unknown applicant,
+ * another branch's applicant and an applicant without a confirmed
+ * Zvoove export alike (the RPC answers all three with the same P0002).
+ * Any other failure throws.
+ */
+export async function getOfficeBelehrungEmployee(
+  applicantId: string,
+  officeBranch: Branch,
+): Promise<OfficeBelehrungEmployee | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_get_belehrung_employee", {
+    p_applicant_id: applicantId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error?.code === "P0002") {
+    return null;
+  }
+
+  const rows = data as EmployeeRow[] | null;
+  const row = rows?.length === 1 ? rows[0] : undefined;
+  if (error || !row) {
+    console.error("Failed to load Belehrungen employee", { code: error?.code ?? "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to load Belehrungen employee");
+  }
+
+  return {
+    applicantId: row.applicant_id,
+    firstName: row.first_name,
+    lastName: row.last_name,
+    personalnummer: row.personalnummer,
+    email: row.email,
+    phone: row.phone,
+  };
+}

@@ -1,0 +1,72 @@
+import Link from "next/link";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { Card } from "@/components/ui/card";
+import { getOfficeBelehrungEmployee } from "@/lib/office/belehrungen-service";
+import { formatApplicantName } from "@/lib/office/applicant-labels";
+import { resolveOfficeBranch } from "@/lib/office/session";
+
+export const metadata: Metadata = {
+  title: "Belehrungen Mitarbeiter | PowerPeople Office",
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type OfficeBelehrungEmployeePageProps = {
+  params: Promise<{ applicantId: string }>;
+};
+
+// Simplified employee page: name, Personalnummer, email, phone — nothing
+// else from the onboarding profile. A malformed id, an unknown id,
+// another branch's employee and an employee without a confirmed Zvoove
+// export are all the same real 404.
+export default async function OfficeBelehrungEmployeePage({ params }: OfficeBelehrungEmployeePageProps) {
+  const session = await resolveOfficeBranch();
+  if (!session.valid) {
+    return null;
+  }
+
+  const { applicantId } = await params;
+  if (!UUID_PATTERN.test(applicantId)) {
+    notFound();
+  }
+
+  const employee = await getOfficeBelehrungEmployee(applicantId, session.branch);
+  if (!employee) {
+    notFound();
+  }
+
+  const rows: { label: string; value: string | null }[] = [
+    { label: "Name", value: formatApplicantName(employee.firstName, employee.lastName) },
+    { label: "Personalnummer", value: employee.personalnummer },
+    { label: "E-Mail", value: employee.email },
+    { label: "Telefonnummer", value: employee.phone },
+  ];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <Link
+          href="/office/belehrungen"
+          className="text-sm font-medium text-brand-pink outline-none hover:text-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+        >
+          ← Zurück zu Belehrungen
+        </Link>
+        <h1 className="mt-2 text-xl font-semibold text-brand-charcoal">
+          {formatApplicantName(employee.firstName, employee.lastName)}
+        </h1>
+      </div>
+
+      <Card>
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+          {rows.map((row) => (
+            <div key={row.label}>
+              <dt className="text-xs font-medium uppercase tracking-wide text-brand-muted">{row.label}</dt>
+              <dd className="mt-1 text-sm text-brand-charcoal">{row.value?.trim() ? row.value : "–"}</dd>
+            </div>
+          ))}
+        </dl>
+      </Card>
+    </div>
+  );
+}
