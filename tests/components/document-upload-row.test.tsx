@@ -520,7 +520,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     await user.upload(screen.getByLabelText(/^Dokument auswählen$/), pdfFile());
     await failUploadNetwork();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Bei der Verarbeitung Ihrer Anfrage");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Die Datei konnte nicht übertragen werden.");
   });
 
   test("a confirm failure shows the error after a successful upload", async () => {
