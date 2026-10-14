@@ -108,3 +108,27 @@ create trigger clear_onboarding_suppression_on_submit
   for each row
   when (new.status = 'submitted' and old.status is distinct from new.status)
   execute function public.clear_onboarding_suppression_on_submit();
+
+-- ---------------------------------------------------------------------
+-- 3) Read helper for the Office list/detail "Nicht angetreten" state
+--    (service_role has only column grants on public.applicants).
+-- ---------------------------------------------------------------------
+create function public.office_not_attended_states(p_applicant_ids uuid[])
+returns table (applicant_id uuid, started boolean, suppressed boolean)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select
+    a.id,
+    a.first_activity_at is not null,
+    exists (select 1 from public.applicant_onboarding_suppressions s where s.applicant_id = a.id)
+  from public.applicants a
+  where a.id = any(p_applicant_ids);
+$$;
+
+revoke all on function public.office_not_attended_states(uuid[]) from public;
+revoke all on function public.office_not_attended_states(uuid[]) from anon;
+revoke all on function public.office_not_attended_states(uuid[]) from authenticated;
+grant execute on function public.office_not_attended_states(uuid[]) to service_role;

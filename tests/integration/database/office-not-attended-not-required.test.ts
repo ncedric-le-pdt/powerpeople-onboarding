@@ -147,6 +147,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
       }
     });
 
+    test("the state helper reports started and suppressed flags (service role cannot read applicants directly)", async () => {
+      const { applicantId } = await applicantWithRequirements();
+      const read = async () =>
+        (expectRpcSuccess(await client.rpc("office_not_attended_states", { p_applicant_ids: [applicantId] })) as {
+          started: boolean;
+          suppressed: boolean;
+        }[])[0];
+      await dbPool.query("update public.applicants set first_activity_at = now() where id = $1", [applicantId]);
+      expect(await read()).toMatchObject({ started: true, suppressed: false });
+      await suppress(applicantId);
+      expect(await read()).toMatchObject({ started: true, suppressed: true });
+    });
+
     test("a submitted applicant cannot be marked", async () => {
       const { applicantId } = await applicantWithRequirements();
       await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() where id = $1", [applicantId]);

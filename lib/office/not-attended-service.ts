@@ -21,16 +21,14 @@ export async function loadNotAttendedStates(
   if (ids.length === 0) return result;
 
   const supabase = createAdminClient();
-  const [suppressions, started] = await Promise.all([
-    supabase.from("applicant_onboarding_suppressions").select("applicant_id").in("applicant_id", ids),
-    supabase.from("applicants").select("id").in("id", ids).not("first_activity_at", "is", null),
-  ]);
-  if (suppressions.error || started.error) {
-    console.error("Failed to load not-attended state", { code: suppressions.error?.code ?? started.error?.code ?? "UNKNOWN" });
+  const { data, error } = await supabase.rpc("office_not_attended_states", { p_applicant_ids: ids });
+  if (error) {
+    console.error("Failed to load not-attended state", { code: error.code ?? "UNKNOWN" });
     throw new Error("Failed to load not-attended state");
   }
-  const suppressed = new Set((suppressions.data ?? []).map((r: { applicant_id: string }) => r.applicant_id));
-  const startedIds = new Set((started.data ?? []).map((r: { id: string }) => r.id));
+  const rows = (data ?? []) as { applicant_id: string; started: boolean; suppressed: boolean }[];
+  const suppressed = new Set(rows.filter((r) => r.suppressed).map((r) => r.applicant_id));
+  const startedIds = new Set(rows.filter((r) => r.started).map((r) => r.applicant_id));
 
   for (const [id, status] of statuses) {
     const inProgress = status === "in_progress";

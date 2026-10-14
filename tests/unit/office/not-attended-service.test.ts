@@ -3,55 +3,42 @@ import { loadNotAttendedStates } from "@/lib/office/not-attended-service";
 
 vi.mock("server-only", () => ({}));
 
-const { fromMock } = vi.hoisted(() => ({ fromMock: vi.fn() }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: fromMock }) }));
+const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: rpcMock }) }));
 
-function mockTables(suppressedIds: string[], startedIds: string[], error: { code: string } | null = null) {
-  fromMock.mockImplementation((table: string) => {
-    const rows =
-      table === "applicant_onboarding_suppressions"
-        ? suppressedIds.map((id) => ({ applicant_id: id }))
-        : startedIds.map((id) => ({ id }));
-    const result = Promise.resolve({ data: error ? null : rows, error: table === "applicants" ? error : null });
-    const chain: Record<string, unknown> = {
-      select: () => chain,
-      in: () => chain,
-      not: () => chain,
-      then: result.then.bind(result),
-    };
-    return chain;
-  });
+function mockRows(rows: { applicant_id: string; started: boolean; suppressed: boolean }[]) {
+  rpcMock.mockResolvedValue({ data: rows, error: null });
 }
 
-beforeEach(() => fromMock.mockReset());
+beforeEach(() => rpcMock.mockReset());
 
 describe("loadNotAttendedStates", () => {
   test("started, unsubmitted, unmarked: the action is offered", async () => {
-    mockTables([], ["a"]);
+    mockRows([{ applicant_id: "a", started: true, suppressed: false }]);
     const states = await loadNotAttendedStates(new Map([["a", "in_progress"]]));
     expect(states.get("a")).toEqual({ notAttended: false, canMarkNotAttended: true });
   });
 
   test("never started onboarding: no action", async () => {
-    mockTables([], []);
+    mockRows([{ applicant_id: "a", started: false, suppressed: false }]);
     const states = await loadNotAttendedStates(new Map([["a", "in_progress"]]));
     expect(states.get("a")).toEqual({ notAttended: false, canMarkNotAttended: false });
   });
 
   test("marked: shown as Nicht angetreten, action gone", async () => {
-    mockTables(["a"], ["a"]);
+    mockRows([{ applicant_id: "a", started: true, suppressed: true }]);
     const states = await loadNotAttendedStates(new Map([["a", "in_progress"]]));
     expect(states.get("a")).toEqual({ notAttended: true, canMarkNotAttended: false });
   });
 
   test("submitted always wins, even with a stale mark: no action, not 'nicht angetreten'", async () => {
-    mockTables(["s"], ["s"]);
+    mockRows([{ applicant_id: "s", started: true, suppressed: true }]);
     const states = await loadNotAttendedStates(new Map([["s", "submitted"]]));
     expect(states.get("s")).toEqual({ notAttended: false, canMarkNotAttended: false });
   });
 
   test("a failed lookup throws instead of pretending nobody is marked", async () => {
-    mockTables([], [], { code: "XX000" });
+    rpcMock.mockResolvedValue({ data: null, error: { code: "XX000" } });
     await expect(loadNotAttendedStates(new Map([["a", "in_progress"]]))).rejects.toThrow();
   });
 });
