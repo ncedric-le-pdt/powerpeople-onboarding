@@ -143,6 +143,9 @@ function uploadFileWithProgress(
   });
 }
 
+const UPLOAD_TRANSFER_ERROR_MESSAGE =
+  "Die Datei konnte nicht übertragen werden. Bitte prüfen Sie Ihre Internetverbindung und laden Sie sie erneut hoch.";
+
 type UploadPhase = "idle" | "uploading" | "confirming" | "success" | "error";
 
 function uploadPhaseLabel(phase: UploadPhase): string {
@@ -285,10 +288,11 @@ export function DocumentUploadRow({
 
     try {
       await uploadFileWithProgress(prepared.path, prepared.token, file, setUploadProgress);
-    } catch {
+    } catch (error) {
+      console.error("Document upload transfer failed", error instanceof Error ? error.message : "UNKNOWN");
       await releaseFailedUpload(prepared.documentId);
       setUploadPhase("error");
-      setUploadError(GENERIC_ERROR_MESSAGE);
+      setUploadError(UPLOAD_TRANSFER_ERROR_MESSAGE);
       return;
     }
 
@@ -348,6 +352,24 @@ export function DocumentUploadRow({
     setRowErrors((prev) => ({ ...prev, [documentId]: null }));
     setBusyDocumentId(documentId);
     const result = await supersedeDocumentAction(resumeTokenId, { documentId });
+    setBusyDocumentId(null);
+
+    if (!result.success) {
+      setRowErrors((prev) => ({ ...prev, [documentId]: result.error }));
+      return;
+    }
+
+    onDocumentsChanged();
+  }
+
+  // Recovery for a file that reached Storage but whose confirmation never
+  // completed (the row shows "Upload noch nicht bestätigt"). The server
+  // re-verifies the stored object before confirming — nothing is trusted
+  // from the browser.
+  async function handleRetryConfirm(documentId: string) {
+    setRowErrors((prev) => ({ ...prev, [documentId]: null }));
+    setBusyDocumentId(documentId);
+    const result = await confirmDocumentUploadAction(resumeTokenId, { documentId });
     setBusyDocumentId(null);
 
     if (!result.success) {
@@ -455,6 +477,19 @@ export function DocumentUploadRow({
               onClick={() => handleDownload(document.id)}
             >
               Herunterladen
+            </Button>
+          )}
+
+          {!readOnly && document.status === "pending_upload" && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="px-3 py-1.5 text-xs"
+              disabled={isRowBusy}
+              aria-busy={busyDocumentId === document.id}
+              onClick={() => handleRetryConfirm(document.id)}
+            >
+              Erneut bestätigen
             </Button>
           )}
 

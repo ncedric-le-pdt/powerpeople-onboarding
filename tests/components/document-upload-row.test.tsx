@@ -468,7 +468,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     expect(FakeXMLHttpRequest.instances).toHaveLength(0);
   });
 
-  test("an upload (network) failure shows the generic error", async () => {
+  test("an upload (network) failure shows an accurate transfer error and frees the prepared row", async () => {
     const user = userEvent.setup();
     mockedPrepare.mockResolvedValue({
       success: true,
@@ -482,10 +482,9 @@ describe("DocumentUploadRow — upload sequence", () => {
     await failUploadNetwork();
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
-    );
+    expect(alert).toHaveTextContent("Die Datei konnte nicht übertragen werden.");
     expect(mockedConfirm).not.toHaveBeenCalled();
+    expect(mockedAbandon).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "new-doc-id" });
   });
 
   test("an upload (network) failure releases the prepared pending row and refreshes the list", async () => {
@@ -521,7 +520,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     await user.upload(screen.getByLabelText(/^Dokument auswählen$/), pdfFile());
     await failUploadNetwork();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Bei der Verarbeitung Ihrer Anfrage");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Die Datei konnte nicht übertragen werden.");
   });
 
   test("a confirm failure shows the error after a successful upload", async () => {
@@ -549,6 +548,25 @@ describe("DocumentUploadRow — upload sequence", () => {
     // by a full file slot) and the list refreshed to show the real state.
     expect(mockedAbandon).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "new-doc-id" });
     expect(onDocumentsChanged).toHaveBeenCalled();
+  });
+
+  test("a stranded pending_upload file can be re-confirmed", async () => {
+    const user = userEvent.setup();
+    mockedConfirm.mockResolvedValue({ success: true });
+    const doc = activeDocument({ status: "pending_upload" });
+    const { onDocumentsChanged } = renderRow({ activeDocuments: [doc] });
+
+    await user.click(screen.getByRole("button", { name: "Erneut bestätigen" }));
+
+    await waitFor(() =>
+      expect(mockedConfirm).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: doc.id }),
+    );
+    await waitFor(() => expect(onDocumentsChanged).toHaveBeenCalledTimes(1));
+  });
+
+  test("an uploaded file offers no re-confirm button", () => {
+    renderRow({ activeDocuments: [activeDocument({ status: "uploaded" })] });
+    expect(screen.queryByRole("button", { name: "Erneut bestätigen" })).toBeNull();
   });
 
   test("upload progress is shown while uploading", async () => {

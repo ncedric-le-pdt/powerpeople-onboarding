@@ -600,6 +600,60 @@ async function loadOwnedDocumentRow(
   };
 }
 
+const UPLOAD_NOT_RECEIVED_MESSAGE =
+  "Die Datei ist nicht vollständig bei uns angekommen. Bitte laden Sie sie erneut hoch.";
+const UPLOAD_MISMATCH_MESSAGE =
+  "Die hochgeladene Datei stimmt nicht mit der ausgewählten Datei überein. Bitte laden Sie sie erneut hoch.";
+
+/**
+ * Verifies the Storage object behind a pending_upload row exists and
+ * matches the size / content type recorded at prepare time. Returns an
+ * accurate applicant-facing error (object missing vs. metadata mismatch)
+ * instead of the generic message, and logs the reason for operators.
+ */
+async function verifyStoredObject(
+  row: OwnedDocumentRow,
+  logLabel: string,
+): Promise<SimpleDocumentMutationResult> {
+  const supabase = createAdminClient();
+  const { data: info, error: infoError } = await supabase.storage
+    .from(DOCUMENT_BUCKET)
+    .info(row.storagePath);
+
+  if (infoError || !info) {
+    // .info() errors (including "Object not found") are treated
+    // identically here: the object cannot be confirmed as uploaded.
+    console.error(`Failed to verify stored ${logLabel}`, {
+      code: storageErrorCode(infoError),
+    });
+    return { success: false, error: UPLOAD_NOT_RECEIVED_MESSAGE };
+  }
+
+  const sizeValid =
+    typeof info.size === "number" &&
+    info.size > 0 &&
+    info.size <= MAX_FILE_SIZE_BYTES &&
+    info.size === row.fileSize;
+
+  // Content-type checks only apply when Storage actually reports one —
+  // matches the ticket's explicit "when Storage reports a content type"
+  // qualifier. Size is expected to always be reported and is required.
+  const contentTypeValid =
+    !info.contentType ||
+    (ALLOWED_MIME_TYPES.has(info.contentType) && info.contentType === row.mimeType);
+
+  if (!sizeValid || !contentTypeValid) {
+    console.error(`Stored ${logLabel} metadata mismatch`, {
+      code: "METADATA_MISMATCH",
+      sizeValid,
+      contentTypeValid,
+    });
+    return { success: false, error: UPLOAD_MISMATCH_MESSAGE };
+  }
+
+  return { success: true };
+}
+
 export type CreateDocumentUploadAuthorizationResult =
   | {
       success: true;
@@ -742,42 +796,23 @@ export async function confirmStoredDocumentUpload(
 ): Promise<SimpleDocumentMutationResult> {
   const row = await loadOwnedDocumentRow(applicantId, documentId);
 
-  if (!row || row.status !== "pending_upload") {
+  if (!row) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
-  const supabase = createAdminClient();
-  const { data: info, error: infoError } = await supabase.storage
-    .from(DOCUMENT_BUCKET)
-    .info(row.storagePath);
+  // Idempotent: a repeated confirmation (retry after a lost response)
+  // of an already confirmed upload is a success, never an error.
+  if (row.status === "uploaded") {
+    return { success: true };
+  }
 
-  if (infoError || !info) {
-    // .info() errors (including "Object not found") are treated
-    // identically here: the object cannot be confirmed as uploaded.
-    console.error("Failed to verify stored document upload", {
-      code: storageErrorCode(infoError),
-    });
+  if (row.status !== "pending_upload") {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
-  const sizeValid =
-    typeof info.size === "number" &&
-    info.size > 0 &&
-    info.size <= MAX_FILE_SIZE_BYTES &&
-    info.size === row.fileSize;
-
-  // Content-type checks only apply when Storage actually reports one —
-  // matches the ticket's explicit "when Storage reports a content type"
-  // qualifier. Size is expected to always be reported and is required.
-  const contentTypeValid =
-    !info.contentType ||
-    (ALLOWED_MIME_TYPES.has(info.contentType) && info.contentType === row.mimeType);
-
-  if (!sizeValid || !contentTypeValid) {
-    console.error("Stored document metadata mismatch", {
-      code: "METADATA_MISMATCH",
-    });
-    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  const verified = await verifyStoredObject(row, "document upload");
+  if (!verified.success) {
+    return verified;
   }
 
   return confirmDocumentUpload(applicantId, documentId);
@@ -802,33 +837,9 @@ export async function confirmStoredDocumentReplacement(
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
 
-  const supabase = createAdminClient();
-  const { data: info, error: infoError } = await supabase.storage
-    .from(DOCUMENT_BUCKET)
-    .info(newRow.storagePath);
-
-  if (infoError || !info) {
-    console.error("Failed to verify stored document replacement", {
-      code: storageErrorCode(infoError),
-    });
-    return { success: false, error: GENERIC_ERROR_MESSAGE };
-  }
-
-  const sizeValid =
-    typeof info.size === "number" &&
-    info.size > 0 &&
-    info.size <= MAX_FILE_SIZE_BYTES &&
-    info.size === newRow.fileSize;
-
-  const contentTypeValid =
-    !info.contentType ||
-    (ALLOWED_MIME_TYPES.has(info.contentType) && info.contentType === newRow.mimeType);
-
-  if (!sizeValid || !contentTypeValid) {
-    console.error("Stored document replacement metadata mismatch", {
-      code: "METADATA_MISMATCH",
-    });
-    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  const verified = await verifyStoredObject(newRow, "document replacement");
+  if (!verified.success) {
+    return verified;
   }
 
   return confirmDocumentReplacement(applicantId, newDocumentId, replacedDocumentId);
