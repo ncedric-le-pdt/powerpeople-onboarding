@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
+import type { ComponentProps } from "react";
+import { describe, expect, test, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ApplicantNavigation } from "@/components/office/applicant-navigation";
+
+// next/link swallows `prefetch`; surface it so the test can assert it.
+vi.mock("next/link", () => ({
+  default: ({ prefetch, children, ...rest }: ComponentProps<"a"> & { prefetch?: boolean }) => (
+    <a data-prefetch={String(prefetch)} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 const PREVIOUS = "/office/applicants/11111111-1111-1111-1111-111111111111?from=list&pos=0";
 const NEXT = "/office/applicants/33333333-3333-3333-3333-333333333333?from=list&pos=2";
@@ -43,5 +53,12 @@ describe("ApplicantNavigation", () => {
 
     expect(screen.getByRole("link", { name: /Vorherige/ })).toHaveTextContent("Vorherige");
     expect(screen.getByRole("link", { name: /Nächste/ })).toHaveTextContent("Nächste");
+  });
+
+  test("Previous and Next never prefetch the neighbouring detail pages (prefetch races the click navigation and can leave the page blank)", () => {
+    render(<ApplicantNavigation previousHref={PREVIOUS} nextHref={NEXT} position={2} totalCount={3} />);
+
+    expect(screen.getByRole("link", { name: "Vorherige Bewerber:in öffnen" })).toHaveAttribute("data-prefetch", "false");
+    expect(screen.getByRole("link", { name: "Nächste Bewerber:in öffnen" })).toHaveAttribute("data-prefetch", "false");
   });
 });

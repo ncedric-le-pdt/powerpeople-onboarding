@@ -14,6 +14,14 @@ const buttonClassName =
 const enabledClassName = "bg-white text-brand-charcoal ring-1 ring-inset ring-brand-border hover:bg-brand-bg-secondary";
 const disabledClassName = "bg-brand-bg-secondary text-brand-muted cursor-not-allowed";
 
+// Both links are deliberately prefetch={false}. With default prefetching,
+// the two neighbours' detail pages (each a heavy, dynamic RSC render) are
+// fetched speculatively as soon as the controls are in view, and those
+// requests race with the click navigation in the production client
+// router. Under load that intermittently left the detail page's content
+// area permanently blank (the URL and shell updated, the page segment
+// never rendered), and in one observed case showed another route's
+// content. Fetching only on click removes the race at no visible cost.
 /**
  * Previous/Next applicant controls for the detail page, walking the
  * list the applicant was opened from. Fully server-rendered, same
@@ -41,6 +49,7 @@ export function ApplicantNavigation({ previousHref, nextHref, position, totalCou
       {previousHref ? (
         <Link
           href={previousHref}
+          prefetch={false}
           aria-label="Vorherige Bewerber:in öffnen"
           className={clsx(buttonClassName, enabledClassName)}
         >
@@ -62,7 +71,7 @@ export function ApplicantNavigation({ previousHref, nextHref, position, totalCou
         </span>
       )}
       {nextHref ? (
-        <Link href={nextHref} aria-label="Nächste Bewerber:in öffnen" className={clsx(buttonClassName, enabledClassName)}>
+        <Link href={nextHref} prefetch={false} aria-label="Nächste Bewerber:in öffnen" className={clsx(buttonClassName, enabledClassName)}>
           {nextContent}
         </Link>
       ) : (
