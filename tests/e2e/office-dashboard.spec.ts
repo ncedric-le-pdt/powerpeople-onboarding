@@ -256,8 +256,8 @@ test.describe("Office dashboard overview", () => {
     await page.getByRole("main").locator('a[href="/office/updates"]').click();
     await expect(page).toHaveURL(/\/office\/updates$/);
 
-    const missingInfoRow = page.getByRole("link", { name: new RegExp(`${marker}MissingInfo KpiTest`) });
-    const suppliedRow = page.getByRole("link", { name: new RegExp(`${marker}Supplied KpiTest`) });
+    const missingInfoRow = page.getByRole("main").getByRole("listitem").filter({ hasText: `${marker}MissingInfo KpiTest` });
+    const suppliedRow = page.getByRole("main").getByRole("listitem").filter({ hasText: `${marker}Supplied KpiTest` });
     await expect(missingInfoRow.getByText("In Nachreichung", { exact: true })).toBeVisible();
     await expect(suppliedRow.getByText("Nachgereicht", { exact: true })).toBeVisible();
   });

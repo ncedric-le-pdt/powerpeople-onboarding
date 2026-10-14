@@ -57,11 +57,11 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
         {items.map((item) => (
           <li
             key={item.applicantId}
-            className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_11rem] sm:gap-4 sm:px-5"
+            className="relative grid gap-2 px-4 py-3 transition hover:bg-brand-bg-secondary/60 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_11rem] sm:gap-4 sm:px-5"
           >
             <Link
               href={buildApplicantDetailHref(item.applicantId, { source: "updates", page })}
-              className="font-medium text-brand-charcoal outline-none hover:underline focus-visible:underline"
+              className="font-medium text-brand-charcoal outline-none after:absolute after:inset-0 hover:underline focus-visible:underline"
             >
               {formatApplicantName(item.firstName, item.lastName)}
             </Link>
@@ -96,11 +96,13 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
                       </span>
                     ) : null}
                     {doc.state === "waiting" ? (
+                      <span className="relative z-10">
                       <DocumentCompleteButton
                         applicantId={item.applicantId}
                         requirementId={doc.requirementId}
                         documentLabel={documentLabel(doc.documentType)}
                       />
+                      </span>
                     ) : null}
                   </li>
                 ))}
