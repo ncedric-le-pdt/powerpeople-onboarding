@@ -635,8 +635,7 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
     mockedPrepareAction.mockResolvedValue({
       success: true,
       documentId: "new-infection-doc",
-      path: "applicants/x/infection_protection_instruction/new-infection-doc.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/infection_protection_instruction/new-infection-doc.pdf?token=upload-token",
     });
     mockedConfirmAction.mockResolvedValue({ success: true });
     renderReview(draftWithTwoRequirements());
@@ -685,14 +684,12 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
       .mockResolvedValueOnce({
         success: true,
         documentId: "doc-a",
-        path: "applicants/x/future_required_document/doc-a.pdf",
-        token: "token-a",
+        uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/doc-a.pdf?token=token-a",
       })
       .mockResolvedValueOnce({
         success: true,
         documentId: "doc-b",
-        path: "applicants/x/infection_protection_instruction/doc-b.pdf",
-        token: "token-b",
+        uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/infection_protection_instruction/doc-b.pdf?token=token-b",
       });
     mockedConfirmAction.mockResolvedValue({ success: true });
     renderReview(draftWithTwoRequirements());

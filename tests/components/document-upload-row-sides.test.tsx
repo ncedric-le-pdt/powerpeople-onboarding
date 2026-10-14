@@ -137,7 +137,7 @@ describe.each([
   });
 
   test("each side is stored independently: the front upload names side=front, the back upload side=back, both for the SAME requirement", async () => {
-    mockedPrepare.mockResolvedValue({ success: true, documentId: "new", path: "p", token: "t" });
+    mockedPrepare.mockResolvedValue({ success: true, documentId: "new", uploadUrl: "https://files.example.test/u?token=t" });
     mockedConfirm.mockResolvedValue({ success: true });
     renderRow(type);
     const user = await chooseNow();
@@ -168,7 +168,7 @@ describe.each([
   });
 
   test("replacing one side replaces only that file and sends no new side (the database keeps the side)", async () => {
-    mockedPrepare.mockResolvedValue({ success: true, documentId: "new", path: "p", token: "t" });
+    mockedPrepare.mockResolvedValue({ success: true, documentId: "new", uploadUrl: "https://files.example.test/u?token=t" });
     mockedConfirmReplacement.mockResolvedValue({ success: true });
     renderRow(type, [
       doc({ id: "f-1", documentType: type, side: "front", originalFilename: "vorne.pdf" }),
@@ -273,7 +273,7 @@ describe("file-size information and warnings (PowerPeople's own limit only)", ()
   });
 
   test("a file of exactly the limit is accepted (boundary)", async () => {
-    mockedPrepare.mockResolvedValue({ success: true, documentId: "new", path: "p", token: "t" });
+    mockedPrepare.mockResolvedValue({ success: true, documentId: "new", uploadUrl: "https://files.example.test/u?token=t" });
     renderRow("school_certificate");
     await chooseNow();
     const user = userEvent.setup();
@@ -300,7 +300,7 @@ describe("file-size information and warnings (PowerPeople's own limit only)", ()
   });
 
   test("the compression help disappears again once a valid file is chosen", async () => {
-    mockedPrepare.mockResolvedValue({ success: true, documentId: "new", path: "p", token: "t" });
+    mockedPrepare.mockResolvedValue({ success: true, documentId: "new", uploadUrl: "https://files.example.test/u?token=t" });
     renderRow("school_certificate");
     await chooseNow();
     const user = userEvent.setup();

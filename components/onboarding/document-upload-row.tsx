@@ -52,8 +52,6 @@ function isAllowedMimeType(type: string): type is AllowedMimeType {
   return (ALLOWED_MIME_TYPES as readonly string[]).includes(type);
 }
 
-const DOCUMENT_BUCKET = "applicant-documents";
-
 const REPLACEABLE_STATUSES = new Set(["uploaded", "rejected"]);
 const REMOVABLE_STATUSES = new Set(["pending_upload", "uploaded", "rejected"]);
 const DOWNLOADABLE_STATUSES = new Set(["uploaded", "verified", "rejected"]);
@@ -98,27 +96,23 @@ function validateFileLocally(file: File): string | null {
  * file under an empty field name, `x-upsert` header) is not invented: it
  * mirrors uploadToSignedUrl's own implementation exactly (verified
  * against the installed SDK source and against a live signed-upload
- * call), and it still goes through the exact same short-lived,
- * server-issued signed path + token — no service-role credential is
- * ever used or exposed here, and no bytes pass through a Server Action.
+ * call), and it goes to the exact short-lived, server-issued signed URL —
+ * no service-role credential is ever used or exposed here, and no bytes
+ * pass through a Server Action.
+ *
+ * The URL is built on the server and used verbatim. It must never be
+ * assembled here from a public (build-time) environment variable: those
+ * are inlined at `next build`, and a build without the variable ships
+ * code that finds no URL and never sends a request.
  */
 function uploadFileWithProgress(
-  path: string,
-  token: string,
+  uploadUrl: string,
   file: File,
   onProgress: (percent: number) => void,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    if (!supabaseUrl) {
-      reject(new Error("Missing NEXT_PUBLIC_SUPABASE_URL"));
-      return;
-    }
-
-    const url = `${supabaseUrl}/storage/v1/object/upload/sign/${DOCUMENT_BUCKET}/${path}?token=${encodeURIComponent(token)}`;
-
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url);
+    xhr.open("PUT", uploadUrl);
     xhr.setRequestHeader("x-upsert", "false");
 
     xhr.upload.onprogress = (event) => {
@@ -287,7 +281,7 @@ export function DocumentUploadRow({
     }
 
     try {
-      await uploadFileWithProgress(prepared.path, prepared.token, file, setUploadProgress);
+      await uploadFileWithProgress(prepared.uploadUrl, file, setUploadProgress);
     } catch (error) {
       console.error("Document upload transfer failed", error instanceof Error ? error.message : "UNKNOWN");
       await releaseFailedUpload(prepared.documentId);

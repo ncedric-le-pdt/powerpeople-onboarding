@@ -23,7 +23,9 @@ vi.mock("@/app/onboarding/[resumeTokenId]/documents/actions", () => ({
   createDocumentDownloadUrlAction: vi.fn(),
 }));
 
-process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:54321";
+// Deliberately NOT set: the browser must not depend on the build-time
+// NEXT_PUBLIC_SUPABASE_URL (see the regression test below).
+delete process.env.NEXT_PUBLIC_SUPABASE_URL;
 
 const mockedPrepare = vi.mocked(prepareDocumentUploadAction);
 const mockedConfirm = vi.mocked(confirmDocumentUploadAction);
@@ -353,8 +355,7 @@ describe("DocumentUploadRow — Infektionsschutzbelehrung skip and external link
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "infection-doc-id",
-      path: "applicants/x/infection_protection_instruction/infection-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/infection_protection_instruction/infection-doc-id.pdf?token=upload-token",
     });
     mockedConfirm.mockResolvedValue({ success: true });
     const { onDocumentsChanged } = renderRow({ requirement: infectionRequirement() });
@@ -424,8 +425,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "new-doc-id",
-      path: "applicants/x/future_required_document/new-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/new-doc-id.pdf?token=upload-token",
     });
     mockedConfirm.mockResolvedValue({ success: true });
     const { onDocumentsChanged } = renderRow();
@@ -473,8 +473,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "new-doc-id",
-      path: "applicants/x/future_required_document/new-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/new-doc-id.pdf?token=upload-token",
     });
     renderRow();
 
@@ -493,8 +492,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "new-doc-id",
-      path: "applicants/x/future_required_document/new-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/new-doc-id.pdf?token=upload-token",
     });
     const { onDocumentsChanged } = renderRow();
 
@@ -512,8 +510,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "new-doc-id",
-      path: "applicants/x/future_required_document/new-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/new-doc-id.pdf?token=upload-token",
     });
     renderRow();
 
@@ -528,8 +525,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "new-doc-id",
-      path: "applicants/x/future_required_document/new-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/new-doc-id.pdf?token=upload-token",
     });
     mockedConfirm.mockResolvedValue({
       success: false,
@@ -574,8 +570,7 @@ describe("DocumentUploadRow — upload sequence", () => {
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "new-doc-id",
-      path: "applicants/x/future_required_document/new-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/new-doc-id.pdf?token=upload-token",
     });
     renderRow();
 
@@ -625,8 +620,7 @@ describe("DocumentUploadRow — existing documents", () => {
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "replacement-doc-id",
-      path: "applicants/x/future_required_document/replacement-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/replacement-doc-id.pdf?token=upload-token",
     });
     mockedConfirmReplacement.mockResolvedValue({ success: true });
     const doc = activeDocument({ status: "uploaded" });
@@ -774,14 +768,39 @@ describe("DocumentUploadRow — Ampel status icons", () => {
   });
 });
 
+describe("DocumentUploadRow — upload target", () => {
+  // Regression: a production build made without NEXT_PUBLIC_SUPABASE_URL
+  // shipped client code that read process.env at runtime, got undefined,
+  // and rejected before any request was sent — every upload failed with no
+  // trace in nginx or Storage. The URL now comes from the server.
+  test("PUTs to the server-issued signed URL, without any NEXT_PUBLIC_SUPABASE_URL in the browser", async () => {
+    const user = userEvent.setup();
+    expect(process.env.NEXT_PUBLIC_SUPABASE_URL).toBeUndefined();
+    const uploadUrl =
+      "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/new-doc-id.pdf?token=upload-token";
+    mockedPrepare.mockResolvedValue({ success: true, documentId: "new-doc-id", uploadUrl });
+    mockedConfirm.mockResolvedValue({ success: true });
+    renderRow();
+
+    await user.upload(screen.getByLabelText(/^Dokument auswählen$/), pdfFile());
+    const xhr = await latestXhr();
+
+    expect(xhr.method).toBe("PUT");
+    expect(xhr.url).toBe(uploadUrl);
+    expect(xhr.requestHeaders["x-upsert"]).toBe("false");
+    xhr.onload?.();
+    await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
+  });
+});
+
 describe("DocumentUploadRow — security and accessibility", () => {
   test("no storage path, applicant ID, or upload token ever appears in the DOM", async () => {
     const user = userEvent.setup();
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "new-doc-id",
-      path: "applicants/11111111-1111-1111-1111-111111111111/future_required_document/new-doc-id.pdf",
-      token: "super-secret-upload-token",
+      uploadUrl:
+        "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/11111111-1111-1111-1111-111111111111/future_required_document/new-doc-id.pdf?token=super-secret-upload-token",
     });
     mockedConfirm.mockResolvedValue({ success: true });
     renderRow();
@@ -825,8 +844,7 @@ describe("DocumentUploadRow — security and accessibility", () => {
     mockedPrepare.mockResolvedValue({
       success: true,
       documentId: "new-doc-id",
-      path: "applicants/x/future_required_document/new-doc-id.pdf",
-      token: "upload-token",
+      uploadUrl: "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/future_required_document/new-doc-id.pdf?token=upload-token",
     });
     mockedConfirm.mockResolvedValue({ success: true });
     renderRow();

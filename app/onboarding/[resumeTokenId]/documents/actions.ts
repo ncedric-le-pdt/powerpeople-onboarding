@@ -83,15 +83,7 @@ async function resolveApplicantId(resumeTokenId: string): Promise<string | null>
  * Requests a document-upload authorization: prepares the document row
  * and mints a short-lived Storage upload token for its server-generated
  * path. The browser never receives the service-role key or arbitrary
- * bucket access — only documentId, path, and token.
- *
- * The next UI ticket uploads with:
- *   supabase.storage
- *     .from("applicant-documents")
- *     .uploadToSignedUrl(path, token, file, {
- *       contentType: file.type,
- *       upsert: false,
- *     });
+ * bucket access — only documentId and the signed upload URL.
  */
 export async function prepareDocumentUploadAction(
   resumeTokenId: string,

@@ -20,6 +20,7 @@ const { chain, rpcMock, createSignedUploadUrlMock } = vi.hoisted(() => {
 });
 
 vi.mock("server-only", () => ({}));
+vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://files.example.test");
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     from: () => chain,
@@ -28,6 +29,11 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
+const SIGNED = {
+  path: "applicants/x/y/new.pdf",
+  token: "t",
+  signedUrl: "http://127.0.0.1:8000/storage/v1/object/upload/sign/applicant-documents/applicants/x/y/new.pdf?token=t",
+};
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 const REQUIREMENT_ID = "33333333-3333-3333-3333-333333333333";
 const STALE_ID = "44444444-4444-4444-4444-444444444444";
@@ -69,11 +75,18 @@ describe("createDocumentUploadAuthorization — stale pending uploads", () => {
         ? { data: [{ document_id: NEW_ID, storage_path: "applicants/x/y/new.pdf" }], error: null }
         : { data: null, error: null },
     );
-    createSignedUploadUrlMock.mockResolvedValue({ data: { path: "applicants/x/y/new.pdf", token: "t" }, error: null });
+    createSignedUploadUrlMock.mockResolvedValue({ data: SIGNED, error: null });
 
     const result = await createDocumentUploadAuthorization(APPLICANT_ID, INPUT);
 
-    expect(result).toMatchObject({ success: true, documentId: NEW_ID });
+    // The browser gets a complete URL on the public origin, built at runtime
+    // — never the internal gateway address, never a path it must assemble.
+    expect(result).toEqual({
+      success: true,
+      documentId: NEW_ID,
+      uploadUrl:
+        "https://files.example.test/storage/v1/object/upload/sign/applicant-documents/applicants/x/y/new.pdf?token=t",
+    });
     const calls = rpcMock.mock.calls.map(([name]) => name);
     expect(calls).toEqual(["supersede_document", "prepare_document_upload"]);
     expect(rpcMock.mock.calls[0][1]).toEqual({ p_applicant_id: APPLICANT_ID, p_document_id: STALE_ID });
@@ -82,7 +95,7 @@ describe("createDocumentUploadAuthorization — stale pending uploads", () => {
   test("only pending_upload rows of this applicant and requirement older than 30 minutes are looked up", async () => {
     chain.lt.mockResolvedValue({ data: [], error: null });
     rpcMock.mockResolvedValue({ data: [{ document_id: NEW_ID, storage_path: "p" }], error: null });
-    createSignedUploadUrlMock.mockResolvedValue({ data: { path: "p", token: "t" }, error: null });
+    createSignedUploadUrlMock.mockResolvedValue({ data: SIGNED, error: null });
     const before = Date.now();
 
     await createDocumentUploadAuthorization(APPLICANT_ID, INPUT);
@@ -102,7 +115,7 @@ describe("createDocumentUploadAuthorization — stale pending uploads", () => {
   test("a failing stale lookup does not block prepare", async () => {
     chain.lt.mockResolvedValue({ data: null, error: { code: "XX000" } });
     rpcMock.mockResolvedValue({ data: [{ document_id: NEW_ID, storage_path: "p" }], error: null });
-    createSignedUploadUrlMock.mockResolvedValue({ data: { path: "p", token: "t" }, error: null });
+    createSignedUploadUrlMock.mockResolvedValue({ data: SIGNED, error: null });
 
     const result = await createDocumentUploadAuthorization(APPLICANT_ID, INPUT);
 
