@@ -197,6 +197,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
               <ApplicantStatusBadge status={detail.status} notAttended />
             ) : (
               <NotAttendedButton
+                variant="prominent"
                 applicantId={applicantId}
                 applicantName={formatApplicantName(detail.firstName, detail.lastName)}
               />

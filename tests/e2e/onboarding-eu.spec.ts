@@ -166,7 +166,7 @@ test.describe("EU applicant journey (Deutschland)", () => {
     ).toBeVisible();
 
     await page
-      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." })
       .check();
     await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
     // A qualifying document (the uploaded identity document) exists, so

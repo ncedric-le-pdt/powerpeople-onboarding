@@ -255,7 +255,7 @@ test.describe("Nebenbeschäftigung: Vollzeit retired, employer / training compan
     await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
     await expect(page.getByText("Bitte ergänzen bzw. aktualisieren:")).toHaveCount(0);
     await page
-      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." })
       .check();
     await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
     await page.getByRole("button", { name: "Angaben verbindlich absenden" }).click();

@@ -1,6 +1,7 @@
 import { clsx } from "clsx";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
+import { DocumentCompleteButton } from "@/components/office/document-complete-button";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime, OFFICE_WORKFLOW_STATUS_LABELS } from "@/lib/office/applicant-labels";
 import type { OfficeDocumentUpdateItem, OfficeDocumentUpdateState } from "@/lib/office/dashboard-service";
@@ -54,50 +55,60 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
       </div>
       <ul className="flex flex-col divide-y divide-brand-border">
         {items.map((item) => (
-          <li key={item.applicantId}>
+          <li
+            key={item.applicantId}
+            className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_11rem] sm:gap-4 sm:px-5"
+          >
             <Link
               href={buildApplicantDetailHref(item.applicantId, { source: "updates", page })}
-              className="grid gap-2 px-4 py-3 outline-none transition hover:bg-brand-bg-secondary/60 focus-visible:bg-brand-bg-secondary/60 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_11rem] sm:gap-4 sm:px-5"
+              className="font-medium text-brand-charcoal outline-none hover:underline focus-visible:underline"
             >
-              <span className="font-medium text-brand-charcoal">{formatApplicantName(item.firstName, item.lastName)}</span>
-              <span className="flex flex-col gap-1">
-                {item.documents.length === 0 && item.manualWorkflowStatus ? (
-                  <span>
+              {formatApplicantName(item.firstName, item.lastName)}
+            </Link>
+            <span className="flex flex-col gap-1">
+              {item.documents.length === 0 && item.manualWorkflowStatus ? (
+                <span>
+                  <span
+                    className={clsx(
+                      "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+                      item.manualWorkflowStatus === "supplied" ? STATE_STYLES.submitted : STATE_STYLES.waiting,
+                    )}
+                  >
+                    {OFFICE_WORKFLOW_STATUS_LABELS[item.manualWorkflowStatus]}
+                  </span>
+                </span>
+              ) : null}
+              <ul className="flex flex-col gap-2">
+                {item.documents.map((doc) => (
+                  <li key={doc.documentType} className="flex flex-wrap items-center gap-2 text-sm text-brand-charcoal">
+                    <span>{documentLabel(doc.documentType)}</span>
                     <span
                       className={clsx(
                         "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-                        item.manualWorkflowStatus === "supplied" ? STATE_STYLES.submitted : STATE_STYLES.waiting,
+                        STATE_STYLES[doc.state],
                       )}
                     >
-                      {OFFICE_WORKFLOW_STATUS_LABELS[item.manualWorkflowStatus]}
+                      {STATE_LABELS[doc.state]}
                     </span>
-                  </span>
-                ) : null}
-                <ul className="flex flex-col gap-1">
-                  {item.documents.map((doc) => (
-                    <li key={doc.documentType} className="flex flex-wrap items-center gap-2 text-sm text-brand-charcoal">
-                      <span>{documentLabel(doc.documentType)}</span>
-                      <span
-                        className={clsx(
-                          "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-                          STATE_STYLES[doc.state],
-                        )}
-                      >
-                        {STATE_LABELS[doc.state]}
+                    {doc.notificationFailed ? (
+                      <span className="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800">
+                        E-Mail fehlgeschlagen
                       </span>
-                      {doc.notificationFailed ? (
-                        <span className="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800">
-                          E-Mail fehlgeschlagen
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </span>
-              <span className="text-xs text-brand-muted sm:text-sm">
-                {item.lastActivityAt ? formatGermanDateTime(item.lastActivityAt) : "–"}
-              </span>
-            </Link>
+                    ) : null}
+                    {doc.state === "waiting" ? (
+                      <DocumentCompleteButton
+                        applicantId={item.applicantId}
+                        requirementId={doc.requirementId}
+                        documentLabel={documentLabel(doc.documentType)}
+                      />
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </span>
+            <span className="text-xs text-brand-muted sm:text-sm">
+              {item.lastActivityAt ? formatGermanDateTime(item.lastActivityAt) : "–"}
+            </span>
           </li>
         ))}
       </ul>

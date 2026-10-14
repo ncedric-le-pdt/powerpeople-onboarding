@@ -44,6 +44,11 @@ vi.mock("@/lib/office/document-not-required-service", () => ({
   listNotRequiredRequirementIds: listNotRequiredMock,
 }));
 
+const listManuallyClosedMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/office/document-completion-service", () => ({
+  listManuallyClosedRequirementIds: listManuallyClosedMock,
+}));
+
 const loadApplicantDocumentsDraftMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/applicants/document-service", () => ({
   loadApplicantDocumentsDraft: loadApplicantDocumentsDraftMock,
@@ -106,6 +111,8 @@ beforeEach(() => {
   rpcMock.mockReset();
   listNotRequiredMock.mockReset();
   listNotRequiredMock.mockResolvedValue(new Set<string>());
+  listManuallyClosedMock.mockReset();
+  listManuallyClosedMock.mockResolvedValue(new Set<string>());
   loadApplicantDocumentsDraftMock.mockReset();
   createReminderRecoveryTokenMock.mockReset();
   sendDocumentReminderEmailMock.mockReset();
@@ -911,6 +918,33 @@ describe("Nicht erforderlich (per-document reminder suppression)", () => {
     const result = await computeMissingOrRejectedDocuments(APPLICANT_ID);
 
     expect(result!.map((d) => d.requirementId)).toEqual(["req-school"]);
+  });
+
+  test("Erledigt: only the manually completed requirement drops out of the reminder list; the others stay", async () => {
+    loadApplicantDocumentsDraftMock.mockResolvedValue(twoMissing);
+    listManuallyClosedMock.mockResolvedValue(new Set(["req-residence"]));
+
+    const result = await computeMissingOrRejectedDocuments(APPLICANT_ID);
+
+    expect(result!.map((d) => d.requirementId)).toEqual(["req-school"]);
+  });
+
+  test("Erledigt applies to a rejected document too, and all closed means nothing to remind", async () => {
+    loadApplicantDocumentsDraftMock.mockResolvedValue({
+      requirements: [requirement()],
+      documents: [document({ status: "rejected" })],
+      completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+    });
+    listManuallyClosedMock.mockResolvedValue(new Set(["req-residence"]));
+
+    expect(await computeMissingOrRejectedDocuments(APPLICANT_ID)).toEqual([]);
+  });
+
+  test("an unreadable Erledigt list fails closed (null, so no reminder is sent)", async () => {
+    loadApplicantDocumentsDraftMock.mockResolvedValue(twoMissing);
+    listManuallyClosedMock.mockResolvedValue(null);
+
+    expect(await computeMissingOrRejectedDocuments(APPLICANT_ID)).toBeNull();
   });
 
   test("with nothing marked, behavior is unchanged", async () => {

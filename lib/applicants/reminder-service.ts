@@ -14,6 +14,7 @@ import {
   sendOfficeMissingDocumentsRequestEmail,
 } from "@/lib/email/send-document-reminder-emails";
 import { listNotRequiredRequirementIds } from "@/lib/office/document-not-required-service";
+import { listManuallyClosedRequirementIds } from "@/lib/office/document-completion-service";
 import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE =
@@ -115,8 +116,14 @@ export async function computeMissingOrRejectedDocuments(
     return null;
   }
 
+  // Likewise for Nachreichungen Office closed by hand ("Erledigt").
+  const manuallyClosed = await listManuallyClosedRequirementIds(applicantId);
+  if (manuallyClosed === null) {
+    return null;
+  }
+
   return outstandingDocumentRequirements(
-    draft.requirements.filter((requirement) => !notRequired.has(requirement.id)),
+    draft.requirements.filter((requirement) => !notRequired.has(requirement.id) && !manuallyClosed.has(requirement.id)),
     draft.documents,
   ).map((requirement) => ({
     requirementId: requirement.id,

@@ -27,6 +27,7 @@ import {
   sendOfficeDocumentReminderRequest,
   type OfficeDocumentReminderEntry,
 } from "@/lib/office/document-reminder-service";
+import { completeDocumentRequirement, type CompleteDocumentRequirementResult } from "@/lib/office/document-completion-service";
 import { markDocumentNotRequired, type MarkDocumentNotRequiredResult } from "@/lib/office/document-not-required-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import {
@@ -120,6 +121,26 @@ export async function markDocumentNotRequiredAction(
   }
 
   return markDocumentNotRequired(applicantId, requirementId, session.userId, session.branch);
+}
+
+/**
+ * "Erledigt": Office closes one outstanding Nachreichung by hand (document
+ * received through another channel). Creates no document; stops reminders for
+ * this requirement only.
+ */
+export async function completeDocumentRequirementAction(
+  applicantId: string,
+  requirementId: string,
+): Promise<CompleteDocumentRequirementResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  if (!UUID_PATTERN.test(String(applicantId)) || !UUID_PATTERN.test(String(requirementId))) {
+    return { success: false, error: "Dieses Dokument wurde nicht gefunden." };
+  }
+
+  return completeDocumentRequirement(applicantId, requirementId, session.userId, session.branch);
 }
 
 export async function requestDocumentDownloadAction(

@@ -143,7 +143,7 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     await expect(page.getByText("Arbeitserlaubnis gültig bis")).toHaveCount(0);
 
     await page
-      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." })
       .check();
     await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
     await page

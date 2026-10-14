@@ -669,7 +669,7 @@ describe("ReviewForm — Dokumente jetzt hochladen", () => {
     // Deliberately upload nothing.
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Ich bestätige, dass meine Angaben vollständig und richtig sind.",
+        name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden.",
       }),
     );
     await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
@@ -753,7 +753,7 @@ describe("ReviewForm — declarations", () => {
 
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Ich bestätige, dass meine Angaben vollständig und richtig sind.",
+        name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden.",
       }),
     );
     await user.click(
@@ -791,7 +791,7 @@ describe("ReviewForm — submission", () => {
   async function checkAllRequiredDeclarations(user: ReturnType<typeof userEvent.setup>) {
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Ich bestätige, dass meine Angaben vollständig und richtig sind.",
+        name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden.",
       }),
     );
     await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
@@ -966,7 +966,7 @@ describe("ReviewForm — missing documents / Nachreichung (P1-B)", () => {
     expect(within(list).getByText("Aufenthaltstitel")).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." }),
     );
     await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
     await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
@@ -1093,7 +1093,7 @@ describe("ReviewForm — Beschäftigung needs attention (T2)", () => {
     ).toHaveAttribute("href", `/onboarding/${RESUME_TOKEN_ID}/employment`);
 
     await user.click(
-      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." }),
     );
     await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
 
@@ -1128,7 +1128,7 @@ describe("ReviewForm — Beschäftigung needs attention (T2)", () => {
 describe("ReviewForm — Bankangaben need attention (BANK-01)", () => {
   async function confirmDeclarations(user: ReturnType<typeof userEvent.setup>) {
     await user.click(
-      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." }),
     );
     await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
   }
@@ -1200,7 +1200,7 @@ describe("ReviewForm — authoritative employment refusal (T6)", () => {
     });
     renderReview(buildDraft({ employmentNeedsAttention: false }));
     await user.click(
-      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." }),
     );
     await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
     await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
@@ -1236,7 +1236,7 @@ describe("ReviewForm — authoritative employment refusal (T6)", () => {
     mockedSubmitAction.mockResolvedValue({ success: false, error: "Die Angaben konnten nicht gespeichert werden. Bitte versuchen Sie es erneut." });
     renderReview();
     await user.click(
-      screen.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." }),
     );
     await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
     await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));

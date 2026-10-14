@@ -492,7 +492,7 @@ test.describe("Review — Dokumente jetzt hochladen", () => {
     // submit anyway — the new Review upload opportunity must never
     // newly block submission.
     await page
-      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." })
       .check();
     await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
     await expect(

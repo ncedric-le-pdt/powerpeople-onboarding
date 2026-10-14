@@ -19,6 +19,7 @@ import {
   FORM_CATALOG_2026_10_26_V2,
   FORM_VERSION_2026_10_26_V1,
   FORM_VERSION_2026_10_26_V2,
+  FORM_VERSION_2026_11_01_V3,
   ONBOARDING_FORM_VERSION,
   type CatalogField,
 } from "@/lib/onboarding/form-catalog";
@@ -41,7 +42,7 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const sha256Hex = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
 const HASH_V1 = catalogSha256(FORM_CATALOG_2026_10_26_V1);
-const HASH_V2 = catalogSha256(CURRENT_FORM_CATALOG);
+const HASH_V2 = catalogSha256(FORM_CATALOG_2026_10_26_V2);
 
 const COMMERZBANK_IBAN = "DE89370400440532013000"; // BLZ 37040044
 const DKB_IBAN = "DE02120300000000202051"; // BLZ 12030000
@@ -187,20 +188,36 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
   // Catalog versions
   // ------------------------------------------------------------------------------------------
   describe("catalog registry", () => {
-    test("both released versions are stored exactly as the TypeScript catalogs; only v1 is bound to legacy callers", async () => {
+    test("all released versions are stored exactly as the TypeScript catalogs; only v1 is bound to legacy callers", async () => {
       const { rows } = await pool.query(
         "select form_version, catalog_canonical, catalog_jcs_sha256, legacy_bound from public.onboarding_form_versions order by form_version",
       );
       expect(rows.map((row) => [row.form_version, row.legacy_bound])).toEqual([
         [FORM_VERSION_2026_10_26_V1, true],
         [FORM_VERSION_2026_10_26_V2, false],
+        [FORM_VERSION_2026_11_01_V3, false],
       ]);
       expect(rows[0].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_10_26_V1));
       expect(rows[0].catalog_jcs_sha256).toBe(HASH_V1);
       expect(rows[1].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_10_26_V2));
       expect(rows[1].catalog_jcs_sha256).toBe(HASH_V2);
+      expect(rows[2].catalog_canonical).toBe(catalogCanonicalText(CURRENT_FORM_CATALOG));
+      expect(rows[2].catalog_jcs_sha256).toBe(catalogSha256(CURRENT_FORM_CATALOG));
       expect(HASH_V1).not.toBe(HASH_V2);
-      expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_10_26_V2);
+      expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_11_01_V3);
+    });
+
+    test("the current catalog (v3, reworded information_correct) is submittable and recorded in the snapshot", async () => {
+      const a = await applicant(COMMERZBANK_IBAN, COMMERZBANK);
+      expectRpcSuccess(
+        await submitV2(a.applicantId, a.resumeTokenId, {
+          p_form_version: ONBOARDING_FORM_VERSION,
+          p_catalog_sha256: catalogSha256(CURRENT_FORM_CATALOG),
+        }),
+      );
+      const row = (await loadSubmission(a.applicantId))!;
+      expect(row.form_version).toBe(FORM_VERSION_2026_11_01_V3);
+      expect(JSON.stringify(row.snapshot)).toContain("Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden.");
     });
 
     test("the strict entry point accepts exactly the version/hash pairs of released catalogs", async () => {
