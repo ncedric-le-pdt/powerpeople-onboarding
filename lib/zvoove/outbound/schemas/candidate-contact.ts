@@ -15,6 +15,9 @@ import { z } from "zod";
 export const candidateContactSchema = z.object({
   id: z.number().int(),
   contactTypeId: z.string().nullable().optional(),
+  // "Thema". Read only to tell PowerPeople's own PE Kontakt (subject "PE") from a manually created
+  // PE Kontakt of the tenant, whose subject is free descriptive text. Never logged.
+  subject: z.string().nullable().optional(),
 });
 export type ZvooveCandidateContact = z.infer<typeof candidateContactSchema>;
 

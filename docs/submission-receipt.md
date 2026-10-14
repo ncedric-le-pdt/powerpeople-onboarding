@@ -104,7 +104,19 @@ same time budget, same uncertain-outcome handling (`reconciliation_required`, ne
 (`applicant_zvoove_document_exports` now references **either** a document **or** a receipt - CHECK-enforced - and a receipt row can
 only name route `PE` and only its own stored checksum). Existing AE / IS / GB mappings are untouched.
 
-### The PE mapping is NOT verified - real PE export is OFF
+### Tenant evidence (read-only GET discovery, production tenant, 2026-10-14; no Zvoove writes)
+
+* **Kontaktart PE exists** (a historical candidate has S, ZC, PE, AE, GB, IS) and its PE Kontakt already holds a PDF.
+* **Thema = the Kontakt `subject`.** AE / IS / GB are written live as `contactTypeId = subject = <code>`. The tenant's *existing* PE Kontakt was
+  created manually and has a descriptive multi-word subject, so it is **not** reused: the candidate adapter reuses a PE Kontakt only when its
+  subject is exactly `PE`, otherwise creates one PE / PE Kontakt once and reuses it afterwards (AE / IS / GB reuse unchanged, by type).
+  Reconciliation of an uncertain create applies the same rule.
+* **Employees** have no Kontaktart / Thema (employee file endpoint takes only a file). Scope decision: this change covers candidates (Bewerber)
+  only; employee-resolved export stays refused (`PE_EMPLOYEE_HANDLING_VERIFIED = false`) and is independent of the candidate gate.
+* **Still unproven by a live write:** the first PE / PE Kontakt create and PDF read-back. Watch the first export.
+* `ZVOOVE_RECEIPT_EXPORT_ENABLED` stays unset until the release owner activates it.
+
+### The PE mapping is NOT verified - real PE export is OFF (historical note, superseded by the evidence above)
 
 `lib/zvoove/outbound/receipt-export-gate.ts`: two independent switches must both be on: the verification constants
 (`PE_CANDIDATE_MAPPING_VERIFIED`, `PE_EMPLOYEE_HANDLING_VERIFIED`, both `false`, changed only by a reviewed commit that records the

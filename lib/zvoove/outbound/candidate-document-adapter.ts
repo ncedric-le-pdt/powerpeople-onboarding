@@ -7,7 +7,7 @@ import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { sha256Hex } from "./document-bytes";
 import type { DocumentFailureStage } from "./errors";
 import type { RemoteFileIdentity } from "./document-presence";
-import type { AnyKontaktType } from "./document-routing";
+import { RECEIPT_KONTAKT_TYPE, type AnyKontaktType } from "./document-routing";
 import {
   candidateContactCreateResponseSchema,
   candidateContactFileListSchema,
@@ -105,6 +105,18 @@ async function downloadAndMatches(
   return sha256Hex(result.data) === expectedSha256;
 }
 
+/**
+ * Whether an existing Kontakt is the one PowerPeople files under for this type. AE / IS / GB are
+ * reused by type alone (unchanged, business-confirmed policy). PE is different: the tenant already
+ * has manually created PE Kontakte with a descriptive Thema of their own (observed read-only in
+ * production), so a PE Kontakt is only reused when its Thema is exactly "PE" (the value this adapter
+ * writes); otherwise one PE / PE Kontakt is created once and then reused.
+ */
+function isTargetKontakt(contact: ZvooveCandidateContact, kontaktType: AnyKontaktType): boolean {
+  if (contact.contactTypeId !== kontaktType) return false;
+  return kontaktType !== RECEIPT_KONTAKT_TYPE || contact.subject === kontaktType;
+}
+
 type ResolveKontaktResult =
   | { outcome: "resolved"; kontaktId: number }
   | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
@@ -155,7 +167,7 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
   }
   const before = beforeResult.data;
 
-  const existing = before.find((contact) => contact.contactTypeId === kontaktType);
+  const existing = before.find((contact) => isTargetKontakt(contact, kontaktType));
   if (existing) {
     return { outcome: "resolved", kontaktId: existing.id };
   }
@@ -184,7 +196,7 @@ async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: 
         const current = await listContacts(candidateResourceId);
         return current.ok ? current.data : null;
       },
-      verify: (contact) => Promise.resolve(contact.contactTypeId === kontaktType),
+      verify: (contact) => Promise.resolve(isTargetKontakt(contact, kontaktType)),
       identityOf: (contact) => contact.id,
     });
     if (reconciled.outcome === "success") {
