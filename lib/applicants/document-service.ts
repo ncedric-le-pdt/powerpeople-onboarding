@@ -670,8 +670,10 @@ export async function createDocumentUploadAuthorization(
 
 // A prepared upload that was never confirmed within this window is an
 // orphan (closed tab, lost connection, failed Storage PUT), not an upload
-// in flight. A 10 MB upload on a slow mobile line stays well inside it.
-const STALE_PENDING_UPLOAD_MS = 10 * 60 * 1000;
+// in flight. A 10 MB upload would need under 45 kbit/s to exceed it. Even
+// then nothing is lost or falsely confirmed: confirmation requires
+// pending_upload, so that upload fails and the applicant retries.
+const STALE_PENDING_UPLOAD_MS = 30 * 60 * 1000;
 
 /**
  * prepare_document_upload counts a pending_upload row as an occupied file

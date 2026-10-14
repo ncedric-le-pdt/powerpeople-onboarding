@@ -79,7 +79,7 @@ describe("createDocumentUploadAuthorization — stale pending uploads", () => {
     expect(rpcMock.mock.calls[0][1]).toEqual({ p_applicant_id: APPLICANT_ID, p_document_id: STALE_ID });
   });
 
-  test("only pending_upload rows of this applicant and requirement older than 10 minutes are looked up", async () => {
+  test("only pending_upload rows of this applicant and requirement older than 30 minutes are looked up", async () => {
     chain.lt.mockResolvedValue({ data: [], error: null });
     rpcMock.mockResolvedValue({ data: [{ document_id: NEW_ID, storage_path: "p" }], error: null });
     createSignedUploadUrlMock.mockResolvedValue({ data: { path: "p", token: "t" }, error: null });
@@ -93,8 +93,8 @@ describe("createDocumentUploadAuthorization — stale pending uploads", () => {
     const [column, cutoff] = chain.lt.mock.calls[0];
     expect(column).toBe("uploaded_at");
     const ageMs = before - new Date(cutoff).getTime();
-    expect(ageMs).toBeGreaterThanOrEqual(10 * 60 * 1000 - 1000);
-    expect(ageMs).toBeLessThanOrEqual(10 * 60 * 1000 + 1000);
+    expect(ageMs).toBeGreaterThanOrEqual(30 * 60 * 1000 - 1000);
+    expect(ageMs).toBeLessThanOrEqual(30 * 60 * 1000 + 1000);
     // No confirm, no delete: nothing is ever marked uploaded here.
     expect(rpcMock.mock.calls.map(([name]) => name)).not.toContain("confirm_document_upload");
   });
