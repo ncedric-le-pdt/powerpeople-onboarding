@@ -101,9 +101,9 @@ function validateFileLocally(file: File): string | null {
  * pass through a Server Action.
  *
  * The URL is built on the server and used verbatim. It must never be
- * assembled here from process.env.NEXT_PUBLIC_SUPABASE_URL: that read is
- * inlined at `next build`, and a build without the variable ships code
- * that finds no URL and never sends a request.
+ * assembled here from a public (build-time) environment variable: those
+ * are inlined at `next build`, and a build without the variable ships
+ * code that finds no URL and never sends a request.
  */
 function uploadFileWithProgress(
   uploadUrl: string,
