@@ -63,7 +63,7 @@ test.describe("Nachreichung of missing documents after submission", () => {
     const missingNotice = page.getByText("Noch fehlende Dokumente:").locator("xpath=..");
     await expect(missingNotice).toContainText(INFECTION);
     await page
-      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." })
       .check();
     await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
     await page.getByRole("button", { name: "Angaben verbindlich absenden" }).click();

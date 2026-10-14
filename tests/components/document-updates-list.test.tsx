@@ -1,8 +1,20 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { DocumentUpdatesList } from "@/components/office/document-updates-list";
 import type { OfficeDocumentUpdateItem } from "@/lib/office/dashboard-service";
+
+const { completeMock, refreshMock } = vi.hoisted(() => ({ completeMock: vi.fn(), refreshMock: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: refreshMock }) }));
+vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
+  completeDocumentRequirementAction: completeMock,
+}));
+
+beforeEach(() => {
+  completeMock.mockReset();
+  refreshMock.mockReset();
+});
 
 const ID = "11111111-1111-1111-1111-111111111111";
 
@@ -15,8 +27,8 @@ const ITEM: OfficeDocumentUpdateItem = {
   lastActivityAt: "2026-10-01T10:00:00Z",
   manualWorkflowStatus: null,
   documents: [
-    { documentType: "work_permit", state: "submitted", notificationFailed: false, since: "2026-10-01T10:00:00Z" },
-    { documentType: "school_certificate", state: "waiting", notificationFailed: true, since: "2026-09-30T10:00:00Z" },
+    { requirementId: "req-work", documentType: "work_permit", state: "submitted", notificationFailed: false, since: "2026-10-01T10:00:00Z" },
+    { requirementId: "req-school", documentType: "school_certificate", state: "waiting", notificationFailed: true, since: "2026-09-30T10:00:00Z" },
   ],
 };
 
@@ -63,5 +75,48 @@ describe("DocumentUpdatesList", () => {
       />,
     );
     expect(screen.getByText("In Nachreichung")).toBeInTheDocument();
+  });
+
+  test("Erledigt is offered only for outstanding (waiting) documents, one button each", () => {
+    render(<DocumentUpdatesList items={[ITEM]} />);
+    expect(screen.getAllByRole("button", { name: /als erledigt markieren/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" })).toHaveTextContent("Erledigt");
+  });
+
+  test("Erledigt asks for confirmation first and does nothing when cancelled", async () => {
+    const user = userEvent.setup();
+    render(<DocumentUpdatesList items={[ITEM]} />);
+
+    await user.click(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" }));
+    expect(completeMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Abbrechen" }));
+
+    expect(completeMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" })).toBeInTheDocument();
+  });
+
+  test("confirming completes exactly that requirement and refreshes the list", async () => {
+    completeMock.mockResolvedValue({ success: true });
+    const user = userEvent.setup();
+    render(<DocumentUpdatesList items={[ITEM]} />);
+
+    await user.click(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" }));
+    await user.click(screen.getByRole("button", { name: "Bestätigen" }));
+
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    expect(completeMock).toHaveBeenCalledTimes(1);
+    expect(completeMock).toHaveBeenCalledWith(ID, "req-school");
+  });
+
+  test("a failed completion shows the error and does not refresh", async () => {
+    completeMock.mockResolvedValue({ success: false, error: "Für dieses Dokument ist keine Nachreichung mehr offen." });
+    const user = userEvent.setup();
+    render(<DocumentUpdatesList items={[ITEM]} />);
+
+    await user.click(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" }));
+    await user.click(screen.getByRole("button", { name: "Bestätigen" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("keine Nachreichung mehr offen");
+    expect(refreshMock).not.toHaveBeenCalled();
   });
 });

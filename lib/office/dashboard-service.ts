@@ -143,6 +143,7 @@ export async function listOfficeDashboardNewApplicants(officeBranch: Branch): Pr
 export type OfficeDocumentUpdateState = "waiting" | "submitted";
 
 export type OfficeDocumentUpdateDocument = {
+  requirementId: string;
   documentType: string;
   state: OfficeDocumentUpdateState;
   notificationFailed: boolean;
@@ -169,6 +170,7 @@ type DocumentUpdateQueueRpcRow = {
   notification_failed: boolean;
   last_activity_at: string | null;
   documents: {
+    requirement_id: string;
     document_type: string;
     state: OfficeDocumentUpdateState;
     notification_failed: boolean;
@@ -206,6 +208,7 @@ export async function getOfficeDocumentUpdateQueue(officeBranch: Branch): Promis
     lastActivityAt: row.last_activity_at,
     manualWorkflowStatus: row.workflow_status,
     documents: row.documents.map((d) => ({
+      requirementId: d.requirement_id,
       documentType: d.document_type,
       state: d.state,
       notificationFailed: d.notification_failed,

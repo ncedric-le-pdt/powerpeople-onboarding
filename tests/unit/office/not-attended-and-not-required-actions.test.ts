@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { verifySession, suppress, markDoc } = vi.hoisted(() => ({
+const { verifySession, suppress, markDoc, completeDoc } = vi.hoisted(() => ({
+  completeDoc: vi.fn(),
   verifySession: vi.fn(),
   suppress: vi.fn(),
   markDoc: vi.fn(),
@@ -11,6 +12,7 @@ const { verifySession, suppress, markDoc } = vi.hoisted(() => ({
 vi.mock("@/lib/office/session", () => ({ verifyOfficeSession: verifySession }));
 vi.mock("@/lib/office/invitations-service", () => ({ suppressApplicantOnboarding: suppress }));
 vi.mock("@/lib/office/applicants-list-service", () => ({ listOfficeApplicants: vi.fn() }));
+vi.mock("@/lib/office/document-completion-service", () => ({ completeDocumentRequirement: completeDoc }));
 vi.mock("@/lib/office/document-not-required-service", () => ({ markDocumentNotRequired: markDoc }));
 
 import { markNotAttendedAction } from "@/app/office/(dashboard)/applicants/actions";
@@ -23,6 +25,7 @@ beforeEach(() => {
   verifySession.mockReset();
   suppress.mockReset();
   markDoc.mockReset();
+  completeDoc.mockReset();
 });
 
 describe("markNotAttendedAction", () => {
@@ -86,5 +89,31 @@ describe("markDocumentNotRequiredAction", () => {
     const { markDocumentNotRequiredAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
     expect(await markDocumentNotRequiredAction(APPLICANT_ID, REQUIREMENT_ID)).toEqual({ success: true });
     expect(markDoc).toHaveBeenCalledWith(APPLICANT_ID, REQUIREMENT_ID, "office-user-1", "Mannheim");
+  });
+});
+
+describe("completeDocumentRequirementAction (Erledigt)", () => {
+  test("requires a valid Office session", async () => {
+    const { completeDocumentRequirementAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
+    verifySession.mockResolvedValue({ valid: false });
+    expect((await completeDocumentRequirementAction(APPLICANT_ID, REQUIREMENT_ID)).success).toBe(false);
+    expect(completeDoc).not.toHaveBeenCalled();
+  });
+
+  test("rejects malformed ids before touching the database", async () => {
+    const { completeDocumentRequirementAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
+    verifySession.mockResolvedValue(SESSION);
+    expect((await completeDocumentRequirementAction("nope", REQUIREMENT_ID)).success).toBe(false);
+    expect((await completeDocumentRequirementAction(APPLICANT_ID, "nope")).success).toBe(false);
+    expect(completeDoc).not.toHaveBeenCalled();
+  });
+
+  test("passes the user and branch of the verified session, never client values", async () => {
+    const { completeDocumentRequirementAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
+    verifySession.mockResolvedValue({ ...SESSION, branch: "Stuttgart" });
+    completeDoc.mockResolvedValue({ success: true });
+    const result = await completeDocumentRequirementAction(APPLICANT_ID, REQUIREMENT_ID);
+    expect(completeDoc).toHaveBeenCalledWith(APPLICANT_ID, REQUIREMENT_ID, "office-user-1", "Stuttgart");
+    expect(result.success).toBe(true);
   });
 });

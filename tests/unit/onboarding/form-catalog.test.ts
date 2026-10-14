@@ -8,6 +8,9 @@ import {
   FORM_CATALOG_2026_10_26_V2,
   FORM_VERSION_2026_10_26_V1,
   FORM_VERSION_2026_10_26_V2,
+  FORM_CATALOG_2026_11_01_V3,
+  FORM_VERSION_2026_11_01_V3,
+  INFORMATION_CORRECT_WORDING_V3,
   ONBOARDING_FORM_VERSION,
   RELEASED_FORM_CATALOGS,
   type CatalogField,
@@ -39,6 +42,7 @@ import { BANK_NOT_APPLICABLE_LABEL, BANK_NOT_FOUND_LABEL, BANK_NO_BIC_LABEL } fr
 const PINNED_CATALOG_SHA256: Record<string, string> = {
   "2026-10-26-v1": "09236a43fa562780b45167b1a8a025d4894ad3c9d3c761676f7e4db9085dfdfe",
   "2026-10-26-v2": "fc19b81d62bd3b5717fe4fd1df2d0c5c925e93c6c2fc7fdb51d6d95fd783fe28",
+  "2026-11-01-v3": "f526f3e92b5a223a1a4a19042e37051c40e8955edc09d964547116cbd5955e6c",
 };
 
 const ROOT = process.cwd();
@@ -279,11 +283,29 @@ describe("catalog wording equals the wording in the applicant forms", () => {
     }
   });
 
-  test("the confirmations are the same text in every released version (nothing was reworded)", () => {
+  test("v1 and v2 carry the original confirmations; v3 only rewords information_correct", () => {
     for (const entry of RELEASED_FORM_CATALOGS) {
-      expect(entry.catalog.declarations).toEqual(FORM_CATALOG_2026_10_26_V1.declarations);
       expect(entry.catalog.privacy_notice).toEqual(FORM_CATALOG_2026_10_26_V1.privacy_notice);
+      if (entry.version === FORM_VERSION_2026_11_01_V3) continue;
+      expect(entry.catalog.declarations).toEqual(FORM_CATALOG_2026_10_26_V1.declarations);
     }
+    expect(FORM_CATALOG_2026_10_26_V2.declarations).toEqual(FORM_CATALOG_2026_10_26_V1.declarations);
+  });
+
+  test("v3 information_correct has exactly the approved wording; the other declarations are unchanged", () => {
+    expect(INFORMATION_CORRECT_WORDING_V3).toBe(
+      "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden.",
+    );
+    const [first, ...rest] = FORM_CATALOG_2026_11_01_V3.declarations;
+    expect(first.id).toBe("declaration.information_correct");
+    expect(first.wording_plain).toBe(INFORMATION_CORRECT_WORDING_V3);
+    expect(first.wording_segments).toEqual([{ t: INFORMATION_CORRECT_WORDING_V3 }]);
+    expect(rest).toEqual(FORM_CATALOG_2026_10_26_V1.declarations.slice(1));
+  });
+
+  test("v3 differs from v2 only in that declaration", () => {
+    const strip = (catalog: FormCatalog) => ({ ...catalog, declarations: catalog.declarations.slice(1) });
+    expect(strip(FORM_CATALOG_2026_11_01_V3)).toEqual(strip(FORM_CATALOG_2026_10_26_V2));
   });
 });
 
@@ -360,12 +382,13 @@ describe("catalog 2026-10-26-v2 (bank identification)", () => {
     "bank.identification_origin",
   ];
 
-  test("v1 is untouched and v2 is the current version", () => {
-    expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_10_26_V2);
-    expect(CURRENT_FORM_CATALOG).toBe(FORM_CATALOG_2026_10_26_V2);
+  test("v1 is untouched and v3 is the current version", () => {
+    expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_11_01_V3);
+    expect(CURRENT_FORM_CATALOG).toBe(FORM_CATALOG_2026_11_01_V3);
     expect(RELEASED_FORM_CATALOGS.map((entry) => [entry.version, entry.legacyBound])).toEqual([
       [FORM_VERSION_2026_10_26_V1, true],
       [FORM_VERSION_2026_10_26_V2, false],
+      [FORM_VERSION_2026_11_01_V3, false],
     ]);
   });
 

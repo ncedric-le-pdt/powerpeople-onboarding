@@ -104,7 +104,9 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     );
 
     await loginOffice(page);
-    const rowLink = () => page.getByRole("main").getByRole("link", { name: new RegExp(`${marker}Anna Queue`) });
+    // The row is a list item whose applicant name is a stretched link (the whole row opens the applicant).
+    const rowLink = () => page.getByRole("main").getByRole("listitem").filter({ hasText: `${marker}Anna Queue` });
+    const openRow = () => page.getByRole("main").getByRole("link", { name: new RegExp(`${marker}Anna Queue`) });
 
     // The dashboard is a summary: no queue rows, the card leads to /office/updates.
     await page.goto("/office");
@@ -139,7 +141,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
 
     // Opening the applicant from the queue and going back returns to
     // Aktualisierung, not to Bewerber:innen.
-    await rowLink().click();
+    await openRow().click();
     await expect(page).toHaveURL(/\/office\/applicants\/[0-9a-f-]+\?from=updates$/);
     await page.getByRole("link", { name: "Zurück zur Aktualisierung" }).click();
     await expect(page).toHaveURL(/\/office\/updates$/);
@@ -162,7 +164,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     await expect(rowLink().getByText("Nachreichung offen")).toHaveCount(0);
 
     // Row opens the normal applicant detail page.
-    await rowLink().click();
+    await openRow().click();
     await expect(page).toHaveURL(new RegExp(`/office/applicants/${applicantId}\\?from=updates$`));
     await expect(page.getByRole("heading", { name: `${marker}Anna Queue` })).toBeVisible();
 

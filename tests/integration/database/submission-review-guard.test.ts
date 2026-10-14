@@ -13,7 +13,7 @@ import {
   saveValidPersonalData,
 } from "../../helpers/applicant-fixtures";
 import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
-import { CURRENT_FORM_CATALOG, FORM_VERSION_2026_10_26_V2 } from "@/lib/onboarding/form-catalog";
+import { FORM_CATALOG_2026_10_26_V2, FORM_VERSION_2026_10_26_V2 } from "@/lib/onboarding/form-catalog";
 import { catalogSha256 } from "@/lib/onboarding/form-catalog-hash";
 import { PRIVACY_NOTICE_VERSION } from "@/lib/config/onboarding-legal";
 import { reviewFingerprint } from "@/lib/applicants/review-fingerprint";
@@ -32,7 +32,7 @@ test.runIf(process.env.CI === "true" && !hasIsolatedTestEnvironment)(
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const HASH_V2 = catalogSha256(CURRENT_FORM_CATALOG);
+const HASH_V2 = catalogSha256(FORM_CATALOG_2026_10_26_V2);
 const COMMERZBANK_IBAN = "DE89370400440532013000"; // BLZ 37040044
 const DKB_IBAN = "DE02120300000000202051"; // BLZ 12030000
 const HOLDER = "Max Mustermann";

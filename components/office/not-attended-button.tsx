@@ -7,6 +7,8 @@ import { markNotAttendedAction } from "@/app/office/(dashboard)/applicants/actio
 type NotAttendedButtonProps = {
   applicantId: string;
   applicantName: string;
+  /** "prominent" is the detail page's full-size button; "link" is the compact list-row text button. */
+  variant?: "link" | "prominent";
 };
 
 /**
@@ -15,7 +17,7 @@ type NotAttendedButtonProps = {
  * confirmation. After success the page refreshes and the server renders the
  * "Nicht angetreten" status instead of this button.
  */
-export function NotAttendedButton({ applicantId, applicantName }: NotAttendedButtonProps) {
+export function NotAttendedButton({ applicantId, applicantName, variant = "link" }: NotAttendedButtonProps) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
@@ -40,13 +42,19 @@ export function NotAttendedButton({ applicantId, applicantName }: NotAttendedBut
     router.refresh();
   }
 
+  const prominent = variant === "prominent";
+
   if (!confirming) {
     return (
       <button
         type="button"
         onClick={() => setConfirming(true)}
         aria-label={`${applicantName} als nicht angetreten markieren`}
-        className="text-xs font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+        className={
+          prominent
+            ? "inline-flex w-full items-center justify-center rounded-lg bg-brand-charcoal px-6 py-3 font-semibold text-white outline-none transition hover:bg-brand-charcoal/90 focus-visible:ring-2 focus-visible:ring-brand-charcoal focus-visible:ring-offset-2 sm:w-auto"
+            : "text-xs font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+        }
       >
         Nicht angetreten
       </button>
@@ -54,7 +62,7 @@ export function NotAttendedButton({ applicantId, applicantName }: NotAttendedBut
   }
 
   return (
-    <span className="flex flex-col gap-1 text-xs">
+    <span className={prominent ? "flex flex-col gap-1 text-sm" : "flex flex-col gap-1 text-xs"}>
       <span className="text-brand-muted">Keine Erinnerungen mehr, Daten bleiben erhalten.</span>
       <span className="flex gap-3">
         <button type="button" onClick={confirm} disabled={pending} className="font-medium text-brand-pink hover:underline disabled:opacity-50">

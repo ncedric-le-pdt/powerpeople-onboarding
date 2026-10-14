@@ -30,9 +30,13 @@
 //       are unchanged; nothing about the applicant's legal declarations was reworded.
 export const FORM_VERSION_2026_10_26_V1 = "2026-10-26-v1";
 export const FORM_VERSION_2026_10_26_V2 = "2026-10-26-v2";
+//   v3  v2 with the wording of declaration.information_correct changed (the applicant also
+//       confirms having made the statements personally and that changes must be reported).
+//       Everything else is identical to v2.
+export const FORM_VERSION_2026_11_01_V3 = "2026-11-01-v3";
 
 /** The version the applicant UI renders and the submission records. */
-export const ONBOARDING_FORM_VERSION = FORM_VERSION_2026_10_26_V2;
+export const ONBOARDING_FORM_VERSION = FORM_VERSION_2026_11_01_V3;
 
 export type CatalogOption = { value: string; label: string };
 
@@ -651,8 +655,24 @@ function buildCatalogV2(): FormCatalog {
 
 export const FORM_CATALOG_2026_10_26_V2: FormCatalog = buildCatalogV2();
 
+export const INFORMATION_CORRECT_WORDING_V3 =
+  "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden.";
+
+function buildCatalogV3(): FormCatalog {
+  const catalog = structuredClone(FORM_CATALOG_2026_10_26_V2);
+  const declaration = catalog.declarations.find((entry) => entry.id === "declaration.information_correct");
+  if (!declaration) {
+    throw new Error("form catalog v2 has no declaration.information_correct to reword");
+  }
+  declaration.wording_plain = INFORMATION_CORRECT_WORDING_V3;
+  declaration.wording_segments = [{ t: INFORMATION_CORRECT_WORDING_V3 }];
+  return catalog;
+}
+
+export const FORM_CATALOG_2026_11_01_V3: FormCatalog = buildCatalogV3();
+
 /** The catalog the applicant UI renders and the submission records. */
-export const CURRENT_FORM_CATALOG: FormCatalog = FORM_CATALOG_2026_10_26_V2;
+export const CURRENT_FORM_CATALOG: FormCatalog = FORM_CATALOG_2026_11_01_V3;
 
 // Released versions, newest last. The seed migration of each version carries its catalog;
 // `legacyBound` marks the version whose wording equals what the first deployed application
@@ -660,4 +680,5 @@ export const CURRENT_FORM_CATALOG: FormCatalog = FORM_CATALOG_2026_10_26_V2;
 export const RELEASED_FORM_CATALOGS: { version: string; catalog: FormCatalog; legacyBound: boolean }[] = [
   { version: FORM_VERSION_2026_10_26_V1, catalog: FORM_CATALOG_2026_10_26_V1, legacyBound: true },
   { version: FORM_VERSION_2026_10_26_V2, catalog: FORM_CATALOG_2026_10_26_V2, legacyBound: false },
+  { version: FORM_VERSION_2026_11_01_V3, catalog: FORM_CATALOG_2026_11_01_V3, legacyBound: false },
 ];

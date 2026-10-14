@@ -38,7 +38,7 @@ async function seedCompleteEuProfile(
 
 async function checkBaseDeclarations(page: Page) {
   await page
-    .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+    .getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." })
     .check();
   await page.getByRole("checkbox", { name: /Datenschutzerklärung/ }).check();
 }
@@ -148,7 +148,7 @@ test.describe("Review and submission", () => {
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
     await page
-      .getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." })
+      .getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." })
       .check();
 
     const link = page.getByRole("link", { name: "Datenschutzerklärung" });
@@ -173,7 +173,7 @@ test.describe("Review and submission", () => {
     // The original Review tab, and the applicant's already-entered
     // declaration, must be untouched by opening the document elsewhere.
     await expect(
-      page.getByRole("checkbox", { name: "Ich bestätige, dass meine Angaben vollständig und richtig sind." }),
+      page.getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." }),
     ).toBeChecked();
     await expect(page.getByRole("heading", { name: "Prüfen und absenden" })).toBeVisible();
   });

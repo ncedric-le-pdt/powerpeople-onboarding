@@ -44,7 +44,7 @@ export function DocumentNotRequiredButton({ applicantId, requirementId }: Docume
       <button
         type="button"
         onClick={() => setConfirming(true)}
-        className="text-sm font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+        className="rounded-md border border-brand-border bg-brand-bg-secondary px-2.5 py-1 text-sm font-medium text-brand-muted outline-none transition hover:bg-brand-border/60 hover:text-brand-charcoal focus-visible:ring-2 focus-visible:ring-brand-muted focus-visible:ring-offset-1"
       >
         Nicht erforderlich
       </button>
@@ -55,7 +55,7 @@ export function DocumentNotRequiredButton({ applicantId, requirementId }: Docume
     <span className="flex flex-col gap-1 text-sm">
       <span className="text-brand-muted">Keine Erinnerungen mehr für dieses Dokument?</span>
       <span className="flex gap-3">
-        <button type="button" onClick={confirm} disabled={pending} className="font-medium text-brand-pink hover:underline disabled:opacity-50">
+        <button type="button" onClick={confirm} disabled={pending} className="font-medium text-brand-charcoal hover:underline disabled:opacity-50">
           {pending ? "Wird gespeichert…" : "Bestätigen"}
         </button>
         <button type="button" onClick={() => setConfirming(false)} disabled={pending} className="text-brand-muted hover:underline">
