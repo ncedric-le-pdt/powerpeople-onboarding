@@ -99,12 +99,13 @@ export function OfficeSidebar({ isOpen, onClose }: OfficeSidebarProps) {
           {NAV_ITEMS.map((item) => renderNavItem(item, pathname === item.href))}
         </nav>
         <nav className="mt-4 flex flex-col gap-1 border-t border-brand-border p-3" aria-labelledby="sidebar-belehrungen-heading">
-          <h2
+          {/* A <p>, not a heading: pages under /office assert on their own h2 sections. */}
+          <p
             id="sidebar-belehrungen-heading"
             className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-brand-charcoal"
           >
             {BELEHRUNGEN_HEADING}
-          </h2>
+          </p>
           {BELEHRUNGEN_NAV_ITEMS.map((item) =>
             renderNavItem(
               item,

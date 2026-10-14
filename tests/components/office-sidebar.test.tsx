@@ -105,7 +105,7 @@ describe("OfficeSidebar", () => {
     mockedUsePathname.mockReturnValue("/office");
     render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
 
-    const heading = screen.getByRole("heading", { name: "BELEHRUNGEN" });
+    const heading = screen.getByText("BELEHRUNGEN");
     expect(heading.className).toMatch(/font-bold/);
 
     const section = screen.getByRole("navigation", { name: "BELEHRUNGEN" });

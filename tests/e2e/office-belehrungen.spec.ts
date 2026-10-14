@@ -39,7 +39,7 @@ test.describe("Office Belehrungen", () => {
     if (await menuButton.isVisible()) {
       await menuButton.click();
     }
-    await expect(page.getByRole("heading", { name: "BELEHRUNGEN" })).toBeVisible();
+    await expect(page.getByText("BELEHRUNGEN", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Belehrungen", exact: true }).click();
 
     await expect(page).toHaveURL(/\/office\/belehrungen$/);
