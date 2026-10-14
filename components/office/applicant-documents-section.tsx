@@ -98,7 +98,9 @@ export function ApplicantDocumentsSection({
     ]),
   );
   const outstanding = outstandingDocumentRequirements(
-    [...requirementsById.values()],
+    [...requirementsById.values()].filter(
+      (requirement) => !documents.some((d) => d.requirementId === requirement.id && d.notRequired),
+    ),
     documents
       .filter((document) => document.status !== null)
       .map((document) => ({ requirementId: document.requirementId, status: document.status as string })),

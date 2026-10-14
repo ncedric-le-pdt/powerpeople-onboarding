@@ -13,6 +13,7 @@ import {
   sendDocumentRejectionEmail,
   sendOfficeMissingDocumentsRequestEmail,
 } from "@/lib/email/send-document-reminder-emails";
+import { listNotRequiredRequirementIds } from "@/lib/office/document-not-required-service";
 import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE =
@@ -107,7 +108,17 @@ export async function computeMissingOrRejectedDocuments(
     return null;
   }
 
-  return outstandingDocumentRequirements(draft.requirements, draft.documents).map((requirement) => ({
+  // Requirements Office marked "Nicht erforderlich" are never reminded about
+  // (automatic or manual). Unknown (load failure) -> null, i.e. no reminder.
+  const notRequired = await listNotRequiredRequirementIds(applicantId);
+  if (notRequired === null) {
+    return null;
+  }
+
+  return outstandingDocumentRequirements(
+    draft.requirements.filter((requirement) => !notRequired.has(requirement.id)),
+    draft.documents,
+  ).map((requirement) => ({
     requirementId: requirement.id,
     documentType: requirement.documentType,
     label: formatDocumentTypeLabel(requirement.documentType),

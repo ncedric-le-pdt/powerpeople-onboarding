@@ -1,6 +1,8 @@
 import "server-only";
 import { toDocumentSide } from "@/lib/onboarding/document-sides";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { loadNotAttendedStates } from "@/lib/office/not-attended-service";
+import { listNotRequiredRequirementIds } from "@/lib/office/document-not-required-service";
 import type { Branch } from "@/lib/data/branches";
 import { EMPTY_STORED_BANK_IDENTIFICATION, type StoredBankIdentification } from "@/lib/bank/types";
 import { toStoredBankIdentification, type BankIdentificationRow } from "@/lib/bank/stored";
@@ -31,6 +33,8 @@ export type OfficeApplicantDocumentItem = {
   rejectionReason: string | null;
   /** Front/back of a permit document; null for every other type and for files uploaded without a side. */
   side?: "front" | "back" | null;
+  /** Office marked this requirement "Nicht erforderlich": no reminders, document (if any) untouched. */
+  notRequired?: boolean;
 };
 
 export type OfficeApplicantDetail = {
@@ -125,6 +129,8 @@ export type OfficeApplicantDetail = {
   declarationsConfirmedAt: string | null;
 
   documents: OfficeApplicantDocumentItem[];
+  notAttended?: boolean;
+  canMarkNotAttended?: boolean;
 };
 
 export type OfficeApplicantDetailResult =
@@ -400,6 +406,9 @@ export async function getOfficeApplicantDetail(
   }
 
   const documentRows = (documentsResult.data ?? []) as OfficeGetApplicantDocumentsRpcRow[];
+  // Display enrichment: if the marks cannot be read the page still renders
+  // (reminders independently fail closed on the same lookup).
+  const notRequiredIds = documentRows.length > 0 ? await listNotRequiredRequirementIds(applicantId) : new Set<string>();
   // The bank identification is an enrichment of the bank section: if it cannot
   // be read (for example an application build newer than the database), the
   // page still renders and the bank is identified live from the IBAN instead.
@@ -452,12 +461,17 @@ export async function getOfficeApplicantDetail(
   // rows stay in the database untouched; this is presentation only, and
   // every consumer of this DTO (document table, ZIP export, batch export)
   // inherits it.
+  const notAttendedState = (await loadNotAttendedStates(new Map([[applicantId, mappedDetail.status]]))).get(applicantId);
+
   return {
     status: "found",
     detail: {
       ...mappedDetail,
+      notAttended: notAttendedState?.notAttended ?? false,
+      canMarkNotAttended: notAttendedState?.canMarkNotAttended ?? false,
       documents: documentRows
         .map(mapDocumentRow)
+        .map((document) => ({ ...document, notRequired: notRequiredIds?.has(document.requirementId) ?? false }))
         .filter(
           (document) =>
             isActiveDocumentType(document.documentType) &&

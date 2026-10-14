@@ -104,7 +104,8 @@ describe("ApplicantDocumentsSection", () => {
     // also renders the "Nachreichung anfordern"/"Kommunikationsverlauf"
     // buttons, which are unrelated to this specific row's own actions.
     const row = within(table).getByText("Infektionsschutzbelehrung").closest("tr")!;
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    // The only row action for a not-yet-uploaded document is "Nicht erforderlich".
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Nicht erforderlich"]);
   });
 
   test("an uploaded (reviewable) document shows Öffnen, Als geprüft markieren, and Ablehnen", () => {
@@ -277,5 +278,32 @@ describe("ApplicantDocumentsSection — missing-documents summary (P1-B)", () =>
 
     expect(screen.queryByText(/Fehlende Dokumente/)).not.toBeInTheDocument();
     expect(screen.queryByText("Alle erforderlichen Dokumente wurden hochgeladen.")).not.toBeInTheDocument();
+  });
+
+  test("Nicht erforderlich: offered per document; a marked document shows the status, keeps its actions and drops from the missing list", () => {
+    render(
+      <ApplicantDocumentsSection
+        applicantId={APPLICANT_ID}
+        documents={[NOT_UPLOADED, { ...UPLOADED, notRequired: true }]}
+        history={[]}
+      />,
+    );
+
+    // Unmarked row offers the action; the marked row shows the status instead.
+    expect(screen.getAllByRole("button", { name: "Nicht erforderlich" })).toHaveLength(1);
+    expect(screen.getByText("Nicht erforderlich", { selector: "span" })).toBeInTheDocument();
+    // The marked document's own Öffnen action is untouched.
+    expect(screen.getByRole("button", { name: "Öffnen" })).toBeInTheDocument();
+  });
+
+  test("a marked missing document is no longer listed as missing", () => {
+    render(
+      <ApplicantDocumentsSection
+        applicantId={APPLICANT_ID}
+        documents={[{ ...NOT_UPLOADED, notRequired: true }]}
+        history={[]}
+      />,
+    );
+    expect(screen.queryByText(/Fehlende Dokumente/)).not.toBeInTheDocument();
   });
 });
