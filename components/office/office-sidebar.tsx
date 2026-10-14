@@ -98,7 +98,7 @@ export function OfficeSidebar({ isOpen, onClose }: OfficeSidebarProps) {
         <nav className="flex flex-col gap-1 p-3">
           {NAV_ITEMS.map((item) => renderNavItem(item, pathname === item.href))}
         </nav>
-        <nav className="mt-4 flex flex-col gap-1 border-t border-brand-border p-3" aria-labelledby="sidebar-belehrungen-heading">
+        <nav className="mt-8 flex flex-col gap-1 p-3" aria-labelledby="sidebar-belehrungen-heading">
           {/* A <p>, not a heading: pages under /office assert on their own h2 sections. */}
           <p
             id="sidebar-belehrungen-heading"

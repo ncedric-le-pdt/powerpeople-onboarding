@@ -40,7 +40,7 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
     { label: "Name", value: formatApplicantName(employee.firstName, employee.lastName) },
     { label: "Personalnummer", value: employee.personalnummer },
     { label: "E-Mail", value: employee.email },
-    { label: "Telefonnummer", value: employee.phone },
+    { label: "Telefon", value: employee.phone },
   ];
 
   return (
@@ -58,11 +58,11 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
       </div>
 
       <Card>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
           {rows.map((row) => (
-            <div key={row.label}>
+            <div key={row.label} className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-brand-muted">{row.label}</dt>
-              <dd className="mt-1 text-sm text-brand-charcoal">{row.value?.trim() ? row.value : "–"}</dd>
+              <dd className="mt-1 text-sm text-brand-charcoal [overflow-wrap:anywhere]">{row.value?.trim() ? row.value : "–"}</dd>
             </div>
           ))}
         </dl>
