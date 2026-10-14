@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
-import { History, LayoutDashboard, Mail, MessageSquare, RefreshCw, Users, X } from "lucide-react";
+import { History, LayoutDashboard, Mail, MessageSquare, RefreshCw, ShieldCheck, Users, X } from "lucide-react";
 import type { ComponentType } from "react";
 
 type OfficeNavItem = {
@@ -32,6 +32,15 @@ const NAV_ITEMS: OfficeNavItem[] = [
   { label: "Kommunikationsverlauf", href: "/office/communication-history", icon: MessageSquare },
 ];
 
+// Belehrungen module (B1): its own bold section heading in the lower,
+// previously empty part of the sidebar, below the main navigation.
+// matchPrefix keeps the item highlighted on the employee detail pages
+// under /office/belehrungen/[applicantId] too.
+const BELEHRUNGEN_HEADING = "BELEHRUNGEN";
+const BELEHRUNGEN_NAV_ITEMS: (OfficeNavItem & { matchPrefix?: boolean })[] = [
+  { label: "Belehrungen", href: "/office/belehrungen", icon: ShieldCheck, matchPrefix: true },
+];
+
 type OfficeSidebarProps = {
   isOpen: boolean;
   onClose: () => void;
@@ -39,6 +48,25 @@ type OfficeSidebarProps = {
 
 export function OfficeSidebar({ isOpen, onClose }: OfficeSidebarProps) {
   const pathname = usePathname();
+
+  function renderNavItem(item: OfficeNavItem, isActive: boolean) {
+    const Icon = item.icon;
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        onClick={onClose}
+        aria-current={isActive ? "page" : undefined}
+        className={clsx(
+          "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition",
+          isActive ? "bg-brand-pink/10 text-brand-pink" : "text-brand-charcoal hover:bg-brand-bg-secondary",
+        )}
+      >
+        <Icon className="size-5" aria-hidden={true} />
+        {item.label}
+      </Link>
+    );
+  }
 
   return (
     <>
@@ -68,27 +96,22 @@ export function OfficeSidebar({ isOpen, onClose }: OfficeSidebarProps) {
           </button>
         </div>
         <nav className="flex flex-col gap-1 p-3">
-          {NAV_ITEMS.map((item) => {
-            const isActive = pathname === item.href;
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={onClose}
-                aria-current={isActive ? "page" : undefined}
-                className={clsx(
-                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition",
-                  isActive
-                    ? "bg-brand-pink/10 text-brand-pink"
-                    : "text-brand-charcoal hover:bg-brand-bg-secondary",
-                )}
-              >
-                <Icon className="size-5" aria-hidden={true} />
-                {item.label}
-              </Link>
-            );
-          })}
+          {NAV_ITEMS.map((item) => renderNavItem(item, pathname === item.href))}
+        </nav>
+        <nav className="mt-4 flex flex-col gap-1 border-t border-brand-border p-3" aria-labelledby="sidebar-belehrungen-heading">
+          {/* A <p>, not a heading: pages under /office assert on their own h2 sections. */}
+          <p
+            id="sidebar-belehrungen-heading"
+            className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-brand-charcoal"
+          >
+            {BELEHRUNGEN_HEADING}
+          </p>
+          {BELEHRUNGEN_NAV_ITEMS.map((item) =>
+            renderNavItem(
+              item,
+              pathname === item.href || (!!item.matchPrefix && pathname.startsWith(`${item.href}/`)),
+            ),
+          )}
         </nav>
       </aside>
     </>
