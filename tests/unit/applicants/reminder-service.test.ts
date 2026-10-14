@@ -39,6 +39,11 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
+const listNotRequiredMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/office/document-not-required-service", () => ({
+  listNotRequiredRequirementIds: listNotRequiredMock,
+}));
+
 const loadApplicantDocumentsDraftMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/applicants/document-service", () => ({
   loadApplicantDocumentsDraft: loadApplicantDocumentsDraftMock,
@@ -99,6 +104,8 @@ function document(overrides: Partial<{ requirementId: string; status: string }> 
 
 beforeEach(() => {
   rpcMock.mockReset();
+  listNotRequiredMock.mockReset();
+  listNotRequiredMock.mockResolvedValue(new Set<string>());
   loadApplicantDocumentsDraftMock.mockReset();
   createReminderRecoveryTokenMock.mockReset();
   sendDocumentReminderEmailMock.mockReset();
@@ -884,5 +891,74 @@ describe("sendOfficeMissingDocumentsRequest", () => {
     expect(first.success).toBe(true);
     expect(second.success).toBe(true);
     expect(sendOfficeMissingDocumentsRequestEmailMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Nicht erforderlich (per-document reminder suppression)", () => {
+  const twoMissing = {
+    requirements: [
+      requirement({ id: "req-residence", documentType: "residence_permit" }),
+      requirement({ id: "req-school", documentType: "school_certificate", isRequired: false, maxFiles: 1 }),
+    ],
+    documents: [],
+    completion: { requiredCount: 0, completedRequiredCount: 0, isComplete: false },
+  };
+
+  test("only the marked requirement drops out; other missing documents are still reminded", async () => {
+    loadApplicantDocumentsDraftMock.mockResolvedValue(twoMissing);
+    listNotRequiredMock.mockResolvedValue(new Set(["req-residence"]));
+
+    const result = await computeMissingOrRejectedDocuments(APPLICANT_ID);
+
+    expect(result!.map((d) => d.requirementId)).toEqual(["req-school"]);
+  });
+
+  test("with nothing marked, behavior is unchanged", async () => {
+    loadApplicantDocumentsDraftMock.mockResolvedValue(twoMissing);
+
+    const result = await computeMissingOrRejectedDocuments(APPLICANT_ID);
+
+    expect(result!.map((d) => d.requirementId)).toEqual(["req-residence", "req-school"]);
+  });
+
+  test("marks apply to a rejected document too (nothing is reminded for it)", async () => {
+    loadApplicantDocumentsDraftMock.mockResolvedValue({
+      requirements: [requirement()],
+      documents: [document({ status: "rejected" })],
+      completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+    });
+    listNotRequiredMock.mockResolvedValue(new Set(["req-residence"]));
+
+    expect(await computeMissingOrRejectedDocuments(APPLICANT_ID)).toEqual([]);
+  });
+
+  test("an unreadable mark list fails closed (null, so no reminder is sent)", async () => {
+    loadApplicantDocumentsDraftMock.mockResolvedValue(twoMissing);
+    listNotRequiredMock.mockResolvedValue(null);
+
+    expect(await computeMissingOrRejectedDocuments(APPLICANT_ID)).toBeNull();
+  });
+
+  test("the automatic job sends nothing when every missing document is marked", async () => {
+    rpcMock.mockImplementation((name: string, params?: Record<string, unknown>) => {
+      if (name === "internal_list_automatic_reminder_candidates") {
+        return Promise.resolve({
+          data: params?.p_category === "standard" ? [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] : [],
+          error: null,
+        });
+      }
+      throw new Error(`unexpected RPC: ${name}`);
+    });
+    loadApplicantDocumentsDraftMock.mockResolvedValue({
+      requirements: [requirement()],
+      documents: [],
+      completion: { requiredCount: 1, completedRequiredCount: 0, isComplete: false },
+    });
+    listNotRequiredMock.mockResolvedValue(new Set(["req-residence"]));
+
+    const summary = await runAutomaticReminders();
+
+    expect(summary.skippedNoMissingDocumentsCount).toBe(1);
+    expect(sendDocumentReminderEmailMock).not.toHaveBeenCalled();
   });
 });

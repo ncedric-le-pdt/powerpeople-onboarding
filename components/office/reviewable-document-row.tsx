@@ -7,6 +7,7 @@ import {
   RECONCILIATION_NOTICE_STYLES,
   type ReconciliationNotice,
 } from "@/components/office/document-reconciliation-action";
+import { DocumentNotRequiredButton } from "@/components/office/document-not-required-button";
 import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
 import { useApplicantExportState } from "@/components/office/applicant-export-state";
 import { describeExportStatusOverride, RECONCILIATION_LABEL, type DocumentExportState } from "@/lib/office/document-export-state";
@@ -101,9 +102,15 @@ export function ReviewableDocumentRow({
               formatDocumentStatusLabel(status)
             )}
           </span>
+          {document.notRequired && <span className="mt-1 block text-xs font-medium text-brand-charcoal">Nicht erforderlich</span>}
         </td>
         <td className="py-2 pr-4 text-brand-muted">{formatGermanDateTime(document.uploadedAt)}</td>
         <td className="py-2 pr-4">
+          {!document.notRequired && (
+            <div className="mb-1">
+              <DocumentNotRequiredButton applicantId={applicantId} requirementId={document.requirementId} />
+            </div>
+          )}
           <DocumentActions
             applicantId={applicantId}
             documentId={document.documentId}

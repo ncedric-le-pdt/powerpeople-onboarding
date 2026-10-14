@@ -7,6 +7,7 @@ import type { ApplicantListParams } from "@/lib/office/applicant-list-params";
 import type { OfficeApplicantListItem } from "@/lib/office/applicants-list-service";
 
 const refreshMock = vi.fn();
+vi.mock("@/app/office/(dashboard)/applicants/actions", () => ({ markNotAttendedAction: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: refreshMock }),
 }));

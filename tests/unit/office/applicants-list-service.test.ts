@@ -19,6 +19,13 @@ import { listOfficeApplicants } from "@/lib/office/applicants-list-service";
 const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/office/not-attended-service", () => ({
+  loadNotAttendedStates: async (statuses: Map<string, string>) =>
+    new Map([...statuses.keys()].map((id) => [id, { notAttended: false, canMarkNotAttended: false }])),
+}));
+vi.mock("@/lib/office/document-not-required-service", () => ({
+  listNotRequiredRequirementIds: async () => new Set<string>(),
+}));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({ rpc: rpcMock }),
 }));
@@ -76,6 +83,8 @@ describe("listOfficeApplicants", () => {
           currentStatus: "employed",
           lastActivityAt: "2026-08-01T00:00:00Z",
           createdAt: "2026-07-01T00:00:00Z",
+          notAttended: false,
+          canMarkNotAttended: false,
         },
       ],
       totalCount: 1,

@@ -11,6 +11,13 @@ import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service"
 const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/office/not-attended-service", () => ({
+  loadNotAttendedStates: async (statuses: Map<string, string>) =>
+    new Map([...statuses.keys()].map((id) => [id, { notAttended: false, canMarkNotAttended: false }])),
+}));
+vi.mock("@/lib/office/document-not-required-service", () => ({
+  listNotRequiredRequirementIds: async () => new Set<string>(),
+}));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({ rpc: rpcMock }),
 }));
@@ -393,6 +400,7 @@ describe("getOfficeApplicantDetail", () => {
       "infection_protection_instruction",
     ]);
     expect(result.detail.documents[0]).toEqual({
+      notRequired: false,
       requirementId: "33333333-3333-3333-3333-333333333333",
       documentType: "university_enrollment_certificate",
       isRequired: false,

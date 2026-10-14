@@ -27,6 +27,7 @@ import {
   sendOfficeDocumentReminderRequest,
   type OfficeDocumentReminderEntry,
 } from "@/lib/office/document-reminder-service";
+import { markDocumentNotRequired, type MarkDocumentNotRequiredResult } from "@/lib/office/document-not-required-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import {
   authorizeHistoricalReceiptGeneration,
@@ -101,6 +102,24 @@ export async function retryRejectionNotificationAction(
   }
 
   return retryRejectionNotification(applicantId, documentId, session.branch);
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** "Nicht erforderlich": stops reminders for this one requirement; touches no document. */
+export async function markDocumentNotRequiredAction(
+  applicantId: string,
+  requirementId: string,
+): Promise<MarkDocumentNotRequiredResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  if (!UUID_PATTERN.test(String(applicantId)) || !UUID_PATTERN.test(String(requirementId))) {
+    return { success: false, error: "Dieses Dokument wurde nicht gefunden." };
+  }
+
+  return markDocumentNotRequired(applicantId, requirementId, session.userId, session.branch);
 }
 
 export async function requestDocumentDownloadAction(

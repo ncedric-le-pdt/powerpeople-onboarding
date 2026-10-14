@@ -9,6 +9,7 @@ import type { OfficeApplicantListItem } from "@/lib/office/applicants-list-servi
 
 const routerPush = vi.fn();
 
+vi.mock("@/app/office/(dashboard)/applicants/actions", () => ({ markNotAttendedAction: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush }),
 }));
@@ -387,5 +388,28 @@ describe("ApplicantTable", () => {
       expect(linkClickSpy).not.toHaveBeenCalled();
     });
 
+  });
+
+  describe("Nicht angetreten", () => {
+    test("offered beneath the status for a started, unsubmitted applicant", () => {
+      renderTable({ items: [{ ...FULL_ITEM, canMarkNotAttended: true }] });
+      expect(screen.getByRole("button", { name: /als nicht angetreten markieren/ })).toBeInTheDocument();
+    });
+
+    test("not offered by default, for submitted applicants, or once marked", () => {
+      renderTable({ items: [FULL_ITEM, { ...EXPORT_READY_ITEM, applicantId: "2" }] });
+      expect(screen.queryByRole("button", { name: /nicht angetreten/ })).not.toBeInTheDocument();
+    });
+
+    test("a marked applicant shows the status 'Nicht angetreten' instead of the action", () => {
+      renderTable({ items: [{ ...FULL_ITEM, notAttended: true, canMarkNotAttended: false }] });
+      expect(screen.getByText("Nicht angetreten")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /nicht angetreten/ })).not.toBeInTheDocument();
+    });
+
+    test("a submitted applicant shows Eingereicht even if flagged", () => {
+      renderTable({ items: [{ ...EXPORT_READY_ITEM, notAttended: true }] });
+      expect(screen.queryByText("Nicht angetreten")).not.toBeInTheDocument();
+    });
   });
 });

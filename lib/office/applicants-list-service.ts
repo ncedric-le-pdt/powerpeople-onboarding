@@ -1,4 +1,5 @@
 import "server-only";
+import { loadNotAttendedStates } from "@/lib/office/not-attended-service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import type { Branch } from "@/lib/data/branches";
@@ -30,6 +31,10 @@ export type OfficeApplicantListItem = {
   createdAt: string;
   /** null for any applicant with no Office review workflow yet (still 'in_progress' — see Ticket 5.13.4's migration). */
   workflowStatus: OfficeWorkflowStatus | null;
+  /** Office marked this (never submitted) applicant "Nicht angetreten". */
+  notAttended?: boolean;
+  /** Started onboarding, not submitted, not yet marked: Office may mark "Nicht angetreten". */
+  canMarkNotAttended?: boolean;
 };
 
 export type OfficeApplicantListFilters = {
@@ -141,6 +146,8 @@ export async function listOfficeApplicants(
     throw new Error(GENERIC_ERROR_MESSAGE);
   }
 
+  const notAttendedStates = await loadNotAttendedStates(new Map(row.items.map((item) => [item.applicant_id, item.status])));
+
   return {
     items: row.items.map((item) => ({
       applicantId: item.applicant_id,
@@ -153,6 +160,8 @@ export async function listOfficeApplicants(
       lastActivityAt: item.last_activity_at,
       createdAt: item.created_at,
       workflowStatus: item.workflow_status,
+      notAttended: notAttendedStates.get(item.applicant_id)?.notAttended ?? false,
+      canMarkNotAttended: notAttendedStates.get(item.applicant_id)?.canMarkNotAttended ?? false,
     })),
     totalCount: Number(row.total_count),
     page,
