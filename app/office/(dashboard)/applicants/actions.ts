@@ -2,6 +2,9 @@
 
 import { verifyOfficeSession } from "@/lib/office/session";
 import { listOfficeApplicants, type OfficeApplicantListItem } from "@/lib/office/applicants-list-service";
+import { suppressApplicantOnboarding } from "@/lib/office/invitations-service";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
 const GENERIC_ERROR_MESSAGE = "Die Suche konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
@@ -51,4 +54,43 @@ export async function searchApplicantSuggestionsAction(
   } catch {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }
+}
+
+export type MarkNotAttendedActionResult = { success: true; message: string } | { success: false; error: string };
+
+/**
+ * "Nicht angetreten": the applicant started onboarding but never submitted.
+ * Reuses the applicant-level onboarding suppression (no automatic reminders,
+ * no invitations, no export); deletes and changes nothing else. The RPC
+ * refuses anyone who is no longer in progress (e.g. already submitted) or
+ * was exported, and re-checks the Office branch.
+ */
+export async function markNotAttendedAction(applicantId: string): Promise<MarkNotAttendedActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  if (typeof applicantId !== "string" || !UUID_PATTERN.test(applicantId)) {
+    return { success: false, error: "Diese Aktion ist nicht verfügbar." };
+  }
+
+  let result;
+  try {
+    result = await suppressApplicantOnboarding(applicantId, session.userId, session.branch);
+  } catch {
+    return { success: false, error: "Die Aktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut." };
+  }
+
+  if (result.outcome === "suppressed" || result.outcome === "already_suppressed") {
+    return {
+      success: true,
+      message: result.reminderInFlight
+        ? "Als „Nicht angetreten“ markiert. Eine Erinnerung war bereits in Versand und kann noch einmal ankommen."
+        : "Als „Nicht angetreten“ markiert. Es werden keine automatischen Erinnerungen mehr versendet.",
+    };
+  }
+  if (result.outcome === "not_suppressible") {
+    return { success: false, error: "Nicht möglich: Die Bewerbung wurde bereits eingereicht oder exportiert." };
+  }
+  return { success: false, error: "Diese Aktion ist nicht verfügbar." };
 }

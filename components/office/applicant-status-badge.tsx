@@ -11,9 +11,18 @@ const STATUS_STYLES: Record<OfficeApplicantStatus, string> = {
 
 type ApplicantStatusBadgeProps = {
   status: OfficeApplicantStatus;
+  /** Marked "Nicht angetreten" by Office; only meaningful while the applicant is still in progress. */
+  notAttended?: boolean;
 };
 
-export function ApplicantStatusBadge({ status }: ApplicantStatusBadgeProps) {
+export function ApplicantStatusBadge({ status, notAttended = false }: ApplicantStatusBadgeProps) {
+  if (notAttended && status === "in_progress") {
+    return (
+      <span className="inline-flex items-center rounded-full bg-brand-bg-secondary px-2.5 py-0.5 text-xs font-medium text-brand-muted">
+        Nicht angetreten
+      </span>
+    );
+  }
   return (
     <span
       className={clsx(

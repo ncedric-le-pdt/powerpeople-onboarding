@@ -15,6 +15,7 @@ import {
   confirmDocumentUploadAction,
   confirmDocumentReplacementAction,
   supersedeDocumentAction,
+  abandonPendingDocumentUploadAction,
   setDocumentSideAction,
   createDocumentDownloadUrlAction,
 } from "@/app/onboarding/[resumeTokenId]/documents/actions";
@@ -236,6 +237,18 @@ export function DocumentUploadRow({
   const isUploadBusy = displayedUploadPhase === "uploading" || displayedUploadPhase === "confirming";
   const isRowBusy = isUploadBusy || busyDocumentId !== null;
 
+  // The prepared row of a failed upload would otherwise stay pending_upload
+  // and occupy the requirement's file slot, so the next try fails in
+  // prepare. Server-side this acts on pending_upload only. Best-effort.
+  async function releaseFailedUpload(documentId: string) {
+    try {
+      await abandonPendingDocumentUploadAction(resumeTokenId, { documentId });
+    } catch {
+      // The server also releases stale pending uploads on the next prepare.
+    }
+    onDocumentsChanged();
+  }
+
   async function handleFileSelected(
     file: File,
     mode: "new" | "replace",
@@ -273,26 +286,13 @@ export function DocumentUploadRow({
       return;
     }
 
-    // A prepared row that never becomes "uploaded" must not linger as
-    // "Upload noch nicht bestätigt": it would occupy the requirement's
-    // file slot and hide the upload control. Best effort — a failed
-    // cleanup leaves the row removable / re-confirmable in the list.
-    const discardPreparedRow = async () => {
-      try {
-        await supersedeDocumentAction(resumeTokenId, { documentId: prepared.documentId });
-      } catch {
-        // ignored: see above
-      }
-      onDocumentsChanged();
-    };
-
     try {
       await uploadFileWithProgress(prepared.path, prepared.token, file, setUploadProgress);
     } catch (error) {
       console.error("Document upload transfer failed", error instanceof Error ? error.message : "UNKNOWN");
+      await releaseFailedUpload(prepared.documentId);
       setUploadPhase("error");
       setUploadError(UPLOAD_TRANSFER_ERROR_MESSAGE);
-      await discardPreparedRow();
       return;
     }
 
@@ -309,9 +309,9 @@ export function DocumentUploadRow({
           });
 
     if (!confirmed.success) {
+      await releaseFailedUpload(prepared.documentId);
       setUploadPhase("error");
       setUploadError(confirmed.error);
-      await discardPreparedRow();
       return;
     }
 

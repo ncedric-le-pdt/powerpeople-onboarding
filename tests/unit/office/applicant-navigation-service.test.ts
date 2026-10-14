@@ -10,6 +10,13 @@ import { parseApplicantListParams, type ApplicantListParams } from "@/lib/office
 const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/office/not-attended-service", () => ({
+  loadNotAttendedStates: async (statuses: Map<string, string>) =>
+    new Map([...statuses.keys()].map((id) => [id, { notAttended: false, canMarkNotAttended: false }])),
+}));
+vi.mock("@/lib/office/document-not-required-service", () => ({
+  listNotRequiredRequirementIds: async () => new Set<string>(),
+}));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({ rpc: rpcMock }),
 }));

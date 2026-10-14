@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
 import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
 import { SortButton } from "@/components/office/sort-button";
+import { NotAttendedButton } from "@/components/office/not-attended-button";
 import {
   formatApplicantName,
   formatCurrentStatusLabel,
@@ -198,7 +199,12 @@ export function ApplicantTable({
                 <td className="px-4 py-3 font-medium text-brand-charcoal">{applicantName}</td>
                 <td className="px-4 py-3 text-brand-muted">{item.email}</td>
                 <td className="px-4 py-3">
-                  <ApplicantStatusBadge status={item.status} />
+                  <ApplicantStatusBadge status={item.status} notAttended={item.notAttended} />
+                  {item.canMarkNotAttended && (
+                    <div className="mt-1">
+                      <NotAttendedButton applicantId={item.applicantId} applicantName={applicantName} />
+                    </div>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-brand-muted">{formatCurrentStatusLabel(item.currentStatus)}</td>
                 <td className="px-4 py-3">

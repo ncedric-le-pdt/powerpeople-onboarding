@@ -24,6 +24,9 @@ import { ApplicantBankSection } from "@/components/office/applicant-bank-section
 import { ApplicantResidenceSection } from "@/components/office/applicant-residence-section";
 import { ApplicantTaxSection } from "@/components/office/applicant-tax-section";
 import { ApplicantSocialInsuranceSection } from "@/components/office/applicant-social-insurance-section";
+import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
+import { NotAttendedButton } from "@/components/office/not-attended-button";
+import { formatApplicantName } from "@/lib/office/applicant-labels";
 import { ApplicantDocumentsSection } from "@/components/office/applicant-documents-section";
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
@@ -188,6 +191,18 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           }
         />
         <ApplicantSubmissionSection detail={detail} />
+        {(detail.notAttended || detail.canMarkNotAttended) && (
+          <div className="flex items-center gap-3">
+            {detail.notAttended ? (
+              <ApplicantStatusBadge status={detail.status} notAttended />
+            ) : (
+              <NotAttendedButton
+                applicantId={applicantId}
+                applicantName={formatApplicantName(detail.firstName, detail.lastName)}
+              />
+            )}
+          </div>
+        )}
       </div>
     </ApplicantExportStateProvider>
   );

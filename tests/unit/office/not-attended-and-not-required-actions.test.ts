@@ -1,0 +1,90 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+const { verifySession, suppress, markDoc } = vi.hoisted(() => ({
+  verifySession: vi.fn(),
+  suppress: vi.fn(),
+  markDoc: vi.fn(),
+}));
+
+vi.mock("@/lib/office/session", () => ({ verifyOfficeSession: verifySession }));
+vi.mock("@/lib/office/invitations-service", () => ({ suppressApplicantOnboarding: suppress }));
+vi.mock("@/lib/office/applicants-list-service", () => ({ listOfficeApplicants: vi.fn() }));
+vi.mock("@/lib/office/document-not-required-service", () => ({ markDocumentNotRequired: markDoc }));
+
+import { markNotAttendedAction } from "@/app/office/(dashboard)/applicants/actions";
+
+const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
+const REQUIREMENT_ID = "22222222-2222-2222-2222-222222222222";
+const SESSION = { valid: true, userId: "office-user-1", branch: "Mannheim" };
+
+beforeEach(() => {
+  verifySession.mockReset();
+  suppress.mockReset();
+  markDoc.mockReset();
+});
+
+describe("markNotAttendedAction", () => {
+  test("requires a valid Office session", async () => {
+    verifySession.mockResolvedValue({ valid: false });
+    expect((await markNotAttendedAction(APPLICANT_ID)).success).toBe(false);
+    expect(suppress).not.toHaveBeenCalled();
+  });
+
+  test("rejects a malformed id before touching the database", async () => {
+    verifySession.mockResolvedValue(SESSION);
+    expect((await markNotAttendedAction("nope")).success).toBe(false);
+    expect(suppress).not.toHaveBeenCalled();
+  });
+
+  test("persists via the shared suppression service with user and branch from the session", async () => {
+    verifySession.mockResolvedValue({ ...SESSION, branch: "Stuttgart" });
+    suppress.mockResolvedValue({ outcome: "suppressed", reminderInFlight: false });
+    const result = await markNotAttendedAction(APPLICANT_ID);
+    expect(suppress).toHaveBeenCalledWith(APPLICANT_ID, "office-user-1", "Stuttgart");
+    expect(result.success).toBe(true);
+  });
+
+  test("an already submitted/exported applicant is refused", async () => {
+    verifySession.mockResolvedValue(SESSION);
+    suppress.mockResolvedValue({ outcome: "not_suppressible", reminderInFlight: false });
+    expect((await markNotAttendedAction(APPLICANT_ID)).success).toBe(false);
+  });
+
+  test("an unknown applicant (other branch) is refused", async () => {
+    verifySession.mockResolvedValue(SESSION);
+    suppress.mockResolvedValue({ outcome: "not_found", reminderInFlight: false });
+    expect((await markNotAttendedAction(APPLICANT_ID)).success).toBe(false);
+  });
+
+  test("a service failure becomes a generic error", async () => {
+    verifySession.mockResolvedValue(SESSION);
+    suppress.mockRejectedValue(new Error("boom"));
+    expect((await markNotAttendedAction(APPLICANT_ID)).success).toBe(false);
+  });
+});
+
+describe("markDocumentNotRequiredAction", () => {
+  test("requires a valid Office session", async () => {
+    verifySession.mockResolvedValue({ valid: false });
+    const { markDocumentNotRequiredAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
+    expect((await markDocumentNotRequiredAction(APPLICANT_ID, REQUIREMENT_ID)).success).toBe(false);
+    expect(markDoc).not.toHaveBeenCalled();
+  });
+
+  test("malformed ids never reach the service", async () => {
+    verifySession.mockResolvedValue(SESSION);
+    const { markDocumentNotRequiredAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
+    expect((await markDocumentNotRequiredAction(APPLICANT_ID, "x")).success).toBe(false);
+    expect(markDoc).not.toHaveBeenCalled();
+  });
+
+  test("user and branch come only from the session", async () => {
+    verifySession.mockResolvedValue(SESSION);
+    markDoc.mockResolvedValue({ success: true });
+    const { markDocumentNotRequiredAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
+    expect(await markDocumentNotRequiredAction(APPLICANT_ID, REQUIREMENT_ID)).toEqual({ success: true });
+    expect(markDoc).toHaveBeenCalledWith(APPLICANT_ID, REQUIREMENT_ID, "office-user-1", "Mannheim");
+  });
+});

@@ -685,6 +685,8 @@ export async function createDocumentUploadAuthorization(
   applicantId: string,
   input: PrepareDocumentUploadInput,
 ): Promise<CreateDocumentUploadAuthorizationResult> {
+  await releaseStalePendingUploads(applicantId, input.requirementId);
+
   const prepared = await prepareDocumentUpload(applicantId, input);
 
   if (!prepared.success) {
@@ -718,6 +720,67 @@ export async function createDocumentUploadAuthorization(
     path: data.path,
     token: data.token,
   };
+}
+
+// A prepared upload that was never confirmed within this window is an
+// orphan (closed tab, lost connection, failed Storage PUT), not an upload
+// in flight. A 10 MB upload would need under 45 kbit/s to exceed it. Even
+// then nothing is lost or falsely confirmed: confirmation requires
+// pending_upload, so that upload fails and the applicant retries.
+const STALE_PENDING_UPLOAD_MS = 30 * 60 * 1000;
+
+/**
+ * prepare_document_upload counts a pending_upload row as an occupied file
+ * slot. An upload that failed after prepare therefore leaves an orphan
+ * that blocks every retry (a requirement with max_files = 1, like the
+ * Infektionsschutzbelehrung, can then never be uploaded again). Before a
+ * new prepare, orphans of this requirement older than
+ * STALE_PENDING_UPLOAD_MS are superseded. Only pending_upload rows are
+ * touched, only by status change: nothing is confirmed, nothing in
+ * Storage is deleted or overwritten, and uploaded/verified documents are
+ * never read or changed here. Best-effort — a failure here only means the
+ * prepare below reports its own error.
+ */
+async function releaseStalePendingUploads(applicantId: string, requirementId: string): Promise<void> {
+  const supabase = createAdminClient();
+  const cutoff = new Date(Date.now() - STALE_PENDING_UPLOAD_MS).toISOString();
+
+  const { data, error } = await supabase
+    .from("applicant_documents")
+    .select("id")
+    .eq("applicant_id", applicantId)
+    .eq("requirement_id", requirementId)
+    .eq("status", "pending_upload")
+    .lt("uploaded_at", cutoff);
+
+  if (error) {
+    console.error("Failed to look up stale pending uploads", { code: error.code ?? "UNKNOWN" });
+    return;
+  }
+
+  for (const row of data ?? []) {
+    await supersedeDocument(applicantId, row.id);
+  }
+}
+
+/**
+ * Releases the file slot of an upload the browser just saw fail (Storage
+ * PUT or confirmation). Acts only while the row is still pending_upload:
+ * if the confirmation actually went through (lost response), the document
+ * is 'uploaded' and is left exactly as it is. Never deletes a Storage
+ * object.
+ */
+export async function abandonPendingDocumentUpload(
+  applicantId: string,
+  documentId: string,
+): Promise<SimpleDocumentMutationResult> {
+  const row = await loadOwnedDocumentRow(applicantId, documentId);
+
+  if (!row || row.status !== "pending_upload") {
+    return { success: true };
+  }
+
+  return supersedeDocument(applicantId, documentId);
 }
 
 /**
