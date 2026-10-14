@@ -658,8 +658,14 @@ export type CreateDocumentUploadAuthorizationResult =
   | {
       success: true;
       documentId: string;
-      path: string;
-      token: string;
+      /**
+       * The complete signed-upload URL on the public Storage origin. Built
+       * here, at runtime, so the browser never has to know the Supabase
+       * origin itself: a NEXT_PUBLIC_* read in client code is frozen at
+       * `next build` time, and a build without that variable left every
+       * browser upload with no URL to PUT to.
+       */
+      uploadUrl: string;
     }
   | {
       success: false;
@@ -669,17 +675,10 @@ export type CreateDocumentUploadAuthorizationResult =
 /**
  * Prepares a document row via prepareDocumentUpload, then mints a
  * short-lived Storage upload authorization for its server-generated
- * path. The caller (a Server Action) only ever receives the exact path,
- * a single-use upload token, and the document id — never the
- * service-role key, never arbitrary bucket access.
- *
- * The next UI ticket uploads with:
- *   supabase.storage
- *     .from("applicant-documents")
- *     .uploadToSignedUrl(path, token, file, {
- *       contentType: file.type,
- *       upsert: false,
- *     });
+ * path. The caller (a Server Action) only ever receives the signed
+ * upload URL (exact path + single-use token) and the document id —
+ * never the service-role key, never arbitrary bucket access. The browser
+ * PUTs the file (multipart, `x-upsert: false`) to that URL as is.
  */
 export async function createDocumentUploadAuthorization(
   applicantId: string,
@@ -717,8 +716,7 @@ export async function createDocumentUploadAuthorization(
   return {
     success: true,
     documentId: prepared.documentId,
-    path: data.path,
-    token: data.token,
+    uploadUrl: toPublicStorageUrl(data.signedUrl),
   };
 }
 
