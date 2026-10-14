@@ -99,8 +99,37 @@ export async function retryOfficeReceiptGeneration(
     case "in_progress":
       return { success: false, error: RETRY_MESSAGES.in_progress };
     case "no_submission":
+    case "historical_not_authorized":
       return { success: false, error: RETRY_MESSAGES.not_retryable };
     default:
       return { success: false, error: RETRY_MESSAGES.failed };
   }
+}
+
+export type OfficeHistoricalReceiptAuthorizationResult = { success: true } | { success: false; error: string };
+
+/**
+ * The separate, recorded decision that allows generating a receipt for ONE historical submission
+ * (created before automatic generation went live). The database checks that the user is an Office
+ * user of the applicant's branch, requires a reason, and records who/why/when. Nothing is generated
+ * here: afterwards the receipt shows as pending and is created by the normal paths.
+ */
+export async function authorizeHistoricalReceiptGeneration(
+  applicantId: string,
+  officeUserId: string,
+  reason: string,
+): Promise<OfficeHistoricalReceiptAuthorizationResult> {
+  if (!UUID_PATTERN.test(applicantId) || !UUID_PATTERN.test(officeUserId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+  const { error } = await createAdminClient().rpc("authorize_historical_receipt_generation", {
+    p_applicant_id: applicantId,
+    p_authorized_by: officeUserId,
+    p_reason: reason,
+  });
+  if (error) {
+    console.error("Failed to authorize historical receipt generation", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+  return { success: true };
 }

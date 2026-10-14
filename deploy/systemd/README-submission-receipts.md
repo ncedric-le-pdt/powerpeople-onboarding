@@ -5,10 +5,12 @@ recovery: it generates receipts that are missing, failed (within 5 automatic att
 exponential backoff) or interrupted. Office can also retry a single receipt from the applicant
 page.
 
+It only processes submissions created after the migration (rollout boundary); historical ones need a separate authorization.
+
 It does not touch the retired Zvoove scheduler or the active Zvoove discovery timer.
 
 Install only after the deploying change has gone through PR / CI / merge, the migration
-`20261029090000_submission_receipts.sql` has been applied to the production database, and the
+`20261029090000_submission_receipts.sql` and `20261030090000_receipt_rollout_erasure_history.sql` have been applied to the production database, and the
 application itself has been deployed and restarted.
 
 ## One-time setup

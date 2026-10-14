@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# True upgrade test for 20261029090000_submission_receipts.sql (EIN-02).
+# True upgrade test for 20261029090000_submission_receipts.sql and 20261030090000_receipt_rollout_erasure_history.sql (EIN-02).
 #
 # Prerequisite: a LOCAL Supabase database with every migration through
 # 20261028090000_submit_v2_reviewed_bank_guard applied and nothing newer (for the sandbox stack:
@@ -33,9 +33,11 @@ pre="$(psql_in -At -c "select to_regclass('public.submission_receipts') is null 
 echo "== seed historical data and snapshot"
 psql_admin < "$here/seed.sql"
 
-echo "== apply the migration (one transaction)"
-psql_in -1 < "$mig/20261029090000_submission_receipts.sql"
-echo "applied 20261029090000_submission_receipts.sql"
+echo "== apply the migrations (one transaction each)"
+for file in 20261029090000_submission_receipts.sql 20261030090000_receipt_rollout_erasure_history.sql; do
+  psql_in -1 < "$mig/$file"
+  echo "applied $file"
+done
 
 echo "== verify"
 if ! out="$(psql_in < "$here/verify.sql" 2>&1)"; then echo "$out"; echo "UPGRADE TEST FAILED"; exit 1; fi
@@ -44,6 +46,7 @@ echo "$out" | grep -E "PASS|ALL UPGRADE"
 echo "== cleanup seeded data"
 psql_admin -c "
   set session_replication_role = replica;
+  delete from public.submission_receipt_historical_authorizations where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids);
   delete from public.submission_receipts where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids);
   delete from public.applicant_zvoove_document_exports where applicant_document_id in (select id from public.applicant_documents where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids));
   delete from public.applicant_zvoove_export_attempts where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids);

@@ -1,4 +1,4 @@
--- Runs AFTER 20261029090000_submission_receipts.sql was applied to the seeded pre-EIN-02 database.
+-- Runs AFTER 20261029090000_submission_receipts.sql and 20261030090000_receipt_rollout_erasure_history.sql were applied to the seeded pre-EIN-02 database.
 \set ON_ERROR_STOP on
 
 create or replace function upgrade_check.expect(p_name text, p_ok boolean) returns void language plpgsql as $$
@@ -81,6 +81,29 @@ select upgrade_check.expect('applicant_document_id is nullable but every row sti
 -- 5) the migration creates no receipt and no export row by itself: nothing is backfilled
 select upgrade_check.expect('nothing is backfilled: no receipt for existing submissions, none for legacy applicants',
   (select count(*) = 0 from public.submission_receipts));
+
+-- 5b) rollout boundary: the pre-existing snapshot is historical; the new RPCs are service_role only
+select upgrade_check.expect('one immutable rollout boundary exists and the seeded (pre-migration) snapshot is historical',
+  (select count(*) = 1 from public.submission_receipt_rollout)
+  and (select s.created_at < r.active_since from public.applicant_submissions s, public.submission_receipt_rollout r
+       where s.id = '99100000-0000-4000-8000-0000000000b1')
+  and not public.internal_receipt_generation_allowed('99100000-0000-4000-8000-0000000000b1'));
+select upgrade_check.expect('a historical snapshot-holder is neither claimed nor swept, and reads as not_available',
+  (select outcome from public.claim_submission_receipt_generation('99100000-0000-4000-8000-0000000000a1', true)) = 'historical_not_authorized'
+  and not exists (select 1 from public.list_submission_receipts_needing_generation(50, array['99100000-0000-4000-8000-0000000000a1']::uuid[]))
+  and (select state from public.office_get_submission_receipt('99100000-0000-4000-8000-0000000000a1', 'Mannheim')) = 'not_available'
+  and (select count(*) = 0 from public.submission_receipts));
+select upgrade_check.expect('the erasure and authorization functions are service_role only',
+  not exists (
+    select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace
+      and p.proname in ('delete_applicant_after_storage_cleanup', 'authorize_historical_receipt_generation')
+      and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')
+           or not has_function_privilege('service_role', p.oid, 'execute')))
+  and (select count(*) = 2 from pg_proc p where p.pronamespace = 'public'::regnamespace
+       and p.proname in ('delete_applicant_after_storage_cleanup', 'authorize_historical_receipt_generation')));
+-- the separate decision (recorded directly here: the upgrade database has no Office user to call the RPC as)
+insert into public.submission_receipt_historical_authorizations (applicant_id, authorized_by, reason)
+values ('99100000-0000-4000-8000-0000000000a1', gen_random_uuid(), 'upgrade test authorization');
 
 -- 6) the new lifecycle works on the upgraded data (a legacy submission without snapshot stays without)
 do $$

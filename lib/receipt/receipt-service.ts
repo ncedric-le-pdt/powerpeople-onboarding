@@ -33,6 +33,8 @@ export type GenerateReceiptResult =
   | { status: "deferred"; reason: "backoff" | "exhausted" }
   /** The applicant has no submission snapshot (submitted before the evidence model): never generated. */
   | { status: "no_submission" }
+  /** A submission from before the rollout boundary, without a recorded decision to generate it. */
+  | { status: "historical_not_authorized" }
   | { status: "failed"; failureCode: ReceiptFailureCode };
 
 export const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -122,6 +124,8 @@ export async function generateSubmissionReceipt(
   switch (claim.outcome) {
     case "no_submission":
       return { status: "no_submission" };
+    case "historical_not_authorized":
+      return { status: "historical_not_authorized" };
     case "already_finalized":
       return { status: "already_finalized", receiptId: claim.receipt_id as string };
     case "in_progress":

@@ -122,6 +122,25 @@ Verification still required (needs the live tenant):
 
 Then flip the constants in a reviewed PR, set `ZVOOVE_RECEIPT_EXPORT_ENABLED=true`, and watch the first export of one test candidate.
 
+## Rollout boundary (historical submissions)
+
+Migration `20261030090000_receipt_rollout_erasure_history.sql` records ONE immutable boundary row, `submission_receipt_rollout.active_since = now()`
+at the moment the migration is applied (no literal). The recovery sweep, the post-submission attempt and every claim only act on submissions
+created at or after it (`internal_receipt_generation_allowed`). A snapshot-holder from before it - confirmed or `legacy_unconfirmed` - is never
+processed automatically, no row is created, Office shows no receipt row and the retry refuses. Generating one requires a separate, recorded
+decision: `authorize_historical_receipt_generation(applicant, office user of that branch, reason)` (service role; `authorizeHistoricalReceiptAction`,
+not wired to any button yet), stored with who/why/when and immutable. After it the receipt shows as pending and is created by the normal paths
+(legacy evidence stays labelled legacy). Without a boundary row nothing is eligible.
+
+## Erasure
+
+The application has no applicant-deletion workflow (and none was invented). The safe integration point for a reviewed erasure procedure is
+`eraseApplicantWithStorage` (`lib/receipt/receipt-erasure.ts`, service role, wired to nothing): it refuses while Zvoove export evidence references the
+applicant's documents/receipt (retention decision), removes the private receipt and document objects first, aborts without touching the database if
+a removal fails, and then calls `delete_applicant_after_storage_cleanup`, which itself refuses while any such object remains. Receipt immutability is
+unchanged: the row still disappears only through the guarded cascade. A crash between object removal and database deletion leaves a finalized
+receipt whose object is gone (downloads report "nicht abrufbar"), never an orphaned object.
+
 ## Legacy submissions
 
 Applicants who submitted before the evidence model have no snapshot. For them **no receipt is created or backfilled**, none is
@@ -142,8 +161,8 @@ reconstructed from the (mutable) profile, Office shows no receipt row, and the r
 
 ## Deployment dependencies
 
-1. Apply `20261029090000_submission_receipts.sql` (additive; creates the bucket). It requires the EIN-01B/C migrations.
+1. Apply `20261029090000_submission_receipts.sql` and `20261030090000_receipt_rollout_erasure_history.sql` (additive; apply together, the second sets the boundary). It requires the EIN-01B/C migrations.
 2. Deploy and restart the application (`npm ci` installs `@pdf-lib/fontkit`; the fonts ship in the repo).
 3. Install the recovery timer and its secret (`deploy/systemd/README-submission-receipts.md`).
-4. Existing submissions that already have a snapshot but no receipt are picked up by the first sweep (that is the only "backfill", and it only
-   renders existing snapshots).
+4. Existing submissions are NOT backfilled: the boundary is set when the migration is applied, so only later submissions are automatic.
+   Historical receipts need the separate authorization above.

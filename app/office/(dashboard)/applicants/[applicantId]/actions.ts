@@ -28,7 +28,12 @@ import {
   type OfficeDocumentReminderEntry,
 } from "@/lib/office/document-reminder-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
-import { retryOfficeReceiptGeneration, type OfficeReceiptRetryResult } from "@/lib/office/submission-receipt-service";
+import {
+  authorizeHistoricalReceiptGeneration,
+  retryOfficeReceiptGeneration,
+  type OfficeHistoricalReceiptAuthorizationResult,
+  type OfficeReceiptRetryResult,
+} from "@/lib/office/submission-receipt-service";
 import { listStaffChanges, loadStaffSection, saveStaffSection } from "@/lib/staff-edit/service";
 import type {
   StaffHistoryActionResult,
@@ -122,6 +127,22 @@ export async function retryReceiptGenerationAction(applicantId: string): Promise
   }
 
   return retryOfficeReceiptGeneration(applicantId, session.branch);
+}
+
+/**
+ * Records the decision to generate the Einreichungsnachweis of a HISTORICAL submission. Not wired to
+ * any button yet: it exists so the decision is an explicit, audited, branch-checked act.
+ */
+export async function authorizeHistoricalReceiptAction(
+  applicantId: string,
+  reason: string,
+): Promise<OfficeHistoricalReceiptAuthorizationResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+
+  return authorizeHistoricalReceiptGeneration(applicantId, session.userId, reason);
 }
 
 export async function transitionWorkflowAction(

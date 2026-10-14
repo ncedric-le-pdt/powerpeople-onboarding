@@ -98,6 +98,25 @@ describe("recovery route", () => {
     expect(recovery).not.toHaveBeenCalled();
   });
 
+  test("is POST-only and takes no parameters: no GET handler, no batch size from the caller", async () => {
+    const mod = await import("@/app/api/internal/submission-receipts/run/route");
+    expect(Object.keys(mod).filter((k) => ["GET", "PUT", "PATCH", "DELETE"].includes(k))).toEqual([]);
+    vi.stubEnv("SUBMISSION_RECEIPT_CRON_SECRET", "right-secret");
+    recovery.mockResolvedValue({ due: 0, finalized: 0, failed: 0, skipped: 0 });
+    await cron(new Request("http://localhost/x?limit=100000", { method: "POST", headers: { authorization: "Bearer right-secret" } }));
+    expect(recovery).toHaveBeenCalledWith();
+  });
+
+  test("the secret is never logged or echoed, and overlapping runs each answer independently", async () => {
+    vi.stubEnv("SUBMISSION_RECEIPT_CRON_SECRET", "right-secret");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    recovery.mockResolvedValue({ due: 1, finalized: 1, failed: 0, skipped: 0 });
+    const [a, b, bad] = await Promise.all([call("Bearer right-secret"), call("Bearer right-secret"), call("Bearer wrong-secret")]);
+    expect([a.status, b.status, bad.status]).toEqual([200, 200, 401]);
+    expect(recovery).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(log.mock.calls) + JSON.stringify(await bad.json())).not.toContain("right-secret");
+  });
+
   test("runs the sweep for the right secret and returns counts only", async () => {
     vi.stubEnv("SUBMISSION_RECEIPT_CRON_SECRET", "right-secret");
     recovery.mockResolvedValue({ due: 3, finalized: 2, failed: 1, skipped: 0 });
