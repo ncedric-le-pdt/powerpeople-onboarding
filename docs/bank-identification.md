@@ -147,70 +147,41 @@ documentation and a separate approval. `tests/unit/zvoove/outbound/bank-identifi
 pins this (no identification column in the export read, request schemas
 unchanged, nothing under `lib/zvoove` references the bank directory).
 
-## Submission evidence (EIN-01B merged; EIN-01C follow-up)
+## Submission evidence (EIN-01C)
 
-EIN-01B (PR #104) builds an immutable snapshot of the profile at submission
-(`internal_build_submission_snapshot`) from a versioned, hash-pinned form catalog
-(`lib/onboarding/form-catalog.ts`, version `2026-10-26-v1`) whose fields name their
-source column. The builder reads the profile row and takes **only the columns the
-catalog names**, so the BANK-02 columns are in no snapshot today and cannot leak
-into one by accident. BANK-02 deliberately changes neither the catalog, nor the
-snapshot builder, nor `submit_applicant_onboarding`, nor any EIN-01B migration.
+The bank facts of a submission are recorded in the immutable submission snapshot
+(catalog `2026-10-26-v2`; design, invariants and the full field list are in
+[submission-evidence.md](submission-evidence.md)). Summary of how this feature feeds it:
 
-What the applicant is shown (bank name and BIC) is therefore **not yet part of the
-submission evidence**. That is the EIN-01C follow-up. EIN-01C must:
+* **Values are copied, never recomputed.** The snapshot builder copies the stored
+  identification of the submitted IBAN (bank code, name, BIC, source, directory edition,
+  time, origin). Nothing in the builder or in the later PDF looks a bank up, so a newer
+  Bundesbank edition can never change a stored snapshot.
+* **Four situations stay distinguishable:** identified, not found, not applicable
+  (foreign IBAN) and *not recorded* (no identification stored: nothing is invented).
+  A BIC the directory does not publish reads "Nicht veröffentlicht".
+* **Bound to the IBAN.** The binding trigger guarantees that the stored pair belongs
+  together; the builder asserts the same rule (`internal_bank_identification_describes_iban`)
+  again where the evidence is written.
+* **Provenance** (`applicant_profiles.bank_identification_origin`, migration
+  `20261027090000`): `applicant_step` when the bank step stored it, `derived_at_submission`
+  when it was derived for a draft saved before BANK-02, NULL when not recorded. The origin
+  only says how the identification came to be; it never claims the applicant saw it.
+* **Draft saved before BANK-02, submitted without reopening the bank step.**
+  `submitApplicantOnboarding` calls `ensureBankIdentification` first, which derives the
+  missing identification on the server (`derive_missing_bank_identification`). The database
+  function locks the profile row, only fills a *missing* identification (an existing one is
+  never replaced or refreshed with a newer edition), only stores a result that describes the
+  IBAN stored at that moment (a stale result after a concurrent IBAN correction writes
+  nothing) and only for an applicant who is still in progress. Failure of any kind never
+  blocks the submission: the snapshot then records "not recorded".
+* **The Review page** shows Bank and BIC next to the masked IBAN (the stored identification,
+  or derived live for such a draft), so the applicant sees the bank facts of what they submit.
+  If the holder, the IBAN or those bank facts change after the page was rendered, the submission is
+  refused (`review_outdated`) and the reloaded page shows the current information.
+* Snapshots created under catalog `2026-10-26-v1` (EIN-01B, legacy five-argument callers)
+  have no bank fields and are never altered.
 
-1. **Represent what the applicant saw.** Add the bank fields as fields of a **new
-   catalog version** (the catalog is immutable): `bank.bank_name`, `bank.bic`, plus
-   `bank.bank_lookup_status` and `bank.bank_directory_version` (and the Bankleitzahl
-   if useful), sourced from `applicant_profiles.bank_name`, `.bic`, ... .
-2. **Bind them to the submitted IBAN.** The snapshot is built from the locked
-   profile row, and the binding trigger guarantees the stored identification
-   describes the IBAN in that same row, so the pair in the snapshot is consistent.
-   EIN-01C should also assert it (for example by rejecting or nulling an
-   identification that fails `internal_bank_identification_describes_iban`).
-3. **Record availability explicitly.** `bank_lookup_status` already distinguishes
-   `identified`, `not_found` (looked up, unknown) and `not_applicable` (foreign);
-   NULL means *not recorded*. The snapshot must carry that status, never an empty
-   string that cannot be told apart.
-4. **Capture dataset version and source** (`bank_directory_version`,
-   `bank_lookup_source`, `bank_identified_at`) next to the values.
-5. **Never recompute history.** The snapshot stores the values; neither the
-   snapshot builder nor the Einreichungsnachweis PDF may look the bank up again,
-   and a newer Bundesbank edition must never change a stored snapshot.
-6. **Legacy compatibility.** Snapshots created under catalog `2026-10-26-v1` have no
-   bank fields and stay valid and unchanged; a renderer for the new version must
-   treat the fields as absent for older versions (no bank lines on their PDF, not a
-   recomputed bank).
-7. **PDF.** The Einreichungsnachweis prints the immutable snapshot values only.
-
-### An applicant who saved the IBAN before BANK-02 and submits without reopening the bank step
-
-Such a draft has an IBAN but no stored identification (status NULL). The applicant
-never saw a bank name, so none must be invented for the evidence, and the
-submission must not be blocked. EIN-01C should handle it like this:
-
-* At submission, before building the snapshot, call
-  `set_bank_identification` with `identifyBankFromIban(iban)` computed on the
-  server (it writes only if the identification describes the stored IBAN, so it
-  is safe under concurrency). This identifies the bank the same way the Office
-  would see it, records the directory edition used, and is a no-op for rows that
-  already have an identification. If it fails or the bank is not found, continue.
-* Record the true provenance: the snapshot then carries `bank_identified_at`
-  *later than the applicant's last save of the bank step* and the directory
-  edition, so the evidence does not claim the applicant saw the bank. If EIN-01C
-  wants to distinguish "shown to the applicant" from "determined at submission",
-  add a field for it (for example a boolean derived from
-  `bank_identified_at` versus the bank step's save time) rather than silently
-  implying it was displayed.
-* A submission whose identification cannot be determined is stored with the status
-  `not_found` or NULL ("not recorded") and still succeeds: a valid IBAN is never
-  refused because the bank is unknown.
-* Historical submissions made before BANK-02 are never touched.
-
-Migration order: this migration (20261025100000) adds columns/functions and
-replaces `update_bank_details` and `staff_update_applicant_profile`; EIN-01B
-(20261026...) replaced `submit_applicant_onboarding`. They touch different objects.
 
 ## Deployment
 

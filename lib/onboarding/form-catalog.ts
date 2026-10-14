@@ -23,7 +23,16 @@
 // submission. Applicability rules reference FIELD IDS (not columns) so a
 // dependent of a not-applicable question is itself not applicable.
 
-export const ONBOARDING_FORM_VERSION = "2026-10-26-v1";
+// Released versions. A version is immutable once any database holds it.
+//   v1  the wording the first deployed application shows (EIN-01B). Also the only version
+//       bound to legacy five-argument callers, which cannot confirm a catalog.
+//   v2  v1 plus the bank identification facts (EIN-01C). Declarations, questions and rules
+//       are unchanged; nothing about the applicant's legal declarations was reworded.
+export const FORM_VERSION_2026_10_26_V1 = "2026-10-26-v1";
+export const FORM_VERSION_2026_10_26_V2 = "2026-10-26-v2";
+
+/** The version the applicant UI renders and the submission records. */
+export const ONBOARDING_FORM_VERSION = FORM_VERSION_2026_10_26_V2;
 
 export type CatalogOption = { value: string; label: string };
 
@@ -37,10 +46,12 @@ export type CatalogRule =
 export type CatalogField = {
   id: string;
   label: string;
-  type: "text" | "date" | "boolean" | "integer" | "enum";
+  type: "text" | "date" | "timestamp" | "boolean" | "integer" | "enum";
   kind?: "derived";
   required?: boolean;
   hint?: string;
+  /** Wording for "nothing recorded" on a field that can legitimately be empty (e.g. a BIC the directory does not publish). */
+  empty_label?: string;
   group?: string;
   sensitivity?: "financial" | "identifier";
   source: { table: "applicant" | "profile"; column: string };
@@ -529,9 +540,124 @@ export const FORM_CATALOG_2026_10_26_V1: FormCatalog = {
   ],
 };
 
-// Released versions, newest last. The seed migration of each version carries
-// its catalog; `legacyBound` marks the version whose wording equals what the
-// already-deployed application (which cannot confirm a catalog) shows.
+// ---------------------------------------------------------------------------------------
+// 2026-10-26-v2: v1 + the bank identification facts (EIN-01C)
+// ---------------------------------------------------------------------------------------
+// What BANK-02 shows in the bank step ("Bank", "BIC", the not-found and foreign-IBAN notices)
+// as recorded facts, distinguishing four situations:
+//   identified       lookup_status = identified: bank code, name and BIC (or "Nicht
+//                    veröffentlicht" when the directory publishes no BIC)
+//   bank not found   lookup_status = not_found
+//   not applicable   lookup_status = not_applicable (non-German IBAN)
+//   not recorded     lookup_status absent: no identification is stored (nothing is invented
+//                    and nothing is looked up later)
+// Every value is COPIED from the stored identification of the submitted IBAN, together with
+// the directory edition, source, time and origin it was determined with. The origin only
+// states how the identification came to be; it never claims the applicant read it.
+
+const BANK_LOOKUP_IDENTIFIED: CatalogRule = { field: "bank.lookup_status", eq: "identified" };
+const BANK_LOOKUP_RECORDED: CatalogRule = { field: "bank.lookup_status", answered: true };
+
+const BANK_IDENTIFICATION_FIELDS: CatalogField[] = [
+  {
+    id: "bank.lookup_status",
+    kind: "derived",
+    label: "Bankermittlung (automatisch aus der IBAN ermittelt, nicht erfragt)",
+    type: "enum",
+    source: { table: "profile", column: "bank_lookup_status" },
+    options: [
+      { value: "identified", label: "Bank erkannt" },
+      { value: "not_found", label: "Bank nicht automatisch erkannt" },
+      { value: "not_applicable", label: "Nicht ermittelt (nur für deutsche IBANs)" },
+    ],
+    empty_label: "nicht erfasst",
+  },
+  {
+    id: "bank.bank_code",
+    kind: "derived",
+    label: "Bankleitzahl",
+    type: "text",
+    source: { table: "profile", column: "bank_code" },
+    applies_when: BANK_LOOKUP_IDENTIFIED,
+  },
+  {
+    id: "bank.bank_name",
+    kind: "derived",
+    label: "Bank",
+    type: "text",
+    source: { table: "profile", column: "bank_name" },
+    applies_when: BANK_LOOKUP_IDENTIFIED,
+  },
+  {
+    id: "bank.bic",
+    kind: "derived",
+    label: "BIC",
+    type: "text",
+    source: { table: "profile", column: "bic" },
+    applies_when: BANK_LOOKUP_IDENTIFIED,
+    empty_label: "Nicht veröffentlicht",
+  },
+  {
+    id: "bank.lookup_source",
+    kind: "derived",
+    label: "Quelle der Bankermittlung",
+    type: "enum",
+    source: { table: "profile", column: "bank_lookup_source" },
+    applies_when: BANK_LOOKUP_RECORDED,
+    options: [{ value: "bundesbank_blz", label: "Deutsche Bundesbank, Bankleitzahlendatei" }],
+  },
+  {
+    id: "bank.directory_version",
+    kind: "derived",
+    label: "Stand des Bankverzeichnisses (gültig ab)",
+    type: "text",
+    source: { table: "profile", column: "bank_directory_version" },
+    applies_when: BANK_LOOKUP_RECORDED,
+  },
+  {
+    id: "bank.identified_at",
+    kind: "derived",
+    label: "Bank ermittelt am",
+    type: "timestamp",
+    source: { table: "profile", column: "bank_identified_at" },
+    applies_when: BANK_LOOKUP_RECORDED,
+  },
+  {
+    id: "bank.identification_origin",
+    kind: "derived",
+    label: "Art der Ermittlung",
+    type: "enum",
+    source: { table: "profile", column: "bank_identification_origin" },
+    applies_when: BANK_LOOKUP_RECORDED,
+    options: [
+      // Approved technical labels (provenance only, never proof that the applicant read the value).
+      { value: "applicant_step", label: "Beim Speichern der Bankangaben ermittelt" },
+      { value: "derived_at_submission", label: "Bei der Einreichung aus der gespeicherten IBAN ermittelt" },
+    ],
+    empty_label: "nicht erfasst",
+  },
+];
+
+function buildCatalogV2(): FormCatalog {
+  const catalog = structuredClone(FORM_CATALOG_2026_10_26_V1);
+  const bankSection = catalog.sections.find((section) => section.id === "bank_tax");
+  const ibanIndex = bankSection?.fields.findIndex((field) => field.id === "bank.iban") ?? -1;
+  if (!bankSection || ibanIndex < 0) {
+    throw new Error("form catalog v1 has no bank.iban field to attach the bank identification to");
+  }
+  bankSection.fields.splice(ibanIndex + 1, 0, ...BANK_IDENTIFICATION_FIELDS);
+  return catalog;
+}
+
+export const FORM_CATALOG_2026_10_26_V2: FormCatalog = buildCatalogV2();
+
+/** The catalog the applicant UI renders and the submission records. */
+export const CURRENT_FORM_CATALOG: FormCatalog = FORM_CATALOG_2026_10_26_V2;
+
+// Released versions, newest last. The seed migration of each version carries its catalog;
+// `legacyBound` marks the version whose wording equals what the first deployed application
+// (which cannot confirm a catalog) shows. Exactly one version is legacy-bound.
 export const RELEASED_FORM_CATALOGS: { version: string; catalog: FormCatalog; legacyBound: boolean }[] = [
-  { version: ONBOARDING_FORM_VERSION, catalog: FORM_CATALOG_2026_10_26_V1, legacyBound: true },
+  { version: FORM_VERSION_2026_10_26_V1, catalog: FORM_CATALOG_2026_10_26_V1, legacyBound: true },
+  { version: FORM_VERSION_2026_10_26_V2, catalog: FORM_CATALOG_2026_10_26_V2, legacyBound: false },
 ];

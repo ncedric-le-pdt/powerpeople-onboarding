@@ -24,7 +24,10 @@ import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../
 import { insertPipelineReadyInboundRow } from "../../helpers/zvoove-inbound-fixtures";
 import {
   FORM_CATALOG_2026_10_26_V1,
-  ONBOARDING_FORM_VERSION,
+  // This suite is the EIN-01B contract and runs against catalog v1 - the legacy-bound version,
+  // which must stay valid and submittable after later versions exist. The current version
+  // (bank evidence) is covered by submission-bank-evidence.test.ts.
+  FORM_VERSION_2026_10_26_V1 as ONBOARDING_FORM_VERSION,
   type CatalogField,
 } from "@/lib/onboarding/form-catalog";
 import { catalogCanonicalText, catalogSha256 } from "@/lib/onboarding/form-catalog-hash";
@@ -185,7 +188,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submission snapshot (EIN-01B)", ()
   describe("onboarding_form_versions", () => {
     test("the seeded row equals the TypeScript catalog byte for byte, and its hash is the canonical-JSON SHA-256", async () => {
       const { rows } = await pool.query(
-        "select form_version, catalog_canonical, catalog, catalog_jcs_sha256, legacy_bound from public.onboarding_form_versions",
+        "select form_version, catalog_canonical, catalog, catalog_jcs_sha256, legacy_bound from public.onboarding_form_versions where form_version = $1",
+        [ONBOARDING_FORM_VERSION],
       );
       expect(rows).toHaveLength(1);
       const row = rows[0];

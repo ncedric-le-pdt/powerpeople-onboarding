@@ -37,8 +37,12 @@ import {
   INSURANCE_TYPE_OPTIONS,
   INSURANCE_STATUS_OPTIONS,
 } from "@/lib/onboarding/additional-info-options";
-import type { SubmitReviewPayload } from "@/lib/onboarding/review-schema";
+import { FORM_OUTDATED_MESSAGE, REVIEW_OUTDATED_MESSAGE, type SubmitReviewPayload } from "@/lib/onboarding/review-schema";
 import { maskTrailing4 } from "@/lib/utils/masking";
+import { effectiveBankFacts, resolveBankView } from "@/lib/bank/resolve";
+import { reviewedBankFingerprints, type ReviewedBankFingerprints } from "@/lib/applicants/review-fingerprint";
+import { ensureBankIdentification } from "@/lib/bank/ensure-identification";
+import { bankNameLabel, bicLabel } from "@/lib/bank/types";
 
 const GENERIC_ERROR_MESSAGE =
   "Die Angaben konnten nicht gespeichert werden. Bitte versuchen Sie es erneut.";
@@ -103,6 +107,14 @@ export type ReviewDraft = {
    * submit_applicant_onboarding (P0004, hint bank_details_invalid).
    */
   bankNeedsAttention: boolean;
+  /**
+   * EIN-01C: fingerprints of the bank information THIS page shows (holder + IBAN, bank facts).
+   * They travel to the browser and back with "Absenden"; the submit RPC refuses when the stored
+   * state no longer matches, so bank information that changed after this page was rendered is
+   * never recorded next to the applicant's confirmation of the old information. Hashes only -
+   * no IBAN, name or BIC.
+   */
+  reviewedBank: ReviewedBankFingerprints;
 };
 
 // ---------------------------------------------------------------------
@@ -338,6 +350,19 @@ function buildEmploymentSection(draft: EmploymentDraft, resumeTokenId: string): 
 }
 
 function buildBankDetailsSection(draft: BankDetailsDraft, resumeTokenId: string): ReviewSection {
+  // The bank behind the IBAN, exactly as the bank step showed it (BANK-02): the stored
+  // identification when there is one, derived live for an IBAN saved before BANK-02. Shown so
+  // the applicant sees what the bank facts of their submission are; nothing is invented, and
+  // an unknown bank or a foreign IBAN is stated as such. No row without a valid IBAN.
+  const bankView = resolveBankView(draft.iban, draft.bankIdentification);
+  const bankRows: ReviewDisplayRow[] =
+    bankView.state === "none"
+      ? []
+      : [
+          { label: "Bank", value: bankNameLabel(bankView) },
+          { label: "BIC", value: bicLabel(bankView) },
+        ];
+
   return {
     id: "bank-tax",
     title: "Bank- und Steuerangaben",
@@ -345,6 +370,7 @@ function buildBankDetailsSection(draft: BankDetailsDraft, resumeTokenId: string)
     rows: [
       { label: "Kontoinhaber", value: displayValue(draft.accountHolder) },
       { label: "IBAN", value: maskTrailing4(draft.iban) },
+      ...bankRows,
       { label: "Steuer-ID", value: maskTrailing4(draft.taxId) },
       {
         label: "Sozialversicherungsnummer",
@@ -566,6 +592,11 @@ export async function loadReviewDraft(
       employmentNeedsRevisitToday(employment, berlinToday()),
     bankNeedsAttention:
       applicantState.status === "in_progress" && bankDetailsNeedAttention(bankDetails),
+    reviewedBank: reviewedBankFingerprints({
+      accountHolder: bankDetails.accountHolder,
+      iban: bankDetails.iban,
+      bank: effectiveBankFacts(bankDetails.iban, bankDetails.bankIdentification),
+    }),
   };
 }
 
@@ -577,7 +608,31 @@ export type SubmitApplicantOnboardingResult =
   | { success: true; status: string; submittedAt: string | null }
   | { success: false; error: string; code?: SubmitRefusalCode };
 
-export type SubmitRefusalCode = "employment_needs_attention" | "bank_details_need_attention";
+export type SubmitRefusalCode =
+  | "employment_needs_attention"
+  | "bank_details_need_attention"
+  // The questionnaire changed between rendering the Review page and submitting it, or the
+  // page was rendered for a catalog this server no longer serves: reload and confirm again.
+  | "form_outdated"
+  // The bank information (holder, IBAN, bank facts) changed after this Review page was
+  // rendered: nothing was submitted; the reloaded page shows the current information.
+  | "review_outdated";
+
+export { FORM_OUTDATED_MESSAGE, REVIEW_OUTDATED_MESSAGE };
+
+/**
+ * What a submission proves about the form it was made with. All three values are produced or
+ * verified on the server: the catalog hash is the server's own, the session id comes from the
+ * URL after the resume-token cookie was verified. The database re-checks each of them.
+ */
+export type SubmissionFormEvidence = {
+  formVersion: string;
+  catalogSha256: string;
+  /** The verified resumeTokenId (public lookup id) of the session that is submitting. */
+  sessionResumeTokenId: string;
+  /** Fingerprints of the bank information the Review page showed (echoed by the browser, checked by the database). */
+  reviewedBank: ReviewedBankFingerprints;
+};
 
 // BANK-01: submit_applicant_onboarding refuses a first submission with
 // P0004 (hint bank_details_invalid) when the stored account holder is blank
@@ -594,30 +649,49 @@ export const EMPLOYMENT_NEEDS_ATTENTION_MESSAGE =
   "Bitte prüfen und aktualisieren Sie zuerst Ihre Angaben zur Beschäftigung.";
 
 /**
- * Calls the submit_applicant_onboarding RPC, which performs all
- * completeness/declaration validation and the atomic status transition
- * server-side (see the migration for the exact rules). On success,
- * reloads only status/submitted_at — never the applicant id, email, or
+ * Calls the strict submit_applicant_onboarding_v2 RPC (EIN-01B/C), which performs all
+ * completeness/declaration validation, verifies the catalog hash and the submitting session,
+ * writes the immutable submission snapshot and makes the atomic status transition in one
+ * transaction (see the migrations for the exact rules). Before that, a missing bank
+ * identification of a pre-BANK-02 draft is derived (best effort; it never blocks).
+ * On success, reloads only status/submitted_at — never the applicant id, email, or
  * declaration values — to build the returned result.
  */
 export async function submitApplicantOnboarding(
   applicantId: string,
   payload: SubmitReviewPayload,
+  evidence: SubmissionFormEvidence,
 ): Promise<SubmitApplicantOnboardingResult> {
   const supabase = createAdminClient();
 
-  const { error: rpcError } = await supabase.rpc("submit_applicant_onboarding", {
+  await ensureBankIdentification(applicantId);
+
+  const { error: rpcError } = await supabase.rpc("submit_applicant_onboarding_v2", {
     p_applicant_id: applicantId,
     p_information_correct: payload.informationCorrect,
     p_privacy_notice_acknowledged: payload.privacyNoticeAcknowledged,
     p_document_authenticity_confirmed: payload.documentAuthenticityConfirmed,
     p_privacy_notice_version: payload.privacyNoticeVersion,
+    p_form_version: evidence.formVersion,
+    p_catalog_sha256: evidence.catalogSha256,
+    p_session_resume_token_id: evidence.sessionResumeTokenId,
+    p_reviewed_account_sha256: evidence.reviewedBank.accountSha256,
+    p_reviewed_bank_sha256: evidence.reviewedBank.bankSha256,
   });
 
   if (rpcError) {
     console.error("Failed to submit applicant onboarding", {
       code: rpcError.code ?? "UNKNOWN",
+      ...(rpcError.hint ? { hint: rpcError.hint } : {}),
     });
+    // The bank information changed after the Review page was rendered: nothing was written.
+    if (rpcError.code === "P0003" && rpcError.hint === "review_outdated") {
+      return { success: false, error: REVIEW_OUTDATED_MESSAGE, code: "review_outdated" };
+    }
+    // The database refused the catalog the browser proved: nothing was written.
+    if (rpcError.code === "P0004" && (rpcError.hint === "catalog_mismatch" || rpcError.hint === "privacy_version_mismatch")) {
+      return { success: false, error: FORM_OUTDATED_MESSAGE, code: "form_outdated" };
+    }
     if (
       rpcError.code === "P0008" &&
       (rpcError.hint === "employment_incomplete" || rpcError.hint === "employment_revisit")

@@ -1,0 +1,5 @@
+7a8,9
+>     -- No identification: nothing can have an origin.
+>     new.bank_identification_origin := null;
+18a21
+>     new.bank_identification_origin := null;

@@ -1,0 +1,6 @@
+26c26,28
+<     bank_identified_at = case when p_bank_lookup_status is null then null else now() end
+---
+>     bank_identified_at = case when p_bank_lookup_status is null then null else now() end,
+>     -- EIN-01C: determined as part of saving the bank step.
+>     bank_identification_origin = case when p_bank_lookup_status is null then null else 'applicant_step' end

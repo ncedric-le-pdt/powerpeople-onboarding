@@ -9,7 +9,7 @@ import {
   createReviewSchema,
   type ReviewFormValues,
 } from "@/lib/onboarding/review-schema";
-import { PRIVACY_NOTICE_URL } from "@/lib/config/onboarding-legal";
+import { CURRENT_FORM_CATALOG, type CatalogDeclaration } from "@/lib/onboarding/form-catalog";
 import { submitReviewAction } from "@/app/onboarding/[resumeTokenId]/review/actions";
 import { createDocumentDownloadUrlAction } from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import type { ReviewDraft } from "@/lib/applicants/review-service";
@@ -50,7 +50,34 @@ export type ReviewFormDraft = Omit<ReviewDraft, "documents"> & {
 type ReviewFormProps = {
   resumeTokenId: string;
   draft: ReviewFormDraft;
+  /**
+   * The questionnaire catalog this page was rendered from, computed on the server
+   * when the page was built. It is sent back with the submission so that a
+   * deployment between "page shown" and "Absenden" can never record a catalog
+   * version other than the one the applicant is looking at.
+   */
+  formCatalog: { version: string; sha256: string };
 };
+
+// The three confirmations are rendered from the versioned catalog (the same text the
+// submission snapshot records); this maps each catalog declaration to its form field.
+const DECLARATION_FIELD: Record<string, keyof ReviewFormValues> = {
+  "declaration.information_correct": "informationCorrect",
+  "declaration.document_authenticity": "documentAuthenticityConfirmed",
+  "declaration.privacy_notice": "privacyNoticeAcknowledged",
+};
+
+function declarationLabel(declaration: CatalogDeclaration): ReactNode {
+  return declaration.wording_segments.map((segment, index) =>
+    "t" in segment ? (
+      <span key={index}>{segment.t}</span>
+    ) : (
+      <LegalLink key={index} href={segment.href}>
+        {segment.link}
+      </LegalLink>
+    ),
+  );
+}
 
 // Same literal string used by submitReviewAction (Ticket 5.9.3) — see
 // that ticket's report for why it differs from the codebase's usual
@@ -229,7 +256,7 @@ function DocumentRequirementSummary({
   );
 }
 
-export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
+export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
   // T6: set when the database refused the submission because the stored
@@ -294,8 +321,21 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
     setServerError(null);
     setEmploymentRefused(null);
     setBankRefused(null);
-    const result = await submitReviewAction(resumeTokenId, values);
+    const result = await submitReviewAction(resumeTokenId, values, {
+      formVersion: formCatalog.version,
+      catalogSha256: formCatalog.sha256,
+      // What this page showed about the bank; the database refuses if it changed since.
+      reviewedAccountSha256: draft.reviewedBank.accountSha256,
+      reviewedBankSha256: draft.reviewedBank.bankSha256,
+    });
     if (!result.success) {
+      if (result.code === "form_outdated" || result.code === "review_outdated") {
+        // The form (or the bank information) changed since this page was loaded: reload so the
+        // applicant sees - and confirms - what is current before submitting.
+        setServerError(result.error);
+        router.refresh();
+        return;
+      }
       if (result.code === "bank_details_need_attention") {
         setBankRefused(result.error);
         // Re-derive bankNeedsAttention from the database, like the
@@ -401,12 +441,38 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
     (requirement) => requirement.openForPostSubmissionReupload,
   );
 
-  const privacyLabel = (
-    <>
-      Ich habe die <LegalLink href={PRIVACY_NOTICE_URL}>Datenschutzerklärung</LegalLink> gemäß DSGVO
-      gelesen und stimme der Verarbeitung meiner personenbezogenen Daten zu.
-    </>
+  // The confirmations the applicant is shown: exactly the declarations of the catalog version
+  // this page was rendered for, in catalog order. One that only applies with an uploaded
+  // document is shown only then (the server decides the same way when it records the answer).
+  const presentedDeclarations = CURRENT_FORM_CATALOG.declarations.filter(
+    (declaration) => declaration.presented_when === "always" || draft.hasQualifyingDocument,
   );
+
+  function renderDeclaration(declaration: CatalogDeclaration) {
+    const field = DECLARATION_FIELD[declaration.id];
+    const checkbox = (
+      <DeclarationField
+        key={declaration.id}
+        id={field}
+        label={declarationLabel(declaration)}
+        error={errors[field]?.message}
+        disabled={isSubmitting}
+        registration={register(field)}
+      />
+    );
+    if (!declaration.group_heading) {
+      return checkbox;
+    }
+    return (
+      <section key={declaration.id} className="flex flex-col gap-4 rounded-xl border border-brand-border p-4 sm:p-5">
+        <div>
+          <h2 className="text-base font-semibold text-brand-charcoal">{declaration.group_heading}</h2>
+          {declaration.group_help && <p className="mt-1 text-sm text-brand-muted">{declaration.group_help}</p>}
+        </div>
+        {checkbox}
+      </section>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -602,40 +668,7 @@ export function ReviewForm({ resumeTokenId, draft }: ReviewFormProps) {
 
       {!isReadOnly && (
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-5">
-          <DeclarationField
-            id="informationCorrect"
-            label="Ich bestätige, dass meine Angaben vollständig und richtig sind."
-            error={errors.informationCorrect?.message}
-            disabled={isSubmitting}
-            registration={register("informationCorrect")}
-          />
-
-          {draft.hasQualifyingDocument && (
-            <DeclarationField
-              id="documentAuthenticityConfirmed"
-              label="Ich bestätige, dass die von mir hochgeladenen Dokumente vollständig und unverfälscht sind."
-              error={errors.documentAuthenticityConfirmed?.message}
-              disabled={isSubmitting}
-              registration={register("documentAuthenticityConfirmed")}
-            />
-          )}
-
-          <section className="flex flex-col gap-4 rounded-xl border border-brand-border p-4 sm:p-5">
-            <div>
-              <h2 className="text-base font-semibold text-brand-charcoal">Datenschutz</h2>
-              <p className="mt-1 text-sm text-brand-muted">
-                Bitte lies und bestätige die folgende Erklärung.
-              </p>
-            </div>
-
-            <DeclarationField
-              id="privacyNoticeAcknowledged"
-              label={privacyLabel}
-              error={errors.privacyNoticeAcknowledged?.message}
-              disabled={isSubmitting}
-              registration={register("privacyNoticeAcknowledged")}
-            />
-          </section>
+          {presentedDeclarations.map(renderDeclaration)}
 
           {serverError && (
             <p role="alert" className="text-sm text-red-600">

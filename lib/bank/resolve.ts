@@ -2,7 +2,13 @@ import "server-only";
 import { normalizeIban } from "@/lib/utils/iban";
 import { identifyBankFromIban } from "@/lib/bank/directory";
 import { classifyIbanForBankLookup } from "@/lib/bank/iban-bank-code";
-import type { BankIdentification, BankLookupResponse, BankView, StoredBankIdentification } from "@/lib/bank/types";
+import type {
+  BankIdentification,
+  BankLookupResponse,
+  BankLookupStatus,
+  BankView,
+  StoredBankIdentification,
+} from "@/lib/bank/types";
 
 /**
  * Columns for update_bank_details / set_bank_identification, derived from a
@@ -79,6 +85,34 @@ export function resolveBankView(iban: string | null, stored: StoredBankIdentific
     case "not_applicable":
       return { state: "not_applicable" };
   }
+}
+
+/**
+ * The bank facts a screen shows for an IBAN, in the shape the database stores them (status,
+ * bank name, BIC; name and BIC only for an identified bank): the stored identification when it
+ * still describes the IBAN, otherwise derived live from the directory (a draft saved before
+ * BANK-02), otherwise nothing (`status: null`). Used to fingerprint what the Review page showed.
+ */
+export function effectiveBankFacts(
+  iban: string | null,
+  stored: StoredBankIdentification | null,
+): { status: BankLookupStatus | null; bankName: string | null; bic: string | null } {
+  const from = (identification: {
+    status: BankLookupStatus;
+    bankName?: string | null;
+    bic?: string | null;
+  }) => ({
+    status: identification.status,
+    bankName: identification.status === "identified" ? (identification.bankName ?? null) : null,
+    bic: identification.status === "identified" ? (identification.bic ?? null) : null,
+  });
+
+  if (stored && stored.status !== null && isIdentificationBoundToIban(iban, stored)) {
+    return from({ status: stored.status, bankName: stored.bankName, bic: stored.bic });
+  }
+  const live = identifyBankFromIban(iban);
+  if (!live) return { status: null, bankName: null, bic: null };
+  return from(live.status === "identified" ? live : { status: live.status });
 }
 
 /**

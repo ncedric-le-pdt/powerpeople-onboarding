@@ -68,3 +68,16 @@ export function toSubmitReviewPayload(
     privacyNoticeVersion: PRIVACY_NOTICE_VERSION,
   };
 }
+
+// EIN-01C: shown when the form the applicant is looking at is not the one this server
+// records. Nothing was submitted; reloading shows (and re-asks for) the current wording.
+// Lives here (client-safe) so the Review form and its tests can use it; review-service.ts
+// re-exports it for the server side.
+export const FORM_OUTDATED_MESSAGE =
+  "Das Formular wurde aktualisiert. Bitte laden Sie die Seite neu und bestätigen Sie Ihre Angaben erneut.";
+
+// EIN-01C: shown when the bank information (account holder, IBAN, bank facts) changed after the
+// Review page was rendered. Nothing was submitted; the reloaded page shows the current
+// information, which the applicant then confirms.
+export const REVIEW_OUTDATED_MESSAGE =
+  "Ihre Bankangaben haben sich seit dem Laden dieser Seite geändert. Bitte prüfen Sie die Angaben erneut und senden Sie sie dann ab.";
