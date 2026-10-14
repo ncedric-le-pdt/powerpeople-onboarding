@@ -40,6 +40,7 @@ type Tables = {
   applicant_profiles: { data: unknown; error: { code?: string } | null };
   applicant_zvoove_export_attempts: { data: unknown; error: { code?: string } | null };
   applicant_zvoove_document_exports: { data: unknown; error: { code?: string } | null };
+  applicant_zvoove_document_export_sources: { data: unknown; error: { code?: string } | null };
   applicant_documents: { data: unknown; error: { code?: string } | null };
   office_users: { data: unknown; error: { code?: string } | null };
 };
@@ -134,10 +135,63 @@ describe("getOfficeApplicantZvooveExportHistory", () => {
     const [attempt] = await getOfficeApplicantZvooveExportHistory(APPLICANT_ID, "Mannheim");
 
     expect(attempt.documents.map((d) => d.documentTypeLabel)).toEqual([
-      "Aufenthaltstitel – Vorderseite",
+      "Aufenthaltstitel – Vorseite",
       "Aufenthaltstitel – Rückseite",
       "Aufenthaltstitel",
     ]);
+  });
+
+  test("one combined Vorseite + Rückseite export is labelled as the pair, once", async () => {
+    mockTables({
+      applicant_profiles: IN_BRANCH,
+      applicant_zvoove_export_attempts: {
+        data: [
+          {
+            id: "att-1",
+            applicant_id: APPLICANT_ID,
+            created_at: "2026-10-12T12:24:48Z",
+            resolved_at: "2026-10-12T12:25:07Z",
+            status: "success",
+            scope: "documents_only",
+            personalnummer: "100007136",
+            error_code: null,
+            attempted_fields: [],
+            initiated_by: null,
+          },
+        ],
+        error: null,
+      },
+      applicant_zvoove_document_exports: {
+        data: [
+          {
+            id: "e1",
+            export_attempt_id: "att-1",
+            applicant_document_id: "d-front",
+            sha256_checksum: "k".repeat(64),
+            resolved_resource_type: "candidate",
+            resolved_resource_id: "100007136",
+            document_route: "AE",
+            status: "success",
+            error_code: null,
+            error_http_status: null,
+            created_at: "2026-10-12T12:25:05Z",
+          },
+        ],
+        error: null,
+      },
+      applicant_zvoove_document_export_sources: {
+        data: [
+          { anchor_document_id: "d-front", combined_checksum: "k".repeat(64), resolved_resource_type: "candidate", resolved_resource_id: "100007136", document_route: "AE" },
+        ],
+        error: null,
+      },
+      applicant_documents: { data: [{ id: "d-front", document_type: "residence_permit", side: "front" }], error: null },
+      office_users: { data: [], error: null },
+    });
+
+    const [attempt] = await getOfficeApplicantZvooveExportHistory(APPLICANT_ID, "Mannheim");
+
+    expect(attempt.documents.map((d) => d.documentTypeLabel)).toEqual(["Aufenthaltstitel – Vorseite + Rückseite"]);
   });
 
   test("maps attempts and their document exports, resolving document_type to its German label", async () => {

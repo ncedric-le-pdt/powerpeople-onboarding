@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { exportApplicantDocumentsToZvooveAction } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import { useApplicantExportState } from "@/components/office/applicant-export-state";
-import { isDocumentTransferable, type DocumentExportState, type DocumentExportStates } from "@/lib/office/document-export-state";
+import { describePairHolds, isDocumentTransferable, type DocumentExportState, type DocumentExportStates } from "@/lib/office/document-export-state";
 import type { OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import type { OfficeZvooveDocumentExportResult } from "@/lib/office/zvoove-export-service";
@@ -112,6 +112,19 @@ export function DocumentExportControls({ applicantId, documents, exportStates, w
 
   const isExported = workflowStatus === "exported" || applicantExported;
 
+  // A verified Vorseite/Rückseite waits for its other side: the pair is sent
+  // as one PDF, never one side alone.
+  const pairHolds = describePairHolds(
+    documents.map((document) => ({
+      requirementId: document.requirementId,
+      documentType: document.documentType,
+      documentId: document.documentId,
+      status: document.documentId ? (reviewedStatus[document.documentId] ?? document.status) : document.status,
+      side: document.side,
+    })),
+  );
+  const heldDocumentIds = new Set(pairHolds.flatMap((hold) => hold.heldDocumentIds));
+
   const transferableCount =
     exportStates === null
       ? 0
@@ -124,11 +137,23 @@ export function DocumentExportControls({ applicantId, documents, exportStates, w
             reviewStatus: reviewedStatus[document.documentId] ?? document.status,
             exportState,
             resourceType: exportStates.resourceType,
+            heldForPair: heldDocumentIds.has(document.documentId),
           });
         }).length;
 
+  const holdNotice =
+    pairHolds.length > 0 ? (
+      <ul data-testid="pair-hold-notice" className="mb-4 flex flex-col gap-1 text-sm text-orange-700">
+        {pairHolds.map((hold) => (
+          <li key={hold.documentTypeLabel}>
+            {hold.documentTypeLabel} wird erst als ein PDF an zvoove übertragen, wenn Vorseite und Rückseite geprüft sind: {hold.reasons.join(", ")}.
+          </li>
+        ))}
+      </ul>
+    ) : null;
+
   if (!isExported || (transferableCount === 0 && display === null)) {
-    return null;
+    return holdNotice;
   }
 
   async function handleClick() {
@@ -155,6 +180,7 @@ export function DocumentExportControls({ applicantId, documents, exportStates, w
 
   return (
     <div className="mb-4 flex flex-col items-start gap-1.5">
+      {holdNotice}
       {transferableCount > 0 && (
         <Button type="button" onClick={handleClick} disabled={isSubmitting}>
           {isSubmitting ? "Wird an zvoove übertragen…" : "Neue Dokumente an zvoove übertragen"}

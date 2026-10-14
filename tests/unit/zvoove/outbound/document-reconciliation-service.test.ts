@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 
 import { createHash } from "node:crypto";
 import { attestDocumentAbsent, reconcileUncertainDocumentExport } from "@/lib/zvoove/outbound/document-reconciliation-service";
+import { combinedEvidenceChecksum, combinePermitFilesToPdf } from "@/lib/zvoove/outbound/combined-permit-pdf";
 import { acquireExportClaim, finalizeExportAttempt, reconcileExportLink } from "@/lib/zvoove/outbound/export-claim-rpc";
 import { resolvePersonalnummerIdentity } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
 import { downloadDocumentBytes, loadStoredDocument } from "@/lib/zvoove/outbound/document-bytes";
@@ -15,6 +16,10 @@ import {
 } from "@/lib/zvoove/outbound/document-export-rpc";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart, zvoovePut } from "@/lib/zvoove/http-client";
 
+vi.mock("@/lib/zvoove/outbound/combined-permit-pdf", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zvoove/outbound/combined-permit-pdf")>()),
+  combinePermitFilesToPdf: vi.fn(),
+}));
 vi.mock("@/lib/zvoove/outbound/export-claim-rpc", () => ({
   acquireExportClaim: vi.fn(),
   finalizeExportAttempt: vi.fn(),
@@ -384,5 +389,107 @@ describe("reconcileUncertainDocumentExport — authorization and concurrency", (
   test("a blank note is refused before the claim is even acquired", async () => {
     expect(await reconcileUncertainDocumentExport({ ...ARGS, note: "   " })).toEqual({ status: "failed", errorCode: "unexpected_error" });
     expect(mockAcquire).not.toHaveBeenCalled();
+  });
+});
+
+describe("reconcileUncertainDocumentExport — a combined front + back PDF", () => {
+  const FRONT_BYTES = Buffer.from("front-scan");
+  const BACK_BYTES = Buffer.from("back-scan");
+  const COMBINED = Buffer.from("combined-pdf-bytes");
+  const sha = (buffer: Buffer) => createHash("sha256").update(buffer).digest("hex");
+  const EVIDENCE_KEY = combinedEvidenceChecksum(sha(FRONT_BYTES), sha(BACK_BYTES));
+  const bytesOf: Record<string, Buffer> = { "doc-front": FRONT_BYTES, "doc-back": BACK_BYTES };
+
+  beforeEach(() => {
+    mockDocuments.mockResolvedValue([
+      { requirementId: "r1", documentType: "residence_permit", isRequired: true, documentId: "doc-front", status: "verified", side: "front" },
+      { requirementId: "r1", documentType: "residence_permit", isRequired: true, documentId: "doc-back", status: "verified", side: "back" },
+    ]);
+    mockLoadStored.mockImplementation(async (_applicant: string, documentId: string) => ({
+      storagePath: documentId,
+      mimeType: "application/pdf",
+      originalFilename: "x.pdf",
+      fileSize: bytesOf[documentId].length,
+    }));
+    mockDownload.mockImplementation(async (path: string) => bytesOf[path]);
+    vi.mocked(combinePermitFilesToPdf).mockResolvedValue(COMBINED);
+    mockFindSettled.mockImplementation(async (key) => (key.applicantDocumentId === "doc-front" && key.sha256Checksum === EVIDENCE_KEY ? uncertainRow() : null));
+  });
+
+  test.each(["doc-front", "doc-back"])("recovery started from %s settles the pair's row, anchored on the front with the combined key", async (documentId) => {
+    remoteFiles({ 2: COMBINED });
+    mockResolve.mockResolvedValue({ resolved: true, resolution: "adopted" });
+
+    const result = await reconcileUncertainDocumentExport({ ...ARGS, documentId });
+
+    expect(result).toEqual({ status: "adopted_existing", documentId });
+    expect(mockResolve).toHaveBeenCalledWith(
+      expect.objectContaining({ applicantDocumentId: "doc-front", sha256Checksum: EVIDENCE_KEY, documentRoute: "AE", outcome: "adopted_existing" }),
+    );
+    neverWritesToZvoove();
+  });
+
+  test("the copy in Zvoove is searched by the bytes of the COMBINED PDF, not by either side's bytes", async () => {
+    // the front file alone is in Zvoove: that is not the combined upload
+    remoteFiles({ 1: FRONT_BYTES });
+
+    const result = await reconcileUncertainDocumentExport({ ...ARGS, documentId: "doc-front" });
+
+    expect(result).toEqual({ status: "no_match_found" });
+    expect(mockResolve).not.toHaveBeenCalled();
+  });
+
+  test("an attestation releases the combined row for a retry (still never uploads by itself)", async () => {
+    remoteFiles({});
+
+    const result = await attestDocumentAbsent({ ...ARGS, documentId: "doc-back" });
+
+    expect(result).toEqual({ status: "released", documentId: "doc-back" });
+    expect(mockResolve).toHaveBeenCalledWith(expect.objectContaining({ outcome: "attested_absent", applicantDocumentId: "doc-front", sha256Checksum: EVIDENCE_KEY }));
+    neverWritesToZvoove();
+  });
+
+  test("a pair that is no longer complete (the back is not verified) is not reconcilable", async () => {
+    mockDocuments.mockResolvedValue([
+      { requirementId: "r1", documentType: "residence_permit", isRequired: true, documentId: "doc-front", status: "verified", side: "front" },
+      { requirementId: "r1", documentType: "residence_permit", isRequired: true, documentId: "doc-back", status: "uploaded", side: "back" },
+    ]);
+
+    const result = await reconcileUncertainDocumentExport({ ...ARGS, documentId: "doc-front" });
+
+    expect(result).toEqual({ status: "not_reconcilable" });
+    expect(mockResolve).not.toHaveBeenCalled();
+  });
+
+  test("a replaced side means the old uncertain row no longer matches: nothing is settled", async () => {
+    bytesOf["doc-back"] = Buffer.from("a different back scan");
+    try {
+      const result = await reconcileUncertainDocumentExport({ ...ARGS, documentId: "doc-front" });
+      expect(result).toEqual({ status: "not_reconcilable" });
+      expect(mockResolve).not.toHaveBeenCalled();
+    } finally {
+      bytesOf["doc-back"] = BACK_BYTES;
+    }
+  });
+
+  test("a side that cannot be merged is unclear, Zvoove is never queried", async () => {
+    vi.mocked(combinePermitFilesToPdf).mockRejectedValue(new Error("boom"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await reconcileUncertainDocumentExport({ ...ARGS, documentId: "doc-front" });
+
+    expect(result).toEqual({ status: "unclear", reason: "verification_incomplete" });
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  test("an uncertain single upload from before combined PDFs existed is still recoverable on its own", async () => {
+    mockFindSettled.mockImplementation(async (key) => (key.applicantDocumentId === "doc-back" && key.sha256Checksum === sha(BACK_BYTES) ? uncertainRow() : null));
+    remoteFiles({ 3: BACK_BYTES });
+    mockResolve.mockResolvedValue({ resolved: true, resolution: "adopted" });
+
+    const result = await reconcileUncertainDocumentExport({ ...ARGS, documentId: "doc-back" });
+
+    expect(result).toEqual({ status: "adopted_existing", documentId: "doc-back" });
+    expect(mockResolve).toHaveBeenCalledWith(expect.objectContaining({ applicantDocumentId: "doc-back", sha256Checksum: sha(BACK_BYTES) }));
   });
 });

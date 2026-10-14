@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { toPublicStorageUrl } from "@/lib/supabase/urls";
 import type { Branch } from "@/lib/data/branches";
 import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
+import { isSidedDocumentType, toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
 import { sendDocumentRejectionNotification } from "@/lib/applicants/reminder-service";
 
 const GENERIC_ERROR_MESSAGE = "Die Aktion konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut.";
@@ -271,6 +272,8 @@ export type OfficeDocumentHistoryItem = {
   verifiedAt: string | null;
   rejectedAt: string | null;
   rejectionReason: string | null;
+  /** Vorseite/Rückseite of a replaced permit file; null for every other document and for older unlabeled files. */
+  side?: DocumentSide | null;
 };
 
 type OfficeGetApplicantDocumentHistoryRpcRow = {
@@ -315,6 +318,11 @@ export async function getOfficeApplicantDocumentHistory(
   }
 
   const rows = (data ?? []) as OfficeGetApplicantDocumentHistoryRpcRow[];
+  const sideByDocumentId = await loadHistorySides(
+    supabase,
+    applicantId,
+    rows.filter((row) => isSidedDocumentType(row.document_type)).map((row) => row.document_id),
+  );
   // Retired document types (Ticket P1) never appear in Office, history
   // included.
   return rows.filter((row) => isActiveDocumentType(row.document_type)).map((row) => ({
@@ -327,7 +335,33 @@ export async function getOfficeApplicantDocumentHistory(
     verifiedAt: row.verified_at,
     rejectedAt: row.rejected_at,
     rejectionReason: row.rejection_reason,
+    side: sideByDocumentId.get(row.document_id) ?? null,
   }));
+}
+
+/**
+ * Display only: which side each replaced permit file was. The history RPC
+ * does not return it, so it is read with one plain, applicant-scoped
+ * select; any failure just means no side label is shown.
+ */
+async function loadHistorySides(
+  supabase: ReturnType<typeof createAdminClient>,
+  applicantId: string,
+  documentIds: string[],
+): Promise<Map<string, DocumentSide | null>> {
+  const result = new Map<string, DocumentSide | null>();
+  if (documentIds.length === 0) {
+    return result;
+  }
+  try {
+    const { data } = await supabase.from("applicant_documents").select("id, side").eq("applicant_id", applicantId).in("id", documentIds);
+    for (const row of data ?? []) {
+      result.set(row.id as string, toDocumentSide(row.side));
+    }
+  } catch {
+    // display-only enrichment
+  }
+  return result;
 }
 
 type OwnedOfficeDocumentRow = {

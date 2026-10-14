@@ -1,4 +1,4 @@
-import { DOCUMENT_SIDE_LABEL } from "@/lib/onboarding/document-sides";
+import { staffDocumentLabel } from "@/lib/onboarding/document-sides";
 import {
   GENDER_OPTIONS,
   MARITAL_STATUS_DISPLAY_OPTIONS,
@@ -136,7 +136,7 @@ const DOCUMENT_TYPE_LABELS = new Map(
 /** Falls back to the raw document_type for any type not in the current catalog (shouldn't happen, never hidden). */
 export function formatDocumentTypeLabel(documentType: string, side?: "front" | "back" | null): string {
   const label = DOCUMENT_TYPE_LABELS.get(documentType) ?? documentType;
-  return side ? `${label} – ${DOCUMENT_SIDE_LABEL[side]}` : label;
+  return staffDocumentLabel(label, side);
 }
 
 // Mirrors components/onboarding/document-upload-row.tsx's private

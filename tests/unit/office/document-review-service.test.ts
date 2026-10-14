@@ -326,8 +326,68 @@ describe("getOfficeApplicantDocumentHistory", () => {
         verifiedAt: null,
         rejectedAt: "2026-07-02T00:00:00Z",
         rejectionReason: "Falsches Dokument",
+        side: null,
       },
     ]);
+  });
+
+  test("a replaced permit file carries its Vorseite/Rückseite (read with one applicant-scoped select); other types do not trigger it", async () => {
+    const inMock = vi.fn().mockResolvedValue({ data: [{ id: "doc-front", side: "front" }, { id: "doc-old", side: null }], error: null });
+    Object.assign(tableSelectChain, { in: inMock });
+    const base = {
+      requirement_id: "req-ae",
+      status: "superseded",
+      original_filename: "old.png",
+      uploaded_at: "2026-07-01T00:00:00Z",
+      verified_at: null,
+      rejected_at: null,
+      rejection_reason: null,
+    };
+    rpcMock.mockResolvedValue({
+      data: [
+        { ...base, document_id: "doc-front", document_type: "residence_permit" },
+        { ...base, document_id: "doc-old", document_type: "residence_permit" },
+        { ...base, document_id: "doc-gb", requirement_id: "req-gb", document_type: "infection_protection_instruction" },
+      ],
+      error: null,
+    });
+
+    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID, "Mannheim");
+
+    expect(result.map((entry) => [entry.documentId, entry.side])).toEqual([
+      ["doc-front", "front"],
+      ["doc-old", null],
+      ["doc-gb", null],
+    ]);
+    expect(inMock).toHaveBeenCalledWith("id", ["doc-front", "doc-old"]);
+    expect(tableSelectChain.eq).toHaveBeenCalledWith("applicant_id", APPLICANT_ID);
+    Object.assign(tableSelectChain, { in: undefined });
+  });
+
+  test("when the side cannot be read the history is still returned, just without a side", async () => {
+    Object.assign(tableSelectChain, { in: vi.fn().mockRejectedValue(new Error("down")) });
+    rpcMock.mockResolvedValue({
+      data: [
+        {
+          document_id: "doc-front",
+          requirement_id: "req-ae",
+          document_type: "residence_permit",
+          status: "superseded",
+          original_filename: "old.png",
+          uploaded_at: "2026-07-01T00:00:00Z",
+          verified_at: null,
+          rejected_at: null,
+          rejection_reason: null,
+        },
+      ],
+      error: null,
+    });
+
+    const result = await getOfficeApplicantDocumentHistory(APPLICANT_ID, "Mannheim");
+
+    expect(result).toHaveLength(1);
+    expect(result[0].side).toBeNull();
+    Object.assign(tableSelectChain, { in: undefined });
   });
 
   test("Ticket P1: a historical identity_document version is never returned to Office", async () => {

@@ -5,6 +5,7 @@ import { getOfficeApplicantDetail, type OfficeApplicantDocumentItem } from "@/li
 import { getOfficeApplicantWorkflow } from "@/lib/office/applicant-workflow-service";
 import { buildExportZipFilename } from "@/lib/office/export-filename";
 import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
+import { controlledExportFilename, toDocumentSide } from "@/lib/onboarding/document-sides";
 import type { Branch } from "@/lib/data/branches";
 
 const GENERIC_ERROR_MESSAGE = "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.";
@@ -28,6 +29,9 @@ type OwnedDocumentStorageRow = {
   id: string;
   storage_path: string;
   original_filename: string;
+  side?: string | null;
+  document_type?: string | null;
+  mime_type?: string | null;
 };
 
 /**
@@ -49,7 +53,7 @@ export async function loadOwnedDocumentStorageRows(
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("applicant_documents")
-    .select("id, storage_path, original_filename")
+    .select("id, storage_path, original_filename, side, document_type, mime_type")
     .eq("applicant_id", applicantId)
     .in("id", documentIds);
 
@@ -163,7 +167,14 @@ export async function collectApplicantDocuments(
     }
 
     const fileBuffer = Buffer.from(await fileBlob.arrayBuffer());
-    const filename = dedupeFilename(row.original_filename, usedDocumentNames);
+    // A Vorseite/Rückseite is named for what it is ("Aufenthaltstitel-
+    // Vorseite.jpg"), not after the applicant's scanner; every other
+    // document keeps its original name.
+    const side = toDocumentSide(row.side);
+    const sidedName = side
+      ? controlledExportFilename({ documentType: row.document_type ?? "", side, mimeType: row.mime_type ?? "", documentId: row.id })
+      : null;
+    const filename = dedupeFilename(sidedName ?? row.original_filename, usedDocumentNames);
     collected.push({ filename, buffer: fileBuffer });
   }
 

@@ -184,7 +184,7 @@ test.describe("Aufenthaltstitel — Vorderseite / Rückseite", () => {
     expect(count).toBe(0);
   });
 
-  test("Office sees Vorderseite / Rückseite as separate rows and reviews each on its own", async ({ page, serviceClient, tracker }) => {
+  test("Office sees Vorseite / Rückseite as separate rows and reviews each on its own; the pair waits for both", async ({ page, serviceClient, tracker }) => {
     const marker = `e2eside${randomUUID().slice(0, 8)}`;
     const { applicantId } = await createSyntheticApplicant(serviceClient, { email: `${marker}@example.invalid` });
     tracker.track(applicantId);
@@ -222,7 +222,7 @@ test.describe("Aufenthaltstitel — Vorderseite / Rückseite", () => {
     await loginOffice(page);
     await page.goto(`/office/applicants/${applicantId}`);
 
-    const front = page.getByRole("row", { name: /Aufenthaltstitel – Vorderseite/ });
+    const front = page.getByRole("row", { name: /Aufenthaltstitel – Vorseite/ });
     const back = page.getByRole("row", { name: /Aufenthaltstitel – Rückseite/ });
     await expect(front).toBeVisible();
     await expect(back).toBeVisible();
@@ -232,5 +232,15 @@ test.describe("Aufenthaltstitel — Vorderseite / Rückseite", () => {
     // The back is untouched and still reviewable.
     await expect(back).toContainText("Hochgeladen");
     await expect(back.getByRole("button", { name: "Als geprüft markieren" })).toBeVisible();
+
+    // One verified side is held back until its partner is verified too: the
+    // two sides go to Zvoove as ONE PDF, never one side alone.
+    const notice = page.getByTestId("pair-hold-notice");
+    await expect(notice).toContainText("Aufenthaltstitel wird erst als ein PDF an zvoove übertragen");
+    await expect(notice).toContainText("Rückseite ist noch nicht geprüft");
+
+    await back.getByRole("button", { name: "Als geprüft markieren" }).click();
+    await expect(back).toContainText("Geprüft");
+    await expect(notice).toHaveCount(0);
   });
 });

@@ -1,6 +1,9 @@
 import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
 import { candidateKontaktTypeFor } from "@/lib/zvoove/outbound/document-routing";
 import type { OfficeApplicantDocumentStatus } from "@/lib/office/applicant-detail-service";
+import { evaluateDocumentEligibility, type SidePairHoldReason } from "@/lib/zvoove/outbound/document-eligibility";
+import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
+import { STAFF_DOCUMENT_SIDE_LABEL, type DocumentSide } from "@/lib/onboarding/document-sides";
 
 // Pure, client-safe helpers for the per-document Zvoove export state shown
 // next to (never instead of) the Office review status.
@@ -27,7 +30,12 @@ export function isDocumentTransferable(input: {
   reviewStatus: OfficeApplicantDocumentStatus | null;
   exportState: DocumentExportState;
   resourceType: "candidate" | "employee" | null;
+  /** True for a Vorseite/Rückseite whose partner side is missing or not verified: held back, see describePairHolds. */
+  heldForPair?: boolean;
 }): boolean {
+  if (input.heldForPair) {
+    return false;
+  }
   if (input.reviewStatus !== "verified" || !isActiveDocumentType(input.documentType)) {
     return false;
   }
@@ -68,4 +76,65 @@ export function describeExportStatusOverride(input: {
   if (input.exportState === "failed") return { label: "Übertragung fehlgeschlagen", tone: "error" };
   if (input.exportState === "reconciliation_required") return { label: RECONCILIATION_LABEL, tone: "warning" };
   return null;
+}
+
+// ---------------------------------------------------------------------
+// Front/back permit documents leave for Zvoove as ONE combined PDF, and
+// only when both sides are verified (see zvoove/outbound/document-
+// eligibility.ts, which decides this on the server — the same pure
+// function is used here, so the notice can never disagree with it).
+// ---------------------------------------------------------------------
+
+export type PairHoldDocument = {
+  requirementId: string;
+  documentType: string;
+  documentId: string | null;
+  status: OfficeApplicantDocumentStatus | null;
+  side?: DocumentSide | null;
+};
+
+export type PairHold = {
+  /** e.g. "Aufenthaltstitel" */
+  documentTypeLabel: string;
+  /** e.g. "Rückseite fehlt" — one entry per side that blocks the pair. */
+  reasons: string[];
+  /** The verified side(s) that are being held back. */
+  heldDocumentIds: string[];
+};
+
+const PAIR_HOLD_REASON_TEXT: Record<SidePairHoldReason, string> = {
+  missing: "fehlt",
+  unverified: "ist noch nicht geprüft",
+  ambiguous: "liegt mehrfach vor",
+};
+
+/**
+ * Permit documents with a verified side whose other side is missing or not
+ * verified yet. Nothing is sent to Zvoove for them (not even the verified
+ * side alone); the reason is shown next to the export action. A permit
+ * where no side is verified yet is just "in review", not a hold.
+ */
+export function describePairHolds(documents: PairHoldDocument[]): PairHold[] {
+  const labels = new Map(DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition.label]));
+  const { held } = evaluateDocumentEligibility(
+    documents.map((doc) => ({
+      requirementId: doc.requirementId,
+      documentType: doc.documentType,
+      isRequired: true,
+      documentId: doc.documentId,
+      status: doc.status,
+      side: doc.side ?? null,
+    })),
+  );
+
+  return held
+    .filter((hold) => hold.waitingDocumentIds.length > 0)
+    .map((hold) => ({
+      documentTypeLabel: labels.get(hold.documentType) ?? hold.documentType,
+      reasons: (["front", "back"] as const).flatMap((side) => {
+        const reason = hold[side];
+        return reason ? [`${STAFF_DOCUMENT_SIDE_LABEL[side]} ${PAIR_HOLD_REASON_TEXT[reason]}`] : [];
+      }),
+      heldDocumentIds: hold.waitingDocumentIds,
+    }));
 }

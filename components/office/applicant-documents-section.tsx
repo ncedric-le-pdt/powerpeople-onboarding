@@ -9,6 +9,7 @@ import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-servi
 import { displayValue, formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
 import { outstandingDocumentRequirements } from "@/lib/onboarding/document-requirements";
+import { STAFF_DOCUMENT_SIDE_LABEL } from "@/lib/onboarding/document-sides";
 import type { OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-service";
 import type { OfficeDocumentHistoryItem } from "@/lib/office/document-review-service";
 
@@ -143,7 +144,12 @@ export function ApplicantDocumentsSection({
             </thead>
             <tbody className="divide-y divide-brand-border">
               {documents.map((document) => {
-                const requirementHistory = historyByRequirement.get(document.requirementId) ?? [];
+                // A Vorseite row shows the history of the Vorseite only (and the
+                // Rückseite row that of the Rückseite); an older file without a
+                // side, or a row without one, still shows everything of the requirement.
+                const requirementHistory = (historyByRequirement.get(document.requirementId) ?? []).filter(
+                  (entry) => !document.side || !entry.side || entry.side === document.side,
+                );
                 const rowKey = `${document.requirementId}-${document.documentId ?? "none"}`;
                 return (
                   <Fragment key={rowKey}>
@@ -170,6 +176,9 @@ export function ApplicantDocumentsSection({
                             <ul className="flex flex-col gap-2">
                               {requirementHistory.map((entry) => (
                                 <li key={entry.documentId} className="text-sm">
+                                  {entry.side && (
+                                    <span className="font-medium text-brand-charcoal">{STAFF_DOCUMENT_SIDE_LABEL[entry.side]} · </span>
+                                  )}
                                   <span className="text-brand-charcoal">
                                     {displayValue(entry.originalFilename)}
                                   </span>{" "}
