@@ -1,6 +1,7 @@
 "use server";
 
 import { cookies } from "next/headers";
+import { after } from "next/server";
 import { z } from "zod";
 import {
   createReviewSchema,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/applicants/review-service";
 import { CURRENT_FORM_CATALOG, ONBOARDING_FORM_VERSION } from "@/lib/onboarding/form-catalog";
 import { catalogSha256 } from "@/lib/onboarding/form-catalog-hash";
+import { generateSubmissionReceipt } from "@/lib/receipt/receipt-service";
 
 const RESUME_TOKEN_COOKIE_NAME = "pp_onboarding_v1";
 const resumeTokenIdSchema = z.uuid();
@@ -152,6 +154,20 @@ export async function submitReviewAction(
     return result.code
       ? { success: false, error: result.error, code: result.code }
       : { success: false, error: result.error };
+  }
+
+  // EIN-02: the immutable snapshot now exists. Start generating the Einreichungsnachweis after the
+  // response, so the applicant never waits for it and its outcome can never change theirs: the
+  // submission is already committed, generation never throws, and anything that goes wrong here
+  // (failure, a restart before it runs, `after` unavailable) is picked up by the durable recovery
+  // sweep and the Office retry. Nothing about the PDF is returned to the applicant.
+  try {
+    const applicantId = session.applicantId;
+    after(async () => {
+      await generateSubmissionReceipt(applicantId);
+    });
+  } catch {
+    console.error("receipt_generation_not_scheduled");
   }
 
   return {

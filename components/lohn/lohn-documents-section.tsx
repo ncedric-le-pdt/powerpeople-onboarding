@@ -13,12 +13,17 @@ import {
 import { formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
 import { isUncheckedReviewDocument } from "@/lib/lohn/document-review-state";
+import { ReceiptLinks } from "@/components/receipt/receipt-links";
+import { describeReceiptStatus, RECEIPT_TONE_STYLES } from "@/components/receipt/receipt-status";
+import type { SubmissionReceiptView } from "@/lib/receipt/receipt-view";
 import type { LohnReviewDocument, LohnReviewProgress } from "@/lib/lohn/review-service";
 
 type LohnDocumentsSectionProps = {
   applicantId: string;
   documents: LohnReviewDocument[];
   progress: LohnReviewProgress;
+  /** Einreichungsnachweis (read-only); null when it could not be loaded. Shown first. */
+  receipt?: SubmissionReceiptView | null;
 };
 
 const OFFICE_STATUS_LABELS: Record<LohnReviewDocument["status"], string> = {
@@ -39,6 +44,32 @@ type Override = Partial<
 function zvooveReference(doc: LohnReviewDocument): string | null {
   if (doc.zvooveContactId === null || doc.zvooveContactDbId === null) return null;
   return `Zvoove-Dokument ${doc.zvooveContactId}/${doc.zvooveContactDbId}`;
+}
+
+/**
+ * The Einreichungsnachweis: the same stored PDF Office sees, read-only. It is not a document Lohn
+ * reviews (no Als geprüft / Ablehnen, not part of the review progress): Öffnen and Herunterladen only.
+ */
+function ReceiptCard({ applicantId, receipt }: { applicantId: string; receipt: SubmissionReceiptView }) {
+  const status = describeReceiptStatus(receipt);
+  return (
+    <li className="flex flex-col gap-2 px-4 py-3 sm:px-5" data-testid="lohn-submission-receipt">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="font-medium text-brand-charcoal">Einreichungsnachweis</p>
+          <p className="text-xs text-brand-muted">
+            Systemdokument ·{" "}
+            <span className={RECEIPT_TONE_STYLES[status.tone]} data-testid="lohn-submission-receipt-status">
+              {status.label}
+            </span>
+            {receipt.state === "finalized" && receipt.finalizedAt ? ` · Erstellt: ${formatGermanDateTime(receipt.finalizedAt)}` : ""}
+          </p>
+          {status.detail && <p className="text-xs text-brand-muted">{status.detail}</p>}
+        </div>
+        {receipt.state === "finalized" && <ReceiptLinks href={`/lohn/applicants/${applicantId}/receipt`} />}
+      </div>
+    </li>
+  );
 }
 
 function DocumentCard({ applicantId, document }: { applicantId: string; document: LohnReviewDocument }) {
@@ -243,9 +274,10 @@ function DocumentCard({ applicantId, document }: { applicantId: string; document
  * Zvoove are listed read-only with their Zvoove reference so the old file
  * can be found in PDL.
  */
-export function LohnDocumentsSection({ applicantId, documents, progress }: LohnDocumentsSectionProps) {
+export function LohnDocumentsSection({ applicantId, documents, progress, receipt = null }: LohnDocumentsSectionProps) {
   const current = documents.filter((doc) => doc.isCurrent);
   const history = documents.filter((doc) => !doc.isCurrent);
+  const showReceipt = receipt !== null && receipt.state !== "not_available";
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby="lohn-documents-heading">
@@ -259,7 +291,7 @@ export function LohnDocumentsSection({ applicantId, documents, progress }: LohnD
               progress.unchecked > 0 ? ` · ${progress.unchecked} noch zu prüfen` : ""
             }`}
       </p>
-      {current.length === 0 ? (
+      {current.length === 0 && !showReceipt ? (
         // With no document rows at all, the progress line above ("Keine Dokumente zur
         // Prüfung.") is the empty state; the older sentence only remains when replaced
         // versions are listed below.
@@ -270,6 +302,7 @@ export function LohnDocumentsSection({ applicantId, documents, progress }: LohnD
         )
       ) : (
         <ul className="flex flex-col divide-y divide-brand-border rounded-xl border border-brand-border bg-white">
+          {showReceipt && receipt && <ReceiptCard applicantId={applicantId} receipt={receipt} />}
           {current.map((doc) => (
             <DocumentCard key={doc.documentId} applicantId={applicantId} document={doc} />
           ))}

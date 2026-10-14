@@ -14,6 +14,11 @@ type DocumentExportControlsProps = {
   documents: OfficeApplicantDocumentItem[];
   exportStates: DocumentExportStates | null;
   workflowStatus: OfficeWorkflowStatus | null;
+  /**
+   * Server-computed: the Einreichungsnachweis is finalized, not yet transferred, and its Zvoove
+   * export is enabled for this applicant's target. Always false while the PE mapping is unverified.
+   */
+  receiptTransferable?: boolean;
 };
 
 type DisplaySeverity = "success" | "info" | "warning" | "error";
@@ -105,10 +110,18 @@ function describeResult(result: OfficeZvooveDocumentExportResult): ResultDisplay
  * `disabled` guards a repeated click while a request is in flight (the
  * server-side claim and per-document idempotency are the real guards).
  */
-export function DocumentExportControls({ applicantId, documents, exportStates, workflowStatus }: DocumentExportControlsProps) {
+export function DocumentExportControls({
+  applicantId,
+  documents,
+  exportStates,
+  workflowStatus,
+  receiptTransferable = false,
+}: DocumentExportControlsProps) {
   const { reviewedStatus, exportStates: exportedOverride, applicantExported, reportExportStates } = useApplicantExportState();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [display, setDisplay] = useState<ResultDisplay | null>(null);
+  // Set once an export run finished successfully: the receipt (sent in the same run) no longer counts.
+  const [receiptSettled, setReceiptSettled] = useState(false);
 
   const isExported = workflowStatus === "exported" || applicantExported;
 
@@ -122,6 +135,15 @@ export function DocumentExportControls({ applicantId, documents, exportStates, w
       status: document.documentId ? (reviewedStatus[document.documentId] ?? document.status) : document.status,
       side: document.side,
     })),
+    exportStates
+      ? Object.fromEntries(
+          documents.flatMap((document) =>
+            document.documentId
+              ? [[document.documentId, exportedOverride[document.documentId] ?? exportStates.states[document.documentId] ?? "not_exported"]]
+              : [],
+          ),
+        )
+      : null,
   );
   const heldDocumentIds = new Set(pairHolds.flatMap((hold) => hold.heldDocumentIds));
 
@@ -146,13 +168,18 @@ export function DocumentExportControls({ applicantId, documents, exportStates, w
       <ul data-testid="pair-hold-notice" className="mb-4 flex flex-col gap-1 text-sm text-orange-700">
         {pairHolds.map((hold) => (
           <li key={hold.documentTypeLabel}>
-            {hold.documentTypeLabel} wird erst als ein PDF an zvoove übertragen, wenn Vorseite und Rückseite geprüft sind: {hold.reasons.join(", ")}.
+            {hold.kind === "partially_exported"
+              ? `${hold.documentTypeLabel}: ${hold.reasons.join(", ")}. Es wird nicht automatisch als PDF erneut übertragen, damit keine doppelten Dateien entstehen – bitte in zvoove prüfen.`
+              : `${hold.documentTypeLabel} wird erst als ein PDF an zvoove übertragen, wenn Vorseite und Rückseite geprüft sind: ${hold.reasons.join(", ")}.`}
           </li>
         ))}
       </ul>
     ) : null;
 
-  if (!isExported || (transferableCount === 0 && display === null)) {
+  const receiptPending = receiptTransferable && !receiptSettled;
+  const pendingCount = transferableCount + (receiptPending ? 1 : 0);
+
+  if (!isExported || (pendingCount === 0 && display === null)) {
     return holdNotice;
   }
 
@@ -175,13 +202,16 @@ export function DocumentExportControls({ applicantId, documents, exportStates, w
     if (result.documentStates) {
       reportExportStates(result.documentStates);
     }
+    if (result.success) {
+      setReceiptSettled(true);
+    }
     setDisplay(describeResult(result));
   }
 
   return (
     <div className="mb-4 flex flex-col items-start gap-1.5">
       {holdNotice}
-      {transferableCount > 0 && (
+      {pendingCount > 0 && (
         <Button type="button" onClick={handleClick} disabled={isSubmitting}>
           {isSubmitting ? "Wird an zvoove übertragen…" : "Neue Dokumente an zvoove übertragen"}
         </Button>

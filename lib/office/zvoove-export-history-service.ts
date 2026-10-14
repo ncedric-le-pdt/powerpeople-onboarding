@@ -15,8 +15,14 @@ const DOCUMENT_TYPE_LABELS = new Map(
   DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition.label]),
 );
 
+/** The system-generated Einreichungsnachweis shows up in the history under its own name. */
+export const RECEIPT_HISTORY_TYPE = "submission_receipt";
+
 /** `side`: the file's side; "combined": one PDF made of Vorseite + Rückseite. */
 function formatDocumentTypeLabel(documentType: string | null, side: DocumentSide | "combined" | null = null): string {
+  if (documentType === RECEIPT_HISTORY_TYPE) {
+    return "Einreichungsnachweis";
+  }
   if (!documentType) {
     return "Unbekanntes Dokument";
   }
@@ -26,7 +32,7 @@ function formatDocumentTypeLabel(documentType: string | null, side: DocumentSide
 
 type ExportIdentityRow = {
   id: string;
-  applicant_document_id: string;
+  applicant_document_id: string | null;
   sha256_checksum: string;
   resolved_resource_type: string;
   resolved_resource_id: string;
@@ -55,8 +61,9 @@ const identityKey = (row: {
  * PDF (they have source documents recorded) — display only, so any failure
  * just means the plain label is shown.
  */
-async function loadCombinedExportIds(supabase: SupabaseClient, rows: ExportIdentityRow[]): Promise<Set<string>> {
+async function loadCombinedExportIds(supabase: SupabaseClient, allRows: ExportIdentityRow[]): Promise<Set<string>> {
   const combined = new Set<string>();
+  const rows = allRows.filter((row): row is ExportIdentityRow & { applicant_document_id: string } => row.applicant_document_id !== null);
   if (rows.length === 0) {
     return combined;
   }
@@ -95,7 +102,7 @@ async function loadSidesByDocumentExportId(
       .from("applicant_zvoove_document_exports")
       .select("id, applicant_document_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route")
       .in("id", documentExportIds);
-    const documentIds = [...new Set((exportRows ?? []).map((row) => row.applicant_document_id as string))];
+    const documentIds = [...new Set((exportRows ?? []).map((row) => row.applicant_document_id as string | null).filter((id): id is string => id !== null))];
     if (documentIds.length === 0) {
       return result;
     }
@@ -172,6 +179,8 @@ export type ZvooveDocumentExportEntry = {
   errorCode: string | null;
   errorHttpStatus: number | null;
   createdAt: string;
+  /** When this row's outcome was settled (null for rows recorded before it was tracked). */
+  resolvedAt?: string | null;
 };
 
 export type ZvooveExportAttemptEntry = {
@@ -210,7 +219,8 @@ const ATTEMPT_COLUMNS = "id, created_at, resolved_at, status, scope, personalnum
 type DocumentExportRow = {
   id: string;
   export_attempt_id: string;
-  applicant_document_id: string;
+  applicant_document_id: string | null;
+  submission_receipt_id: string | null;
   sha256_checksum: string;
   resolved_resource_type: string;
   resolved_resource_id: string;
@@ -219,6 +229,7 @@ type DocumentExportRow = {
   error_code: string | null;
   error_http_status: number | null;
   created_at: string;
+  resolved_at: string | null;
 };
 
 /**
@@ -327,6 +338,7 @@ export async function getOfficeZvooveExportAttemptDetails(
       errorCode: doc.error_code,
       errorHttpStatus: doc.error_http_status,
       createdAt: doc.created_at,
+      ...(doc.resolved_at !== undefined ? { resolvedAt: doc.resolved_at } : {}),
     })),
   };
 }
@@ -349,6 +361,7 @@ type AttemptDetailsRpcAttempt = {
     error_code: string | null;
     error_http_status: number | null;
     created_at: string;
+    resolved_at?: string | null;
   }[];
 };
 
@@ -370,7 +383,7 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
   const { data: documentExports, error: documentExportsError } = await supabase
     .from("applicant_zvoove_document_exports")
     .select(
-      "id, export_attempt_id, applicant_document_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route, status, error_code, error_http_status, created_at",
+      "id, export_attempt_id, applicant_document_id, submission_receipt_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route, status, error_code, error_http_status, created_at, resolved_at",
     )
     .in("export_attempt_id", attemptIds)
     .order("created_at", { ascending: true });
@@ -381,7 +394,9 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
   }
 
   const documentExportRows = (documentExports ?? []) as DocumentExportRow[];
-  const documentIds = [...new Set(documentExportRows.map((row) => row.applicant_document_id))];
+  const documentIds = [
+    ...new Set(documentExportRows.map((row) => row.applicant_document_id).filter((id): id is string => id !== null)),
+  ];
 
   let documentTypeById = new Map<string, string>();
   let documentSideById = new Map<string, DocumentSide | null>();
@@ -423,15 +438,18 @@ async function buildAttemptEntries(supabase: SupabaseClient, attemptRows: Export
     const list = documentsByAttempt.get(row.export_attempt_id) ?? [];
     list.push({
       documentExportId: row.id,
-      documentTypeLabel: formatDocumentTypeLabel(
-        documentTypeById.get(row.applicant_document_id) ?? null,
-        combinedExportIds.has(row.id) ? "combined" : (documentSideById.get(row.applicant_document_id) ?? null),
-      ),
+      documentTypeLabel: row.submission_receipt_id
+        ? formatDocumentTypeLabel(RECEIPT_HISTORY_TYPE)
+        : formatDocumentTypeLabel(
+            documentTypeById.get(row.applicant_document_id ?? "") ?? null,
+            combinedExportIds.has(row.id) ? "combined" : (documentSideById.get(row.applicant_document_id ?? "") ?? null),
+          ),
       route: row.document_route,
       status: row.status,
       errorCode: row.error_code,
       errorHttpStatus: row.error_http_status,
       createdAt: row.created_at,
+      resolvedAt: row.resolved_at,
     });
     documentsByAttempt.set(row.export_attempt_id, list);
   }

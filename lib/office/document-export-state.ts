@@ -94,6 +94,12 @@ export type PairHoldDocument = {
 };
 
 export type PairHold = {
+  /**
+   * incomplete: a side is missing / not verified yet.
+   * partially_exported: both sides are verified, but exactly one was already sent to
+   * Zvoove on its own (before combined PDFs) — nothing is sent automatically.
+   */
+  kind: "incomplete" | "partially_exported";
   /** e.g. "Aufenthaltstitel" */
   documentTypeLabel: string;
   /** e.g. "Rückseite fehlt" — one entry per side that blocks the pair. */
@@ -114,9 +120,12 @@ const PAIR_HOLD_REASON_TEXT: Record<SidePairHoldReason, string> = {
  * side alone); the reason is shown next to the export action. A permit
  * where no side is verified yet is just "in review", not a hold.
  */
-export function describePairHolds(documents: PairHoldDocument[]): PairHold[] {
+export function describePairHolds(
+  documents: PairHoldDocument[],
+  exportStates: Record<string, DocumentExportState> | null = null,
+): PairHold[] {
   const labels = new Map(DOCUMENT_REQUIREMENT_DEFINITIONS.map((definition) => [definition.documentType, definition.label]));
-  const { held } = evaluateDocumentEligibility(
+  const { held, pairs } = evaluateDocumentEligibility(
     documents.map((doc) => ({
       requirementId: doc.requirementId,
       documentType: doc.documentType,
@@ -127,9 +136,26 @@ export function describePairHolds(documents: PairHoldDocument[]): PairHold[] {
     })),
   );
 
-  return held
+  const partial: PairHold[] = [];
+  if (exportStates) {
+    for (const pair of pairs) {
+      const front = exportStates[pair.front.documentId] === "exported";
+      const back = exportStates[pair.back.documentId] === "exported";
+      if (front !== back) {
+        partial.push({
+          kind: "partially_exported",
+          documentTypeLabel: labels.get(pair.documentType) ?? pair.documentType,
+          reasons: [`${STAFF_DOCUMENT_SIDE_LABEL[front ? "front" : "back"]} wurde bereits einzeln an zvoove übertragen`],
+          heldDocumentIds: [pair.front.documentId, pair.back.documentId],
+        });
+      }
+    }
+  }
+
+  const incomplete: PairHold[] = held
     .filter((hold) => hold.waitingDocumentIds.length > 0)
     .map((hold) => ({
+      kind: "incomplete" as const,
       documentTypeLabel: labels.get(hold.documentType) ?? hold.documentType,
       reasons: (["front", "back"] as const).flatMap((side) => {
         const reason = hold[side];
@@ -137,4 +163,6 @@ export function describePairHolds(documents: PairHoldDocument[]): PairHold[] {
       }),
       heldDocumentIds: hold.waitingDocumentIds,
     }));
+
+  return [...partial, ...incomplete];
 }

@@ -1015,6 +1015,22 @@ describe("runDocumentExportPhase — front/back permit documents leave as ONE co
       expect(result).toMatchObject({ outcome: "clear", states: [{ state: "exported" }, { state: "exported" }], newlyExportedCount: 0 });
     });
 
+    test("exactly one side already exported on its own: no combined upload (it would duplicate that side), nothing recorded", async () => {
+      mockGetDocuments.mockResolvedValue([FRONT, BACK]);
+      mockFindSettled.mockImplementation(async (key) =>
+        key.applicantDocumentId === "doc-front" && key.sha256Checksum === legacyKey("doc-front")
+          ? { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 }
+          : null,
+      );
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const result = await runDocumentExportPhase(PARAMS);
+
+      expect(mockExportCandidate).not.toHaveBeenCalled();
+      expect(mockRecord).not.toHaveBeenCalled();
+      expect(result).toEqual({ outcome: "clear", states: [], newlyExportedCount: 0 });
+    });
+
     test("a side whose earlier single upload was uncertain blocks the pair", async () => {
       mockGetDocuments.mockResolvedValue([FRONT, BACK]);
       mockFindSettled.mockImplementation(async (key) =>

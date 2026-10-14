@@ -238,3 +238,17 @@ describe("Office document history — per side", () => {
     expect(screen.getByText("alt.png").closest("li")).not.toHaveTextContent(/Vorseite|Rückseite/);
   });
 });
+
+describe("Office export — a side that was already exported on its own", () => {
+  test("only the Vorseite was exported earlier: no transfer button, a clear explanation", () => {
+    renderSection([item({ ...FRONT, status: "verified" }), item({ ...BACK, status: "verified" })], {
+      resourceType: "candidate",
+      states: { "doc-front": "exported", "doc-back": "not_exported" },
+    });
+
+    expect(screen.queryByRole("button", { name: "Neue Dokumente an zvoove übertragen" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("pair-hold-notice")).toHaveTextContent(
+      "Vorseite wurde bereits einzeln an zvoove übertragen. Es wird nicht automatisch als PDF erneut übertragen",
+    );
+  });
+});

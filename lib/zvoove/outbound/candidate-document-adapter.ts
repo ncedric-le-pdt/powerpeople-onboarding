@@ -7,7 +7,7 @@ import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { sha256Hex } from "./document-bytes";
 import type { DocumentFailureStage } from "./errors";
 import type { RemoteFileIdentity } from "./document-presence";
-import type { CandidateKontaktType } from "./document-routing";
+import type { AnyKontaktType } from "./document-routing";
 import {
   candidateContactCreateResponseSchema,
   candidateContactFileListSchema,
@@ -77,7 +77,7 @@ type CandidateDocumentWriteStage = "candidate_contact_create" | "candidate_conta
  * body, or raw response body. `problem` is http-client.ts's already
  * sanitized, whitelisted ProblemDetails summary (HTTP 400 only).
  */
-function logRejectedWrite(stage: CandidateDocumentWriteStage, route: CandidateKontaktType, error: ZvooveError): void {
+function logRejectedWrite(stage: CandidateDocumentWriteStage, route: AnyKontaktType, error: ZvooveError): void {
   if (error.status !== 400) {
     return;
   }
@@ -147,7 +147,7 @@ type ResolveKontaktResult =
  * against, only its own failure branch does — so `errorHttpStatus` is
  * genuinely unavailable there, not merely omitted.
  */
-async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: CandidateKontaktType): Promise<ResolveKontaktResult> {
+async function resolveOrCreateKontakt(candidateResourceId: string, kontaktType: AnyKontaktType): Promise<ResolveKontaktResult> {
   const beforeResult = await listContacts(candidateResourceId);
   if (!beforeResult.ok) {
     // Nothing was written: a clean failure, with the reason preserved.
@@ -246,7 +246,7 @@ export type CandidateDocumentExportResult =
  */
 function logExportFailure(
   result: Exclude<CandidateDocumentExportResult, { outcome: "success" }>,
-  route: CandidateKontaktType,
+  route: AnyKontaktType,
   fileSizeBytes: number,
 ): void {
   console.error("zvoove_document_export_failure", {
@@ -261,7 +261,7 @@ function logExportFailure(
 
 export async function exportDocumentToCandidate(params: {
   candidateResourceId: string;
-  kontaktType: CandidateKontaktType;
+  kontaktType: AnyKontaktType;
   fileBuffer: Buffer;
   filename: string;
   mimeType: string;
@@ -276,7 +276,7 @@ export async function exportDocumentToCandidate(params: {
 
 async function exportDocumentToCandidateUnlogged(params: {
   candidateResourceId: string;
-  kontaktType: CandidateKontaktType;
+  kontaktType: AnyKontaktType;
   fileBuffer: Buffer;
   filename: string;
   mimeType: string;

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# True upgrade test for 20261029090000_combined_permit_export.sql.
+# True upgrade test for 20261031090000_combined_permit_export.sql.
 #
 # Prerequisite: a LOCAL Supabase database that has every migration BEFORE
-# 20261029090000 applied and nothing newer (through 20261028090000). Seeds
+# 20261031090000 applied and nothing newer (through 20261030090000). Seeds
 # production-shaped, synthetic data (a Vorseite already exported on its own
 # before combined PDFs existed, an unexported pair, a Belehrung export, open
 # export claims), snapshots it, applies the migration (one transaction), then
@@ -31,13 +31,13 @@ psql_in() { docker exec -i "$container" psql -U postgres -d postgres -X -q -v ON
 
 echo "== precondition: database is at the pre-migration schema"
 pre="$(psql_in -At -c "select to_regclass('public.applicant_zvoove_document_export_sources') is null and exists (select 1 from information_schema.columns where table_name='applicant_documents' and column_name='side') and exists (select 1 from information_schema.columns where table_name='applicant_zvoove_document_exports' and column_name='failure_stage')")"
-[ "$pre" = "t" ] || { echo "database is not at the expected pre-migration schema (needs 20261028090000, not 20261029090000)"; exit 1; }
+[ "$pre" = "t" ] || { echo "database is not at the expected pre-migration schema (needs 20261030090000, not 20261031090000)"; exit 1; }
 
 echo "== seed historical data and snapshot"
 psql_admin < "$here/seed.sql"
 
 echo "== apply the migration (one transaction)"
-psql_in -1 < "$migrations/20261029090000_combined_permit_export.sql"
+psql_in -1 < "$migrations/20261031090000_combined_permit_export.sql"
 
 echo "== verify"
 if ! out="$(psql_in < "$here/verify.sql" 2>&1)"; then echo "$out"; echo "UPGRADE TEST FAILED"; exit 1; fi

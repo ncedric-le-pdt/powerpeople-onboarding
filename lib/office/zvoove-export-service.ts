@@ -6,6 +6,10 @@ import {
   reconcileUncertainDocumentExport,
   type DocumentReconciliationOutcome,
 } from "@/lib/zvoove/outbound/document-reconciliation-service";
+import {
+  attestReceiptAbsent,
+  reconcileUncertainReceiptExport,
+} from "@/lib/zvoove/outbound/receipt-reconciliation-service";
 import type { DocumentExportStateEntry, ExportErrorCode, ExportOutcome } from "@/lib/zvoove/outbound/errors";
 import type { Branch } from "@/lib/data/branches";
 
@@ -444,4 +448,51 @@ export async function requestZvooveDocumentAbsenceAttestation(
     note: trimmedNote,
   });
   return mapDocumentReconciliationOutcome(outcome);
+}
+
+// ---------------------------------------------------------------------
+// The same two recoveries for the Einreichungsnachweis ("Zvoove-Übertragung unklar"). The result
+// vocabulary and its mapping are the documents' own; `documentState.documentId` carries the receipt id.
+// ---------------------------------------------------------------------
+
+/** "Mit zvoove abgleichen" for the receipt (search only: finds and adopts a file, never concludes absence). */
+export async function requestZvooveReceiptReconciliation(
+  applicantId: string,
+  note: string,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<OfficeDocumentReconciliationResult> {
+  const trimmedNote = note.trim();
+  if (
+    !UUID_PATTERN.test(applicantId) ||
+    trimmedNote.length < MIN_RECONCILIATION_NOTE_LENGTH ||
+    trimmedNote.length > MAX_RECONCILIATION_NOTE_LENGTH
+  ) {
+    return { success: false, code: "invalid_request" };
+  }
+  return mapDocumentReconciliationOutcome(
+    await reconcileUncertainReceiptExport({ applicantId, officeBranch, officeUserId, note: trimmedNote }),
+  );
+}
+
+/** "Datei fehlt in zvoove" for the receipt: an explicit, recorded Office attestation (see the document twin). */
+export async function requestZvooveReceiptAbsenceAttestation(
+  applicantId: string,
+  note: string,
+  confirmedMissing: boolean,
+  officeUserId: string,
+  officeBranch: Branch,
+): Promise<OfficeDocumentReconciliationResult> {
+  const trimmedNote = note.trim();
+  if (
+    confirmedMissing !== true ||
+    !UUID_PATTERN.test(applicantId) ||
+    trimmedNote.length < MIN_RECONCILIATION_NOTE_LENGTH ||
+    trimmedNote.length > MAX_RECONCILIATION_NOTE_LENGTH
+  ) {
+    return { success: false, code: "invalid_request" };
+  }
+  return mapDocumentReconciliationOutcome(
+    await attestReceiptAbsent({ applicantId, officeBranch, officeUserId, note: trimmedNote }),
+  );
 }

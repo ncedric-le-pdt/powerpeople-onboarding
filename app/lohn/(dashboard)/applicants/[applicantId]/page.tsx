@@ -16,6 +16,7 @@ import {
   isValidLohnUuid,
 } from "@/lib/lohn/review-service";
 import { resolveLohnUser } from "@/lib/lohn/session";
+import { getLohnSubmissionReceipt } from "@/lib/lohn/submission-receipt-service";
 import { fetchPpExportFields } from "@/lib/zvoove/outbound/pp-fields";
 import { EditableSection, SectionEditAction } from "@/components/staff-edit/editable-section";
 import { ChangeHistoryDialog } from "@/components/staff-edit/change-history-dialog";
@@ -60,12 +61,13 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
   }
   const { review } = result;
 
-  const [documents, ppFields, profileResult, progressResult, bankResult] = await Promise.all([
+  const [documents, ppFields, profileResult, progressResult, bankResult, receipt] = await Promise.all([
     getLohnReviewDocuments(user.userId, applicantId),
     fetchPpExportFields(applicantId),
     getLohnApplicantProfile(user.userId, applicantId),
     getLohnReviewProgress(user.userId, applicantId),
     getLohnApplicantBank(user.userId, applicantId),
+    getLohnSubmissionReceipt(user.userId, applicantId),
   ]);
 
   // Progress decides whether completion is offered; a failure throws to
@@ -140,7 +142,12 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
 
       <LohnApplicantProfileSection profile={profileResult.profile} edit={editRenderer} />
 
-      <LohnDocumentsSection applicantId={applicantId} documents={documents} progress={progressResult.progress} />
+      <LohnDocumentsSection
+        applicantId={applicantId}
+        documents={documents}
+        progress={progressResult.progress}
+        receipt={receipt}
+      />
     </div>
   );
 }
