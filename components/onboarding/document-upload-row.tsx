@@ -15,6 +15,7 @@ import {
   confirmDocumentUploadAction,
   confirmDocumentReplacementAction,
   supersedeDocumentAction,
+  abandonPendingDocumentUploadAction,
   setDocumentSideAction,
   createDocumentDownloadUrlAction,
 } from "@/app/onboarding/[resumeTokenId]/documents/actions";
@@ -233,6 +234,18 @@ export function DocumentUploadRow({
   const isUploadBusy = displayedUploadPhase === "uploading" || displayedUploadPhase === "confirming";
   const isRowBusy = isUploadBusy || busyDocumentId !== null;
 
+  // The prepared row of a failed upload would otherwise stay pending_upload
+  // and occupy the requirement's file slot, so the next try fails in
+  // prepare. Server-side this acts on pending_upload only. Best-effort.
+  async function releaseFailedUpload(documentId: string) {
+    try {
+      await abandonPendingDocumentUploadAction(resumeTokenId, { documentId });
+    } catch {
+      // The server also releases stale pending uploads on the next prepare.
+    }
+    onDocumentsChanged();
+  }
+
   async function handleFileSelected(
     file: File,
     mode: "new" | "replace",
@@ -273,6 +286,7 @@ export function DocumentUploadRow({
     try {
       await uploadFileWithProgress(prepared.path, prepared.token, file, setUploadProgress);
     } catch {
+      await releaseFailedUpload(prepared.documentId);
       setUploadPhase("error");
       setUploadError(GENERIC_ERROR_MESSAGE);
       return;
@@ -291,6 +305,7 @@ export function DocumentUploadRow({
           });
 
     if (!confirmed.success) {
+      await releaseFailedUpload(prepared.documentId);
       setUploadPhase("error");
       setUploadError(confirmed.error);
       return;

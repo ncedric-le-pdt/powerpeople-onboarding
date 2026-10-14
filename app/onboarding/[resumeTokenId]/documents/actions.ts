@@ -8,6 +8,7 @@ import {
   createDocumentUploadAuthorization,
   confirmStoredDocumentUpload,
   confirmStoredDocumentReplacement,
+  abandonPendingDocumentUpload,
   supersedeDocument,
   setDocumentSide,
   createDocumentDownloadUrl,
@@ -162,6 +163,29 @@ export async function confirmDocumentReplacementAction(
     parsedInput.data.newDocumentId,
     parsedInput.data.replacedDocumentId,
   );
+}
+
+/** Releases the slot of an upload that just failed in the browser; a no-op unless the document is still pending_upload (see abandonPendingDocumentUpload). */
+export async function abandonPendingDocumentUploadAction(
+  resumeTokenId: string,
+  input: { documentId: string },
+): Promise<SimpleDocumentMutationResult> {
+  const parsedResumeTokenId = resumeTokenIdSchema.safeParse(resumeTokenId);
+  if (!parsedResumeTokenId.success) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const parsedInput = documentIdInputSchema.safeParse(input);
+  if (!parsedInput.success) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  const applicantId = await resolveApplicantId(parsedResumeTokenId.data);
+  if (!applicantId) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+
+  return abandonPendingDocumentUpload(applicantId, parsedInput.data.documentId);
 }
 
 /** Marks a document as superseded via the underlying supersede_document RPC. */

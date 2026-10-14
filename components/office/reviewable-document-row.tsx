@@ -102,7 +102,12 @@ export function ReviewableDocumentRow({
             )}
           </span>
         </td>
-        <td className="py-2 pr-4 text-brand-muted">{formatGermanDateTime(document.uploadedAt)}</td>
+        <td className="py-2 pr-4 text-brand-muted">
+          {/* A pending_upload row's timestamp is when the upload was prepared, not an upload time. */}
+          {status === "pending_upload"
+            ? `Nicht abgeschlossen (gestartet ${formatGermanDateTime(document.uploadedAt)})`
+            : formatGermanDateTime(document.uploadedAt)}
+        </td>
         <td className="py-2 pr-4">
           <DocumentActions
             applicantId={applicantId}

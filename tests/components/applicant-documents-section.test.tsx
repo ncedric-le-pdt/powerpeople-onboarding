@@ -227,6 +227,30 @@ describe("ApplicantDocumentsSection — Ampel status icons", () => {
     expect(icon).toHaveAttribute("aria-hidden", "true");
     expect(icon).toHaveClass("text-amber-600");
   });
+
+  test("a pending-upload document does not present its prepare time as an upload time", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[PENDING_UPLOAD]} history={[]} />);
+
+    expect(screen.getByText(/^Nicht abgeschlossen \(gestartet /)).toBeInTheDocument();
+  });
+
+  test("a confirmed upload still shows its plain upload time", () => {
+    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[UPLOADED]} history={[]} />);
+
+    expect(screen.queryByText(/Nicht abgeschlossen/)).not.toBeInTheDocument();
+  });
+
+  test("a pending-upload required document stays listed as missing", () => {
+    render(
+      <ApplicantDocumentsSection
+        applicantId={APPLICANT_ID}
+        documents={[{ ...PENDING_UPLOAD, documentType: "infection_protection_instruction", isRequired: true }]}
+        history={[]}
+      />,
+    );
+
+    expect(screen.getByText("Fehlende Dokumente:", { exact: false }).closest("p")).toHaveTextContent("Infektionsschutzbelehrung");
+  });
 });
 
 describe("ApplicantDocumentsSection — missing-documents summary (P1-B)", () => {

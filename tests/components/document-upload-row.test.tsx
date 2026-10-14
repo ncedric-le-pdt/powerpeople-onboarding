@@ -8,6 +8,7 @@ import {
   confirmDocumentUploadAction,
   confirmDocumentReplacementAction,
   supersedeDocumentAction,
+  abandonPendingDocumentUploadAction,
   createDocumentDownloadUrlAction,
 } from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
@@ -18,6 +19,7 @@ vi.mock("@/app/onboarding/[resumeTokenId]/documents/actions", () => ({
   confirmDocumentUploadAction: vi.fn(),
   confirmDocumentReplacementAction: vi.fn(),
   supersedeDocumentAction: vi.fn(),
+  abandonPendingDocumentUploadAction: vi.fn(),
   createDocumentDownloadUrlAction: vi.fn(),
 }));
 
@@ -27,6 +29,7 @@ const mockedPrepare = vi.mocked(prepareDocumentUploadAction);
 const mockedConfirm = vi.mocked(confirmDocumentUploadAction);
 const mockedConfirmReplacement = vi.mocked(confirmDocumentReplacementAction);
 const mockedSupersede = vi.mocked(supersedeDocumentAction);
+const mockedAbandon = vi.mocked(abandonPendingDocumentUploadAction);
 const mockedDownload = vi.mocked(createDocumentDownloadUrlAction);
 
 const RESUME_TOKEN_ID = "66666666-6666-4666-8666-666666666666";
@@ -485,6 +488,42 @@ describe("DocumentUploadRow — upload sequence", () => {
     expect(mockedConfirm).not.toHaveBeenCalled();
   });
 
+  test("an upload (network) failure releases the prepared pending row and refreshes the list", async () => {
+    const user = userEvent.setup();
+    mockedAbandon.mockResolvedValue({ success: true });
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "new-doc-id",
+      path: "applicants/x/future_required_document/new-doc-id.pdf",
+      token: "upload-token",
+    });
+    const { onDocumentsChanged } = renderRow();
+
+    await user.upload(screen.getByLabelText(/^Dokument auswählen$/), pdfFile());
+    await failUploadNetwork();
+
+    await screen.findByRole("alert");
+    expect(mockedAbandon).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "new-doc-id" });
+    expect(onDocumentsChanged).toHaveBeenCalled();
+  });
+
+  test("a failing release does not hide the upload error", async () => {
+    const user = userEvent.setup();
+    mockedAbandon.mockRejectedValue(new Error("network"));
+    mockedPrepare.mockResolvedValue({
+      success: true,
+      documentId: "new-doc-id",
+      path: "applicants/x/future_required_document/new-doc-id.pdf",
+      token: "upload-token",
+    });
+    renderRow();
+
+    await user.upload(screen.getByLabelText(/^Dokument auswählen$/), pdfFile());
+    await failUploadNetwork();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Bei der Verarbeitung Ihrer Anfrage");
+  });
+
   test("a confirm failure shows the error after a successful upload", async () => {
     const user = userEvent.setup();
     mockedPrepare.mockResolvedValue({
@@ -506,7 +545,10 @@ describe("DocumentUploadRow — upload sequence", () => {
     expect(alert).toHaveTextContent(
       "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
     );
-    expect(onDocumentsChanged).not.toHaveBeenCalled();
+    // The pending row prepare created is released (so a retry is not blocked
+    // by a full file slot) and the list refreshed to show the real state.
+    expect(mockedAbandon).toHaveBeenCalledWith(RESUME_TOKEN_ID, { documentId: "new-doc-id" });
+    expect(onDocumentsChanged).toHaveBeenCalled();
   });
 
   test("upload progress is shown while uploading", async () => {
