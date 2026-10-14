@@ -7,6 +7,7 @@ import {
   createTestDatabasePool,
   createTestServiceRoleClient,
 } from "../../helpers/database";
+import { ensureReceiptRolloutActive } from "../../helpers/receipt-rollout";
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
 import { deleteTestLohnUser, ensureTestLohnUser, generateSyntheticLohnEmail, createExportedApplicantForTest } from "../../helpers/lohn-fixtures";
@@ -52,6 +53,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submission_receipts (EIN-02)", { t
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
+    await ensureReceiptRolloutActive(client);
     anon = createTestAnonClient();
     pool = createTestDatabasePool();
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;

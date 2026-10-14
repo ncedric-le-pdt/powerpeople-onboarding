@@ -27,4 +27,6 @@ export default async function globalSetup() {
 
   const client = createTestServiceRoleClient();
   await ensureTestOfficeUser(client, { email, password, fullName: "E2E Test Office User" });
+  // The production cutover step: automatic receipt generation is only active once explicitly activated.
+  await client.rpc("activate_receipt_rollout");
 }

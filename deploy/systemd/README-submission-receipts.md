@@ -5,7 +5,7 @@ recovery: it generates receipts that are missing, failed (within 5 automatic att
 exponential backoff) or interrupted. Office can also retry a single receipt from the applicant
 page.
 
-It only processes submissions created after the migration (rollout boundary); historical ones need a separate authorization.
+It only processes submissions created after the explicit rollout activation (`activate_receipt_rollout()`, see `docs/submission-receipt.md` section "Deployment: exact order"); until then it finds nothing due. Historical ones need a separate authorization.
 
 It does not touch the retired Zvoove scheduler or the active Zvoove discovery timer.
 

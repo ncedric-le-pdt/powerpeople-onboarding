@@ -46,7 +46,7 @@ echo "$out" | grep -E "PASS|ALL UPGRADE"
 echo "== cleanup seeded data"
 psql_admin -c "
   set session_replication_role = replica;
-  delete from public.submission_receipt_historical_authorizations where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids);
+  delete from public.submission_receipt_rollout; delete from public.submission_receipt_historical_authorizations where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids);
   delete from public.submission_receipts where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids);
   delete from public.applicant_zvoove_document_exports where applicant_document_id in (select id from public.applicant_documents where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids));
   delete from public.applicant_zvoove_export_attempts where applicant_id in (select a1 from upgrade_check.ids union select a2 from upgrade_check.ids);

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import { ensureReceiptRolloutActive } from "../../helpers/receipt-rollout";
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createExportedApplicantForTest } from "../../helpers/lohn-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
@@ -47,6 +48,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt export to Zvoove (EIN-02, 
 
   beforeAll(async () => {
     testClient = createTestServiceRoleClient();
+    await ensureReceiptRolloutActive(testClient);
     pool = createTestDatabasePool();
     officeUserId = (await ensureTestOfficeUser(testClient, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
   });

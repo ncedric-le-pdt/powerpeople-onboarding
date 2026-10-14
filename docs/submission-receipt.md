@@ -124,13 +124,17 @@ Then flip the constants in a reviewed PR, set `ZVOOVE_RECEIPT_EXPORT_ENABLED=tru
 
 ## Rollout boundary (historical submissions)
 
-Migration `20261030090000_receipt_rollout_erasure_history.sql` records ONE immutable boundary row, `submission_receipt_rollout.active_since = now()`
-at the moment the migration is applied (no literal). The recovery sweep, the post-submission attempt and every claim only act on submissions
-created at or after it (`internal_receipt_generation_allowed`). A snapshot-holder from before it - confirmed or `legacy_unconfirmed` - is never
-processed automatically, no row is created, Office shows no receipt row and the retry refuses. Generating one requires a separate, recorded
-decision: `authorize_historical_receipt_generation(applicant, office user of that branch, reason)` (service role; `authorizeHistoricalReceiptAction`,
-not wired to any button yet), stored with who/why/when and immutable. After it the receipt shows as pending and is created by the normal paths
-(legacy evidence stays labelled legacy). Without a boundary row nothing is eligible.
+Applying the migrations does **not** activate automatic generation. `submission_receipt_rollout` starts empty and, without a boundary row, nothing is
+eligible (fail closed). Activation is the explicit, service-role-only operation `select * from public.activate_receipt_rollout();` during the production
+cutover: it records the actual activation time in one immutable row, is idempotent (a second call returns the existing boundary with
+`activated_now = false`) and the boundary can never be moved or removed (trigger). `select public.receipt_rollout_status();` returns the boundary or `null`.
+
+One definition (`internal_receipt_generation_allowed`) is used by the recovery sweep, the post-submission attempt (claim), every claim and the Office
+retry: a submission is eligible only if it was created at or after the boundary. Everything earlier - confirmed or `legacy_unconfirmed`, including
+submissions made between the application deploy and the activation - is historical: never processed automatically, no row, no object, Office shows no
+receipt row and the retry refuses. Generating one requires the separate, recorded decision
+`authorize_historical_receipt_generation(applicant, office user of that branch, reason)` (`authorizeHistoricalReceiptAction`, not wired to a button yet;
+immutable, with who/why/when). After it the receipt shows as pending and the normal paths create it (legacy evidence stays labelled legacy).
 
 ## Erasure
 
@@ -159,10 +163,39 @@ reconstructed from the (mutable) profile, Office shows no receipt row, and the r
 * Failed attempts remove their own object; an object orphaned by a crash between upload and finalize is private, unreferenced, bounded by
   the attempt limit, and can be found by listing paths that no `submission_receipts.storage_path` references.
 
-## Deployment dependencies
+## Deployment: exact order
 
-1. Apply `20261029090000_submission_receipts.sql` and `20261030090000_receipt_rollout_erasure_history.sql` (additive; apply together, the second sets the boundary). It requires the EIN-01B/C migrations.
-2. Deploy and restart the application (`npm ci` installs `@pdf-lib/fontkit`; the fonts ship in the repo).
-3. Install the recovery timer and its secret (`deploy/systemd/README-submission-receipts.md`).
-4. Existing submissions are NOT backfilled: the boundary is set when the migration is applied, so only later submissions are automatic.
-   Historical receipts need the separate authorization above.
+Three separate stages. Only A is needed to merge and deploy; B and C are deliberate later decisions.
+
+### A. Prepare the feature (nothing is generated yet)
+1. **Preflight**: production database backup/restore point confirmed; `origin/main` contains EIN-01B/C and BANK-02 migrations through
+   `20261028090000`; `select to_regclass('public.submission_receipts');` is null; `ZVOOVE_RECEIPT_EXPORT_ENABLED` is unset in `.env.local`.
+2. **Database migrations** (in order, forward-only): `20261029090000_submission_receipts.sql`, `20261030090000_receipt_rollout_erasure_history.sql`.
+   Verify: `select public.receipt_rollout_status();` is `null`; `select count(*) from public.submission_receipts;` is 0.
+3. **Application deployment**: `git pull`, `npm ci` (installs `@pdf-lib/fontkit`; fonts ship in the repo), `npm run build`, restart the app. Until activation the
+   post-submission hook finds nothing eligible and creates nothing.
+4. **Secret**: add `SUBMISSION_RECEIPT_CRON_SECRET` to `.env.local`, restart the app.
+5. **Recovery timer**: install `powerpeople-submission-receipts.{service,timer}` (`deploy/systemd/README-submission-receipts.md`). Existing timers are not modified;
+   `deploy/systemd/verify-zvoove-timers.sh` must still report discovery as the only Zvoove scheduler.
+6. **Health checks**: the route without secret answers 401 (`curl -X POST http://127.0.0.1:3000/api/internal/submission-receipts/run`); a manual
+   `systemctl start powerpeople-submission-receipts.service` succeeds and returns `{"due":0,...}`; Office and Lohn applicant pages still render.
+
+### B. Activate automatic generation (explicit cutover)
+7. Do this right after steps 3-6, because submissions made between the deploy and the activation count as historical (they would need the authorization below).
+   Run `select * from public.activate_receipt_rollout();` once (service role / database owner). Record the returned `active_since`.
+8. **Post-activation verification**: `receipt_rollout_status()` equals the recorded time; a new test submission gets a finalized receipt within seconds
+   (`select status from submission_receipts order by created_at desc limit 1`), visible in Office (and Lohn once exported); **historical applicants are not processed**:
+   `select count(*) from submission_receipts r join applicant_submissions s on s.id = r.submission_id where s.created_at < (select active_since from submission_receipt_rollout);`
+   must stay `0`, and a sweep (`systemctl start ...service`) returns `due` only for post-activation submissions.
+
+### C. Enable Zvoove PE export (not part of this rollout)
+Stays disabled: the verification constants in `receipt-export-gate.ts` are `false` and `ZVOOVE_RECEIPT_EXPORT_ENABLED` is unset. It needs the tenant verification above, a
+reviewed code change and a separate deployment.
+
+### Recovery and rollback limits
+* The migrations are forward-only. Rolling back the application is safe (the old build ignores the new tables; the receipts bucket and rows stay). Rolling back the
+  database is not supported: finalized receipts are immutable evidence and referenced by export history.
+* The boundary cannot be moved or removed once set (by design). A mistaken early activation cannot be undone; its only effect is that later submissions get receipts.
+* To stop generation: stop the timer (`systemctl disable --now powerpeople-submission-receipts.timer`); the post-submission attempt and the Office retry remain, failures never
+  affect submissions. Receipts already generated stay.
+* A restored database backup older than receipts leaves storage objects without rows: private, unreferenced, removable by listing paths not in `submission_receipts.storage_path`.

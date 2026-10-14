@@ -83,16 +83,33 @@ select upgrade_check.expect('nothing is backfilled: no receipt for existing subm
   (select count(*) = 0 from public.submission_receipts));
 
 -- 5b) rollout boundary: the pre-existing snapshot is historical; the new RPCs are service_role only
-select upgrade_check.expect('one immutable rollout boundary exists and the seeded (pre-migration) snapshot is historical',
-  (select count(*) = 1 from public.submission_receipt_rollout)
-  and (select s.created_at < r.active_since from public.applicant_submissions s, public.submission_receipt_rollout r
-       where s.id = '99100000-0000-4000-8000-0000000000b1')
-  and not public.internal_receipt_generation_allowed('99100000-0000-4000-8000-0000000000b1'));
+select upgrade_check.expect('applying the migrations does NOT activate generation: no boundary, status null, nothing eligible',
+  (select count(*) = 0 from public.submission_receipt_rollout)
+  and public.receipt_rollout_status() is null
+  and not public.internal_receipt_generation_allowed('99100000-0000-4000-8000-0000000000b1')
+  and not exists (select 1 from public.list_submission_receipts_needing_generation(50, array['99100000-0000-4000-8000-0000000000a1']::uuid[])));
 select upgrade_check.expect('a historical snapshot-holder is neither claimed nor swept, and reads as not_available',
   (select outcome from public.claim_submission_receipt_generation('99100000-0000-4000-8000-0000000000a1', true)) = 'historical_not_authorized'
   and not exists (select 1 from public.list_submission_receipts_needing_generation(50, array['99100000-0000-4000-8000-0000000000a1']::uuid[]))
   and (select state from public.office_get_submission_receipt('99100000-0000-4000-8000-0000000000a1', 'Mannheim')) = 'not_available'
   and (select count(*) = 0 from public.submission_receipts));
+do $$
+declare
+  v_first boolean;
+  v_second boolean;
+begin
+  -- sequential statements: SQL boolean operands have no guaranteed evaluation order
+  select activated_now into v_first from public.activate_receipt_rollout();
+  select activated_now into v_second from public.activate_receipt_rollout();
+  if v_first is not true or v_second is not false then raise exception 'UPGRADE CHECK FAILED: activation is not explicit and idempotent'; end if;
+  if (select count(*) from public.submission_receipt_rollout) <> 1 then raise exception 'UPGRADE CHECK FAILED: boundary row count'; end if;
+  if not (select s.created_at < r.active_since from public.applicant_submissions s, public.submission_receipt_rollout r where s.id = '99100000-0000-4000-8000-0000000000b1') then
+    raise exception 'UPGRADE CHECK FAILED: seeded snapshot is not historical'; end if;
+  if public.internal_receipt_generation_allowed('99100000-0000-4000-8000-0000000000b1') then raise exception 'UPGRADE CHECK FAILED: historical became eligible'; end if;
+  if (select outcome from public.claim_submission_receipt_generation('99100000-0000-4000-8000-0000000000a1', true)) <> 'historical_not_authorized' then
+    raise exception 'UPGRADE CHECK FAILED: historical claim after activation'; end if;
+  raise notice 'PASS: explicit activation records the time once, is idempotent and leaves the seeded snapshot historical';
+end $$;
 select upgrade_check.expect('the erasure and authorization functions are service_role only',
   not exists (
     select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace

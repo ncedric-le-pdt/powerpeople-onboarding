@@ -3,10 +3,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
+import { ensureReceiptRolloutActive } from "../../helpers/receipt-rollout";
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createExportedApplicantForTest } from "../../helpers/lohn-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
-import { expectPermissionDenied, expectRpcError } from "../../helpers/rpc";
+import { expectPermissionDenied, expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { acquireDocumentsOnlyClaim, createSubmittedApplicant, deleteReceiptExportEvidence } from "../../helpers/receipt-fixtures";
 
 // EIN-02 corrections: erasure integration point, rollout boundary for historical submissions, receipt
@@ -56,6 +57,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt corrections (EIN-02)", { t
 
   beforeAll(async () => {
     testClient = createTestServiceRoleClient();
+    await ensureReceiptRolloutActive(testClient);
     anon = createTestAnonClient();
     pool = createTestDatabasePool();
     officeUserId = (await ensureTestOfficeUser(testClient, { email, password: "Test-Password-1!", branch: "Mannheim" })).userId;
@@ -162,14 +164,47 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt corrections (EIN-02)", { t
 
   // ------------------------------------------------------------------------------------------
   describe("rollout boundary", () => {
-    test("the boundary is one immutable row derived from the deployment time, not a literal", async () => {
+    test("activation is explicit, records the actual time, is idempotent and the boundary can never move", async () => {
+      const first = expectRpcSuccess(await testClient.rpc("activate_receipt_rollout")) as { active_since: string; activated_now: boolean }[];
+      const second = expectRpcSuccess(await testClient.rpc("activate_receipt_rollout")) as { active_since: string; activated_now: boolean }[];
+      expect(second[0].active_since).toBe(first[0].active_since);
+      expect(second[0].activated_now).toBe(false);
       const { rows } = await pool.query("select active_since, created_at from public.submission_receipt_rollout");
       expect(rows).toHaveLength(1);
       expect(rows[0].active_since.getTime()).toBeLessThanOrEqual(Date.now());
       expect(rows[0].active_since.getTime()).toBe(rows[0].created_at.getTime());
+      expect(new Date(expectRpcSuccess(await testClient.rpc("receipt_rollout_status")) as unknown as string).getTime()).toBe(rows[0].active_since.getTime());
       await expect(pool.query("update public.submission_receipt_rollout set active_since = now()")).rejects.toMatchObject({ code: "P0003" });
       await expect(pool.query("delete from public.submission_receipt_rollout")).rejects.toMatchObject({ code: "P0003" });
       await expect(pool.query("insert into public.submission_receipt_rollout (active_since) values (now())")).rejects.toBeDefined();
+      expectPermissionDenied(await anon.rpc("activate_receipt_rollout"));
+      expectPermissionDenied(await anon.rpc("receipt_rollout_status"));
+    });
+
+    test("migration before cutover: with no boundary NOTHING is eligible; activation then makes only later submissions eligible", async () => {
+      const before = await createSubmittedApplicant(testClient, tracker);
+      const c = await pool.connect();
+      try {
+        // Rolled back at the end: other suites keep their activated database.
+        await c.query("begin");
+        await c.query("set local session_replication_role = replica");
+        await c.query("delete from public.submission_receipt_rollout");
+        await c.query("reset session_replication_role");
+        const state = async (id: string) => (await c.query("select public.internal_receipt_generation_allowed(s.id) as ok from public.applicant_submissions s where s.applicant_id = $1", [id])).rows[0].ok;
+        expect(await state(before.applicantId)).toBe(false);
+        expect((await c.query("select count(*)::int n from public.list_submission_receipts_needing_generation(50, $1::uuid[])", [[before.applicantId]])).rows[0].n).toBe(0);
+        expect((await c.query("select outcome from public.claim_submission_receipt_generation($1, true)", [before.applicantId])).rows[0].outcome).toBe("historical_not_authorized");
+        expect((await c.query("select public.receipt_rollout_status() as s")).rows[0].s).toBeNull();
+
+        const act = (await c.query("select active_since, activated_now from public.activate_receipt_rollout()")).rows[0];
+        expect(act.activated_now).toBe(true);
+        // activation did not make the earlier submission eligible
+        expect(await state(before.applicantId)).toBe(false);
+        expect((await c.query("select outcome from public.claim_submission_receipt_generation($1, true)", [before.applicantId])).rows[0].outcome).toBe("historical_not_authorized");
+      } finally {
+        await c.query("rollback");
+        c.release();
+      }
     });
 
     test("a submission after the boundary is processed automatically", async () => {

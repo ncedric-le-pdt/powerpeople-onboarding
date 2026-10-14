@@ -9,14 +9,41 @@ set local lock_timeout = '5s';
 -- =======================================================================
 -- 1) Rollout boundary
 -- =======================================================================
--- The boundary is the moment this migration is applied (deployment time of the feature), never a
--- literal. One immutable row. Without it nothing is automatically eligible (fail closed).
+-- Applying this migration does NOT activate anything: the table starts empty and, without a boundary row,
+-- nothing is automatically eligible (fail closed). The boundary is established by the explicit, service-role
+-- operation activate_receipt_rollout() during the production cutover and records the actual activation time.
+-- One immutable row: it can be created once and never moved.
 create table public.submission_receipt_rollout (
   singleton boolean primary key default true check (singleton),
   active_since timestamptz not null,
   created_at timestamptz not null default now()
 );
-insert into public.submission_receipt_rollout (active_since) values (now());
+
+-- Controlled activation (service role only; run once at cutover, see docs/submission-receipt.md).
+-- Idempotent: a second call returns the existing boundary unchanged (activated_now = false).
+create function public.activate_receipt_rollout()
+returns table (active_since timestamptz, activated_now boolean)
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_inserted integer;
+begin
+  insert into public.submission_receipt_rollout as r (active_since) values (pg_catalog.now())
+  on conflict (singleton) do nothing;
+  get diagnostics v_inserted = row_count;
+  return query select r.active_since, v_inserted = 1 from public.submission_receipt_rollout r;
+end;
+$$;
+revoke all on function public.activate_receipt_rollout() from public, anon, authenticated;
+grant execute on function public.activate_receipt_rollout() to service_role;
+
+-- Health check: null while the rollout is inactive.
+create function public.receipt_rollout_status()
+returns timestamptz
+language sql stable security definer set search_path = '' as $$
+  select r.active_since from public.submission_receipt_rollout r
+$$;
+revoke all on function public.receipt_rollout_status() from public, anon, authenticated;
+grant execute on function public.receipt_rollout_status() to service_role;
 
 create function public.guard_receipt_rollout_immutable()
 returns trigger language plpgsql security definer set search_path = '' as $$
