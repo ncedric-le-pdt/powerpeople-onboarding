@@ -151,6 +151,22 @@ Applicants who submitted before the evidence model have no snapshot. For them **
 reconstructed from the (mutable) profile, Office shows no receipt row, and the retry action refuses. `legacy_unconfirmed` snapshots
 (five-argument RPC callers) do get a receipt, labelled as legacy evidence.
 
+## Snapshot reader: bound to a generation claim
+
+`get_applicant_submission_for_receipt(uuid)` (SECURITY DEFINER, owner `postgres`, `search_path = ''`, EXECUTE for
+`service_role` only) returns the complete snapshot of whatever applicant id it is given and does no authorization
+of its own. `get_submission_evidence_for_claim(receipt_id, claim_token)` (migration `20261110090000`) is the
+replacement the application uses: it returns the snapshot of the submission a receipt belongs to **only** while that
+receipt is `generating`, the token is its current claim token and the lease has not expired. The token comes from
+`claim_submission_receipt_generation`, which already enforces the rollout boundary, historical authorization, the
+attempt bound/backoff and the single-writer lease, and never issues one for a finalized receipt. A wrong applicant id,
+another applicant's token, a stale token or a finalized receipt read nothing, and a leaked service-role key can no
+longer read an arbitrary or already finalized snapshot.
+
+Rollout: migrate, deploy the application, verify a receipt is generated; **then** a separate follow-up migration
+revokes `service_role`'s EXECUTE on the old reader (the previous build still calls it, so the revoke must not ship
+with this change). Not applied to production by this change.
+
 ## Privacy, retention, erasure
 
 * Private storage only; Office/Lohn authorization as above; no applicant access; no applicant e-mail attachment; no logging of values
