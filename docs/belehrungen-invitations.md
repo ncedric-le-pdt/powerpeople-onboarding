@@ -42,8 +42,9 @@ Migration: `supabase/migrations/20261103090000_belehrungen_manual_invitations.sq
 Cooldown: `BELEHRUNGEN_RESEND_COOLDOWN_MINUTES` (default 10) after an accepted
 or possibly accepted (`unknown`) send; failed deliveries never start it.
 
-## Limits pending B3
+## Employee side (B3)
 
-No employee-facing flow exists. `/belehrungen/start/<token>` is a placeholder that
-validates the token server-side and shows a neutral message. B2 never produces
-"Noch offen" or "Abgegeben".
+`/belehrungen/start/<token>` is now the entry of the employee portal (see
+`docs/belehrungen-portal.md`): an interstitial whose button exchanges the token
+for a server-side session. B3 is what produces "Noch offen" (first video start)
+and "Abgegeben" (final submission). Live sending is still locked.

@@ -49,3 +49,8 @@ supabase/.temp/
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Training videos are never committed (hosted in the private belehrung-videos bucket)
+*.mp4
+*.mov
+*.m4v

@@ -88,3 +88,23 @@ export type OfficeBelehrungEmployee = {
   email: string | null;
   phone: string | null;
 };
+
+/** Read-only completion record of the employee's current cycle (B3). Timestamps and versions only. */
+export type OfficeBelehrungStageProgress = {
+  stage: "sicherheit" | "folgebelehrung";
+  videoVersion: number;
+  questionSetVersion: number;
+  videoStartedAt: string | null;
+  /** Playback reached the end after having been started — not proof of viewing. */
+  videoEndedAt: string | null;
+  passedAt: string | null;
+  attemptCount: number;
+  renewalDueOn: string | null;
+};
+
+export type OfficeBelehrungProgress = {
+  cycleStatus: "pending" | "invited" | "in_progress" | "submitted" | null;
+  submittedAt: string | null;
+  confirmationTextVersion: string | null;
+  stages: OfficeBelehrungStageProgress[];
+};

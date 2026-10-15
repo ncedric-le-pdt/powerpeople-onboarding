@@ -5,7 +5,8 @@ import { Card } from "@/components/ui/card";
 import { BelehrungenInvitationPanel } from "@/components/office/belehrungen-invitation-panel";
 import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
 import { getBelehrungInvitationState } from "@/lib/office/belehrung-invitation-service";
-import { getOfficeBelehrungEmployee } from "@/lib/office/belehrungen-service";
+import { BelehrungenProgressCard } from "@/components/office/belehrungen-progress-card";
+import { getOfficeBelehrungEmployee, getOfficeBelehrungProgress } from "@/lib/office/belehrungen-service";
 import { formatApplicantName } from "@/lib/office/applicant-labels";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
@@ -44,6 +45,8 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
     notFound();
   }
 
+  const progress = await getOfficeBelehrungProgress(applicantId, session.branch);
+
   const rows: { label: string; value: string | null }[] = [
     { label: "Name", value: formatApplicantName(employee.firstName, employee.lastName) },
     { label: "Personalnummer", value: employee.personalnummer },
@@ -76,6 +79,12 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
           ))}
         </dl>
       </Card>
+
+      {progress && progress.stages.length > 0 && (
+        <Card>
+          <BelehrungenProgressCard progress={progress} />
+        </Card>
+      )}
 
       <Card>
         <BelehrungenInvitationPanel

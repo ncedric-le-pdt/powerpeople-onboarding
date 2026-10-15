@@ -6,6 +6,7 @@ import {
   type BelehrungenCounts,
   type BelehrungenView,
   type OfficeBelehrungEmployee,
+  type OfficeBelehrungProgress,
   type OfficeBelehrungListItem,
   type OfficeBelehrungListResult,
 } from "@/lib/office/belehrungen-types";
@@ -145,5 +146,61 @@ export async function getOfficeBelehrungEmployee(
     personalnummer: row.personalnummer,
     email: row.email,
     phone: row.phone,
+  };
+}
+
+type ProgressStageRow = {
+  stage: "sicherheit" | "folgebelehrung";
+  video_version: number;
+  question_set_version: number;
+  video_started_at: string | null;
+  video_ended_at: string | null;
+  passed_at: string | null;
+  attempt_count: number;
+  renewal_due_on: string | null;
+};
+
+type ProgressRow = {
+  cycle_status: OfficeBelehrungProgress["cycleStatus"];
+  submitted_at?: string | null;
+  stages: ProgressStageRow[];
+  submission: { submitted_at: string; confirmation_text_version: string } | null;
+};
+
+/** Completion record for the Office detail page. Branch-scoped in the RPC; null = same 404 as the detail. */
+export async function getOfficeBelehrungProgress(
+  applicantId: string,
+  officeBranch: Branch,
+): Promise<OfficeBelehrungProgress | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_get_belehrung_progress", {
+    p_applicant_id: applicantId,
+    p_office_branch: officeBranch,
+  });
+
+  if (error?.code === "P0002") {
+    return null;
+  }
+
+  const row = data as ProgressRow | null;
+  if (error || !row || !Array.isArray(row.stages)) {
+    console.error("Failed to load Belehrungen progress", { code: error?.code ?? "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to load Belehrungen progress");
+  }
+
+  return {
+    cycleStatus: row.cycle_status,
+    submittedAt: row.submission?.submitted_at ?? row.submitted_at ?? null,
+    confirmationTextVersion: row.submission?.confirmation_text_version ?? null,
+    stages: row.stages.map((s) => ({
+      stage: s.stage,
+      videoVersion: s.video_version,
+      questionSetVersion: s.question_set_version,
+      videoStartedAt: s.video_started_at,
+      videoEndedAt: s.video_ended_at,
+      passedAt: s.passed_at,
+      attemptCount: s.attempt_count,
+      renewalDueOn: s.renewal_due_on,
+    })),
   };
 }

@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock } = vi.hoisted(() => ({
+const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock } = vi.hoisted(() => ({
   stateMock: vi.fn(),
+  progressMock: vi.fn(),
   countsMock: vi.fn(),
   listMock: vi.fn(),
   employeeMock: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("@/lib/office/belehrungen-service", () => ({
   getOfficeBelehrungenCounts: countsMock,
   listOfficeBelehrungen: listMock,
   getOfficeBelehrungEmployee: employeeMock,
+  getOfficeBelehrungProgress: progressMock,
 }));
 vi.mock("@/lib/office/belehrung-invitation-service", () => ({ getBelehrungInvitationState: stateMock }));
 vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
@@ -42,7 +44,8 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock].forEach((mock) => mock.mockClear());
+  progressMock.mockResolvedValue(null);
   resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim" });
   countsMock.mockResolvedValue(COUNTS);
   stateMock.mockResolvedValue({
