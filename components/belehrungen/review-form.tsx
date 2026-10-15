@@ -38,7 +38,8 @@ export function ReviewForm({ submit = submitBelehrungenAction, canSubmit }: Revi
   const [failure, setFailure] = useState<string | null>(null);
 
   const handleSubmit = async () => {
-    if (busy) return;
+    // The button state is not the only gate: a submit event (e.g. Enter) must not bypass it.
+    if (busy || !canSubmit || !confirmed) return;
     setBusy(true);
     setFailure(null);
     const result = await submit(confirmed);

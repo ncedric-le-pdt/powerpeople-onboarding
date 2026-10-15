@@ -25,15 +25,19 @@ describe("ReviewForm", () => {
   });
 
   test("the button stays disabled without the checkbox, and without both trainings passed", () => {
-    const submit = vi.fn();
+    const submit = vi.fn().mockResolvedValue({ ok: false, reason: "incomplete" });
     const { rerender } = render(<ReviewForm canSubmit submit={submit} />);
     expect(button()).toBeDisabled();
+    // A submit event (Enter key) cannot bypass the unchecked box.
+    fireEvent.submit(button().closest("form")!);
+    expect(submit).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("checkbox"));
     expect(button()).toBeEnabled();
-    fireEvent.submit(button().closest("form")!);
 
     rerender(<ReviewForm canSubmit={false} submit={submit} />);
     expect(button()).toBeDisabled();
+    fireEvent.submit(button().closest("form")!);
+    expect(submit).not.toHaveBeenCalled();
     expect(screen.getByText(/sobald beide Belehrungen bestanden sind/)).toBeInTheDocument();
   });
 

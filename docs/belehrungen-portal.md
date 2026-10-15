@@ -110,18 +110,19 @@ exists. Verify once with a real subtitle file.)
 | `deploy/nginx/supabase-storage-proxy.conf` | `client_max_body_size 15m` on the public `/storage/v1/` location. Irrelevant for the upload script (loopback) but would block uploads through the public proxy. |
 | Bucket limit in the migration | 100 MiB, but it cannot exceed the Storage service's global limit. |
 
-### Options for the 70 MB file (decision needed before production)
+### Decision: compress first (no infrastructure change)
 
-1. **Raise the global Storage limit** on the production server to >= 100 MiB
-   (storage container env `FILE_SIZE_LIMIT`, then restart the storage
-   container). Rollback: restore the previous value and restart.
-2. **Re-encode below 45 MB** (a 9-minute training video at ~600 kbit/s total
-   is 40 MB; `ffmpeg -i in.mp4 -c:v libx264 -crf 28 -preset slow -c:a aac -b:a 96k
-   -movflags +faststart out.mp4`). No infrastructure change.
+Both MP4s are re-encoded below the 50 MiB Storage limit (Sicherheitsbelehrung
+about 35–40 MB, Folgebelehrung about 25–35 MB) so neither the production
+Storage limit nor nginx has to change. The exact `ffmpeg` commands and the
+validation steps (size, codecs, faststart, clean decode, loudness, and a
+required visual/audio review of text, symbols and speech) are in
+`docs/belehrungen-video-compression.md`. Raising the Storage limit
+(`FILE_SIZE_LIMIT` of the storage container, then a restart) stays a fallback
+only if the quality review fails at the size budget.
 
-Either way the encoded file must be H.264/AAC with `+faststart` (moov atom at
-the front) so seeking works immediately. Check with
-`ffprobe -v error -show_entries format=duration:stream=codec_name out.mp4`.
+The encoded files must be H.264/AAC with `+faststart` (moov atom at the front)
+so seeking works immediately; the validation steps check this.
 
 ### Upload procedure (production, needs approval)
 
@@ -144,7 +145,16 @@ pointing at the old object); employees who pinned the bad version keep it
 until they submit, so contact those (Office > Fortschritt shows the version).
 Objects are never deleted.
 
-## Token log redaction (required before live invitations)
+## Token log redaction (required before live invitations; NOT installed)
+
+Before live sending, run the read-only check on the Ubuntu server. It inspects
+the configuration nginx is actually running with and proves with a canary token
+that nothing is written to any access or error log:
+
+```bash
+sudo deploy/nginx/verify-belehrungen-log-redaction.sh https://<app-host>
+```
+
 
 `deploy/nginx/belehrungen-log-redaction.conf` defines `pp_redacted`, an
 access-log format that replaces the token in `/belehrungen/start/<token>`
