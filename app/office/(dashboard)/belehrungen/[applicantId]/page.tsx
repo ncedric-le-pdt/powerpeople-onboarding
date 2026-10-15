@@ -58,11 +58,12 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
       </div>
 
       <Card>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+        {/* One column at every breakpoint: one field per row, in order. */}
+        <dl className="flex flex-col gap-2" data-testid="employee-fields">
           {rows.map((row) => (
-            <div key={row.label} className="min-w-0">
-              <dt className="text-xs font-medium uppercase tracking-wide text-brand-muted">{row.label}</dt>
-              <dd className="mt-1 text-sm text-brand-charcoal [overflow-wrap:anywhere]">{row.value?.trim() ? row.value : "–"}</dd>
+            <div key={row.label} className="flex min-w-0 items-baseline gap-3">
+              <dt className="w-36 shrink-0 text-sm font-medium text-brand-muted">{row.label}:</dt>
+              <dd className="min-w-0 text-sm text-brand-charcoal [overflow-wrap:anywhere]">{row.value?.trim() ? row.value : "–"}</dd>
             </div>
           ))}
         </dl>

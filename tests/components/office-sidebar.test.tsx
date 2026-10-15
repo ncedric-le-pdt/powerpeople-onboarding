@@ -132,7 +132,13 @@ describe("OfficeSidebar", () => {
     const main = screen.getAllByRole("navigation")[0];
     const section = screen.getByRole("navigation", { name: "BELEHRUNGEN" });
     expect(main.nextElementSibling).toBe(section);
-    expect(section.className).toContain("mt-8");
+    // ~5 cm (189px) visible gap: margin on the group, no padding on either
+    // side of it, and a scrollable aside so the lower group stays reachable.
+    expect(section.className).toContain("mt-[189px]");
+    expect(section.className).not.toMatch(/(^|\s)mt-8(\s|$)/);
+    expect(section.className).toContain("pt-0");
+    expect(main.className).toContain("pb-0");
+    expect(screen.getByLabelText("Hauptnavigation").className).toContain("overflow-y-auto");
     expect(section.className).not.toMatch(/border-t|divide-/);
     expect(section.querySelector("hr")).toBeNull();
   });

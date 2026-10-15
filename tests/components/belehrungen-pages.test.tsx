@@ -129,17 +129,17 @@ describe("Belehrungen employee page", () => {
 
     expect(employeeMock).toHaveBeenCalledWith(APPLICANT_ID, "Mannheim");
     expect(screen.getAllByRole("term").map((term) => term.textContent)).toEqual([
-      "Name",
-      "Personalnummer",
-      "E-Mail",
-      "Telefon",
+      "Name:",
+      "Personalnummer:",
+      "E-Mail:",
+      "Telefon:",
     ]);
     expect(screen.getByText("100234")).toBeInTheDocument();
     expect(screen.getByText("erika@example.invalid")).toBeInTheDocument();
     expect(screen.getByText("+49 170 1234567")).toBeInTheDocument();
   });
 
-  test("lays the four fields out horizontally on desktop (4 columns), 2 on tablet, 1 on mobile, and wraps long values", async () => {
+  test("lays the four fields out vertically in ONE column at every breakpoint and wraps long values", async () => {
     employeeMock.mockResolvedValue({
       applicantId: APPLICANT_ID,
       firstName: "Erika",
@@ -151,16 +151,19 @@ describe("Belehrungen employee page", () => {
     await renderEmployee(APPLICANT_ID);
 
     const list = screen.getAllByRole("term")[0].closest("dl")!;
-    expect(list.className).toContain("grid-cols-1");
-    expect(list.className).toContain("sm:grid-cols-2");
-    expect(list.className).toContain("lg:grid-cols-4");
+    expect(list.className).toContain("flex-col");
+    expect(list.className).not.toMatch(/grid/);
+    expect(list.className).not.toMatch(/(sm|md|lg|xl):/);
+    expect(list.children).toHaveLength(4);
+    // Rows are plain block flex rows stacked directly under each other.
+    const rowOrder = Array.from(list.children).map((row) => row.firstElementChild!.textContent);
+    expect(rowOrder).toEqual(["Name:", "Personalnummer:", "E-Mail:", "Telefon:"]);
 
-    // Label above value inside each field; value wraps instead of overflowing.
     const email = screen.getByText(/a-very-long-address/);
     expect(email.tagName).toBe("DD");
     expect(email.className).toContain("overflow-wrap:anywhere");
     expect(email.parentElement!.className).toContain("min-w-0");
-    expect(email.previousElementSibling!.textContent).toBe("E-Mail");
+    expect(email.previousElementSibling!.textContent).toBe("E-Mail:");
   });
 
   test("missing email/phone render as a dash", async () => {
