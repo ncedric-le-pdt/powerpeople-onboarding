@@ -111,7 +111,7 @@ test.describe("Einreichungsnachweis (EIN-02)", () => {
       .toBe("finalized");
     const receipt = (await dbPool.query("select * from public.submission_receipts where applicant_id = $1", [id])).rows[0];
     expect(receipt.submission_id).toBe(snapshot.rows[0].id);
-    expect(receipt.generator_version).toBe("receipt-pdf/1");
+    expect(receipt.generator_version).toBe("receipt-pdf/2");
 
     // Private storage: exactly one object, not reachable without credentials.
     const objects = await dbPool.query("select name from storage.objects where bucket_id = 'submission-receipts' and name like $1", [`${id}/%`]);

@@ -15,6 +15,7 @@ import { deleteTestLohnUser, ensureTestLohnUser, generateSyntheticLohnEmail } fr
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { createSubmittedApplicant, markExportedForLohn } from "../../helpers/receipt-fixtures";
 import { extractPdfText } from "../../helpers/pdf-text";
+import { RECEIPT_GENERATOR_VERSION } from "@/lib/receipt/render";
 
 // The Einreichungsnachweis end to end below the browser: real database, real private storage,
 // real renderer. Only the failure injection (storage faults, a render that throws) is simulated.
@@ -154,7 +155,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submission receipt service (EIN-02
 
       const row = await receiptRow(a.applicantId);
       expect(row.status).toBe("finalized");
-      expect(row.generator_version).toBe("receipt-pdf/1");
+      expect(row.generator_version).toBe(RECEIPT_GENERATOR_VERSION);
       const paths = await objectsOf(a.applicantId);
       expect(paths).toHaveLength(1);
       expect(row.storage_path).toBe(paths[0]);
@@ -419,7 +420,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("submission receipt service (EIN-02
 
       await generateSubmissionReceipt(a.applicantId);
       const view = await officeService.getOfficeSubmissionReceipt(a.applicantId, "Mannheim");
-      expect(view).toMatchObject({ state: "finalized", evidenceLevel: "confirmed", generatorVersion: "receipt-pdf/1", exportState: "not_exported" });
+      expect(view).toMatchObject({ state: "finalized", evidenceLevel: "confirmed", generatorVersion: RECEIPT_GENERATOR_VERSION, exportState: "not_exported" });
       expect(JSON.stringify(view)).not.toMatch(/storage|sha256|\.pdf/i);
 
       const download = await officeService.getOfficeReceiptDownload(a.applicantId, "Mannheim");
