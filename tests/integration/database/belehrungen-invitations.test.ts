@@ -779,7 +779,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen manual invitations (B2
       expect(await rowCount("cycles", applicantId)).toBe(0);
       expect(await rowCount("invitations", applicantId)).toBe(0);
       expect(await rowCount("sends", applicantId)).toBe(0);
-      const tokens = await dbPool.query(`select count(*) from public.belehrung_invitation_tokens`);
+      // Scoped to this employee: test files run in parallel against one database.
+      const tokens = await dbPool.query(
+        `select count(*) from public.belehrung_invitation_tokens t
+         join public.belehrung_invitations i on i.id = t.invitation_id
+         join public.belehrung_cycles c on c.id = i.cycle_id where c.applicant_id = $1`,
+        [applicantId],
+      );
       expect(Number(tokens.rows[0].count)).toBe(0);
       const ev = await dbPool.query(`select event_type, mode, actor_id from public.belehrung_invitation_events where applicant_id = $1`, [applicantId]);
       expect(ev.rows).toEqual([{ event_type: "invitation_prepared", mode: "preview", actor_id: officeUserId }]);

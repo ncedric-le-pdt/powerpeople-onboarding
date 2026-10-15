@@ -1,0 +1,199 @@
+# Belehrungen employee portal (B3)
+
+Migration: `supabase/migrations/20261104090000_belehrungen_employee_portal.sql`
+(additive on top of B1 `20261102090000` and B2 `20261103090000`).
+
+## What it does
+
+Invitation link -> session -> Sicherheitsbelehrung (video + 5 questions) ->
+Folgebelehrung Infektionsschutz (video + 5 questions) -> review -> final
+submission -> confirmation. No employee login.
+
+| Route | Purpose |
+|---|---|
+| `/belehrungen/start/<token>` | Interstitial. Same page for every token, no lookup. The button runs the Server Action that exchanges the token for a session. |
+| `/belehrungen` | Welcome, progress, Starten / Fortsetzen |
+| `/belehrungen/sicherheit`, `/belehrungen/folgebelehrung` | Video + questionnaire on one page |
+| `/belehrungen/pruefen` | Review, declaration + mandatory checkbox, "Verbindlich abschließen und absenden" |
+| `/belehrungen/abgeschlossen` | Confirmation (viewable until the session / link expires) |
+| `/belehrungen/ungueltig` | Neutral message for missing, expired, revoked or replaced access |
+
+## Security model
+
+- **Session.** The token is hashed and exchanged once for an opaque 256-bit
+  session id held in an HttpOnly, SameSite=Lax cookie (`Secure` over https),
+  path `/belehrungen`. Only the SHA-256 of the session id is stored
+  (`belehrung_portal_sessions`). The token is no longer in the URL after the
+  click, so it is not in history or any Referer.
+- **Revocable and expiring.** A session is valid only while its row is live
+  (not revoked, not expired) **and** its invitation token is `active`,
+  unexpired and the invitation is `sent`. Resend (token swap), email
+  correction (revocation), expiry and explicit revocation all end access on
+  the next request. Session expiry is capped at the link's own expiry.
+- **One choke point.** Every employee RPC calls
+  `internal_belehrung_resolve_session`. All RPCs are `service_role`-only;
+  anon/authenticated cannot execute them. Failures come back as data
+  (`outcome`), not as distinguishing errors.
+- **Order, grading and transitions are enforced in the database.** The UI
+  redirects are only the friendly side. The whole second stage (video URL,
+  events, questionnaire) is locked until the first questionnaire is passed.
+- **Answers.** Questions are sent without correctness flags. `belehrung_options`
+  (the answer key) and the sessions table are readable by no API role. A pass
+  needs exactly the complete set of correct options for all five questions.
+  After an attempt the response marks every correct option (including missed
+  ones) and every wrongly chosen option. Selections exist only inside the
+  call: only `attempt_count`, `last_attempt_at` and, on a pass, `passed_at`
+  are written. Do not enable `log_statement = all` on the database, it would
+  log RPC parameters.
+- **Playback.** `video_ended_at` means "the player reported that the end was
+  reached after playback had been started". It is not proof of attention and
+  is worded that way everywhere ("Video bis zum Ende abgespielt"). Pausing,
+  fast-forwarding, rewinding and replaying are allowed.
+
+## Versioning
+
+- `belehrung_videos`: one current (`released`) video per training; new
+  versions retire the previous one. Content-addressed storage path.
+- `belehrung_question_sets` (+ questions, options): released sets are
+  immutable (triggers). A correction is a new version.
+- A stage **pins** the video and question set when first opened; later
+  releases never change what an in-progress employee is graded on.
+- `belehrung_submissions` (unique per cycle, immutable) stores both stages'
+  video and question-set ids, playback-end and pass times, per-training renewal
+  dates, and the exact confirmation text with its version.
+
+## Final confirmation (PROVISIONAL)
+
+The declaration, the checkbox label and the wording version
+(`2026-10-provisional-1`) are constants in `lib/belehrungen/portal-types.ts`.
+**The legal wording needs PowerPeople approval before live use.** Changing it
+means a new version id; old submissions keep the text they confirmed.
+
+## Renewal
+
+`belehrung_settings.renewal_interval_months` (default 12, provisional;
+`renewal_interval_reviewed_at` stays NULL until someone reviews it). The
+renewal date is computed **per training** from its own pass date
+(`belehrung_cycle_stages.renewal_due_on`). B1's single
+`belehrung_cycles.next_renewal_due_on` holds the earlier of the two. Nothing
+reads these dates: **renewal automation does not exist and stays off.**
+Change the interval with a reviewed migration/SQL change, not from the app.
+
+## Interface fix to B2
+
+`internal_belehrung_send_check` previously made every `in_progress` cycle
+ineligible. After an invitation-email correction (which revokes the live
+invitation) an employee who had already started could then never be
+re-invited. Now an `in_progress` cycle **without a live invitation** may get
+an `initial` invitation; resend/reminder for an `in_progress` cycle and
+everything for a `submitted` cycle are unchanged.
+
+## Video hosting and upload
+
+Bucket `belehrung-videos` (private, created by the migration). Playback uses
+short-lived (1 h) signed Storage URLs minted by a Server Action only after the
+database has authorized the employee's stage; the browser streams directly from
+Storage, so Range requests (seeking) work. A signed URL works for anyone who
+holds it until it expires — acceptable for training content, not for secrets.
+
+Subtitles are optional: pass `--subtitles file.vtt` when registering. The
+player shows a German track only if the version has one. (Subtitles loaded
+from Storage need CORS; the player sets `crossOrigin` only when a track
+exists. Verify once with a real subtitle file.)
+
+### Limits found (nothing changed yet)
+
+| Where | Finding |
+|---|---|
+| `supabase/config.toml` `[storage] file_size_limit` | `50MiB` (local/CI). The ~70 MB Sicherheits-B.mp4 does not fit; CI uses tiny fixtures so it is unaffected. |
+| Self-hosted production Storage | Has its own global limit (`FILE_SIZE_LIMIT` of the storage container; the stock self-hosted default is 50 MiB). **Not inspected — requires server access.** |
+| `deploy/nginx/supabase-storage-proxy.conf` | `client_max_body_size 15m` on the public `/storage/v1/` location. Irrelevant for the upload script (loopback) but would block uploads through the public proxy. |
+| Bucket limit in the migration | 100 MiB, but it cannot exceed the Storage service's global limit. |
+
+### Decision: compress first (no infrastructure change)
+
+Both MP4s are re-encoded below the 50 MiB Storage limit (Sicherheitsbelehrung
+about 35–40 MB, Folgebelehrung about 25–35 MB) so neither the production
+Storage limit nor nginx has to change. The exact `ffmpeg` commands and the
+validation steps (size, codecs, faststart, clean decode, loudness, and a
+required visual/audio review of text, symbols and speech) are in
+`docs/belehrungen-video-compression.md`. Raising the Storage limit
+(`FILE_SIZE_LIMIT` of the storage container, then a restart) stays a fallback
+only if the quality review fails at the size budget.
+
+The encoded files must be H.264/AAC with `+faststart` (moov atom at the front)
+so seeking works immediately; the validation steps check this.
+
+### Upload procedure (production, needs approval)
+
+Run on the application server against the loopback gateway:
+
+```bash
+# dry run: checks the file and prints what would happen, uploads nothing
+node scripts/belehrungen/register-video.mjs --training sicherheit --file ~/Sicherheits-B.mp4
+# after approval:
+node scripts/belehrungen/register-video.mjs --training sicherheit --file ~/Sicherheits-B.mp4 --execute
+```
+
+Environment: `SUPABASE_INTERNAL_URL=http://127.0.0.1:8000` and
+`SUPABASE_SECRET_KEY`. The object path is `<training>/<sha256>.mp4`
+(content-addressed, never overwritten). Registration retires the previous
+current video; stages already pinned to it keep playing it.
+
+**Rollback of a bad video:** register the previous file again (a new version
+pointing at the old object); employees who pinned the bad version keep it
+until they submit, so contact those (Office > Fortschritt shows the version).
+Objects are never deleted.
+
+## Token log redaction (required before live invitations; NOT installed)
+
+Before live sending, run the read-only check on the Ubuntu server. It inspects
+the configuration nginx is actually running with and proves with a canary token
+that nothing is written to any access or error log:
+
+```bash
+sudo deploy/nginx/verify-belehrungen-log-redaction.sh https://<app-host>
+```
+
+
+`deploy/nginx/belehrungen-log-redaction.conf` defines `pp_redacted`, an
+access-log format that replaces the token in `/belehrungen/start/<token>`
+with `[redacted]` and never logs the referrer. Install it, point the app's
+server block at it, reload nginx and run the verification commands in the file
+header. Known limits: nginx `error_log` may print the raw request line on some
+errors (keep it at `warn`+ and restrict access), and any other host serving the
+path (a Vercel deployment's request logs) logs it too, so
+`NEXT_PUBLIC_APP_URL` must be the self-hosted origin using that format when
+live invitations are enabled.
+
+## Test environments
+
+The repository contains no Vercel configuration (no `vercel.json`, no
+`.vercel`); the GitHub deployment history shows Vercel creating both
+**Preview** and **Production** deployments, and the project's deploy
+documentation describes a separate self-hosted server (nginx + systemd +
+self-hosted Supabase). Which Supabase project each Vercel environment points
+to is configured in the Vercel dashboard and could not be inspected from the
+repository. **Preview deployments must be assumed to share production data
+until the Vercel environment variables are checked.** Do not run destructive
+or seeding tests against any deployed environment; CI and local verification
+use isolated local Supabase stacks only.
+
+## Release order
+
+1. Merge B3 (CI green). Live sending stays locked (code constant and
+   database flag unchanged).
+2. Apply the migration to production (reviewed, with a backup, per the infra
+   workflow). Nothing is visible to employees yet: no tokens are active.
+3. Resolve the Storage limit (option 1 or 2), then upload and register both
+   videos.
+4. Install the nginx log redaction.
+5. PowerPeople approves the final wording and the renewal interval.
+6. Separate explicit approval: a first live invitation to an internal test
+   address, then the decision to unlock live sending.
+
+## Verification not possible in CI
+
+Real MP4 playback (H.264) in Safari/iOS, Chrome, Firefox and Android, seeking,
+and resume — Playwright's Chromium cannot decode H.264, so e2e simulates the
+player's media events. Do this manually with the real files before go-live.

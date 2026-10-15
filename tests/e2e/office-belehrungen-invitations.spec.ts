@@ -216,11 +216,16 @@ test.describe("Office Belehrungen invitations (preview mode)", () => {
     }
   });
 
-  test("the placeholder invitation route needs no login, validates server-side and never exposes employee data", async ({ page }) => {
-    await page.goto("/belehrungen/start/definitely-not-a-valid-token");
-    await expect(page.getByText(/ungültig oder wurde ersetzt/)).toBeVisible();
-    await page.goto("/belehrungen/start/VORSCHAU-NICHT-GUELTIG");
-    await expect(page.getByText(/ungültig oder wurde ersetzt/)).toBeVisible();
-    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+  test("the invitation route needs no login, validates server-side and never exposes employee data", async ({ page }) => {
+    // B3: the link opens an interstitial that performs no lookup (identical for every token);
+    // only the employee's click exchanges the token, and an unusable token gets the neutral message.
+    for (const token of ["definitely-not-a-valid-token", "VORSCHAU-NICHT-GUELTIG"]) {
+      await page.goto(`/belehrungen/start/${token}`);
+      await expect(page).not.toHaveURL(/\/login/);
+      await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+      await page.getByRole("button", { name: "Belehrungen öffnen" }).click();
+      await expect(page.getByText(/ungültig oder wurde ersetzt/)).toBeVisible();
+      await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+    }
   });
 });

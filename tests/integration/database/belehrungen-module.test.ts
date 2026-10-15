@@ -508,7 +508,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen module foundation (B1)
       const { applicantId } = await confirmedExportedApplicant();
       const { rows } = await dbPool.query(`select count(*)::int as n from public.belehrung_cycles where applicant_id = $1`, [applicantId]);
       expect(rows[0].n).toBe(0);
-      const { rows: inv } = await dbPool.query(`select count(*)::int as n from public.belehrung_invitations`);
+      // Scoped to this employee: test files run in parallel against one database.
+      const { rows: inv } = await dbPool.query(
+        `select count(*)::int as n from public.belehrung_invitations i join public.belehrung_cycles c on c.id = i.cycle_id where c.applicant_id = $1`,
+        [applicantId],
+      );
       expect(inv[0].n).toBe(0);
     });
 
