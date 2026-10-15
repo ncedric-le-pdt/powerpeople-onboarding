@@ -24,7 +24,7 @@ from that snapshot only; nothing is recomputed from live data.
   belong to the catalog, and a session that is no longer the applicant's current one.
 * Access events are append-only, written by fail-open triggers, each with a `basis`
   (`recorded_reference`, `inferred_shape`, `inferred_residual`, `none`). No IP or user agent is
-  collected.
+  collected (until collection is activated by the database owner - see `docs/submission-network-evidence.md`).
 
 ## The gaps EIN-01C closed
 

@@ -158,7 +158,7 @@ reconstructed from the (mutable) profile, Office shows no receipt row, and the r
 ## Privacy, retention, erasure
 
 * Private storage only; Office/Lohn authorization as above; no applicant access; no applicant e-mail attachment; no logging of values
-  (logs carry closed codes only; the failure code vocabulary is fixed in a CHECK); no IP / user-agent collection (unchanged).
+  (logs carry closed codes only; the failure code vocabulary is fixed in a CHECK); no IP / user-agent collection unless it has been activated by the database owner (default off, see `docs/submission-network-evidence.md`).
 * **Erasure**: a receipt disappears only with the whole applicant (guarded cascade, like the snapshot). The **storage object is not removed
   by the cascade**; an erasure procedure must delete `submission-receipts/<applicant_id>/…` too. While a Zvoove export row references the
   receipt (`ON DELETE RESTRICT`, like documents) the applicant cannot be deleted without a deliberate, reviewed procedure.

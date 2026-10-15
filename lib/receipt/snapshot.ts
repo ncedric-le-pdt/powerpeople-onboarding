@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 // The receipt renderer's only input: the immutable submission snapshot
-// (applicant_submissions.snapshot_canonical, schema "submission-snapshot/1"), exactly as the
+// (applicant_submissions.snapshot_canonical, schema "submission-snapshot/1" or "/2"), exactly as the
 // database builder produced it at submit time. This module parses it strictly enough that a
 // malformed or tampered snapshot fails closed instead of producing a misleading receipt, and
 // verifies the stored SHA-256 over the canonical text before anything is rendered.
@@ -67,7 +67,7 @@ const accessEventSchema = z.discriminatedUnion("status", [
 ]);
 
 export const submissionSnapshotSchema = z.object({
-  schema: z.literal("submission-snapshot/1"),
+  schema: z.enum(["submission-snapshot/1", "submission-snapshot/2"]),
   form_version: z.string(),
   catalog_sha256: z.string().regex(/^[0-9a-f]{64}$/),
   submitted_at: isoTimestamp,
@@ -97,7 +97,17 @@ export const submissionSnapshotSchema = z.object({
     sessions_established: z.number(),
   }),
   identity_assurance: z.object({ level: z.string(), statement: z.string().nullable().optional() }),
-  network: z.object({ status: z.string(), reason: z.string().optional() }),
+  // /1: always { status: "not_collected", reason }. /2 (collection activated): collected | unavailable.
+  network: z.object({
+    status: z.string(),
+    reason: z.string().nullable().optional(),
+    client_ip: z.string().nullable().optional(),
+    ip_source: z.string().nullable().optional(),
+    user_agent: z.string().nullable().optional(),
+    user_agent_status: z.string().optional(),
+    user_agent_truncated: z.boolean().optional(),
+    captured_at: isoTimestamp.optional(),
+  }),
   capture: z.object({
     evidence_level: z.enum(["confirmed", "legacy_unconfirmed"]),
     catalog_confirmed_by_caller: z.boolean(),
@@ -151,6 +161,13 @@ export function parseStoredSnapshot(evidence: StoredSubmissionEvidence): Submiss
   }
 
   const snapshot = parsed.data;
+  // The schema version and the network status must agree: /1 never carries network evidence and /2
+  // always does. A mismatch is a malformed snapshot, not something to render.
+  const collectedSchema = snapshot.schema === "submission-snapshot/2";
+  const collectedStatus = snapshot.network.status === "collected" || snapshot.network.status === "unavailable";
+  if (collectedSchema !== collectedStatus) {
+    throw new SnapshotIntegrityError("snapshot_integrity");
+  }
   if (
     snapshot.form_version !== evidence.formVersion ||
     snapshot.capture.evidence_level !== evidence.evidenceLevel

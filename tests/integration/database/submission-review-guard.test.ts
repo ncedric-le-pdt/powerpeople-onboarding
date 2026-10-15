@@ -345,7 +345,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("reviewed-bank guard of the strict 
       );
     });
 
-    test("only the 10-argument v2 exists; the function is SECURITY DEFINER, search_path empty, service_role only", async () => {
+    test("only the 12-argument v2 exists (10 + the optional network arguments); the function is SECURITY DEFINER, search_path empty, service_role only", async () => {
       const { rows } = await pool.query(
         `select p.oid::regprocedure::text as sig, p.prosecdef, (p.proconfig = array['search_path=""']) as pinned,
                 has_function_privilege('service_role', p.oid, 'EXECUTE') as srv,
@@ -356,7 +356,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("reviewed-bank guard of the strict 
       );
       expect(rows).toHaveLength(1);
       expect(rows[0].sig).toBe(
-        "submit_applicant_onboarding_v2(uuid,boolean,boolean,boolean,text,text,text,uuid,text,text)",
+        "submit_applicant_onboarding_v2(uuid,boolean,boolean,boolean,text,text,text,uuid,text,text,text,text)",
       );
       expect(rows[0]).toMatchObject({ prosecdef: true, pinned: true, srv: true, anon: false, auth: false, public_grant: false });
     });
