@@ -2,12 +2,17 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { BelehrungenInvitationDialog } from "@/components/office/belehrungen-invitation-dialog";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
+import { BELEHRUNGEN_BULK_MAX, SEND_MODE_NOTICES, type BelehrungenSendMode } from "@/lib/belehrungen/invitation-types";
 import type { BelehrungenView, OfficeBelehrungListItem } from "@/lib/office/belehrungen-types";
 
 type BelehrungenEmployeeTableProps = {
   view: BelehrungenView;
   items: OfficeBelehrungListItem[];
+  sendMode: BelehrungenSendMode;
 };
 
 const DATE_COLUMN: Record<BelehrungenView, { header: string; pick: (item: OfficeBelehrungListItem) => string | null }> = {
@@ -31,11 +36,13 @@ const DATE_COLUMN: Record<BelehrungenView, { header: string; pick: (item: Office
  * clicking a checkbox never navigates.
  *
  * The Exportiert view is selectable (checkbox per row plus select-all
- * on the current page). B1 only prepares this: nothing is sent and no
- * action button exists. B2 attaches "Belehrung senden" (single and bulk,
- * with confirmation) to the selection held here.
+ * on the current page). "Belehrung senden" opens the review dialog for
+ * the selection (single or bulk, at most BELEHRUNGEN_BULK_MAX); nothing
+ * is sent without the confirmation step in that dialog.
  */
-export function BelehrungenEmployeeTable({ view, items }: BelehrungenEmployeeTableProps) {
+export function BelehrungenEmployeeTable({ view, items, sendMode }: BelehrungenEmployeeTableProps) {
+  const router = useRouter();
+  const [dialogOpen, setDialogOpen] = useState(false);
   const dateColumn = DATE_COLUMN[view];
   const selectable = view === "exportiert";
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -63,6 +70,44 @@ export function BelehrungenEmployeeTable({ view, items }: BelehrungenEmployeeTab
             ? "Kein Mitarbeiter ausgewählt"
             : `${selected.size} ausgewählt`}
         </p>
+      )}
+      {selectable && (
+        <div className="flex flex-col gap-2 px-4 pt-2 sm:px-5">
+          {SEND_MODE_NOTICES[sendMode] && (
+            <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="send-mode-notice">
+              {SEND_MODE_NOTICES[sendMode]}
+            </p>
+          )}
+          <div>
+            <Button
+              type="button"
+              className="px-4 py-2 text-sm"
+              disabled={selected.size === 0 || selected.size > BELEHRUNGEN_BULK_MAX || sendMode === "off"}
+              onClick={() => setDialogOpen(true)}
+            >
+              Belehrung senden
+            </Button>
+            {selected.size > BELEHRUNGEN_BULK_MAX && (
+              <span role="alert" className="ml-3 text-sm text-red-600">
+                Höchstens {BELEHRUNGEN_BULK_MAX} Mitarbeiter auf einmal.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {dialogOpen && (
+        <BelehrungenInvitationDialog
+          kind="initial"
+          applicantIds={Array.from(selected)}
+          mode={sendMode}
+          onClose={(changed) => {
+            setDialogOpen(false);
+            if (changed) {
+              setSelected(new Set());
+              router.refresh();
+            }
+          }}
+        />
       )}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">

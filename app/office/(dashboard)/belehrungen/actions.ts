@@ -1,0 +1,215 @@
+"use server";
+
+import { z } from "zod";
+import { verifyOfficeSession } from "@/lib/office/session";
+import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
+import {
+  BELEHRUNGEN_BULK_MAX,
+  INVITATION_OUTCOME_GROUP,
+  INVITATION_OUTCOME_LABELS,
+  formatCooldown,
+  type BelehrungenSendMode,
+  type InvitationKind,
+  type InvitationOutcome,
+  type InvitationTarget,
+} from "@/lib/belehrungen/invitation-types";
+import {
+  attemptBelehrungInvitation,
+  attemptBulkBelehrungInvitations,
+  correctBelehrungInvitationEmail,
+  getBelehrungInvitationTargets,
+  type InvitationAttemptResult,
+} from "@/lib/office/belehrung-invitation-service";
+
+const NOT_AUTHORIZED = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
+const GENERIC_ERROR = "Die Aktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut.";
+
+// Every id and key from the client is validated here, server-side, before
+// it reaches a query. Authorization (session, branch, export evidence) is
+// then re-enforced by the RPCs themselves.
+const uuidSchema = z.uuid();
+const applicantIdsSchema = z
+  .array(uuidSchema)
+  .min(1)
+  .max(BELEHRUNGEN_BULK_MAX * 2);
+const requestKeySchema = z.uuid();
+const kindSchema = z.enum(["initial", "resend", "reminder"]);
+const emailSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(254)
+  .email()
+  .transform((value) => value.toLowerCase());
+
+function dedupe(ids: string[]): string[] {
+  return Array.from(new Set(ids.map((id) => id.toLowerCase())));
+}
+
+export type InvitationTargetsActionResult =
+  | { success: true; mode: BelehrungenSendMode; targets: InvitationTarget[]; notFoundCount: number; max: number }
+  | { success: false; error: string };
+
+/** Review step: who would be invited, who is skipped and why. Read-only. */
+export async function getInvitationTargetsAction(applicantIds: string[]): Promise<InvitationTargetsActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) return { success: false, error: NOT_AUTHORIZED };
+
+  const parsed = applicantIdsSchema.safeParse(applicantIds);
+  if (!parsed.success) return { success: false, error: GENERIC_ERROR };
+  const ids = dedupe(parsed.data);
+  if (ids.length > BELEHRUNGEN_BULK_MAX) {
+    return { success: false, error: `Es können höchstens ${BELEHRUNGEN_BULK_MAX} Mitarbeiter auf einmal eingeladen werden.` };
+  }
+
+  try {
+    const targets = await getBelehrungInvitationTargets(ids, session.userId, session.branch);
+    return {
+      success: true,
+      mode: resolveBelehrungenSendMode(),
+      targets,
+      notFoundCount: ids.length - targets.length,
+      max: BELEHRUNGEN_BULK_MAX,
+    };
+  } catch {
+    return { success: false, error: GENERIC_ERROR };
+  }
+}
+
+export type InvitationRowResult = { applicantId: string; outcome: InvitationOutcome; message: string };
+
+export type SendInvitationsActionResult =
+  | {
+      success: true;
+      mode: BelehrungenSendMode;
+      rows: InvitationRowResult[];
+      summary: { successful: number; skipped: number; failed: number };
+      preview?: { subject: string; text: string; recipientEmail: string };
+    }
+  | { success: false; error: string };
+
+function messageFor(result: InvitationAttemptResult, outcomeLabel: string): string {
+  if (result.outcome === "cooldown") {
+    return `Wartezeit aktiv: Eine weitere E-Mail ist in ${formatCooldown(result.retryAfterSeconds ?? 60)} möglich.`;
+  }
+  return outcomeLabel;
+}
+
+/**
+ * Single (initial / resend / reminder) or bulk (initial only) invitation.
+ * `requestKey` is generated once per opened confirmation dialog, so a
+ * double click, a retry or a replayed request can never create a second
+ * invitation or email. Resend and reminder are single-employee only.
+ */
+export async function sendInvitationsAction(input: {
+  applicantIds: string[];
+  kind: InvitationKind;
+  requestKey: string;
+}): Promise<SendInvitationsActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) return { success: false, error: NOT_AUTHORIZED };
+
+  const ids = applicantIdsSchema.safeParse(input?.applicantIds);
+  const kind = kindSchema.safeParse(input?.kind);
+  const key = requestKeySchema.safeParse(input?.requestKey);
+  if (!ids.success || !kind.success || !key.success) return { success: false, error: GENERIC_ERROR };
+
+  const applicantIds = dedupe(ids.data);
+  if (applicantIds.length > BELEHRUNGEN_BULK_MAX) {
+    return { success: false, error: `Es können höchstens ${BELEHRUNGEN_BULK_MAX} Mitarbeiter auf einmal eingeladen werden.` };
+  }
+  if (kind.data !== "initial" && applicantIds.length !== 1) {
+    return { success: false, error: GENERIC_ERROR };
+  }
+
+  const requestKeyBase = `${key.data}:${kind.data}`;
+  let results: { applicantId: string; result: InvitationAttemptResult }[];
+  try {
+    if (kind.data === "initial" && applicantIds.length > 1) {
+      results = await attemptBulkBelehrungInvitations({
+        applicantIds,
+        bulkRequestKey: requestKeyBase,
+        officeUserId: session.userId,
+        officeBranch: session.branch,
+      });
+    } else {
+      results = [
+        {
+          applicantId: applicantIds[0],
+          result: await attemptBelehrungInvitation({
+            applicantId: applicantIds[0],
+            kind: kind.data,
+            requestKey: `${requestKeyBase}:${applicantIds[0]}`,
+            officeUserId: session.userId,
+            officeBranch: session.branch,
+          }),
+        },
+      ];
+    }
+  } catch {
+    return { success: false, error: GENERIC_ERROR };
+  }
+
+  const rows: InvitationRowResult[] = results.map(({ applicantId, result }) => ({
+    applicantId,
+    outcome: result.outcome,
+    message: messageFor(result, INVITATION_OUTCOME_LABELS[result.outcome]),
+  }));
+  const summary = { successful: 0, skipped: 0, failed: 0 };
+  for (const row of rows) {
+    const group = INVITATION_OUTCOME_GROUP[row.outcome];
+    if (group === "success") summary.successful += 1;
+    else if (group === "skipped") summary.skipped += 1;
+    else summary.failed += 1;
+  }
+
+  return {
+    success: true,
+    mode: resolveBelehrungenSendMode(),
+    rows,
+    summary,
+    preview: results.length === 1 ? results[0].result.preview : undefined,
+  };
+}
+
+export type CorrectInvitationEmailActionResult = { success: true; message: string } | { success: false; error: string };
+
+export async function correctInvitationEmailAction(
+  applicantId: string,
+  newEmail: string,
+): Promise<CorrectInvitationEmailActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) return { success: false, error: NOT_AUTHORIZED };
+
+  const id = uuidSchema.safeParse(applicantId);
+  if (!id.success) return { success: false, error: GENERIC_ERROR };
+  const email = emailSchema.safeParse(newEmail);
+  if (!email.success) return { success: false, error: "Bitte geben Sie eine gültige E-Mail-Adresse ein." };
+
+  const result = await correctBelehrungInvitationEmail({
+    applicantId: id.data,
+    newEmail: email.data,
+    officeUserId: session.userId,
+    officeBranch: session.branch,
+  });
+
+  switch (result.outcome) {
+    case "corrected":
+      return {
+        success: true,
+        message: result.invitationRevoked
+          ? "Die Einladungs-E-Mail wurde korrigiert. Der bisherige Einladungslink wurde widerrufen – bitte senden Sie die Einladung neu."
+          : "Die Einladungs-E-Mail wurde korrigiert.",
+      };
+    case "unchanged":
+      return { success: true, message: "Die Einladungs-E-Mail ist bereits diese Adresse." };
+    case "in_flight":
+      return { success: false, error: "Gerade läuft ein Versand. Bitte versuchen Sie es in einigen Minuten erneut." };
+    case "invalid_email":
+      return { success: false, error: "Bitte geben Sie eine gültige E-Mail-Adresse ein." };
+    case "not_found":
+      return { success: false, error: NOT_AUTHORIZED };
+    default:
+      return { success: false, error: GENERIC_ERROR };
+  }
+}

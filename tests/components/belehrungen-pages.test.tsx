@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, employeeMock, resolveMock, notFoundMock } = vi.hoisted(() => ({
+const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock } = vi.hoisted(() => ({
+  stateMock: vi.fn(),
   countsMock: vi.fn(),
   listMock: vi.fn(),
   employeeMock: vi.fn(),
@@ -18,8 +19,15 @@ vi.mock("@/lib/office/belehrungen-service", () => ({
   listOfficeBelehrungen: listMock,
   getOfficeBelehrungEmployee: employeeMock,
 }));
+vi.mock("@/lib/office/belehrung-invitation-service", () => ({ getBelehrungInvitationState: stateMock }));
+vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
+  getInvitationTargetsAction: vi.fn(),
+  sendInvitationsAction: vi.fn(),
+  correctInvitationEmailAction: vi.fn(),
+}));
+vi.mock("@/lib/belehrungen/config", () => ({ resolveBelehrungenSendMode: () => "preview" }));
 vi.mock("@/lib/office/session", () => ({ resolveOfficeBranch: resolveMock }));
-vi.mock("next/navigation", () => ({ notFound: notFoundMock }));
+vi.mock("next/navigation", () => ({ notFound: notFoundMock, useRouter: () => ({ refresh: vi.fn() }) }));
 
 import OfficeBelehrungenPage from "@/app/office/(dashboard)/belehrungen/page";
 import OfficeBelehrungEmployeePage from "@/app/office/(dashboard)/belehrungen/[applicantId]/page";
@@ -34,9 +42,21 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, employeeMock, resolveMock, notFoundMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock].forEach((mock) => mock.mockClear());
   resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim" });
   countsMock.mockResolvedValue(COUNTS);
+  stateMock.mockResolvedValue({
+    cycleStatus: null,
+    invitationStatus: null,
+    invitedAt: null,
+    originalEmail: null,
+    invitationEmail: null,
+    emailOverridden: false,
+    emailChangedAt: null,
+    emailChangedByName: null,
+    sendInFlight: false,
+    events: [],
+  });
 });
 
 describe("Belehrungen dashboard page", () => {
@@ -128,18 +148,18 @@ describe("Belehrungen employee page", () => {
     await renderEmployee(APPLICANT_ID);
 
     expect(employeeMock).toHaveBeenCalledWith(APPLICANT_ID, "Mannheim");
-    expect(screen.getAllByRole("term").map((term) => term.textContent)).toEqual([
-      "Name",
-      "Personalnummer",
-      "E-Mail",
-      "Telefon",
+    expect(within(screen.getByTestId("employee-fields")).getAllByRole("term").map((term) => term.textContent)).toEqual([
+      "Name:",
+      "Personalnummer:",
+      "E-Mail:",
+      "Telefon:",
     ]);
     expect(screen.getByText("100234")).toBeInTheDocument();
     expect(screen.getByText("erika@example.invalid")).toBeInTheDocument();
     expect(screen.getByText("+49 170 1234567")).toBeInTheDocument();
   });
 
-  test("lays the four fields out horizontally on desktop (4 columns), 2 on tablet, 1 on mobile, and wraps long values", async () => {
+  test("lays the four fields out vertically in ONE column at every breakpoint and wraps long values", async () => {
     employeeMock.mockResolvedValue({
       applicantId: APPLICANT_ID,
       firstName: "Erika",
@@ -150,17 +170,20 @@ describe("Belehrungen employee page", () => {
     });
     await renderEmployee(APPLICANT_ID);
 
-    const list = screen.getAllByRole("term")[0].closest("dl")!;
-    expect(list.className).toContain("grid-cols-1");
-    expect(list.className).toContain("sm:grid-cols-2");
-    expect(list.className).toContain("lg:grid-cols-4");
+    const list = within(screen.getByTestId("employee-fields")).getAllByRole("term")[0].closest("dl")!;
+    expect(list.className).toContain("flex-col");
+    expect(list.className).not.toMatch(/grid/);
+    expect(list.className).not.toMatch(/(sm|md|lg|xl):/);
+    expect(list.children).toHaveLength(4);
+    // Rows are plain block flex rows stacked directly under each other.
+    const rowOrder = Array.from(list.children).map((row) => row.firstElementChild!.textContent);
+    expect(rowOrder).toEqual(["Name:", "Personalnummer:", "E-Mail:", "Telefon:"]);
 
-    // Label above value inside each field; value wraps instead of overflowing.
     const email = screen.getByText(/a-very-long-address/);
     expect(email.tagName).toBe("DD");
     expect(email.className).toContain("overflow-wrap:anywhere");
     expect(email.parentElement!.className).toContain("min-w-0");
-    expect(email.previousElementSibling!.textContent).toBe("E-Mail");
+    expect(email.previousElementSibling!.textContent).toBe("E-Mail:");
   });
 
   test("missing email/phone render as a dash", async () => {
@@ -174,7 +197,7 @@ describe("Belehrungen employee page", () => {
     });
     await renderEmployee(APPLICANT_ID);
 
-    expect(screen.getAllByText("–")).toHaveLength(2);
+    expect(within(screen.getByTestId("employee-fields")).getAllByText("–")).toHaveLength(2);
   });
 
   test("a malformed id is a 404 without ever querying the database", async () => {

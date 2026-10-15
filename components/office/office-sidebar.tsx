@@ -79,7 +79,7 @@ export function OfficeSidebar({ isOpen, onClose }: OfficeSidebarProps) {
       )}
       <aside
         className={clsx(
-          "fixed inset-y-0 left-0 z-40 w-64 shrink-0 border-r border-brand-border bg-white transition-transform duration-200 md:static md:z-auto md:translate-x-0",
+          "fixed inset-y-0 left-0 z-40 w-64 shrink-0 overflow-y-auto border-r border-brand-border bg-white transition-transform duration-200 md:static md:z-auto md:translate-x-0",
           isOpen ? "translate-x-0" : "-translate-x-full",
         )}
         aria-label="Hauptnavigation"
@@ -95,14 +95,23 @@ export function OfficeSidebar({ isOpen, onClose }: OfficeSidebarProps) {
             <X className="size-5" aria-hidden="true" />
           </button>
         </div>
-        <nav className="flex flex-col gap-1 p-3">
+        <nav className="flex flex-col gap-1 px-3 pb-0 pt-3">
           {NAV_ITEMS.map((item) => renderNavItem(item, pathname === item.href))}
         </nav>
-        <nav className="mt-8 flex flex-col gap-1 p-3" aria-labelledby="sidebar-belehrungen-heading">
+        {/* BELEHRUNGEN_GROUP_GAP: the first group has no bottom padding and
+            this one no top padding, so the visible gap between the last
+            Office item (Kommunikationsverlauf) and the heading is exactly
+            mt-[189px] (~5 cm). No divider. The aside scrolls, so the gap
+            never makes the lower group unreachable on short screens. */}
+        <nav
+          className="mt-[189px] flex flex-col gap-1 px-3 pb-3 pt-0"
+          aria-labelledby="sidebar-belehrungen-heading"
+          data-testid="sidebar-belehrungen-group"
+        >
           {/* A <p>, not a heading: pages under /office assert on their own h2 sections. */}
           <p
             id="sidebar-belehrungen-heading"
-            className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-brand-charcoal"
+            className="px-3 pb-1 pt-0 text-xs font-bold uppercase tracking-wider text-brand-charcoal"
           >
             {BELEHRUNGEN_HEADING}
           </p>
