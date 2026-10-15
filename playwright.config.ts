@@ -60,6 +60,10 @@ const webServerEnv: Record<string, string> = {
   // present in an .env file next to the app.
   ZVOOVE_API_KEY: "",
   RECOVERY_EMAIL_FROM: "PowerPeople E2E <e2e@example.invalid>",
+  // Belehrungen invitations: preview mode exercises the whole Office
+  // workflow without any email, usable link or status change. Live sending
+  // is additionally locked in source (lib/belehrungen/config.ts).
+  BELEHRUNGEN_SEND_MODE: "preview",
 };
 
 export default defineConfig({

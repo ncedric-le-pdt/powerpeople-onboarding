@@ -10,6 +10,7 @@ import {
   parseBelehrungenPage,
   parseBelehrungenView,
 } from "@/lib/office/belehrungen-types";
+import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -61,7 +62,7 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
           </Card>
         ) : (
           <Card className="overflow-hidden p-0">
-            <BelehrungenEmployeeTable view={view} items={list.items} />
+            <BelehrungenEmployeeTable view={view} items={list.items} sendMode={resolveBelehrungenSendMode()} />
             <BelehrungenPagination view={view} page={list.page} totalCount={list.totalCount} pageSize={list.pageSize} />
           </Card>
         )}

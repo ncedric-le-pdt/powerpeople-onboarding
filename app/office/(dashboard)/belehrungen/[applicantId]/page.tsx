@@ -2,6 +2,9 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Card } from "@/components/ui/card";
+import { BelehrungenInvitationPanel } from "@/components/office/belehrungen-invitation-panel";
+import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
+import { getBelehrungInvitationState } from "@/lib/office/belehrung-invitation-service";
 import { getOfficeBelehrungEmployee } from "@/lib/office/belehrungen-service";
 import { formatApplicantName } from "@/lib/office/applicant-labels";
 import { resolveOfficeBranch } from "@/lib/office/session";
@@ -36,6 +39,11 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
     notFound();
   }
 
+  const invitationState = await getBelehrungInvitationState(applicantId, session.branch);
+  if (!invitationState) {
+    notFound();
+  }
+
   const rows: { label: string; value: string | null }[] = [
     { label: "Name", value: formatApplicantName(employee.firstName, employee.lastName) },
     { label: "Personalnummer", value: employee.personalnummer },
@@ -67,6 +75,14 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
             </div>
           ))}
         </dl>
+      </Card>
+
+      <Card>
+        <BelehrungenInvitationPanel
+          applicantId={applicantId}
+          mode={resolveBelehrungenSendMode()}
+          state={invitationState}
+        />
       </Card>
     </div>
   );

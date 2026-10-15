@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
+  getInvitationTargetsAction: vi.fn(),
+  sendInvitationsAction: vi.fn(),
+  correctInvitationEmailAction: vi.fn(),
+}));
+
 import { BelehrungenEmployeeTable } from "@/components/office/belehrungen-employee-table";
 import type { OfficeBelehrungListItem } from "@/lib/office/belehrungen-types";
 
@@ -21,7 +28,7 @@ const ITEM: OfficeBelehrungListItem = {
 
 describe("BelehrungenEmployeeTable", () => {
   test("shows name (linked to the Belehrungen detail page), Personalnummer and the export date", () => {
-    render(<BelehrungenEmployeeTable view="exportiert" items={[ITEM]} />);
+    render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM]} />);
 
     expect(screen.getByRole("columnheader", { name: "Exportiert am" })).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "Erika Muster" });
@@ -31,24 +38,24 @@ describe("BelehrungenEmployeeTable", () => {
   });
 
   test("never shows email or phone in the list", () => {
-    render(<BelehrungenEmployeeTable view="exportiert" items={[ITEM]} />);
+    render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM]} />);
 
     expect(screen.queryByRole("columnheader", { name: /mail/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: /Telefon/i })).not.toBeInTheDocument();
   });
 
   test("the Abgegeben view shows the submission date; an unknown date falls back to a dash", () => {
-    render(<BelehrungenEmployeeTable view="abgegeben" items={[ITEM, { ...ITEM, applicantId: "2", submittedAt: null }]} />);
+    render(<BelehrungenEmployeeTable sendMode="preview" view="abgegeben" items={[ITEM, { ...ITEM, applicantId: "2", submittedAt: null }]} />);
 
     expect(screen.getByRole("columnheader", { name: "Abgegeben am" })).toBeInTheDocument();
     expect(screen.getByText("05.10.2026, 10:00")).toBeInTheDocument();
     expect(screen.getByText("–")).toBeInTheDocument();
   });
 
-  test("Exportiert rows are selectable one by one and via select-all; nothing is sent and no send button exists yet", async () => {
+  test("Exportiert rows are selectable one by one and via select-all; the send button follows the selection", async () => {
     const user = userEvent.setup();
     const second = { ...ITEM, applicantId: "22222222-2222-2222-2222-222222222222", firstName: "Max", lastName: "Mustermann" };
-    render(<BelehrungenEmployeeTable view="exportiert" items={[ITEM, second]} />);
+    render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM, second]} />);
 
     expect(screen.getByTestId("selection-summary")).toHaveTextContent("Kein Mitarbeiter ausgewählt");
 
@@ -60,12 +67,24 @@ describe("BelehrungenEmployeeTable", () => {
 
     await user.click(screen.getByRole("checkbox", { name: "Alle Mitarbeiter dieser Seite auswählen" }));
     expect(screen.getByTestId("selection-summary")).toHaveTextContent("Kein Mitarbeiter ausgewählt");
+    expect(screen.getByRole("button", { name: "Belehrung senden" })).toBeDisabled();
+  });
 
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  test("sending is disabled in off mode even with a selection, and the mode notice is shown", async () => {
+    const user = userEvent.setup();
+    render(<BelehrungenEmployeeTable sendMode="off" view="exportiert" items={[ITEM]} />);
+    await user.click(screen.getByRole("checkbox", { name: "Erika Muster auswählen" }));
+    expect(screen.getByRole("button", { name: "Belehrung senden" })).toBeDisabled();
+    expect(screen.getByTestId("send-mode-notice")).toHaveTextContent("deaktiviert");
+  });
+
+  test("the other views have no send button", () => {
+    render(<BelehrungenEmployeeTable sendMode="preview" view="geschickt" items={[ITEM]} />);
+    expect(screen.queryByRole("button", { name: "Belehrung senden" })).not.toBeInTheDocument();
   });
 
   test("the Geschickt / Noch offen / Abgegeben views are not selectable", () => {
-    render(<BelehrungenEmployeeTable view="geschickt" items={[ITEM]} />);
+    render(<BelehrungenEmployeeTable sendMode="preview" view="geschickt" items={[ITEM]} />);
 
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
@@ -74,7 +93,7 @@ describe("BelehrungenEmployeeTable", () => {
     const SECOND = { ...ITEM, applicantId: "22222222-2222-2222-2222-222222222222", firstName: "Max", lastName: "Mustermann" };
 
     test("each row is a relative, pointer, hover-highlighted row whose single link stretches over the whole row", () => {
-      render(<BelehrungenEmployeeTable view="exportiert" items={[ITEM, SECOND]} />);
+      render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM, SECOND]} />);
 
       const row = screen.getByRole("link", { name: "Erika Muster" }).closest("tr")!;
       expect(row.className).toMatch(/\brelative\b/);
@@ -89,7 +108,7 @@ describe("BelehrungenEmployeeTable", () => {
     });
 
     test("no nested interactive controls: the link wraps only text and rows keep table semantics", () => {
-      render(<BelehrungenEmployeeTable view="exportiert" items={[ITEM]} />);
+      render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM]} />);
 
       const link = screen.getByRole("link", { name: "Erika Muster" });
       expect(link.querySelector("input, button, a")).toBeNull();
@@ -100,7 +119,7 @@ describe("BelehrungenEmployeeTable", () => {
 
     test("the row checkbox sits above the stretched link and outside it, so clicking it selects without following the link", async () => {
       const user = userEvent.setup();
-      render(<BelehrungenEmployeeTable view="exportiert" items={[ITEM]} />);
+      render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM]} />);
 
       const checkbox = screen.getByRole("checkbox", { name: "Erika Muster auswählen" });
       const link = screen.getByRole("link", { name: "Erika Muster" });
@@ -119,7 +138,7 @@ describe("BelehrungenEmployeeTable", () => {
 
     test("the select-all checkbox lives in the header, outside every row link, and does not navigate", async () => {
       const user = userEvent.setup();
-      render(<BelehrungenEmployeeTable view="exportiert" items={[ITEM, SECOND]} />);
+      render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM, SECOND]} />);
 
       const selectAll = screen.getByRole("checkbox", { name: "Alle Mitarbeiter dieser Seite auswählen" });
       expect(selectAll.closest("thead")).not.toBeNull();
@@ -135,7 +154,7 @@ describe("BelehrungenEmployeeTable", () => {
 
     test("keyboard: Tab reaches the row checkbox and then the row link; Space toggles selection, the link keeps its focus ring", async () => {
       const user = userEvent.setup();
-      render(<BelehrungenEmployeeTable view="exportiert" items={[ITEM]} />);
+      render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM]} />);
 
       await user.tab(); // select-all
       expect(screen.getByRole("checkbox", { name: "Alle Mitarbeiter dieser Seite auswählen" })).toHaveFocus();
@@ -153,7 +172,7 @@ describe("BelehrungenEmployeeTable", () => {
     });
 
     test("non-selectable views keep the whole-row link too", () => {
-      render(<BelehrungenEmployeeTable view="abgegeben" items={[ITEM]} />);
+      render(<BelehrungenEmployeeTable sendMode="preview" view="abgegeben" items={[ITEM]} />);
 
       const link = screen.getByRole("link", { name: "Erika Muster" });
       expect(link.className).toContain("after:inset-0");
