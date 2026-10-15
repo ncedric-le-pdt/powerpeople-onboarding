@@ -1,4 +1,4 @@
-import { PDFDocument, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
+import { PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage, type RGB } from "pdf-lib";
 
 // Small flowing-layout toolkit for the receipt: wrapped text, label/value rows, simple tables,
 // automatic page breaks. Pure geometry over pdf-lib; no data knowledge. Every measurement uses the
@@ -8,19 +8,34 @@ import { PDFDocument, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib"
 export const PAGE_WIDTH = 595.28;
 export const PAGE_HEIGHT = 841.89;
 export const MARGIN_X = 48;
-export const MARGIN_TOP = 56;
+// Room for the running header (logo + rule) on every page; the body starts below it.
+export const MARGIN_TOP = 86;
 export const MARGIN_BOTTOM = 52;
 export const CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN_X;
 
+// PowerPeople brand (app/globals.css): pink #e40046, charcoal #44444f, muted #6b6b74,
+// light background #f7f7f8, border #e5e5e7. Text is charcoal and headings are charcoal bold, so
+// the document stays fully legible in black-and-white print; pink is only an accent (bars, rules).
+const hex = (value: string) =>
+  rgb(
+    parseInt(value.slice(1, 3), 16) / 255,
+    parseInt(value.slice(3, 5), 16) / 255,
+    parseInt(value.slice(5, 7), 16) / 255,
+  );
+
 export const COLORS = {
-  text: rgb(0.1, 0.1, 0.12),
-  muted: rgb(0.4, 0.4, 0.45),
-  rule: rgb(0.8, 0.8, 0.84),
-  accent: rgb(0.1, 0.25, 0.45),
-  band: rgb(0.945, 0.95, 0.96),
+  text: hex("#2b2b33"),
+  heading: hex("#44444f"),
+  muted: hex("#6b6b74"),
+  rule: hex("#e5e5e7"),
+  accent: hex("#e40046"),
+  band: hex("#f7f7f8"),
   warnBg: rgb(1, 0.95, 0.85),
   warnText: rgb(0.45, 0.28, 0),
 } as const;
+
+/** The embedded logo and the size it is drawn at (points). */
+export type Logo = { image: PDFImage; width: number; height: number };
 
 export type Fonts = { regular: PDFFont; bold: PDFFont };
 
@@ -94,10 +109,12 @@ export class PdfWriter {
   private y: number;
   private unrenderable = false;
   readonly pages: PDFPage[] = [];
+  private readonly logo: Logo | null;
 
-  constructor(doc: PDFDocument, fonts: Fonts) {
+  constructor(doc: PDFDocument, fonts: Fonts, logo: Logo | null = null) {
     this.doc = doc;
     this.fonts = fonts;
+    this.logo = logo;
     this.page = this.addPage();
     this.y = PAGE_HEIGHT - MARGIN_TOP;
   }
@@ -152,15 +169,15 @@ export class PdfWriter {
   }
 
   title(text: string, subtitle?: string): void {
-    const size = 22;
-    this.ensureSpace(size + 30);
+    const size = 21;
+    this.ensureSpace(size + 40);
     this.drawLines(
       wrapText(this.clean(text, this.fonts.bold), this.fonts.bold, size, CONTENT_WIDTH),
       MARGIN_X,
       this.fonts.bold,
       size,
       size * 1.25,
-      COLORS.accent,
+      COLORS.heading,
     );
     if (subtitle) {
       this.drawLines(
@@ -172,29 +189,34 @@ export class PdfWriter {
         COLORS.muted,
       );
     }
-    this.gap(8);
+    this.gap(6);
+    this.page.drawRectangle({ x: MARGIN_X, y: this.y, width: 44, height: 2.5, color: COLORS.accent });
+    this.gap(10);
   }
 
   heading(text: string): void {
-    const size = 13;
-    this.gap(10);
+    const size = 12.5;
+    const indent = 10;
+    this.gap(12);
     // Keep the heading together with at least the first rows that follow.
     this.ensureSpace(size * 1.4 + 70);
-    this.drawLines(
-      wrapText(this.clean(text, this.fonts.bold), this.fonts.bold, size, CONTENT_WIDTH),
-      MARGIN_X,
-      this.fonts.bold,
-      size,
-      size * 1.4,
-      COLORS.accent,
-    );
-    this.page.drawLine({
-      start: { x: MARGIN_X, y: this.y - 2 },
-      end: { x: MARGIN_X + CONTENT_WIDTH, y: this.y - 2 },
-      thickness: 0.8,
+    const lines = wrapText(this.clean(text, this.fonts.bold), this.fonts.bold, size, CONTENT_WIDTH - indent);
+    // Pink accent bar beside the heading; the heading text itself is charcoal bold.
+    this.page.drawRectangle({
+      x: MARGIN_X,
+      y: this.y - lines.length * size * 1.4 + 2,
+      width: 3,
+      height: lines.length * size * 1.4 - 2,
       color: COLORS.accent,
     });
-    this.gap(8);
+    this.drawLines(lines, MARGIN_X + indent, this.fonts.bold, size, size * 1.4, COLORS.heading);
+    this.page.drawLine({
+      start: { x: MARGIN_X, y: this.y - 3 },
+      end: { x: MARGIN_X + CONTENT_WIDTH, y: this.y - 3 },
+      thickness: 0.8,
+      color: COLORS.rule,
+    });
+    this.gap(9);
   }
 
   subheading(text: string): void {
@@ -207,7 +229,7 @@ export class PdfWriter {
       this.fonts.bold,
       size,
       size * 1.5,
-      COLORS.text,
+      COLORS.heading,
     );
     this.gap(2);
   }
@@ -231,7 +253,7 @@ export class PdfWriter {
     const size = 9.5;
     const leading = size * 1.4;
     const padding = 7;
-    const lines = wrapText(this.clean(text, this.fonts.regular), this.fonts.regular, size, CONTENT_WIDTH - 2 * padding);
+    const lines = wrapText(this.clean(text, this.fonts.regular), this.fonts.regular, size, CONTENT_WIDTH - 2 * padding - 3);
     const height = lines.length * leading + 2 * padding;
     this.ensureSpace(Math.min(height, PAGE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM));
     this.page.drawRectangle({
@@ -241,13 +263,14 @@ export class PdfWriter {
       height,
       color: COLORS.warnBg,
     });
+    this.page.drawRectangle({ x: MARGIN_X, y: this.y - height, width: 3, height, color: COLORS.accent });
     this.y -= padding;
-    this.drawLines(lines, MARGIN_X + padding, this.fonts.regular, size, leading, COLORS.warnText);
+    this.drawLines(lines, MARGIN_X + padding + 3, this.fonts.regular, size, leading, COLORS.warnText);
     this.y -= padding + 4;
   }
 
   /** Two-column label / value row. Wraps both columns; a long value flows across pages. */
-  row(label: string, value: string, options: { labelWidth?: number; note?: string } = {}): void {
+  row(label: string, value: string, options: { labelWidth?: number; note?: string; shaded?: boolean } = {}): void {
     const labelWidth = options.labelWidth ?? 170;
     const gapWidth = 12;
     const valueWidth = CONTENT_WIDTH - labelWidth - gapWidth;
@@ -264,9 +287,16 @@ export class PdfWriter {
       this.ensureSpace(rowHeight + 4);
     }
 
+    const shade = (bottom: number, height: number) => {
+      if (options.shaded) {
+        this.page.drawRectangle({ x: MARGIN_X, y: bottom, width: CONTENT_WIDTH, height, color: COLORS.band });
+      }
+    };
+
     for (let i = 0; i < lineCount; i++) {
       this.ensureSpace(leading);
       this.y -= leading;
+      shade(this.y, leading);
       const baseline = this.y + (leading - size) * 0.35;
       const labelLine = labelLines[i];
       if (labelLine) {
@@ -289,10 +319,11 @@ export class PdfWriter {
         });
       }
     }
+    shade(this.y - 4, 4);
     this.page.drawLine({
       start: { x: MARGIN_X, y: this.y - 2 },
       end: { x: MARGIN_X + CONTENT_WIDTH, y: this.y - 2 },
-      thickness: 0.3,
+      thickness: 0.6,
       color: COLORS.rule,
     });
     this.y -= 4;
@@ -316,6 +347,12 @@ export class PdfWriter {
         height: leading + 4,
         color: COLORS.band,
       });
+      this.page.drawLine({
+        start: { x: MARGIN_X, y: this.y - 3 },
+        end: { x: MARGIN_X + CONTENT_WIDTH, y: this.y - 3 },
+        thickness: 1,
+        color: COLORS.accent,
+      });
       let x = MARGIN_X;
       columns.forEach((column, index) => {
         this.page.drawText(this.clean(column.header, this.fonts.bold), {
@@ -323,7 +360,7 @@ export class PdfWriter {
           y: this.y + 1,
           font: this.fonts.bold,
           size,
-          color: COLORS.text,
+          color: COLORS.heading,
         });
         x += widths[index];
       });
@@ -367,7 +404,7 @@ export class PdfWriter {
       this.page.drawLine({
         start: { x: MARGIN_X, y: this.y - 2 },
         end: { x: MARGIN_X + CONTENT_WIDTH, y: this.y - 2 },
-        thickness: 0.3,
+        thickness: 0.6,
         color: COLORS.rule,
       });
       this.y -= 4;
@@ -375,17 +412,46 @@ export class PdfWriter {
     this.gap(2);
   }
 
-  /** Header/footer on every page once the page count is known. */
+  /**
+   * Running header (logo, pink rule, name on continuation pages) and footer (confidentiality line,
+   * page number) on every page once the page count is known.
+   */
   stampPages(footerLeft: string, headerRight: string): void {
     const total = this.pages.length;
     const size = 8;
     const left = this.clean(footerLeft, this.fonts.regular);
     const headerText = this.clean(headerRight, this.fonts.regular);
+    const ruleY = PAGE_HEIGHT - 68;
     this.pages.forEach((page, index) => {
+      if (this.logo) {
+        page.drawImage(this.logo.image, {
+          x: MARGIN_X,
+          y: PAGE_HEIGHT - 24 - this.logo.height,
+          width: this.logo.width,
+          height: this.logo.height,
+        });
+      }
+      // Header: thin charcoal-grey rule with a short pink accent segment at its start.
+      page.drawLine({
+        start: { x: MARGIN_X, y: ruleY },
+        end: { x: MARGIN_X + CONTENT_WIDTH, y: ruleY },
+        thickness: 0.8,
+        color: COLORS.rule,
+      });
+      page.drawRectangle({ x: MARGIN_X, y: ruleY - 0.9, width: 44, height: 2.2, color: COLORS.accent });
+      if (index > 0 && headerText !== "") {
+        page.drawText(headerText, {
+          x: MARGIN_X + CONTENT_WIDTH - this.fonts.regular.widthOfTextAtSize(headerText, size),
+          y: PAGE_HEIGHT - 40,
+          font: this.fonts.regular,
+          size,
+          color: COLORS.muted,
+        });
+      }
       page.drawLine({
         start: { x: MARGIN_X, y: MARGIN_BOTTOM - 14 },
         end: { x: MARGIN_X + CONTENT_WIDTH, y: MARGIN_BOTTOM - 14 },
-        thickness: 0.4,
+        thickness: 0.6,
         color: COLORS.rule,
       });
       page.drawText(left, { x: MARGIN_X, y: MARGIN_BOTTOM - 27, font: this.fonts.regular, size, color: COLORS.muted });
@@ -397,15 +463,6 @@ export class PdfWriter {
         size,
         color: COLORS.muted,
       });
-      if (index > 0) {
-        page.drawText(headerText, {
-          x: MARGIN_X,
-          y: PAGE_HEIGHT - MARGIN_TOP + 22,
-          font: this.fonts.regular,
-          size,
-          color: COLORS.muted,
-        });
-      }
     });
   }
 }

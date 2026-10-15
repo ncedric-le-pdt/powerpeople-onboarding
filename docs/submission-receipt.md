@@ -49,6 +49,10 @@ are embedded under fixed names, document dates are the submission time, there ar
 layout, wording or fonts **must bump `RECEIPT_GENERATOR_VERSION`**. A finalized receipt is never regenerated, so
 old receipts keep their generator version.
 
+### Design (receipt-pdf/2)
+
+`receipt-pdf/2` applies the PowerPeople branding: the logo (`lib/receipt/assets/powerpeople-logo.png`, `public/powerpeople-logo.png` trimmed to its content, 480 x 209 px, drawn 34 pt high = about 440 dpi) in a running header on every page, brand pink `#e40046` only as accent (heading bars, rules), charcoal `#44444f` for headings and `#6b6b74` for secondary text, light panels `#f7f7f8` behind the identification and integrity rows, borders `#e5e5e7`. Text and headings stay charcoal, so the document reads in black-and-white print. Evidence content, wording, page numbers ("Seite x von y"), the confidentiality line and all identifiers are unchanged from `receipt-pdf/1`. Receipts finalized with `receipt-pdf/1` are stored and never regenerated, so they stay byte-identical.
+
 ## Storage and lifecycle
 
 * Private bucket `submission-receipts` (PDF only, 5 MB). A dedicated bucket rather than `applicant-documents`:
