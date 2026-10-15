@@ -190,7 +190,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
   describe("catalog registry", () => {
     test("all released versions are stored exactly as the TypeScript catalogs; only v1 is bound to legacy callers", async () => {
       const { rows } = await pool.query(
-        "select form_version, catalog_canonical, catalog_jcs_sha256, legacy_bound from public.onboarding_form_versions order by form_version",
+        // The registry is immutable, so test-only catalogs registered by other suites (form_version
+        // 2098-..., see submission-network-evidence.test.ts) stay in it; they are not released versions.
+        "select form_version, catalog_canonical, catalog_jcs_sha256, legacy_bound from public.onboarding_form_versions where form_version !~ '^2098-' order by form_version",
       );
       expect(rows.map((row) => [row.form_version, row.legacy_bound])).toEqual([
         [FORM_VERSION_2026_10_26_V1, true],

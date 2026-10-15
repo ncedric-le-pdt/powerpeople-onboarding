@@ -31,6 +31,8 @@ export type SubmitOptions = {
   personal?: Parameters<typeof saveValidPersonalData>[2];
   bank?: Parameters<typeof saveValidBankDetails>[2];
   addressAddition?: string | null;
+  /** Extra / replacement arguments for the strict (v2) RPC, e.g. another catalog or network evidence. */
+  v2Overrides?: Record<string, unknown>;
 };
 
 /** A synthetic applicant that completed every step and submitted, through the real RPCs only. */
@@ -73,6 +75,7 @@ export async function createSubmittedApplicant(
         p_form_version: ONBOARDING_FORM_VERSION,
         p_catalog_sha256: catalogSha256(CURRENT_FORM_CATALOG),
         p_session_resume_token_id: created.resumeTokenId,
+        ...(options.v2Overrides ?? {}),
       }),
     );
   }

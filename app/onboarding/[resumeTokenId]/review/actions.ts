@@ -1,6 +1,6 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { after } from "next/server";
 import { z } from "zod";
 import {
@@ -18,6 +18,7 @@ import {
 import { CURRENT_FORM_CATALOG, ONBOARDING_FORM_VERSION } from "@/lib/onboarding/form-catalog";
 import { catalogSha256 } from "@/lib/onboarding/form-catalog-hash";
 import { generateSubmissionReceipt } from "@/lib/receipt/receipt-service";
+import { extractNetworkEvidence, isNetworkEvidenceCollectionEnabled } from "@/lib/applicants/network-evidence";
 
 const RESUME_TOKEN_COOKIE_NAME = "pp_onboarding_v1";
 const resumeTokenIdSchema = z.uuid();
@@ -135,6 +136,10 @@ export async function submitReviewAction(
     reviewDraft.hasQualifyingDocument,
   );
 
+  // Network evidence (EIN-03) is read from the request headers on the server, only when collection
+  // is switched on (off by default). Never from the form values above.
+  const network = isNetworkEvidenceCollectionEnabled() ? extractNetworkEvidence(await headers()) : undefined;
+
   const result = await submitApplicantOnboarding(session.applicantId, payload, {
     formVersion: ONBOARDING_FORM_VERSION,
     catalogSha256: currentCatalogSha256,
@@ -145,6 +150,7 @@ export async function submitReviewAction(
       accountSha256: parsedRenderedForm.data.reviewedAccountSha256,
       bankSha256: parsedRenderedForm.data.reviewedBankSha256,
     },
+    ...(network ? { network } : {}),
   });
 
   if (!result.success) {

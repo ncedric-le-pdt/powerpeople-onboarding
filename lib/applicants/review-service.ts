@@ -115,6 +115,11 @@ export type ReviewDraft = {
    * no IBAN, name or BIC.
    */
   reviewedBank: ReviewedBankFingerprints;
+  /**
+   * Server-side network evidence (EIN-03). Present only when collection is switched on in the
+   * application; absent otherwise, so the database call is then exactly the previous one.
+   */
+  network?: { clientIp: string | null; userAgent: string | null };
 };
 
 // ---------------------------------------------------------------------
@@ -632,6 +637,11 @@ export type SubmissionFormEvidence = {
   sessionResumeTokenId: string;
   /** Fingerprints of the bank information the Review page showed (echoed by the browser, checked by the database). */
   reviewedBank: ReviewedBankFingerprints;
+  /**
+   * Server-side network evidence (EIN-03). Present only when collection is switched on in the
+   * application; absent otherwise, so the database call is then exactly the previous one.
+   */
+  network?: { clientIp: string | null; userAgent: string | null };
 };
 
 // BANK-01: submit_applicant_onboarding refuses a first submission with
@@ -677,6 +687,7 @@ export async function submitApplicantOnboarding(
     p_session_resume_token_id: evidence.sessionResumeTokenId,
     p_reviewed_account_sha256: evidence.reviewedBank.accountSha256,
     p_reviewed_bank_sha256: evidence.reviewedBank.bankSha256,
+    ...(evidence.network ? { p_client_ip: evidence.network.clientIp, p_user_agent: evidence.network.userAgent } : {}),
   });
 
   if (rpcError) {

@@ -78,6 +78,60 @@ function fieldText(snapshot: SubmissionSnapshot, id: string): string | null {
   return null;
 }
 
+const NETWORK_LABEL = "Netzwerkdaten (IP-Adresse, Browser)";
+
+const NETWORK_UNAVAILABLE_NOTES: Record<string, string> = {
+  ip_missing: "Bei der Einreichung wurde keine IP-Adresse übermittelt.",
+  ip_invalid: "Die übermittelte IP-Adresse war ungültig und wurde nicht gespeichert.",
+};
+
+/**
+ * Network evidence has three distinct states, never blurred:
+ *  - not collected (snapshot /1, or collection inactive): "Nicht erhoben"
+ *  - unavailable (collection active, no valid address): "Nicht verfügbar" with the reason
+ *  - collected: the recorded values, labelled by who asserted them, with the limits of their meaning
+ */
+function renderNetworkEvidence(writer: PdfWriter, snapshot: SubmissionSnapshot): void {
+  const network = snapshot.network;
+
+  if (network.status === "collected") {
+    writer.row(NETWORK_LABEL, "Bei der Einreichung vom Server aufgezeichnet");
+    writer.row("IP-Adresse", network.client_ip ?? "–", { note: "Vom Server aufgezeichnet (Quelle: Webserver / Reverse-Proxy)." });
+    writer.row("Browser (User-Agent)", userAgentText(network), { note: "Vom Browser selbst angegeben, nicht überprüft." });
+    if (network.captured_at) {
+      writer.row("Zeitpunkt der Aufzeichnung", formatBerlinDateTime(network.captured_at), {
+        note: formatUtcDateTime(network.captured_at),
+      });
+    }
+    writer.paragraph(
+      "IP-Adresse und User-Agent sind technische Verbindungsdaten. Sie belegen nicht die Identität der " +
+        "einreichenden Person: Mehrere Personen können dieselbe IP-Adresse verwenden, und der User-Agent wird vom " +
+        "Browser selbst angegeben.",
+      { muted: true, size: 8.5 },
+    );
+    return;
+  }
+
+  if (network.status === "unavailable") {
+    writer.row(NETWORK_LABEL, "Nicht verfügbar", {
+      note: NETWORK_UNAVAILABLE_NOTES[network.reason ?? ""] ?? "Die Netzwerkdaten konnten nicht ermittelt werden.",
+    });
+    if (network.user_agent_status === "present") {
+      writer.row("Browser (User-Agent)", userAgentText(network), { note: "Vom Browser selbst angegeben, nicht überprüft." });
+    }
+    return;
+  }
+
+  writer.row(NETWORK_LABEL, network.status === "not_collected" ? "Nicht erhoben" : network.status);
+}
+
+function userAgentText(network: SubmissionSnapshot["network"]): string {
+  if (network.user_agent_status === "present" && network.user_agent) {
+    return network.user_agent_truncated ? `${network.user_agent} (gekürzt)` : network.user_agent;
+  }
+  return network.user_agent_status === "invalid" ? "Ungültig (nicht gespeichert)" : "Nicht übermittelt";
+}
+
 export async function renderSubmissionReceipt(snapshot: SubmissionSnapshot, meta: RenderMeta): Promise<Uint8Array> {
   const [fontBytes, logoBytes] = await Promise.all([loadFontBytes(), loadLogoBytes()]);
 
@@ -233,10 +287,7 @@ export async function renderSubmissionReceipt(snapshot: SubmissionSnapshot, meta
     snapshot.identity_assurance.level === "none" ? "Keine" : snapshot.identity_assurance.level,
     snapshot.identity_assurance.statement ? { note: snapshot.identity_assurance.statement } : {},
   );
-  writer.row(
-    "Netzwerkdaten (IP-Adresse, Browser)",
-    snapshot.network.status === "not_collected" ? "Nicht erhoben" : snapshot.network.status,
-  );
+  renderNetworkEvidence(writer, snapshot);
   writer.row("Erfasste Fragen", `${snapshot.capture.fields_applicable} anwendbar von ${snapshot.capture.fields_total}`);
 
   writer.heading("Integrität");
