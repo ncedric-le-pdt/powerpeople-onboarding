@@ -303,6 +303,57 @@ test.describe("Incremental Zvoove export", () => {
     await expect(page.getByRole("button", { name: /an zvoove übertragen/i })).toHaveCount(1);
   });
 
+  test("an uncertain transfer under 10 minutes old disables 'Datei fehlt in zvoove' and explains the wait; the search stays available", async ({
+    page,
+    serviceClient,
+    tracker,
+  }) => {
+    const { applicantId, documents, officeUserId } = await submittedApplicant(serviceClient, tracker, ["work_permit"]);
+    await officeVerifyDocumentsForTest(serviceClient, applicantId, [documents.work_permit], officeUserId);
+    await markExportReady(serviceClient, applicantId, officeUserId);
+    await linkToZvoove(serviceClient, applicantId);
+    await recordFullExport(serviceClient, applicantId, officeUserId, [
+      { documentId: documents.work_permit, status: "reconciliation_required", route: "AE" },
+    ]);
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants/${applicantId}`);
+
+    await expect(documentRow(page, "Arbeitserlaubnis").getByText("Zvoove-Übertragung unklar – Abgleich erforderlich")).toBeVisible();
+    const wait = page.getByTestId("reconciliation-wait");
+    await expect(wait).toContainText("Übertragung unklar seit");
+    await expect(wait).toContainText("frühestens ab");
+    await expect(wait).toContainText("verbleibend");
+    await expect(page.getByRole("button", { name: "Datei fehlt in zvoove" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Mit zvoove abgleichen" })).toBeEnabled();
+  });
+
+  test("once the uncertain transfer is older than 10 minutes, 'Datei fehlt in zvoove' is offered (not clicked: it would read Zvoove)", async ({
+    page,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const { applicantId, documents, officeUserId } = await submittedApplicant(serviceClient, tracker, ["work_permit"]);
+    await officeVerifyDocumentsForTest(serviceClient, applicantId, [documents.work_permit], officeUserId);
+    await markExportReady(serviceClient, applicantId, officeUserId);
+    await linkToZvoove(serviceClient, applicantId);
+    await recordFullExport(serviceClient, applicantId, officeUserId, [
+      { documentId: documents.work_permit, status: "reconciliation_required", route: "AE" },
+    ]);
+    await dbPool.query(
+      `update public.applicant_zvoove_document_exports set created_at = now() - interval '11 minutes' where applicant_document_id = $1`,
+      [documents.work_permit],
+    );
+
+    await loginOffice(page);
+    await page.goto(`/office/applicants/${applicantId}`);
+
+    await expect(page.getByTestId("reconciliation-wait")).toContainText("Die Wartezeit ist abgelaufen.");
+    await expect(page.getByRole("button", { name: "Datei fehlt in zvoove" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Mit zvoove abgleichen" })).toBeEnabled();
+  });
+
   test("another branch's applicant is not reachable, so no transfer action can be triggered for it", async ({ page, serviceClient, dbPool, tracker }) => {
     // A Hannover applicant (the shared Office test account belongs to Mannheim), already exported.
     const { applicantId, officeUserId } = await submittedApplicant(serviceClient, tracker, ["infection_protection_instruction"], "Hannover");

@@ -36,6 +36,7 @@ import {
 } from "@/lib/office/document-review-service";
 import { listLohnRejectedDocuments } from "@/lib/office/lohn-rejection-service";
 import { getOfficeDocumentExportStates } from "@/lib/office/document-export-state-service";
+import { getOfficeUncertainTransferTimes } from "@/lib/office/uncertain-transfer-service";
 import { getOfficeSubmissionReceipt } from "@/lib/office/submission-receipt-service";
 import { isReceiptExportEnabled } from "@/lib/zvoove/outbound/receipt-export-gate";
 import { ApplicantExportStateProvider } from "@/components/office/applicant-export-state";
@@ -137,6 +138,14 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
     getOfficeSubmissionReceipt(applicantId, session.branch),
   ]);
 
+  // Wait indication for "Datei fehlt in zvoove"; only read when something is actually uncertain.
+  const hasUncertainTransfer =
+    receipt?.exportState === "reconciliation_required" ||
+    Object.values(documentExportStates?.states ?? {}).some((state) => state === "reconciliation_required");
+  const uncertainTransfers = hasUncertainTransfer
+    ? await getOfficeUncertainTransferTimes(applicantId, session.branch, receipt?.receiptId ?? null)
+    : null;
+
   // Staff Bearbeiten: the database decides on every action; this only drives
   // which controls and which explanation the page shows.
   const editState = await getStaffEditState({ userId: session.userId, role: "office" }, applicantId);
@@ -180,6 +189,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           documents={detail.documents}
           history={history}
           exportStates={documentExportStates}
+          uncertainTransfers={uncertainTransfers}
           workflowStatus={workflow?.status ?? null}
           unsentRejectionNotificationDocumentIds={unsentRejectionNotifications}
           lohnRejections={lohnRejections}

@@ -14,6 +14,9 @@ type ReceiptDocumentRowProps = {
   receipt: SubmissionReceiptView;
   /** The Zvoove recovery of an uncertain transfer can be run for this applicant. */
   reconciliationAvailable?: boolean;
+  /** When the uncertain transfer was recorded, and the server time it was read at (wait indication only). */
+  uncertainSince?: string | null;
+  serverNow?: string | null;
   /** Number of table columns, for the full-width explanation row. */
   columnCount?: number;
 };
@@ -29,6 +32,8 @@ export function ReceiptDocumentRow({
   applicantId,
   receipt,
   reconciliationAvailable = false,
+  uncertainSince = null,
+  serverNow = null,
   columnCount = 5,
 }: ReceiptDocumentRowProps) {
   // The state a just-finished retry committed wins over the server-rendered one (same reasoning as
@@ -81,6 +86,8 @@ export function ReceiptDocumentRow({
               applicantId={applicantId}
               receiptId={effective.receiptId}
               reconciliationAvailable={reconciliationAvailable}
+              uncertainSince={uncertainSince}
+              serverNow={serverNow}
             />
           </td>
         </tr>

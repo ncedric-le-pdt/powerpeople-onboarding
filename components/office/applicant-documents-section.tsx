@@ -6,6 +6,7 @@ import { DocumentReminderHistoryDialog } from "@/components/office/document-remi
 import { DocumentExportControls } from "@/components/office/document-export-controls";
 import { ReceiptDocumentRow } from "@/components/office/receipt-document-row";
 import type { SubmissionReceiptView } from "@/lib/receipt/receipt-view";
+import type { UncertainTransferTimes } from "@/lib/office/attestation-window";
 import type { DocumentExportStates } from "@/lib/office/document-export-state";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import { displayValue, formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
@@ -21,6 +22,8 @@ type ApplicantDocumentsSectionProps = {
   history: OfficeDocumentHistoryItem[];
   /** null when the per-document Zvoove export states could not be loaded. */
   exportStates?: DocumentExportStates | null;
+  /** When each uncertain transfer was recorded (wait indication for "Datei fehlt in zvoove"). */
+  uncertainTransfers?: UncertainTransferTimes | null;
   /** Server-rendered workflow status; null when the applicant has no workflow yet. */
   workflowStatus?: OfficeWorkflowStatus | null;
   /** Rejected documents whose rejection email still needs sending (failed/stale). */
@@ -66,6 +69,7 @@ export function ApplicantDocumentsSection({
   documents,
   history,
   exportStates = null,
+  uncertainTransfers = null,
   workflowStatus = null,
   unsentRejectionNotificationDocumentIds = [],
   lohnRejections = {},
@@ -163,6 +167,8 @@ export function ApplicantDocumentsSection({
                   receipt={receipt}
                   columnCount={TABLE_COLUMN_COUNT}
                   reconciliationAvailable={exportStates?.resourceType != null && workflowStatus === "exported"}
+                  uncertainSince={uncertainTransfers?.receipt ?? null}
+                  serverNow={uncertainTransfers?.serverNow ?? null}
                 />
               )}
               {documents.map((document) => {
@@ -187,6 +193,8 @@ export function ApplicantDocumentsSection({
                         exportStates && document.documentId ? (exportStates.states[document.documentId] ?? "not_exported") : null
                       }
                       reconciliationAvailable={exportStates?.resourceType != null && workflowStatus === "exported"}
+                      uncertainSince={document.documentId ? (uncertainTransfers?.documents[document.documentId] ?? null) : null}
+                      serverNow={uncertainTransfers?.serverNow ?? null}
                     />
                     {requirementHistory.length > 0 && (
                       <tr>
