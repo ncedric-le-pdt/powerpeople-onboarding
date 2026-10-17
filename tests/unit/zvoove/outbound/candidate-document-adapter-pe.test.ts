@@ -67,9 +67,61 @@ describe("receipt as Kontakt type PE / subject PE (mocked tenant)", () => {
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 21, zvooveContactId: 21, zvooveContactDbId: 0 });
   });
 
-  test("reuses an existing PE Kontakt and never creates a second one", async () => {
+  test("does NOT reuse a manually created PE Kontakt with a descriptive Thema: creates one PE / PE Kontakt", async () => {
     mockGet
-      .mockResolvedValueOnce({ success: true, data: [{ id: 9, contactTypeId: "PE" }, { id: 4, contactTypeId: "GB" }] })
+      .mockResolvedValueOnce({ success: true, data: [{ id: 7, contactTypeId: "PE", subject: "Manuell angelegt PE" }] })
+      .mockResolvedValueOnce({ success: true, data: [] });
+    mockPostJson.mockResolvedValue({ success: true, data: 22 });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 22, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: BYTES });
+
+    const result = await exportDocumentToCandidate(RECEIPT);
+
+    expect(mockPostJson).toHaveBeenCalledTimes(1);
+    expect(mockPostMultipart).toHaveBeenCalledWith(
+      expect.anything(),
+      { ContactId: "22", FileType: "File" },
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(result).toMatchObject({ outcome: "success", zvooveKontaktId: 22 });
+  });
+
+  test("AE / IS / GB keep reusing a Kontakt by type alone, whatever its subject", async () => {
+    mockGet
+      .mockResolvedValueOnce({ success: true, data: [{ id: 4, contactTypeId: "GB", subject: "Anderes Thema" }] })
+      .mockResolvedValueOnce({ success: true, data: [] });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 4, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: BYTES });
+
+    const result = await exportDocumentToCandidate({ ...RECEIPT, kontaktType: "GB" });
+
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "success", zvooveKontaktId: 4 });
+  });
+
+  test("an uncertain PE create is reconciled only against a new Kontakt with Thema PE", async () => {
+    mockGet
+      .mockResolvedValueOnce({ success: true, data: [{ id: 7, contactTypeId: "PE", subject: "Manuell angelegt PE" }] })
+      .mockResolvedValueOnce({
+        success: true,
+        data: [{ id: 7, contactTypeId: "PE", subject: "Manuell angelegt PE" }, { id: 30, contactTypeId: "PE", subject: "PE" }],
+      })
+      .mockResolvedValueOnce({ success: true, data: [] }); // file list before the upload
+    mockPostJson.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 30, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: BYTES });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await exportDocumentToCandidate(RECEIPT);
+
+    expect(mockPostJson).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ outcome: "success", zvooveKontaktId: 30 });
+  });
+
+  test("reuses an existing PE / PE Kontakt and never creates a second one", async () => {
+    mockGet
+      .mockResolvedValueOnce({ success: true, data: [{ id: 9, contactTypeId: "PE", subject: "PE" }, { id: 4, contactTypeId: "GB" }] })
       .mockResolvedValueOnce({ success: true, data: [] });
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 9, contactDbId: 0 } });
     mockGetBinary.mockResolvedValue({ success: true, data: BYTES });
@@ -93,7 +145,7 @@ describe("receipt as Kontakt type PE / subject PE (mocked tenant)", () => {
 
   test("an uncertain upload is reconciliation_required (never a blind retry), exactly like any document", async () => {
     mockGet
-      .mockResolvedValueOnce({ success: true, data: [{ id: 9, contactTypeId: "PE" }] })
+      .mockResolvedValueOnce({ success: true, data: [{ id: 9, contactTypeId: "PE", subject: "PE" }] })
       .mockResolvedValueOnce({ success: true, data: [] })
       .mockResolvedValue({ success: true, data: [] });
     mockPostMultipart.mockResolvedValue({ success: false, error: { code: "server_error", status: 500 } });
