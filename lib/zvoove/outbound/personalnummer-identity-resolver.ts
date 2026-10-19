@@ -4,6 +4,12 @@ import type { ZvooveCandidateFull } from "./schemas/candidate-full";
 import type { ZvooveEmployeeFull } from "./schemas/employee-full";
 import type { ExportErrorCode } from "./errors";
 import type { PersonalnummerSource } from "../personalnummer-source";
+import {
+  buildIdentityReadDiagnostic,
+  registerIdentityReadFailure,
+  type IdentityReadDiagnostic,
+  type IdentityReadStage,
+} from "./identity-read-diagnostic";
 
 export type ResolvedExportIdentity =
   | { resolved: true; resourceType: "candidate"; resourceId: string; changed: boolean; candidate: ZvooveCandidateFull }
@@ -13,13 +19,21 @@ export type ResolvedExportIdentity =
 type FetchOutcome =
   | { success: true; resourceType: "candidate"; externalPayrollEmployeeNumber: number | null | undefined; candidate: ZvooveCandidateFull }
   | { success: true; resourceType: "employee"; externalPayrollEmployeeNumber: number | null | undefined; employee: ZvooveEmployeeFull }
-  | { success: false; notFound: boolean };
+  | { success: false; notFound: boolean; diagnostic: IdentityReadDiagnostic };
 
-async function fetchByType(resourceType: "candidate" | "employee", resourceId: string): Promise<FetchOutcome> {
+async function fetchByType(
+  resourceType: "candidate" | "employee",
+  resourceId: string,
+  stage: IdentityReadStage,
+): Promise<FetchOutcome> {
   if (resourceType === "candidate") {
     const result = await getZvooveCandidateFull(resourceId);
     if (!result.success) {
-      return { success: false, notFound: result.error.code === "not_found" };
+      return {
+        success: false,
+        notFound: result.error.code === "not_found",
+        diagnostic: buildIdentityReadDiagnostic("candidate_get", stage, result.error),
+      };
     }
     return {
       success: true,
@@ -31,7 +45,11 @@ async function fetchByType(resourceType: "candidate" | "employee", resourceId: s
 
   const result = await getZvooveEmployeeFull(resourceId);
   if (!result.success) {
-    return { success: false, notFound: result.error.code === "not_found" };
+    return {
+      success: false,
+      notFound: result.error.code === "not_found",
+      diagnostic: buildIdentityReadDiagnostic("employee_get", stage, result.error),
+    };
   }
   return {
     success: true,
@@ -39,6 +57,15 @@ async function fetchByType(resourceType: "candidate" | "employee", resourceId: s
     externalPayrollEmployeeNumber: result.employee.externalPayrollEmployeeNumber,
     employee: result.employee,
   };
+}
+
+// The unchanged `zvoove_read_failed` result; the underlying cause is only
+// registered for the caller to log (identity-read-diagnostic.ts), never
+// added to the returned value.
+function readFailed(diagnostic: IdentityReadDiagnostic): ResolvedExportIdentity {
+  const result: ResolvedExportIdentity = { resolved: false, errorCode: "zvoove_read_failed" };
+  registerIdentityReadFailure(result, diagnostic);
+  return result;
 }
 
 function toResolved(outcome: FetchOutcome & { success: true }, resourceId: string, changed: boolean): ResolvedExportIdentity {
@@ -104,7 +131,7 @@ export async function resolvePersonalnummerIdentity(
   storedResourceId: string,
   personalnummerSource: PersonalnummerSource = "external_payroll_employee_number",
 ): Promise<ResolvedExportIdentity> {
-  const primary = await fetchByType(storedResourceType, storedResourceId);
+  const primary = await fetchByType(storedResourceType, storedResourceId, "primary");
 
   if (primary.success) {
     if (matchesPersonalnummer(primary, personalnummer, personalnummerSource)) {
@@ -114,11 +141,11 @@ export async function resolvePersonalnummerIdentity(
   }
 
   if (!primary.notFound) {
-    return { resolved: false, errorCode: "zvoove_read_failed" };
+    return readFailed(primary.diagnostic);
   }
 
   const otherType: "candidate" | "employee" = storedResourceType === "candidate" ? "employee" : "candidate";
-  const fallback = await fetchByType(otherType, storedResourceId);
+  const fallback = await fetchByType(otherType, storedResourceId, "fallback");
 
   if (fallback.success) {
     if (matchesPersonalnummer(fallback, personalnummer, personalnummerSource)) {
@@ -137,5 +164,5 @@ export async function resolvePersonalnummerIdentity(
     return { resolved: false, errorCode: "zvoove_identity_reconciliation_required" };
   }
 
-  return { resolved: false, errorCode: "zvoove_read_failed" };
+  return readFailed(fallback.diagnostic);
 }

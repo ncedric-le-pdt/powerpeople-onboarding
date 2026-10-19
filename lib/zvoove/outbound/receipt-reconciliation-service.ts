@@ -1,6 +1,7 @@
 import "server-only";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt } from "./export-claim-rpc";
 import { resolvePersonalnummerIdentity } from "./personalnummer-identity-resolver";
+import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { listCandidateFileIdentities } from "./candidate-document-adapter";
 import { listEmployeeDocuments } from "./employee-document-adapter";
 import { verifyRemoteDocumentPresence, type PresenceResult, type RemoteFileIdentity } from "./document-presence";
@@ -96,6 +97,7 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
       claim.personalnummerSource,
     );
     if (!identity.resolved) {
+      logIdentityReadFailure(identity, claim.attemptId);
       return await finish({ status: "failed", errorCode: identity.errorCode }, { status: "failed", errorCode: identity.errorCode });
     }
     resourceType = identity.resourceType;

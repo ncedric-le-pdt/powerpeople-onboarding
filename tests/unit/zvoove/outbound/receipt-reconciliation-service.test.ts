@@ -9,6 +9,7 @@ import { resolvePersonalnummerIdentity } from "@/lib/zvoove/outbound/personalnum
 import { findSettledReceiptExport, getFinalizedReceiptForExport, resolveReceiptExportByEvidence } from "@/lib/zvoove/outbound/receipt-export-rpc";
 import { loadVerifiedReceiptBytes } from "@/lib/receipt/receipt-service";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart, zvoovePut } from "@/lib/zvoove/http-client";
+import { registerIdentityReadFailure, buildIdentityReadDiagnostic } from "@/lib/zvoove/outbound/identity-read-diagnostic";
 
 vi.mock("@/lib/zvoove/outbound/export-claim-rpc", () => ({
   acquireExportClaim: vi.fn(),
@@ -194,5 +195,38 @@ describe("attestReceiptAbsent", () => {
     expect(await attestReceiptAbsent(ARGS)).toEqual({ status: "not_reconcilable" });
     mockResolve.mockResolvedValue({ resolved: false, reason: "rejected" });
     expect(await attestReceiptAbsent(ARGS)).toEqual({ status: "unclear", reason: "recording_failed" });
+  });
+});
+
+describe("identity read failure diagnostics (caller boundary)", () => {
+  test("logs one zvoove_identity_read_failed event with the attempt id; the outcome is unchanged", async () => {
+    const attemptId = "44444444-4444-4444-4444-444444444444";
+    mockAcquire.mockResolvedValue({ outcome: "acquired", claim: { ...CLAIM, attemptId } });
+    const failure = { resolved: false as const, errorCode: "zvoove_read_failed" as const };
+    registerIdentityReadFailure(failure, buildIdentityReadDiagnostic("candidate_get", "primary", { code: "server_error", status: 500 }));
+    mockIdentity.mockResolvedValue(failure as never);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const result = await reconcileUncertainReceiptExport(ARGS);
+
+      const events = errorSpy.mock.calls.filter((c) => c[0] === "zvoove_identity_read_failed");
+      expect(events).toHaveLength(1);
+      expect(events[0][1]).toEqual({
+        operation: "candidate_get",
+        stage: "primary",
+        code: "server_error",
+        httpStatus: 500,
+        timedOut: false,
+        networkError: false,
+        responseFailure: null,
+        correlationId: attemptId,
+      });
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(CLAIM.claimToken);
+      expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "zvoove_read_failed" }));
+      expect(result).toEqual({ status: "failed", errorCode: "zvoove_read_failed" });
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

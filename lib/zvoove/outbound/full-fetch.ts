@@ -11,6 +11,13 @@ import { zvooveEmployeeFullSchema, type ZvooveEmployeeFull } from "./schemas/emp
 // shared helper parameterized by schema, so each stays a simple,
 // obviously-correct one-purpose read exactly like its narrow sibling.
 
+// Same `invalid_response` code as before; the marker only lets diagnostics
+// tell a schema mismatch from an unparseable body. No issue details (field
+// names, values, messages) are kept.
+function schemaValidationFailed(): ZvooveError {
+  return { ...zvooveError("invalid_response"), responseFailure: "schema_validation_failed" };
+}
+
 export type GetZvooveCandidateFullResult =
   | { success: true; candidate: ZvooveCandidateFull }
   | { success: false; error: ZvooveError };
@@ -24,7 +31,7 @@ export async function getZvooveCandidateFull(resourceId: string): Promise<GetZvo
 
   const parsed = zvooveCandidateFullSchema.safeParse(result.data);
   if (!parsed.success) {
-    return { success: false, error: zvooveError("invalid_response") };
+    return { success: false, error: schemaValidationFailed() };
   }
 
   return { success: true, candidate: parsed.data };
@@ -43,7 +50,7 @@ export async function getZvooveEmployeeFull(resourceId: string): Promise<GetZvoo
 
   const parsed = zvooveEmployeeFullSchema.safeParse(result.data);
   if (!parsed.success) {
-    return { success: false, error: zvooveError("invalid_response") };
+    return { success: false, error: schemaValidationFailed() };
   }
 
   return { success: true, employee: parsed.data };

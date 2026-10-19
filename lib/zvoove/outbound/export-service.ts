@@ -9,6 +9,7 @@ import {
   type CanonicalTargets,
 } from "./canonicalize";
 import { resolvePersonalnummerIdentity } from "./personalnummer-identity-resolver";
+import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { getZvooveCandidateFull, getZvooveEmployeeFull } from "./full-fetch";
 import { mapCandidateToUpdateRequest } from "./candidate-mapping";
 import { mapEmployeeToUpdateRequest } from "./employee-mapping";
@@ -74,6 +75,7 @@ async function runClaimedExport(claim: AcquiredExportClaim): Promise<ExportOutco
   );
 
   if (!identity.resolved) {
+    logIdentityReadFailure(identity, claim.attemptId);
     return finalize(claim.claimToken, { status: "failed", errorCode: identity.errorCode }, []);
   }
 

@@ -25,10 +25,17 @@ export type ZvooveErrorCode =
   | "server_error"
   | "unexpected_status";
 
+// Diagnostic-only refinement of `invalid_response` (never changes the code):
+// the body was not valid JSON, or was valid JSON that failed schema
+// validation. Set explicitly only where the schema check happens; see
+// outbound/identity-read-diagnostic.ts for how an absent value is read.
+export type ZvooveResponseFailure = "invalid_json" | "schema_validation_failed";
+
 export type ZvooveError = {
   code: ZvooveErrorCode;
   status?: number;
   problem?: ZvooveProblemSummary;
+  responseFailure?: ZvooveResponseFailure;
 };
 
 const SAFE_MESSAGES: Record<ZvooveErrorCode, string> = {
