@@ -1,6 +1,7 @@
 import "server-only";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt } from "./export-claim-rpc";
 import { resolvePersonalnummerIdentity } from "./personalnummer-identity-resolver";
+import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { runDocumentExportPhase } from "./document-export-service";
 import type { DocumentExportIssue, DocumentExportStateEntry, ExportErrorCode } from "./errors";
 
@@ -66,6 +67,7 @@ export async function exportDocumentsForApplicant(
     );
 
     if (!identity.resolved) {
+      logIdentityReadFailure(identity, claim.attemptId);
       return await finalizeFailed(claim.claimToken, identity.errorCode);
     }
 
