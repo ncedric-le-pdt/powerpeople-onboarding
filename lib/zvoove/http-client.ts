@@ -373,7 +373,8 @@ function readRetryAfter(response: Response): number | undefined {
  * Builds the error for a non-success HTTP status: the mapped code and status
  * unchanged, plus timing, a validated Retry-After and trace identifier, and —
  * for statuses whose ProblemDetails body is worth summarizing (a write's
- * 400/413/415/422 rejections, any verb's 429 and 5xx) with a JSON Content-Type — the sanitized,
+ * 400/413/415/422 rejections, any verb's 429 and 5xx; the free-text `title` is
+ * dropped for 429/5xx) with a JSON Content-Type — the sanitized,
  * whitelisted summary (problem-details.ts) of that body.
  *
  * Never changes the error's code or status, never throws, never logs, and
@@ -394,8 +395,13 @@ async function responseFailure(
   if (traceId !== undefined) enriched.traceId = traceId;
 
   if (isProblemBodyStatus(response.status, isWrite)) {
-    const problem = await readProblemSummary(response);
-    if (problem) {
+    const summary = await readProblemSummary(response);
+    if (summary) {
+      // A 429/5xx title is free text from the server side; only the structured
+      // fields (status, type, validation field names, trace id, detail length)
+      // are kept for those statuses.
+      const problem = { ...summary };
+      if (response.status === 429 || response.status >= 500) delete problem.title;
       enriched.problem = problem;
       if (enriched.traceId === undefined && problem.traceId !== undefined) enriched.traceId = problem.traceId;
     }

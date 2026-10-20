@@ -542,6 +542,12 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
     detailLength: PROBLEM.detail.length,
   };
 
+  const withoutTitle = (summary: typeof EXPECTED_SUMMARY) => {
+    const copy: Partial<typeof EXPECTED_SUMMARY> = { ...summary };
+    delete copy.title;
+    return copy;
+  };
+
   function problemResponse(body: string, contentType: string | null, status = 400): Response {
     return new Response(body, { status, headers: contentType ? { "content-type": contentType } : {} });
   }
@@ -693,15 +699,16 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
       [502, "server_error"],
       [503, "server_error"],
       [504, "server_error"],
-    ])("status %i (%s) keeps its code/status and gains the sanitized summary and trace id", async (status, code) => {
+    ])("status %i (%s) keeps its code/status and gains the structured summary (no free-text title) and trace id", async (status, code) => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify({ ...PROBLEM, status }), "application/problem+json", status)));
 
       const result = await call();
 
       expect(result).toStrictEqual({
         success: false,
-        error: { code, status, problem: { ...EXPECTED_SUMMARY, status }, traceId: PROBLEM.traceId, ...TIMING },
+        error: { code, status, problem: { ...withoutTitle(EXPECTED_SUMMARY), status }, traceId: PROBLEM.traceId, ...TIMING },
       });
+      expect(JSON.stringify(result)).not.toContain(PROBLEM.title);
     });
 
     test.each([413, 415, 422])("status %i (definitive rejection) attaches the sanitized summary like 400", async (status) => {
@@ -810,7 +817,8 @@ describe("failure diagnostics — timing, Retry-After and trace identifiers", ()
 
     const result = await GET();
 
-    expect(result).toMatchObject({ error: { code: "server_error", status: 504, traceId: "00-aaaa-bbbb-01", problem: { title: "Gateway Timeout", detailPresent: true } } });
+    expect(result).toMatchObject({ error: { code: "server_error", status: 504, traceId: "00-aaaa-bbbb-01", problem: { detailPresent: true } } });
+    expect(JSON.stringify(result)).not.toContain("Gateway Timeout");
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain("Mustermann");
     expect(serialized).not.toContain("100007136");
@@ -908,6 +916,67 @@ describe("failure diagnostics — timing, Retry-After and trace identifiers", ()
       success: false,
       error: { code: "server_error", status: 504, retryAfterSec: 5, durationMs: expect.any(Number), timeoutMs: 33_000 },
     });
+  });
+
+  test("a 504 with a title naming a person: the title never reaches the error, structured fields stay", async () => {
+    const body = JSON.stringify({ title: "Max Mustermann konnte nicht geladen werden", status: 504, traceId: "t-9" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(504, {}, body, "application/problem+json")));
+
+    const result = await GET();
+
+    expect(result).toMatchObject({ error: { code: "server_error", status: 504, traceId: "t-9", problem: { status: 504, detailPresent: false } } });
+    expect(result).not.toHaveProperty("error.problem.title");
+    expect(JSON.stringify(result)).not.toContain("Mustermann");
+  });
+
+  test("a 400 write rejection keeps its title (unchanged contract)", async () => {
+    const body = JSON.stringify({ title: "One or more validation errors occurred.", status: 400 });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(400, {}, body, "application/problem+json")));
+
+    const result = await zvoovePostJson("/x", {});
+
+    expect(result).toMatchObject({ error: { problem: { title: "One or more validation errors occurred." } } });
+  });
+
+  test.each([
+    ["zvooveGet", () => zvooveGet("/temp-staffing-de/v3/candidates/100007136")],
+    ["zvoovePostJson", () => zvoovePostJson("/x", {})],
+    ["zvoovePostMultipart", () => zvoovePostMultipart("/x", {}, { buffer: Buffer.from("x"), filename: "f.pdf", mimeType: "application/pdf" }, "File")],
+    ["zvooveGetBinary", () => zvooveGetBinary("/temp-staffing-de/v1/documents/1/2/content")],
+  ])("%s: an HTTP 504 with a stalled JSON error body gives up after the 2 s diagnostic read, classification unchanged", async (_name, call) => {
+    vi.useFakeTimers();
+    let cancelled = false;
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"title":"Gateway Timeout","status":504,'));
+        // never closes
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(stalled, { status: 504, headers: { "content-type": "application/problem+json", "retry-after": "9" } })),
+    );
+
+    let settled = false;
+    const pending = call().then((r) => {
+      settled = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(settled).toBe(false); // still inside the bounded read
+    await vi.advanceTimersByTimeAsync(2);
+    const result = await pending;
+
+    expect(settled).toBe(true);
+    expect(cancelled).toBe(true); // the stalled reader is released
+    expect(result).toStrictEqual({
+      success: false,
+      error: { code: "server_error", status: 504, retryAfterSec: 9, durationMs: expect.any(Number), timeoutMs: expect.any(Number) },
+    });
+    expect(result).not.toHaveProperty("error.problem");
   });
 
   test("no credential, header value or raw body reaches the returned error", async () => {
