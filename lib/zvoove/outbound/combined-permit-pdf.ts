@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { degrees, PDFDocument, type PDFImage } from "pdf-lib";
+import { PDFDocument, type PDFImage } from "pdf-lib";
+import sharp from "sharp";
 
 // Front + back of a permit document -> ONE PDF (Vorseite first).
 //
@@ -7,9 +8,16 @@ import { degrees, PDFDocument, type PDFImage } from "pdf-lib";
 // The originals are never touched — the caller hands over the stored bytes.
 //
 //   PDF   every page is copied, in order (multi-page PDFs stay complete)
-//   JPEG  one A4 page, picture scaled to fit and centered; EXIF rotation
-//         (phone photos) is applied
+//   JPEG  one A4 page, picture scaled to fit and centered
 //   PNG   one A4 page, same layout
+//
+// Pictures are re-encoded for the export (see normalizeImage): upright by
+// EXIF orientation, at most 2400 px on the long edge, sRGB, white where
+// transparent, JPEG q85 / 4:4:4, and WITHOUT any metadata (EXIF incl. GPS,
+// XMP, IPTC, ICC). That keeps a combined pair around 1-2.5 MiB instead of
+// the multi-MiB phone originals. Always applied, never "keep the original
+// if smaller", because the original would carry its metadata. PDF sources
+// are copied as they are.
 //
 // Output is deterministic for identical input (fixed metadata dates, no
 // random document id), so a retry builds the same file. Idempotency does
@@ -30,75 +38,37 @@ const A4_HEIGHT = 841.89;
 const PAGE_MARGIN = 28;
 const FIXED_DATE = new Date(Date.UTC(2000, 0, 1));
 
-/** EXIF orientation (1-8) of a JPEG, 1 when absent or unreadable. */
-export function jpegExifOrientation(bytes: Uint8Array): number {
-  try {
-    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return 1;
-    let offset = 2;
-    while (offset + 4 < bytes.length) {
-      if (bytes[offset] !== 0xff) return 1;
-      const marker = bytes[offset + 1];
-      if (marker === 0xda || marker === 0xd9) return 1;
-      const length = (bytes[offset + 2] << 8) | bytes[offset + 3];
-      if (marker === 0xe1) {
-        const start = offset + 4;
-        const isExif = String.fromCharCode(bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3]) === "Exif";
-        if (!isExif) return 1;
-        const tiff = start + 6;
-        const little = bytes[tiff] === 0x49;
-        const read16 = (position: number) =>
-          little ? bytes[position] | (bytes[position + 1] << 8) : (bytes[position] << 8) | bytes[position + 1];
-        const read32 = (position: number) =>
-          little
-            ? (bytes[position] | (bytes[position + 1] << 8) | (bytes[position + 2] << 16) | (bytes[position + 3] << 24)) >>> 0
-            : ((bytes[position] << 24) | (bytes[position + 1] << 16) | (bytes[position + 2] << 8) | bytes[position + 3]) >>> 0;
-        const ifd = tiff + read32(tiff + 4);
-        const entries = read16(ifd);
-        for (let index = 0; index < entries; index += 1) {
-          const entry = ifd + 2 + index * 12;
-          if (read16(entry) === 0x0112) {
-            const value = read16(entry + 8);
-            return value >= 1 && value <= 8 ? value : 1;
-          }
-        }
-        return 1;
-      }
-      offset += 2 + length;
-    }
-  } catch {
-    // an unreadable EXIF block only means "no rotation"
+// ~290 dpi across A4, ~600 dpi on a card-sized subject: small print and
+// security details stay legible.
+export const MAX_IMAGE_EDGE_PX = 2400;
+export const JPEG_QUALITY = 85;
+
+/**
+ * Re-encodes a stored JPEG/PNG for the export. The source bytes are only read.
+ * `expectedFormat` guards against a file whose content is not what its stored
+ * type claims (sharp would otherwise happily decode e.g. an SVG).
+ */
+async function normalizeImage(bytes: Buffer, expectedFormat: "jpeg" | "png"): Promise<Buffer> {
+  const input = sharp(bytes);
+  if ((await input.metadata()).format !== expectedFormat) {
+    throw new CombinedPdfError("unreadable_file");
   }
-  return 1;
+  return input
+    .rotate() // bake in EXIF orientation; the output has no EXIF
+    .resize({ width: MAX_IMAGE_EDGE_PX, height: MAX_IMAGE_EDGE_PX, fit: "inside", withoutEnlargement: true })
+    .flatten({ background: "#ffffff" })
+    .toColourspace("srgb")
+    .jpeg({ quality: JPEG_QUALITY, chromaSubsampling: "4:4:4", mozjpeg: true })
+    .toBuffer();
 }
 
-/** Clockwise rotation (degrees) that makes an EXIF-oriented picture upright. */
-function clockwiseRotationFor(orientation: number): 0 | 90 | 180 | 270 {
-  if (orientation === 3 || orientation === 4) return 180;
-  if (orientation === 5 || orientation === 6) return 90;
-  if (orientation === 7 || orientation === 8) return 270;
-  return 0;
-}
-
-function addImagePage(pdf: PDFDocument, image: PDFImage, clockwise: 0 | 90 | 180 | 270): void {
-  const sideways = clockwise === 90 || clockwise === 270;
-  const visibleWidth = sideways ? image.height : image.width;
-  const visibleHeight = sideways ? image.width : image.height;
-  const scale = Math.min(1, (A4_WIDTH - 2 * PAGE_MARGIN) / visibleWidth, (A4_HEIGHT - 2 * PAGE_MARGIN) / visibleHeight);
+function addImagePage(pdf: PDFDocument, image: PDFImage): void {
+  const scale = Math.min(1, (A4_WIDTH - 2 * PAGE_MARGIN) / image.width, (A4_HEIGHT - 2 * PAGE_MARGIN) / image.height);
   const width = image.width * scale;
   const height = image.height * scale;
 
   const page = pdf.addPage([A4_WIDTH, A4_HEIGHT]);
-
-  // pdf-lib rotates counter-clockwise around the draw origin (the image's
-  // bottom-left corner), so the origin is chosen such that the rotated
-  // picture is centered on the page.
-  const angle = (-clockwise * Math.PI) / 180;
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  const x = A4_WIDTH / 2 - ((width / 2) * cos - (height / 2) * sin);
-  const y = A4_HEIGHT / 2 - ((width / 2) * sin + (height / 2) * cos);
-
-  page.drawImage(image, { x, y, width, height, rotate: degrees(-clockwise) });
+  page.drawImage(image, { x: (A4_WIDTH - width) / 2, y: (A4_HEIGHT - height) / 2, width, height });
 }
 
 async function appendSource(target: PDFDocument, source: PermitSourceFile): Promise<void> {
@@ -114,13 +84,9 @@ async function appendSource(target: PDFDocument, source: PermitSourceFile): Prom
       }
       return;
     }
-    if (source.mimeType === "image/jpeg") {
-      const image = await target.embedJpg(source.bytes);
-      addImagePage(target, image, clockwiseRotationFor(jpegExifOrientation(source.bytes)));
-      return;
-    }
-    if (source.mimeType === "image/png") {
-      addImagePage(target, await target.embedPng(source.bytes), 0);
+    if (source.mimeType === "image/jpeg" || source.mimeType === "image/png") {
+      const jpeg = await normalizeImage(source.bytes, source.mimeType === "image/png" ? "png" : "jpeg");
+      addImagePage(target, await target.embedJpg(jpeg));
       return;
     }
   } catch (err) {
