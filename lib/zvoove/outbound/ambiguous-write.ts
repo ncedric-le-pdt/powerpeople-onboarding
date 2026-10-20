@@ -24,6 +24,26 @@ export type ReconciliationResult<TIdentity> =
   | { outcome: "success"; identity: TIdentity }
   | { outcome: "reconciliation_required" };
 
+/**
+ * Why a reconciliation ended unresolved — diagnostic only; every one of these
+ * still ends at `reconciliation_required`, exactly as before.
+ *   relist_failed            the re-list call itself failed
+ *   zero_new_after_rechecks  no new item appeared after all bounded rechecks
+ *   multiple_new             more than one new item (which one is ours?)
+ *   checksum_mismatch        one new item, its content did not match
+ *   verify_unreadable        one new item, its content could not be read
+ */
+export type ReconciliationReason =
+  | "relist_failed"
+  | "zero_new_after_rechecks"
+  | "multiple_new"
+  | "checksum_mismatch"
+  | "verify_unreadable";
+
+export type ReconciliationSummary =
+  | { outcome: "confirmed"; rechecksUsed: number; newItemCount: number; reason?: undefined }
+  | { outcome: "unresolved"; reason: ReconciliationReason; rechecksUsed: number; newItemCount: number };
+
 export type ReconcileAmbiguousWriteInput<TItem, TIdentity> = {
   /** Items observed immediately before the ambiguous write was attempted. */
   before: TItem[];
@@ -47,6 +67,8 @@ export type ReconcileAmbiguousWriteInput<TItem, TIdentity> = {
   /** Bounded read-only rechecks to absorb ordinary list-refresh lag when zero new items are observed. Never converts a persistent zero into `failed` — see this module's header. */
   maxRechecks?: number;
   delayMs?: number;
+  /** Diagnostics only: called once with how the reconciliation ended. Must not throw; if it does it is ignored. */
+  onSummary?: (summary: ReconciliationSummary) => void;
 };
 
 function sleep(ms: number): Promise<void> {
@@ -59,6 +81,13 @@ export async function reconcileAmbiguousWrite<TItem, TIdentity>(
   const maxRechecks = input.maxRechecks ?? 3;
   const delayMs = input.delayMs ?? 2000;
   const beforeKeys = new Set(input.before.map(input.keyOf));
+  const summarize = (summary: ReconciliationSummary): void => {
+    try {
+      input.onSummary?.(summary);
+    } catch {
+      // Diagnostics must never affect a reconciliation.
+    }
+  };
 
   for (let attempt = 0; attempt <= maxRechecks; attempt += 1) {
     if (attempt > 0) {
@@ -71,6 +100,7 @@ export async function reconcileAmbiguousWrite<TItem, TIdentity>(
       // module's own rule E. No further recheck is attempted once the
       // read layer itself is failing; that is not the "ordinary lag"
       // case the bounded-recheck loop exists for.
+      summarize({ outcome: "unresolved", reason: "relist_failed", rechecksUsed: attempt, newItemCount: 0 });
       return { outcome: "reconciliation_required" };
     }
 
@@ -79,6 +109,7 @@ export async function reconcileAmbiguousWrite<TItem, TIdentity>(
     if (newItems.length > 1) {
       // Rule C: multiple new identifiers — genuinely ambiguous which one
       // (if any) is this write's own result.
+      summarize({ outcome: "unresolved", reason: "multiple_new", rechecksUsed: attempt, newItemCount: newItems.length });
       return { outcome: "reconciliation_required" };
     }
 
@@ -86,11 +117,18 @@ export async function reconcileAmbiguousWrite<TItem, TIdentity>(
       const verified = await input.verify(newItems[0]);
       if (verified === true) {
         // Rule A.
+        summarize({ outcome: "confirmed", rechecksUsed: attempt, newItemCount: 1 });
         return { outcome: "success", identity: input.identityOf(newItems[0]) };
       }
       // Rule B (checksum mismatch) or a failed content-read — either way
       // this is not a confirmed success, and a mismatch is itself an
       // anomaly worth manual review, not a reason to keep polling.
+      summarize({
+        outcome: "unresolved",
+        reason: verified === null ? "verify_unreadable" : "checksum_mismatch",
+        rechecksUsed: attempt,
+        newItemCount: 1,
+      });
       return { outcome: "reconciliation_required" };
     }
 
@@ -103,5 +141,6 @@ export async function reconcileAmbiguousWrite<TItem, TIdentity>(
   // Every bounded recheck still observed zero new items. Still not proof
   // of non-occurrence (rule D) — ends at reconciliation_required, never
   // `failed`, and never triggers an automatic second write.
+  summarize({ outcome: "unresolved", reason: "zero_new_after_rechecks", rechecksUsed: maxRechecks, newItemCount: 0 });
   return { outcome: "reconciliation_required" };
 }

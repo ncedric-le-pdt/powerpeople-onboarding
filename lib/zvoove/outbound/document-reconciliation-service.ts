@@ -14,6 +14,7 @@ import {
   resolveDocumentExportByEvidence,
 } from "./document-export-rpc";
 import { evaluateDocumentEligibility } from "./document-eligibility";
+import { logPresenceUnknown } from "./diagnostic-log";
 import type { ExportErrorCode } from "./errors";
 
 /**
@@ -234,12 +235,13 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
     const presence = await verifyRemoteDocumentPresence({
       listFiles:
         identity.resourceType === "candidate"
-          ? () => listCandidateFileIdentities(identity.resourceId)
-          : () => listEmployeeDocuments(identity.resourceId),
+          ? (onFailure) => listCandidateFileIdentities(identity.resourceId, onFailure)
+          : (onFailure) => listEmployeeDocuments(identity.resourceId, onFailure),
       expectedSha256: target.contentChecksum,
       expectedBytes: target.byteLength,
       knownFile,
     });
+    logPresenceUnknown({ purpose: "recovery_search", presence, correlation: { attemptId: claim.attemptId, documentType } });
 
     const base = {
       claimToken: claim.claimToken,

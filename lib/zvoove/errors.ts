@@ -36,6 +36,15 @@ export type ZvooveError = {
   status?: number;
   problem?: ZvooveProblemSummary;
   responseFailure?: ZvooveResponseFailure;
+  // Diagnostic-only, set by http-client.ts and never read for a decision:
+  /** Milliseconds from sending the request until it failed or its response headers arrived. */
+  durationMs?: number;
+  /** The timeout that bound this call (ms). */
+  timeoutMs?: number;
+  /** Retry-After from the response in whole seconds (0–86400); never waited on. */
+  retryAfterSec?: number;
+  /** A zvoove request/trace identifier that passed the strict identifier pattern. */
+  traceId?: string;
 };
 
 const SAFE_MESSAGES: Record<ZvooveErrorCode, string> = {

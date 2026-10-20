@@ -1,0 +1,50 @@
+# zvoove export diagnostics
+
+How a failed zvoove call during an export (identity read, document upload, reconciliation) shows up in the logs, and what is and is not known about zvoove's API. Diagnostics only: nothing here changes an export outcome, a timeout, a retry or a backoff.
+
+## Log events (stderr / journal)
+
+All fields are built from closed vocabularies or validated numbers and identifiers (`lib/zvoove/failure-fields.ts`). Never logged: applicant, candidate or document identifiers, Personalnummer, filenames, MIME types, checksums, document bytes, headers, credentials, raw response bodies, ProblemDetails `detail` text.
+
+| Event | When |
+|---|---|
+| `zvoove_identity_read_failed` | The identity GET failed (`zvoove_read_failed`). |
+| `zvoove_document_read_error` | Kontakt lookup or file listing failed before an upload. Nothing was written. |
+| `zvoove_document_write_error` | A Kontakt create / file upload failed (429, 5xx, timeout, network error, other). `ambiguous` says whether the write may have landed. |
+| `zvoove_document_write_rejected` | Same, for HTTP 400 (established event name). |
+| `zvoove_reconciliation_summary` | An ambiguous write was reconciled: `outcome` confirmed / unresolved, and for unresolved a `reason` (below). |
+| `zvoove_document_readback_unconfirmed` | The upload answered with a file identity but the stored content was not confirmed. |
+| `zvoove_presence_check_unknown` | A pre-retry or recovery presence check could not decide, with the underlying failure. |
+| `zvoove_document_export_failure` | Final non-success outcome of one document write (now also for employees). |
+
+Common failure fields: `errorCode`, `httpStatus`, `durationMs` (until failure or response headers), `timeoutMs` (the timeout that bound the call), `retryAfterSec` (parsed, capped at 24 h, never waited on), `traceId` (response header or ProblemDetails `traceId`, only if it matches `^[A-Za-z0-9|:._-]{1,128}$`), `problem` (the existing sanitized summary).
+
+Correlation: `correlationId` is the export attempt UUID (same as in `zvoove_identity_read_failed`), plus `documentType` (closed slug) and `unit` (ordinal of the document in the run). No document id is logged; join through the attempt.
+
+Reconciliation `reason`: `relist_failed`, `zero_new_after_rechecks`, `multiple_new`, `checksum_mismatch`, `verify_unreadable`. Every one still ends at `reconciliation_required`.
+
+## What zvoove documents publicly (reviewed 2026-10-20)
+
+Facts, from zvoove's public pages:
+- API keys are created in the zvoove Hub (Kundenbereich > Service > API-Schlüssel); the key documentation lives there, behind login.
+- Plans include a base quota of API calls; more call packages can be booked; the Hub shows available and used calls.
+- zvoove Recruit exposes Swagger at `<tenant URL>/swagger` after login.
+
+Not stated anywhere public: rate-limit rules, `Retry-After`, request/trace identifier headers, idempotency keys, upload status endpoints, the meaning of a 504 for a POST, file-list paging.
+
+The authoritative contract is the OpenAPI spec available to the customer in the Hub. It is not in this repository.
+
+## Assumptions (not verified against zvoove)
+
+- A 429 may carry `Retry-After`; it is read if present, never required.
+- A request id may arrive as `X-Request-Id`, `X-Correlation-Id`, `X-Trace-Id`, `Request-Id` or `traceparent`; ASP.NET ProblemDetails `traceId` is read from the body. None is guaranteed.
+- No idempotency or upload-status mechanism is known, so confirmation after an uncertain upload stays: list files, download, compare SHA-256 (`lib/zvoove/outbound/document-presence.ts`). A 504 is treated as "outcome unknown", as before.
+
+To close the gaps, check the Hub OpenAPI spec for: rate-limit section, `Retry-After`, trace headers, an idempotency header, document metadata or status endpoints, paging on the file lists.
+
+## Investigating an uncertain upload without retrying
+
+1. Read-only SQL on `applicant_zvoove_document_exports` (status, error_code, error_http_status, failure_stage, file_size_bytes, created_at, reconciliation_outcome).
+2. Search the journal for the export attempt UUID; the events above show the trigger, the reconciliation reason and any 429/5xx on the follow-up reads.
+3. Have Office check the Kontakt files in zvoove.
+4. Only then use the existing Office "search" action (read-only GETs); "attest absent" only after a manual zvoove check.

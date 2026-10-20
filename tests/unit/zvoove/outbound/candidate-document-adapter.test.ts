@@ -411,7 +411,7 @@ describe("exportDocumentToCandidate — shared-AE orchestration (two residence_p
 });
 
 describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnostic log (CREATE vs FILE UPLOAD 400 investigation)", () => {
-  const ALLOWED_LOG_KEYS = ["stage", "route", "httpStatus", "errorCode", "problem"];
+  const ALLOWED_LOG_KEYS = ["stage", "route", "httpStatus", "errorCode", "problem", "ambiguous", "correlationId", "fileSizeBytes"];
   const PROBLEM = {
     status: 400,
     title: "One or more validation errors occurred.",
@@ -461,7 +461,7 @@ describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnosti
     expect(mockPostMultipart).not.toHaveBeenCalled();
     const logs = rejectionLogs();
     expect(logs).toHaveLength(1);
-    expect(logs[0][1]).toEqual({ stage: "candidate_contact_create", route: "AE", httpStatus: 400, errorCode: "unexpected_status", problem: PROBLEM });
+    expect(logs[0][1]).toEqual({ stage: "candidate_contact_create", route: "AE", httpStatus: 400, errorCode: "unexpected_status", problem: PROBLEM, ambiguous: false, correlationId: null });
     expectOnlyWhitelistedContent(logs[0][1] as Record<string, unknown>);
   });
 
@@ -481,7 +481,7 @@ describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnosti
     expect(mockPostJson).not.toHaveBeenCalled();
     const logs = rejectionLogs();
     expect(logs).toHaveLength(1);
-    expect(logs[0][1]).toEqual({ stage: "candidate_contact_file_upload", route: "AE", httpStatus: 400, errorCode: "unexpected_status", problem: PROBLEM });
+    expect(logs[0][1]).toEqual({ stage: "candidate_contact_file_upload", route: "AE", httpStatus: 400, errorCode: "unexpected_status", problem: PROBLEM, ambiguous: false, fileSizeBytes: AE_FILE.fileBuffer.length, correlationId: null });
     expectOnlyWhitelistedContent(logs[0][1] as Record<string, unknown>);
   });
 
@@ -496,7 +496,7 @@ describe("exportDocumentToCandidate — zvoove_document_write_rejected diagnosti
 
     const logs = rejectionLogs();
     expect(logs).toHaveLength(1);
-    expect(logs[0][1]).toStrictEqual({ stage: "candidate_contact_create", route: "AE", httpStatus: 400, errorCode: "unexpected_status" });
+    expect(logs[0][1]).toStrictEqual({ stage: "candidate_contact_create", route: "AE", httpStatus: 400, errorCode: "unexpected_status", ambiguous: false, correlationId: null });
   });
 
   test("reusing an existing Kontakt with a successful upload emits no rejection log (and no CREATE)", async () => {

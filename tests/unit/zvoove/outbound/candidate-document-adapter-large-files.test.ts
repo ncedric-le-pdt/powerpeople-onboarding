@@ -221,6 +221,7 @@ describe("failure diagnostics log", () => {
       errorCode: "unexpected_status",
       httpStatus: 413,
       fileSizeBytes: 10_002_671,
+      correlationId: null,
     });
     const serialized = JSON.stringify(line);
     expect(serialized).not.toContain("100007136");

@@ -253,6 +253,29 @@ describe("runDocumentExportPhase — recording discipline", () => {
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", errorCode: "timeout" }));
   });
 
+  test("log correlation: the export attempt id, document type and unit ordinal reach the adapter; the recorded result is unchanged", async () => {
+    const attemptId = "22222222-2222-2222-2222-222222222222";
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportCandidate.mockResolvedValue({ outcome: "failed", errorCode: "rate_limited", errorHttpStatus: 429, failureStage: "file_upload" });
+
+    await runDocumentExportPhase({ ...PARAMS, attemptId });
+
+    expect(mockExportCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ correlation: { attemptId, documentType: "infection_protection_instruction", unit: 0 } }),
+    );
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "rate_limited", errorHttpStatus: 429 }));
+  });
+
+  test("log correlation: the employee path receives it too", async () => {
+    const attemptId = "22222222-2222-2222-2222-222222222222";
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "server_error", failureStage: "file_upload" });
+
+    await runDocumentExportPhase({ ...PARAMS, attemptId, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+
+    expect(mockExportEmployee).toHaveBeenCalledWith(expect.objectContaining({ correlation: expect.objectContaining({ attemptId, unit: 0 }) }));
+  });
+
   test("Ticket T11.1 — a failed employee adapter outcome's sanitized ZvooveErrorCode reaches recordDocumentExportResult", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
     mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "server_error", failureStage: "file_upload" });

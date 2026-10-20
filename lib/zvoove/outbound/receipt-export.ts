@@ -4,6 +4,8 @@ import { receiptFilename } from "@/lib/receipt/receipt-view";
 import { exportDocumentToCandidate, listCandidateFileIdentities } from "./candidate-document-adapter";
 import { exportDocumentToEmployee, listEmployeeDocuments } from "./employee-document-adapter";
 import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./document-presence";
+import { correlationFields, type DocumentLogCorrelation } from "../failure-fields";
+import { logPresenceUnknown } from "./diagnostic-log";
 import { RECEIPT_KONTAKT_TYPE } from "./document-routing";
 import { isReceiptExportEnabled, RECEIPT_DOCUMENT_ROUTE } from "./receipt-export-gate";
 import {
@@ -56,6 +58,8 @@ export async function runReceiptExportStep(params: {
   resolvedResourceType: "candidate" | "employee";
   resolvedResourceId: string;
   claimDeadlineMs: number;
+  /** Export attempt id, for log correlation only. */
+  attemptId?: string | null;
 }): Promise<ReceiptStepResult> {
   try {
     return await runReceiptExportStepUnsafe(params);
@@ -72,6 +76,7 @@ async function runReceiptExportStepUnsafe(params: {
   resolvedResourceType: "candidate" | "employee";
   resolvedResourceId: string;
   claimDeadlineMs: number;
+  attemptId?: string | null;
 }): Promise<ReceiptStepResult> {
   if (!isReceiptExportEnabled(params.resolvedResourceType)) return NOTHING;
 
@@ -103,11 +108,12 @@ async function runReceiptExportStepUnsafe(params: {
       : NOTHING;
   }
 
+  const correlation: DocumentLogCorrelation = { attemptId: params.attemptId, documentType: ISSUE_TYPE };
   const needsGuard = await hasPriorReceiptUploadAttempt(key);
   const workAllowance = documentWorkAllowanceMs(bytes.length);
   const timeLeft = params.claimDeadlineMs - Date.now();
   if (timeLeft < workAllowance + (needsGuard ? MIN_PRESENCE_CHECK_MS : 0)) {
-    console.error("zvoove_document_export_deferred", { documentType: ISSUE_TYPE, reason: "claim_time_budget" });
+    console.error("zvoove_document_export_deferred", { documentType: ISSUE_TYPE, reason: "claim_time_budget", ...correlationFields(correlation) });
     return failed;
   }
 
@@ -117,8 +123,8 @@ async function runReceiptExportStepUnsafe(params: {
       presence = await verifyRemoteDocumentPresence({
         listFiles:
           params.resolvedResourceType === "candidate"
-            ? () => listCandidateFileIdentities(params.resolvedResourceId)
-            : () => listEmployeeDocuments(params.resolvedResourceId),
+            ? (onFailure) => listCandidateFileIdentities(params.resolvedResourceId, onFailure)
+            : (onFailure) => listEmployeeDocuments(params.resolvedResourceId, onFailure),
         expectedSha256: key.sha256Checksum,
         expectedBytes: bytes.length,
         timeBudgetMs: Math.min(RECOVERY_TIME_BUDGET_MS, timeLeft - workAllowance),
@@ -141,7 +147,10 @@ async function runReceiptExportStepUnsafe(params: {
         ? NOTHING
         : { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome: "reconciliation_required" } };
     }
-    if (presence.outcome === "unknown") return failed;
+    if (presence.outcome === "unknown") {
+      logPresenceUnknown({ purpose: "receipt_retry_guard", presence, correlation });
+      return failed;
+    }
   }
 
   const filename = receiptFilename(receipt.ref.submittedAt);
@@ -154,6 +163,7 @@ async function runReceiptExportStepUnsafe(params: {
           filename,
           mimeType: "application/pdf",
           expectedSha256: key.sha256Checksum,
+          correlation,
         })
       : await exportDocumentToEmployee({
           employeeResourceId: params.resolvedResourceId,
@@ -161,6 +171,7 @@ async function runReceiptExportStepUnsafe(params: {
           filename,
           mimeType: "application/pdf",
           expectedSha256: key.sha256Checksum,
+          correlation,
         });
 
   const recorded = await recordReceiptExportResult({

@@ -3,6 +3,9 @@ import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart, zvoove
 
 vi.mock("server-only", () => ({}));
 
+// Every failed call now also carries how long it ran and the timeout that bound it.
+const TIMING = { durationMs: expect.any(Number), timeoutMs: expect.any(Number) };
+
 function jsonResponse(status: number, body: unknown): Response {
   return {
     status,
@@ -93,7 +96,7 @@ describe("zvooveGet", () => {
 
     const result = await zvooveGet("/temp-staffing-de/v3/candidates/100007136");
 
-    expect(result).toEqual({ success: false, error: { code, status } });
+    expect(result).toEqual({ success: false, error: { code, status, ...TIMING } });
   });
 
   test("an unexpected 2xx/3xx status (not 200) normalizes to unexpected_status", async () => {
@@ -101,7 +104,7 @@ describe("zvooveGet", () => {
 
     const result = await zvooveGet("/temp-staffing-de/v3/candidates/100007136");
 
-    expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 204 } });
+    expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 204, ...TIMING } });
   });
 
   test("a timeout (AbortError) normalizes to timeout, not network_error", async () => {
@@ -110,7 +113,7 @@ describe("zvooveGet", () => {
 
     const result = await zvooveGet("/temp-staffing-de/v3/candidates/100007136");
 
-    expect(result).toEqual({ success: false, error: { code: "timeout" } });
+    expect(result).toEqual({ success: false, error: { code: "timeout", ...TIMING } });
   });
 
   test("a network-level failure normalizes to network_error", async () => {
@@ -118,7 +121,7 @@ describe("zvooveGet", () => {
 
     const result = await zvooveGet("/temp-staffing-de/v3/candidates/100007136");
 
-    expect(result).toEqual({ success: false, error: { code: "network_error" } });
+    expect(result).toEqual({ success: false, error: { code: "network_error", ...TIMING } });
   });
 
   test("malformed JSON on an otherwise-200 response normalizes to invalid_response", async () => {
@@ -126,7 +129,7 @@ describe("zvooveGet", () => {
 
     const result = await zvooveGet("/temp-staffing-de/v3/candidates/100007136");
 
-    expect(result).toEqual({ success: false, error: { code: "invalid_response", status: 200 } });
+    expect(result).toEqual({ success: false, error: { code: "invalid_response", status: 200, ...TIMING } });
   });
 
   test("the raw response body is never surfaced in the returned error, only code/status", async () => {
@@ -235,7 +238,7 @@ describe("zvoovePut", () => {
 
     const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
 
-    expect(result).toEqual({ success: false, error: { code, status } });
+    expect(result).toEqual({ success: false, error: { code, status, ...TIMING } });
   });
 
   test("a timeout (AbortError) normalizes to timeout, not network_error", async () => {
@@ -244,7 +247,7 @@ describe("zvoovePut", () => {
 
     const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
 
-    expect(result).toEqual({ success: false, error: { code: "timeout" } });
+    expect(result).toEqual({ success: false, error: { code: "timeout", ...TIMING } });
   });
 
   test("a network-level failure normalizes to network_error", async () => {
@@ -252,7 +255,7 @@ describe("zvoovePut", () => {
 
     const result = await zvoovePut("/temp-staffing-de/v5/candidates/300006125", { firstName: "Jasin" });
 
-    expect(result).toEqual({ success: false, error: { code: "network_error" } });
+    expect(result).toEqual({ success: false, error: { code: "network_error", ...TIMING } });
   });
 
   test("never retries automatically — exactly one fetch call regardless of outcome", async () => {
@@ -346,7 +349,7 @@ describe("zvoovePostJson — Ticket T11 candidate Kontakt creation", () => {
 
     const result = await zvoovePostJson("/temp-staffing-de/v1/candidates/100007136/contacts", []);
 
-    expect(result).toEqual({ success: false, error: { code: "timeout" } });
+    expect(result).toEqual({ success: false, error: { code: "timeout", ...TIMING } });
   });
 
   test("a network-level failure normalizes to network_error — also an ambiguous-write signal", async () => {
@@ -354,7 +357,7 @@ describe("zvoovePostJson — Ticket T11 candidate Kontakt creation", () => {
 
     const result = await zvoovePostJson("/temp-staffing-de/v1/candidates/100007136/contacts", []);
 
-    expect(result).toEqual({ success: false, error: { code: "network_error" } });
+    expect(result).toEqual({ success: false, error: { code: "network_error", ...TIMING } });
   });
 
   test("a definitive 400 normalizes to unexpected_status, never ambiguous", async () => {
@@ -362,7 +365,7 @@ describe("zvoovePostJson — Ticket T11 candidate Kontakt creation", () => {
 
     const result = await zvoovePostJson("/temp-staffing-de/v1/candidates/100007136/contacts", []);
 
-    expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
   });
 });
 
@@ -445,7 +448,7 @@ describe("zvoovePostMultipart — Ticket T11 file upload (candidate Kontakt file
       "File",
     );
 
-    expect(result).toEqual({ success: false, error: { code: "timeout" } });
+    expect(result).toEqual({ success: false, error: { code: "timeout", ...TIMING } });
   });
 
   test("a definitive 400 normalizes to unexpected_status — a clean, safely-retryable failure, never ambiguous", async () => {
@@ -458,7 +461,7 @@ describe("zvoovePostMultipart — Ticket T11 file upload (candidate Kontakt file
       "File",
     );
 
-    expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
   });
 });
 
@@ -500,7 +503,7 @@ describe("zvooveGetBinary — Ticket T11 document content read-back for checksum
 
     const result = await zvooveGetBinary("/temp-staffing-de/v1/documents/5/0/content");
 
-    expect(result).toEqual({ success: false, error: { code: "not_found", status: 404 } });
+    expect(result).toEqual({ success: false, error: { code: "not_found", status: 404, ...TIMING } });
   });
 
   test("a timeout normalizes to timeout", async () => {
@@ -509,7 +512,7 @@ describe("zvooveGetBinary — Ticket T11 document content read-back for checksum
 
     const result = await zvooveGetBinary("/temp-staffing-de/v1/documents/5/0/content");
 
-    expect(result).toEqual({ success: false, error: { code: "timeout" } });
+    expect(result).toEqual({ success: false, error: { code: "timeout", ...TIMING } });
   });
 });
 
@@ -537,6 +540,12 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
     traceId: PROBLEM.traceId,
     detailPresent: true,
     detailLength: PROBLEM.detail.length,
+  };
+
+  const withoutTitle = (summary: typeof EXPECTED_SUMMARY) => {
+    const copy: Partial<typeof EXPECTED_SUMMARY> = { ...summary };
+    delete copy.title;
+    return copy;
   };
 
   function problemResponse(body: string, contentType: string | null, status = 400): Response {
@@ -578,7 +587,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400, problem: EXPECTED_SUMMARY } });
+      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400, problem: EXPECTED_SUMMARY, traceId: PROBLEM.traceId, ...TIMING } });
     });
 
     test("400 application/problem+json attaches the sanitized summary likewise", async () => {
@@ -586,7 +595,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400, problem: EXPECTED_SUMMARY } });
+      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status: 400, problem: EXPECTED_SUMMARY, traceId: PROBLEM.traceId, ...TIMING } });
     });
 
     test("the raw body, detail content, instance, validation messages and the API key never appear in the returned result", async () => {
@@ -607,7 +616,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
     });
 
     test("non-JSON Content-Type -> the same existing error, no problem, body never parsed", async () => {
@@ -615,7 +624,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
     });
 
     test("missing Content-Type -> the same existing error, no problem", async () => {
@@ -623,7 +632,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
     });
 
     test("a JSON body that is not an object (array) -> the same existing error, no problem", async () => {
@@ -631,7 +640,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
     });
 
     test("an oversized body (> 16 KB) -> the same existing error, no problem", async () => {
@@ -640,7 +649,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
     });
 
     test("a stalled body -> gives up after the diagnostic read timeout with the same existing error, no problem", async () => {
@@ -660,7 +669,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
       await vi.advanceTimersByTimeAsync(2_001);
       const result = await pending;
 
-      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
     });
 
     test("a response object without headers/body (legacy mock shape) -> the same existing error, no problem", async () => {
@@ -668,22 +677,38 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+      expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
     });
 
     test.each([
       [401, "unauthorized"],
       [403, "forbidden"],
       [404, "not_found"],
-      [429, "rate_limited"],
-      [500, "server_error"],
       [409, "unexpected_status"],
-    ])("status %i with a ProblemDetails body is unchanged — %s, no problem attached (definitive rejections 400/413/415/422 only)", async (status, code) => {
+    ])("status %i with a ProblemDetails body is unchanged — %s, no problem attached", async (status, code) => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify({ ...PROBLEM, status }), "application/problem+json", status)));
 
       const result = await call();
 
-      expect(result).toStrictEqual({ success: false, error: { code, status } });
+      expect(result).toStrictEqual({ success: false, error: { code, status, ...TIMING } });
+    });
+
+    test.each([
+      [429, "rate_limited"],
+      [500, "server_error"],
+      [502, "server_error"],
+      [503, "server_error"],
+      [504, "server_error"],
+    ])("status %i (%s) keeps its code/status and gains the structured summary (no free-text title) and trace id", async (status, code) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problemResponse(JSON.stringify({ ...PROBLEM, status }), "application/problem+json", status)));
+
+      const result = await call();
+
+      expect(result).toStrictEqual({
+        success: false,
+        error: { code, status, problem: { ...withoutTitle(EXPECTED_SUMMARY), status }, traceId: PROBLEM.traceId, ...TIMING },
+      });
+      expect(JSON.stringify(result)).not.toContain(PROBLEM.title);
     });
 
     test.each([413, 415, 422])("status %i (definitive rejection) attaches the sanitized summary like 400", async (status) => {
@@ -691,7 +716,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
       const result = await call();
 
-      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status, problem: { ...EXPECTED_SUMMARY, status } } });
+      expect(result).toEqual({ success: false, error: { code: "unexpected_status", status, problem: { ...EXPECTED_SUMMARY, status }, traceId: PROBLEM.traceId, ...TIMING } });
     });
 
     test("success is unchanged", async () => {
@@ -716,7 +741,7 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
     const result = await zvooveGet("/temp-staffing-de/v1/candidates/100007164/contacts");
 
-    expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
   });
 
   test("zvoovePut: a 400 ProblemDetails is unchanged — unexpected_status/400, never a problem summary", async () => {
@@ -724,6 +749,245 @@ describe("HTTP 400 ProblemDetails diagnostics — zvoovePostJson / zvoovePostMul
 
     const result = await zvoovePut("/temp-staffing-de/v5/candidates/100007164", {});
 
-    expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400 } });
+    expect(result).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, ...TIMING } });
+  });
+});
+
+
+describe("failure diagnostics — timing, Retry-After and trace identifiers", () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+  const API_KEY = "test-only-fake-key-value";
+
+  beforeEach(() => {
+    envSnapshot = { ...process.env };
+    process.env.ZVOOVE_API_KEY = API_KEY;
+  });
+
+  afterEach(() => {
+    process.env = envSnapshot;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const responseWith = (status: number, headers: Record<string, string>, body = "", contentType?: string) =>
+    new Response(body, { status, headers: { ...(contentType ? { "content-type": contentType } : {}), ...headers } });
+
+  const GET = () => zvooveGet("/temp-staffing-de/v3/candidates/100007136");
+
+  test("a timeout reports how long it ran and the timeout that bound it", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      })),
+    );
+
+    const pending = GET();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(await pending).toStrictEqual({ success: false, error: { code: "timeout", durationMs: 10_000, timeoutMs: 10_000 } });
+  });
+
+  test("a network error carries timing but no status", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+
+    const result = await GET();
+
+    expect(result).toStrictEqual({ success: false, error: { code: "network_error", durationMs: expect.any(Number), timeoutMs: 10_000 } });
+  });
+
+  test.each([[429, "rate_limited"], [500, "server_error"], [502, "server_error"], [503, "server_error"], [504, "server_error"]] as const)(
+    "HTTP %i on a GET keeps code/status and adds timing, Retry-After and a header trace id",
+    async (status, code) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(status, { "retry-after": "30", "x-request-id": "req-abc_123" })));
+
+      const result = await GET();
+
+      expect(result).toStrictEqual({
+        success: false,
+        error: { code, status, retryAfterSec: 30, traceId: "req-abc_123", durationMs: expect.any(Number), timeoutMs: 10_000 },
+      });
+    },
+  );
+
+  test("a 5xx GET with a ProblemDetails body gains the sanitized summary and its trace id; the detail text never appears", async () => {
+    const body = JSON.stringify({ title: "Gateway Timeout", status: 504, detail: "Candidate Max Mustermann 100007136", traceId: "00-aaaa-bbbb-01" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(504, {}, body, "application/problem+json")));
+
+    const result = await GET();
+
+    expect(result).toMatchObject({ error: { code: "server_error", status: 504, traceId: "00-aaaa-bbbb-01", problem: { detailPresent: true } } });
+    expect(JSON.stringify(result)).not.toContain("Gateway Timeout");
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("Mustermann");
+    expect(serialized).not.toContain("100007136");
+  });
+
+  test("a GET 400 body is still never read (unchanged contract)", async () => {
+    const body = JSON.stringify({ title: "Bad", status: 400 });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(400, {}, body, "application/problem+json")));
+
+    expect(await GET()).toStrictEqual({ success: false, error: { code: "unexpected_status", status: 400, durationMs: expect.any(Number), timeoutMs: 10_000 } });
+  });
+
+  test("the response header trace id wins over the body's", async () => {
+    const body = JSON.stringify({ status: 503, traceId: "body-trace" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(503, { "x-correlation-id": "header-trace" }, body, "application/json")));
+
+    expect(await GET()).toMatchObject({ error: { traceId: "header-trace" } });
+  });
+
+  test("a W3C traceparent header contributes its 32-hex trace id only", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(500, { traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" })));
+
+    expect(await GET()).toMatchObject({ error: { traceId: "4bf92f3577b34da6a3ce929d0e0e4736" } });
+  });
+
+  test.each([
+    ["unsafe characters", "id with spaces & <script>"],
+    ["too long", "a".repeat(129)],
+    ["an email address", "max@example.com"],
+  ])("a trace header with %s is dropped", async (_label, value) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(500, { "x-request-id": value })));
+
+    const result = await GET();
+
+    expect(result).not.toHaveProperty("error.traceId");
+  });
+
+  test.each([
+    ["120", 120],
+    ["0", 0],
+    ["999999999", 86_400],
+    ["-5", undefined],
+    ["soon", undefined],
+    ["", undefined],
+  ])("Retry-After %j is read as %s seconds", async (value, expected) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(429, { "retry-after": value })));
+
+    const result = await GET();
+
+    if (expected === undefined) {
+      expect(result).not.toHaveProperty("error.retryAfterSec");
+    } else {
+      expect(result).toMatchObject({ error: { retryAfterSec: expected } });
+    }
+  });
+
+  test("a Retry-After HTTP-date becomes the remaining whole seconds, never negative", async () => {
+    const future = new Date(Date.now() + 45_000).toUTCString();
+    const past = new Date(Date.now() - 60_000).toUTCString();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(responseWith(429, { "retry-after": future })).mockResolvedValueOnce(responseWith(429, { "retry-after": past })));
+
+    const first = (await GET()) as { error: { retryAfterSec: number } };
+    const second = (await GET()) as { error: { retryAfterSec: number } };
+
+    expect(first.error.retryAfterSec).toBeGreaterThanOrEqual(43);
+    expect(first.error.retryAfterSec).toBeLessThanOrEqual(46);
+    expect(second.error.retryAfterSec).toBe(0);
+  });
+
+  test("Retry-After is only recorded: a 429 is still exactly one fetch, no wait, no retry", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(responseWith(429, { "retry-after": "60" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const started = Date.now();
+
+    await GET();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  test("an upload timeout reports the size-scaled timeout that bound it", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(Object.assign(new Error("aborted"), { name: "AbortError" })));
+
+    const result = await zvoovePostMultipart("/x", {}, { buffer: Buffer.alloc(3 * 1_048_576), filename: "f.pdf", mimeType: "application/pdf" }, "File");
+
+    expect(result).toMatchObject({ success: false, error: { code: "timeout", timeoutMs: 25_000 } });
+  });
+
+  test("a binary read-back failure carries the status, timing and the caller's timeout", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(504, { "retry-after": "5" })));
+
+    const result = await zvooveGetBinary("/temp-staffing-de/v1/documents/1/2/content", { timeoutMs: 33_000 });
+
+    expect(result).toStrictEqual({
+      success: false,
+      error: { code: "server_error", status: 504, retryAfterSec: 5, durationMs: expect.any(Number), timeoutMs: 33_000 },
+    });
+  });
+
+  test("a 504 with a title naming a person: the title never reaches the error, structured fields stay", async () => {
+    const body = JSON.stringify({ title: "Max Mustermann konnte nicht geladen werden", status: 504, traceId: "t-9" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(504, {}, body, "application/problem+json")));
+
+    const result = await GET();
+
+    expect(result).toMatchObject({ error: { code: "server_error", status: 504, traceId: "t-9", problem: { status: 504, detailPresent: false } } });
+    expect(result).not.toHaveProperty("error.problem.title");
+    expect(JSON.stringify(result)).not.toContain("Mustermann");
+  });
+
+  test("a 400 write rejection keeps its title (unchanged contract)", async () => {
+    const body = JSON.stringify({ title: "One or more validation errors occurred.", status: 400 });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(400, {}, body, "application/problem+json")));
+
+    const result = await zvoovePostJson("/x", {});
+
+    expect(result).toMatchObject({ error: { problem: { title: "One or more validation errors occurred." } } });
+  });
+
+  test.each([
+    ["zvooveGet", () => zvooveGet("/temp-staffing-de/v3/candidates/100007136")],
+    ["zvoovePostJson", () => zvoovePostJson("/x", {})],
+    ["zvoovePostMultipart", () => zvoovePostMultipart("/x", {}, { buffer: Buffer.from("x"), filename: "f.pdf", mimeType: "application/pdf" }, "File")],
+    ["zvooveGetBinary", () => zvooveGetBinary("/temp-staffing-de/v1/documents/1/2/content")],
+  ])("%s: an HTTP 504 with a stalled JSON error body gives up after the 2 s diagnostic read, classification unchanged", async (_name, call) => {
+    vi.useFakeTimers();
+    let cancelled = false;
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"title":"Gateway Timeout","status":504,'));
+        // never closes
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(stalled, { status: 504, headers: { "content-type": "application/problem+json", "retry-after": "9" } })),
+    );
+
+    let settled = false;
+    const pending = call().then((r) => {
+      settled = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(settled).toBe(false); // still inside the bounded read
+    await vi.advanceTimersByTimeAsync(2);
+    const result = await pending;
+
+    expect(settled).toBe(true);
+    expect(cancelled).toBe(true); // the stalled reader is released
+    expect(result).toStrictEqual({
+      success: false,
+      error: { code: "server_error", status: 504, retryAfterSec: 9, durationMs: expect.any(Number), timeoutMs: expect.any(Number) },
+    });
+    expect(result).not.toHaveProperty("error.problem");
+  });
+
+  test("no credential, header value or raw body reaches the returned error", async () => {
+    const body = JSON.stringify({ title: "Boom", status: 500, detail: "secret detail text", traceId: "t-1" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseWith(500, { authorization: `Bearer ${API_KEY}`, "set-cookie": "sid=abc" }, body, "application/json")));
+
+    const serialized = JSON.stringify(await GET());
+
+    expect(serialized).not.toContain(API_KEY);
+    expect(serialized).not.toContain("Bearer");
+    expect(serialized).not.toContain("sid=abc");
+    expect(serialized).not.toContain("secret detail text");
   });
 });

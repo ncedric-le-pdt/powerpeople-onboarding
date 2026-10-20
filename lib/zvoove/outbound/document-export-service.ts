@@ -7,6 +7,8 @@ import { exportDocumentToCandidate, listCandidateFileIdentities } from "./candid
 import { exportDocumentToEmployee, listEmployeeDocuments } from "./employee-document-adapter";
 import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./document-presence";
 import { runReceiptExportStep } from "./receipt-export";
+import { correlationFields, type DocumentLogCorrelation } from "../failure-fields";
+import { logPresenceUnknown } from "./diagnostic-log";
 import { CLAIM_BUDGET_MS, MIN_PRESENCE_CHECK_MS, documentWorkAllowanceMs } from "./document-export-budget";
 import {
   findSettledDocumentExport,
@@ -211,6 +213,8 @@ export async function runDocumentExportPhase(params: {
   resolvedResourceId: string;
   /** See AcquiredExportClaim.acquiredAtMs; defaults to "now" when the caller does not know. */
   claimAcquiredAtMs?: number;
+  /** Export attempt id, for log correlation only. */
+  attemptId?: string | null;
 }): Promise<DocumentPhaseResult> {
   try {
     return await runDocumentExportPhaseUnsafe(params);
@@ -227,6 +231,7 @@ async function runDocumentExportPhaseUnsafe(params: {
   resolvedResourceType: "candidate" | "employee";
   resolvedResourceId: string;
   claimAcquiredAtMs?: number;
+  attemptId?: string | null;
 }): Promise<DocumentPhaseResult> {
   const documents = await getApplicantDocumentsForExport(params.applicantId, params.officeBranch);
   if (documents === null) {
@@ -265,7 +270,7 @@ async function runDocumentExportPhaseUnsafe(params: {
     ...eligibility.pairs.map((pair): Unit => ({ kind: "pair", pair })),
   ];
 
-  for (const unit of units) {
+  for (const [unitIndex, unit] of units.entries()) {
     let prepared: PreparedDocument | null;
     if (unit.kind === "single") {
       prepared = await prepareDocument(params.applicantId, params.resolvedResourceType, unit.doc, issues, states);
@@ -275,6 +280,7 @@ async function runDocumentExportPhaseUnsafe(params: {
     if (!prepared) {
       continue;
     }
+    const correlation: DocumentLogCorrelation = { attemptId: params.attemptId, documentType: prepared.documentType, unit: unitIndex };
 
     const alreadySettled = await findSettledDocumentExport({
       applicantDocumentId: prepared.documentId,
@@ -334,7 +340,11 @@ async function runDocumentExportPhaseUnsafe(params: {
         // Exactly one side went to Zvoove on its own earlier. A combined PDF
         // would duplicate it, so nothing is uploaded and nothing is recorded
         // (the history stays as it is); Office is told in the document list.
-        console.error("zvoove_document_export_deferred", { documentType: prepared.documentType, reason: "partially_exported_pair" });
+        console.error("zvoove_document_export_deferred", {
+          documentType: prepared.documentType,
+          reason: "partially_exported_pair",
+          ...correlationFields(correlation),
+        });
         continue;
       }
     }
@@ -362,7 +372,11 @@ async function runDocumentExportPhaseUnsafe(params: {
     const timeLeft = claimDeadline - Date.now();
     if (timeLeft < workAllowance + (needsGuard ? MIN_PRESENCE_CHECK_MS : 0)) {
       // Not enough claim lifetime left to finish this document safely.
-      console.error("zvoove_document_export_deferred", { documentType: prepared.documentType, reason: "claim_time_budget" });
+      console.error("zvoove_document_export_deferred", {
+        documentType: prepared.documentType,
+        reason: "claim_time_budget",
+        ...correlationFields(correlation),
+      });
       issues.push({ documentType: prepared.documentType, outcome: "failed" });
       pushStates(states, prepared, "failed");
       continue;
@@ -374,8 +388,8 @@ async function runDocumentExportPhaseUnsafe(params: {
         presence = await verifyRemoteDocumentPresence({
         listFiles:
           params.resolvedResourceType === "candidate"
-            ? () => listCandidateFileIdentities(params.resolvedResourceId)
-            : () => listEmployeeDocuments(params.resolvedResourceId),
+            ? (onFailure) => listCandidateFileIdentities(params.resolvedResourceId, onFailure)
+            : (onFailure) => listEmployeeDocuments(params.resolvedResourceId, onFailure),
         expectedSha256: prepared.contentChecksum,
         expectedBytes: prepared.bytes.length,
         // Never more than recovery's own budget, and never so much that
@@ -411,6 +425,7 @@ async function runDocumentExportPhaseUnsafe(params: {
       }
 
       if (presence.outcome === "unknown") {
+        logPresenceUnknown({ purpose: "retry_guard", presence, correlation });
         issues.push({ documentType: prepared.documentType, outcome: "failed" });
         pushStates(states, prepared, "failed");
         continue;
@@ -419,8 +434,8 @@ async function runDocumentExportPhaseUnsafe(params: {
 
     const state =
       params.resolvedResourceType === "candidate"
-        ? await exportAsCandidate(params, prepared)
-        : await exportAsEmployee(params, prepared);
+        ? await exportAsCandidate(params, prepared, correlation)
+        : await exportAsEmployee(params, prepared, correlation);
 
     pushStates(states, prepared, state);
     if (state === "exported") {
@@ -440,6 +455,7 @@ async function runDocumentExportPhaseUnsafe(params: {
     resolvedResourceType: params.resolvedResourceType,
     resolvedResourceId: params.resolvedResourceId,
     claimDeadlineMs: (params.claimAcquiredAtMs ?? phaseStartedAt) + CLAIM_BUDGET_MS,
+    attemptId: params.attemptId,
   });
   newlyExportedCount += receiptStep.newlyExportedCount;
   if (receiptStep.issue) {
@@ -452,6 +468,7 @@ async function runDocumentExportPhaseUnsafe(params: {
 async function exportAsCandidate(
   params: { claimToken: string; applicantId: string; resolvedResourceType: "candidate" | "employee"; resolvedResourceId: string },
   prepared: PreparedDocument,
+  correlation: DocumentLogCorrelation,
 ): Promise<DocumentExportState> {
   const adapterResult = await exportDocumentToCandidate({
     candidateResourceId: params.resolvedResourceId,
@@ -460,6 +477,7 @@ async function exportAsCandidate(
     filename: prepared.filename,
     mimeType: prepared.mimeType,
     expectedSha256: prepared.contentChecksum,
+    correlation,
   });
 
   const recorded = await recordDocumentExportResult({
@@ -508,6 +526,7 @@ async function exportAsCandidate(
 async function exportAsEmployee(
   params: { claimToken: string; applicantId: string; resolvedResourceType: "candidate" | "employee"; resolvedResourceId: string },
   prepared: PreparedDocument,
+  correlation: DocumentLogCorrelation,
 ): Promise<DocumentExportState> {
   const adapterResult = await exportDocumentToEmployee({
     employeeResourceId: params.resolvedResourceId,
@@ -515,6 +534,7 @@ async function exportAsEmployee(
     filename: prepared.filename,
     mimeType: prepared.mimeType,
     expectedSha256: prepared.contentChecksum,
+    correlation,
   });
 
   const recorded = await recordDocumentExportResult({

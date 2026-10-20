@@ -1,4 +1,5 @@
 import type { ZvooveError, ZvooveErrorCode, ZvooveResponseFailure } from "../errors";
+import { failureFields } from "../failure-fields";
 
 // Diagnostics for a failed zvoove identity read (the GET that precedes every
 // export and recovery). The resolver reduces any such failure to the single
@@ -23,6 +24,13 @@ export type IdentityReadDiagnostic = {
   timedOut: boolean;
   networkError: boolean;
   responseFailure: ZvooveResponseFailure | null;
+  // Additive diagnostics (null when the failure carries none): how long the
+  // GET ran, the timeout that bound it, a Retry-After in seconds (never
+  // waited on) and a validated zvoove request/trace identifier.
+  durationMs: number | null;
+  timeoutMs: number | null;
+  retryAfterSec: number | null;
+  traceId: string | null;
 };
 
 // Exhaustive by construction: a new ZvooveErrorCode fails the type check here.
@@ -54,6 +62,7 @@ export function buildIdentityReadDiagnostic(
   try {
     const code: ZvooveErrorCode | "unknown" = Object.hasOwn(KNOWN_CODES, error.code) ? error.code : "unknown";
     const status = error.status;
+    const extra = failureFields(error);
     // zvooveGet reports an unparseable body as `invalid_response` without a
     // marker (it is the only way that code arises there); the schema check in
     // full-fetch.ts marks its own failures explicitly.
@@ -68,9 +77,25 @@ export function buildIdentityReadDiagnostic(
       timedOut: code === "timeout",
       networkError: code === "network_error",
       responseFailure,
+      durationMs: extra.durationMs ?? null,
+      timeoutMs: extra.timeoutMs ?? null,
+      retryAfterSec: extra.retryAfterSec ?? null,
+      traceId: extra.traceId ?? null,
     };
   } catch {
-    return { operation, stage, code: "unknown", httpStatus: null, timedOut: false, networkError: false, responseFailure: null };
+    return {
+      operation,
+      stage,
+      code: "unknown",
+      httpStatus: null,
+      timedOut: false,
+      networkError: false,
+      responseFailure: null,
+      durationMs: null,
+      timeoutMs: null,
+      retryAfterSec: null,
+      traceId: null,
+    };
   }
 }
 
@@ -102,6 +127,10 @@ export function logIdentityReadFailure(identity: object, attemptId?: string | nu
       timedOut: diagnostic.timedOut,
       networkError: diagnostic.networkError,
       responseFailure: diagnostic.responseFailure,
+      durationMs: diagnostic.durationMs,
+      timeoutMs: diagnostic.timeoutMs,
+      retryAfterSec: diagnostic.retryAfterSec,
+      traceId: diagnostic.traceId,
       correlationId: typeof attemptId === "string" && UUID_PATTERN.test(attemptId) ? attemptId : null,
     });
   } catch {

@@ -3,6 +3,9 @@ import { zvooveGetBinary, zvoovePostMultipart } from "@/lib/zvoove/http-client";
 
 vi.mock("server-only", () => ({}));
 
+// Every failed call now also carries how long it ran and the timeout that bound it.
+const TIMING = { durationMs: expect.any(Number), timeoutMs: expect.any(Number) };
+
 // A fetch that never answers and rejects with AbortError when its signal fires.
 function hangingFetch() {
   return vi.fn((_url: string, init: RequestInit) => {
@@ -42,7 +45,7 @@ describe("document transfer timeouts", () => {
     const state = await settled(upload, 10_001);
 
     expect(state.done).toBe(true);
-    expect(state.value).toEqual({ success: false, error: { code: "timeout" } });
+    expect(state.value).toEqual({ success: false, error: { code: "timeout", ...TIMING } });
   });
 
   test("a 3 MiB upload is NOT aborted at 10 s, but times out at 25 s", async () => {
@@ -53,7 +56,7 @@ describe("document transfer timeouts", () => {
     const state = await settled(upload, 15_000);
 
     expect(state.done).toBe(true);
-    expect(state.value).toEqual({ success: false, error: { code: "timeout" } });
+    expect(state.value).toEqual({ success: false, error: { code: "timeout", ...TIMING } });
   });
 
   test("the read-back honours an explicit timeout and defaults to 10 s", async () => {

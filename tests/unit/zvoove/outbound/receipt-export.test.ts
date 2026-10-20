@@ -105,6 +105,7 @@ describe("export of a finalized receipt as PE", () => {
       filename: "Einreichungsnachweis_2026-10-14.pdf",
       mimeType: "application/pdf",
       expectedSha256: SHA,
+      correlation: { attemptId: undefined, documentType: "submission_receipt" },
     });
     expect(mockRecord).toHaveBeenCalledWith(
       expect.objectContaining({

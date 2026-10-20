@@ -4,6 +4,7 @@ import { resolvePersonalnummerIdentity } from "./personalnummer-identity-resolve
 import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { listCandidateFileIdentities } from "./candidate-document-adapter";
 import { listEmployeeDocuments } from "./employee-document-adapter";
+import { logPresenceUnknown } from "./diagnostic-log";
 import { verifyRemoteDocumentPresence, type PresenceResult, type RemoteFileIdentity } from "./document-presence";
 import {
   findSettledReceiptExport,
@@ -138,12 +139,13 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
     const presence = await verifyRemoteDocumentPresence({
       listFiles:
         identity.resourceType === "candidate"
-          ? () => listCandidateFileIdentities(identity.resourceId)
-          : () => listEmployeeDocuments(identity.resourceId),
+          ? (onFailure) => listCandidateFileIdentities(identity.resourceId, onFailure)
+          : (onFailure) => listEmployeeDocuments(identity.resourceId, onFailure),
       expectedSha256: key.sha256Checksum,
       expectedBytes: bytes.length,
       knownFile,
     });
+    logPresenceUnknown({ purpose: "receipt_recovery", presence, correlation: { attemptId: claim.attemptId, documentType: "submission_receipt" } });
 
     const base = { ...key, claimToken: claim.claimToken, applicantId: claim.applicantId, resolvedBy: params.officeUserId } as const;
     const receiptId = receipt.ref.receiptId;

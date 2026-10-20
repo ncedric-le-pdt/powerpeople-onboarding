@@ -94,7 +94,7 @@ describe("verifyRemoteDocumentPresence (read-only)", () => {
   test("a file whose content cannot be read makes 'no match' unknown, never absent", async () => {
     content({ 1: OTHER, 2: null });
     const result = await verifyRemoteDocumentPresence({ listFiles: async () => [ID(1), ID(2)], expectedSha256: sha(MINE), expectedBytes: 1 });
-    expect(result).toEqual({ outcome: "unknown", reason: "content_unreadable" });
+    expect(result).toEqual({ outcome: "unknown", reason: "content_unreadable", failure: { errorCode: "timeout" } });
   });
 
   test("a match is still found even if another file was unreadable", async () => {
