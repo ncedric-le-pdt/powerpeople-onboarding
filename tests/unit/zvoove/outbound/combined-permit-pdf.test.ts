@@ -1,7 +1,7 @@
-import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } from "pdf-lib";
 import sharp from "sharp";
 import { describe, expect, test } from "vitest";
-import { CombinedPdfError, combinedEvidenceChecksum, combinePermitFilesToPdf, jpegExifOrientation } from "@/lib/zvoove/outbound/combined-permit-pdf";
+import { CombinedPdfError, combinedEvidenceChecksum, combinePermitFilesToPdf, MAX_IMAGE_EDGE_PX } from "@/lib/zvoove/outbound/combined-permit-pdf";
 
 async function jpeg(width: number, height: number, orientation?: number): Promise<Buffer> {
   const image = sharp({ create: { width, height, channels: 3, background: { r: 200, g: 30, b: 30 } } }).jpeg();
@@ -166,44 +166,210 @@ describe("combinePermitFilesToPdf", () => {
   });
 });
 
-describe("jpegExifOrientation", () => {
-  test.each([1, 3, 6, 8])("reads orientation %i written by an encoder", async (orientation) => {
-    expect(jpegExifOrientation(await jpeg(40, 20, orientation))).toBe(orientation);
-  });
+/** The embedded picture of a page, decoded back to pixels (the PDF carries it as a JPEG stream). */
+async function embeddedImage(page: ReturnType<PDFDocument["getPages"]>[number]) {
+  const xObjects = page.node.Resources()?.lookupMaybe(PDFName.of("XObject"), PDFDict);
+  for (const [, ref] of xObjects?.entries() ?? []) {
+    const stream = xObjects!.context.lookup(ref);
+    if (stream instanceof PDFRawStream) {
+      const bytes = Buffer.from(stream.contents);
+      const { data, info } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
+      return { jpeg: bytes, data, info, pixel: (x: number, y: number) => Array.from(data.subarray((y * info.width + x) * info.channels, (y * info.width + x) * info.channels + 3)) };
+    }
+  }
+  throw new Error("no embedded image");
+}
 
-  test("is 1 for a JPEG without EXIF and for non-JPEG data", async () => {
-    expect(jpegExifOrientation(await jpeg(40, 20))).toBe(1);
-    expect(jpegExifOrientation(Buffer.from("hello"))).toBe(1);
-    expect(jpegExifOrientation(Buffer.alloc(0))).toBe(1);
-  });
+/** Left half red, right half blue; stored sideways when `orientation` says so. */
+async function halves(width: number, height: number, orientation?: number): Promise<Buffer> {
+  const left = await sharp({ create: { width: width / 2, height, channels: 3, background: { r: 255, g: 0, b: 0 } } }).png().toBuffer();
+  const right = await sharp({ create: { width: width / 2, height, channels: 3, background: { r: 0, g: 0, b: 255 } } }).png().toBuffer();
+  const image = sharp({ create: { width, height, channels: 3, background: "#000" } })
+    .composite([{ input: left, left: 0, top: 0 }, { input: right, left: width / 2, top: 0 }])
+    .jpeg({ quality: 95, chromaSubsampling: "4:4:4" });
+  return orientation ? image.withMetadata({ orientation }).toBuffer() : image.toBuffer();
+}
 
-  test("a phone photo stored sideways (orientation 6) is placed rotated, an upright one is not", async () => {
+const isRed = ([r, g, b]: number[]) => r > 200 && g < 60 && b < 60;
+const isBlue = ([r, g, b]: number[]) => b > 200 && r < 60 && g < 60;
+
+describe("image normalization for the export", () => {
+  test.each([
+    // [EXIF orientation, expected size, which colour is at the top-left of the upright picture]
+    [undefined, { width: 200, height: 100 }, "red"],
+    [1, { width: 200, height: 100 }, "red"],
+    [3, { width: 200, height: 100 }, "blue"],
+    [6, { width: 100, height: 200 }, "red"],
+    [8, { width: 100, height: 200 }, "blue"],
+  ] as const)("EXIF orientation %s is baked into the pixels: upright, no distortion", async (orientation, size, topLeft) => {
     const pdf = await open(
       await combinePermitFilesToPdf([
-        { bytes: await jpeg(200, 100, 6), mimeType: "image/jpeg" },
-        { bytes: await jpeg(200, 100), mimeType: "image/jpeg" },
+        { bytes: await halves(200, 100, orientation), mimeType: "image/jpeg" },
+        { bytes: await halves(200, 100), mimeType: "image/jpeg" },
       ]),
     );
 
-    // the "cm" matrices [a b c d e f]: b is non-zero only for a rotated picture
-    const matrix = (index: number) => {
-      const contents = pdf.getPage(index).node.Contents();
-      const refs = contents instanceof PDFArray ? contents.asArray() : [contents];
-      const text = refs
-        .map((ref) => {
-          const stream = ref instanceof PDFRef ? pdf.context.lookup(ref) : ref;
-          return stream instanceof PDFRawStream ? Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1") : "";
-        })
-        .join("\n");
-      return [...text.matchAll(/(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) cm/g)].map((m) => m.slice(1, 7).map(Number));
-    };
+    const image = await embeddedImage(pdf.getPage(0));
+    expect(image.info).toMatchObject(size);
+    // sideways pictures (6, 8) are split top/bottom after rotation, the others left/right
+    const first = image.pixel(2, 2);
+    expect(topLeft === "red" ? isRed(first) : isBlue(first)).toBe(true);
+    const last = image.pixel(image.info.width - 3, image.info.height - 3);
+    expect(topLeft === "red" ? isBlue(last) : isRed(last)).toBe(true);
+    // the page itself is never rotated any more
+    expect(pdf.getPage(0).getRotation().angle).toBe(0);
+  });
 
-    const rotated = matrix(0);
-    const upright = matrix(1);
-    expect(upright.length).toBeGreaterThan(0);
-    expect(upright.every((m) => Math.abs(m[1]) < 1e-6)).toBe(true);
-    expect(rotated.some((m) => Math.abs(m[1]) > 0.9)).toBe(true);
-    expect(embeddedImageWidth(pdf.getPage(0))).toBe(200);
+  test("a large picture is capped at the maximum edge, aspect ratio kept; a small one is not enlarged", async () => {
+    const pdf = await open(
+      await combinePermitFilesToPdf([
+        { bytes: await jpeg(6000, 4000), mimeType: "image/jpeg" },
+        { bytes: await jpeg(3000, 9000), mimeType: "image/jpeg" },
+        { bytes: await jpeg(50, 50), mimeType: "image/jpeg" },
+      ]),
+    );
+
+    expect(MAX_IMAGE_EDGE_PX).toBe(2400);
+    const [landscape, portrait, small] = await Promise.all([0, 1, 2].map((index) => embeddedImage(pdf.getPage(index))));
+    expect(landscape.info).toMatchObject({ width: 2400, height: 1600 });
+    expect(portrait.info).toMatchObject({ width: 800, height: 2400 });
+    expect(small.info).toMatchObject({ width: 50, height: 50 });
+  });
+
+  test("a PNG is exported as an sRGB JPEG, and transparency becomes white", async () => {
+    const transparent = await sharp({ create: { width: 40, height: 40, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .png()
+      .toBuffer();
+    const pdf = await open(
+      await combinePermitFilesToPdf([
+        { bytes: transparent, mimeType: "image/png" },
+        { bytes: await png(40, 40), mimeType: "image/png" },
+      ]),
+    );
+
+    const image = await embeddedImage(pdf.getPage(0));
+    expect(image.jpeg.subarray(0, 2).toString("hex")).toBe("ffd8");
+    expect(image.info.channels).toBe(3);
+    expect(image.pixel(20, 20).every((channel) => channel > 250)).toBe(true);
+  });
+
+  test("a CMYK JPEG is converted to sRGB", async () => {
+    const cmyk = await sharp({ create: { width: 40, height: 40, channels: 3, background: { r: 200, g: 30, b: 30 } } })
+      .toColourspace("cmyk")
+      .jpeg()
+      .toBuffer();
+    expect((await sharp(cmyk).metadata()).channels).toBe(4);
+
+    const pdf = await open(
+      await combinePermitFilesToPdf([
+        { bytes: cmyk, mimeType: "image/jpeg" },
+        { bytes: await jpeg(40, 40), mimeType: "image/jpeg" },
+      ]),
+    );
+
+    const image = await embeddedImage(pdf.getPage(0));
+    expect(image.info.channels).toBe(3);
+    const [r, g, b] = image.pixel(20, 20);
+    expect(r).toBeGreaterThan(150);
+    expect(g).toBeLessThan(90);
+    expect(b).toBeLessThan(90);
+  });
+
+  test("no EXIF, GPS, XMP or ICC data survives: not in the embedded picture, not anywhere in the PDF", async () => {
+    const tagged = await sharp(await jpeg(300, 200))
+      .withExif({ IFD0: { ImageDescription: "SECRET-DESCRIPTION", Copyright: "SECRET-OWNER" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "52/1 31/1 12/1" } })
+      .withIccProfile("srgb")
+      .toBuffer();
+    const sourceMetadata = await sharp(tagged).metadata();
+    expect(sourceMetadata.exif).toBeDefined();
+    expect(sourceMetadata.icc).toBeDefined();
+    expect(tagged.includes("SECRET-DESCRIPTION")).toBe(true);
+
+    const result = await combinePermitFilesToPdf([
+      { bytes: tagged, mimeType: "image/jpeg" },
+      { bytes: tagged, mimeType: "image/jpeg" },
+    ]);
+
+    const text = result.toString("latin1");
+    expect(text).not.toContain("SECRET-");
+    expect(text).not.toContain("Exif");
+    expect(text).not.toContain("GPS");
+    const metadata = await sharp((await embeddedImage((await open(result)).getPage(0))).jpeg).metadata();
+    expect(metadata.exif).toBeUndefined();
+    expect(metadata.icc).toBeUndefined();
+    expect(metadata.xmp).toBeUndefined();
+  });
+
+  test("even a small JPEG is re-encoded, never passed through because it is already small", async () => {
+    const small = await sharp(await jpeg(64, 64))
+      .withExif({ IFD0: { Copyright: "SECRET-OWNER" } })
+      .toBuffer();
+    expect(small.length).toBeLessThan(5_000);
+
+    const result = await combinePermitFilesToPdf([
+      { bytes: small, mimeType: "image/jpeg" },
+      { bytes: small, mimeType: "image/jpeg" },
+    ]);
+
+    expect(result.toString("latin1")).not.toContain("SECRET-OWNER");
+  });
+
+  test("oversized phone-style photos shrink to a small export, the originals stay untouched", { timeout: 60_000 }, async () => {
+    // gradient + sensor-like noise: incompressible enough to be a multi-MiB 12 MP photo
+    const width = 4032;
+    const height = 3024;
+    const raw = Buffer.alloc(width * height * 3);
+    for (let i = 0; i < raw.length; i += 1) {
+      const pixel = (i / 3) | 0;
+      raw[i] = Math.max(0, Math.min(255, 120 + ((pixel % width) / width) * 80 + (Math.random() + Math.random() + Math.random() - 1.5) * 36));
+    }
+    const photo = await sharp(raw, { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toBuffer();
+    expect(photo.length).toBeGreaterThan(3 * 1024 * 1024);
+    const before = Buffer.from(photo);
+
+    const result = await combinePermitFilesToPdf([
+      { bytes: photo, mimeType: "image/jpeg" },
+      { bytes: photo, mimeType: "image/jpeg" },
+    ]);
+
+    expect(result.length).toBeLessThan(3 * 1024 * 1024);
+    expect(result.length).toBeLessThan((2 * photo.length) / 2);
+    expect(photo.equals(before)).toBe(true);
+  });
+
+  test("a PDF source is copied unchanged: its pages and sizes survive", async () => {
+    const source = await pdfWith([[321, 456]]);
+    const result = await combinePermitFilesToPdf([
+      { bytes: source, mimeType: "application/pdf" },
+      { bytes: await jpeg(50, 50), mimeType: "image/jpeg" },
+    ]);
+
+    expect((await open(result)).getPage(0).getSize()).toEqual({ width: 321, height: 456 });
+  });
+
+  test.each([
+    ["an SVG labelled image/png", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>'), "image/png"],
+    ["a PNG labelled image/jpeg", Buffer.alloc(0), "image/jpeg"],
+  ])("%s fails closed", async (_name, bytes, mimeType) => {
+    const input = bytes.length === 0 ? await png(10, 10) : bytes;
+    const error = await combinePermitFilesToPdf([
+      { bytes: await jpeg(10, 10), mimeType: "image/jpeg" },
+      { bytes: input, mimeType },
+    ]).catch((e) => e);
+
+    expect(error).toBeInstanceOf(CombinedPdfError);
+    expect(error.reason).toBe("unreadable_file");
+  });
+
+  test("a truncated JPEG fails closed instead of exporting a half picture", async () => {
+    const full = await jpeg(400, 400);
+    const error = await combinePermitFilesToPdf([
+      { bytes: full.subarray(0, Math.floor(full.length / 2)), mimeType: "image/jpeg" },
+      { bytes: full, mimeType: "image/jpeg" },
+    ]).catch((e) => e);
+
+    expect(error).toBeInstanceOf(CombinedPdfError);
+    expect(error.reason).toBe("unreadable_file");
   });
 });
 
