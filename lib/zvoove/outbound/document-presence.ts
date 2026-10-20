@@ -1,7 +1,7 @@
 import "server-only";
-import { zvooveGetBinary } from "../http-client";
+import type { ZvooveFailureFields } from "../failure-fields";
 import { transferTimeoutMs } from "../transfer-timeout";
-import { sha256Hex } from "./document-bytes";
+import { readbackMatches } from "./document-readback";
 
 // Read-only check: is this exact document (by SHA-256) already stored in
 // Zvoove for the target? It performs GET requests only — it never uploads,
@@ -36,30 +36,38 @@ export type PresenceUnknownReason =
 export type PresenceResult =
   | { outcome: "found"; file: RemoteFileIdentity; matchingFiles: number }
   | { outcome: "no_match"; filesChecked: number }
-  | { outcome: "unknown"; reason: PresenceUnknownReason };
+  // `failure` (diagnostic only) is the underlying category of the Zvoove call
+  // that could not be completed — rate_limited, timeout, server_error, ... —
+  // when there was one. It never changes `reason`.
+  | { outcome: "unknown"; reason: PresenceUnknownReason; failure?: ZvooveFailureFields };
+
+/** Receives the failure of a listing call that returned null (diagnostics only). */
+export type ListFailureSink = (failure: ZvooveFailureFields) => void;
 
 const MAX_FILES_TO_COMPARE = 25;
 
 /** Total time one presence check may spend reading file contents. */
 export const RECOVERY_TIME_BUDGET_MS = 120_000;
 
+type ContentCheck = { matches: boolean | null; failure?: ZvooveFailureFields };
+
 async function contentMatches(
   file: RemoteFileIdentity,
   expectedSha256: string,
   expectedBytes: number,
   timeoutMs: number,
-): Promise<boolean | null> {
-  const result = await zvooveGetBinary(`/temp-staffing-de/v1/documents/${file.contactId}/${file.contactDbId}/content`, {
-    timeoutMs: Math.max(1_000, Math.min(transferTimeoutMs(expectedBytes), timeoutMs)),
-  });
-  if (!result.success) {
-    return null;
-  }
-  return sha256Hex(result.data) === expectedSha256;
+): Promise<ContentCheck> {
+  const result = await readbackMatches(
+    file.contactId,
+    file.contactDbId,
+    expectedSha256,
+    Math.max(1_000, Math.min(transferTimeoutMs(expectedBytes), timeoutMs)),
+  );
+  return result.match === null ? { matches: null, failure: result.failure } : { matches: result.match };
 }
 
 export async function verifyRemoteDocumentPresence(input: {
-  listFiles: () => Promise<RemoteFileIdentity[] | null>;
+  listFiles: (onFailure: ListFailureSink) => Promise<RemoteFileIdentity[] | null>;
   expectedSha256: string;
   expectedBytes: number;
   /** A file identity an earlier attempt already recorded for this document, if any. */
@@ -70,16 +78,23 @@ export async function verifyRemoteDocumentPresence(input: {
   const remaining = () => deadline - Date.now();
 
   if (input.knownFile) {
-    const matches = await contentMatches(input.knownFile, input.expectedSha256, input.expectedBytes, remaining());
-    if (matches === true) {
+    const check = await contentMatches(input.knownFile, input.expectedSha256, input.expectedBytes, remaining());
+    if (check.matches === true) {
       return { outcome: "found", file: input.knownFile, matchingFiles: 1 };
     }
-    return { outcome: "unknown", reason: matches === null ? "content_unreadable" : "known_file_mismatch" };
+    return {
+      outcome: "unknown",
+      reason: check.matches === null ? "content_unreadable" : "known_file_mismatch",
+      ...(check.failure ? { failure: check.failure } : {}),
+    };
   }
 
-  const files = await input.listFiles();
+  let listFailure: ZvooveFailureFields | undefined;
+  const files = await input.listFiles((failure) => {
+    listFailure = failure;
+  });
   if (files === null) {
-    return { outcome: "unknown", reason: "listing_failed" };
+    return { outcome: "unknown", reason: "listing_failed", ...(listFailure ? { failure: listFailure } : {}) };
   }
   if (files.length > MAX_FILES_TO_COMPARE) {
     return { outcome: "unknown", reason: "too_many_files" };
@@ -87,17 +102,19 @@ export async function verifyRemoteDocumentPresence(input: {
 
   const matching: RemoteFileIdentity[] = [];
   let unreadable = false;
+  let readFailure: ZvooveFailureFields | undefined;
   let outOfTime = false;
   for (const file of files) {
     if (remaining() <= 1_000) {
       outOfTime = true;
       break;
     }
-    const matches = await contentMatches(file, input.expectedSha256, input.expectedBytes, remaining());
-    if (matches === true) {
+    const check = await contentMatches(file, input.expectedSha256, input.expectedBytes, remaining());
+    if (check.matches === true) {
       matching.push(file);
-    } else if (matches === null) {
+    } else if (check.matches === null) {
       unreadable = true;
+      readFailure ??= check.failure;
     }
   }
 
@@ -108,7 +125,7 @@ export async function verifyRemoteDocumentPresence(input: {
     return { outcome: "unknown", reason: "time_budget_exceeded" };
   }
   if (unreadable) {
-    return { outcome: "unknown", reason: "content_unreadable" };
+    return { outcome: "unknown", reason: "content_unreadable", ...(readFailure ? { failure: readFailure } : {}) };
   }
   return { outcome: "no_match", filesChecked: files.length };
 }

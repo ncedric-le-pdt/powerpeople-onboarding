@@ -182,7 +182,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt export to Zvoove (EIN-02, 
     mockCandidate.mockResolvedValueOnce({ outcome: "failed", errorCode: "network_error", failureStage: "file_upload" } as never);
     await runReceiptExportStep(b.stepParams());
     expect(await runReceiptExportStep(b.stepParams())).toEqual({ newlyExportedCount: 1, issue: null });
-    expect(listCandidateFileIdentities).toHaveBeenCalledWith("300000001");
+    expect(listCandidateFileIdentities).toHaveBeenCalledWith("300000001", expect.any(Function));
   });
 
   test("nothing is sent while the receipt is not finalized (pending or failed generation)", async () => {

@@ -1,11 +1,19 @@
 import "server-only";
-import { zvooveGet, zvooveGetBinary, zvoovePostMultipart } from "../http-client";
+import { zvooveGet, zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
+import { failureFields, type DocumentLogCorrelation, type ZvooveFailureFields } from "../failure-fields";
 import { transferTimeoutMs } from "../transfer-timeout";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
-import { sha256Hex } from "./document-bytes";
+import { readbackMatches } from "./document-readback";
+import {
+  logDocumentExportOutcome,
+  logDocumentReadFailure,
+  logDocumentWriteFailure,
+  logReadbackUnconfirmed,
+  logReconciliationSummary,
+} from "./diagnostic-log";
 import type { DocumentFailureStage } from "./errors";
-import type { RemoteFileIdentity } from "./document-presence";
+import type { ListFailureSink, RemoteFileIdentity } from "./document-presence";
 import {
   employeeDocumentsPagedResponseSchema,
   uploadEmployeeFileResponseSchema,
@@ -39,16 +47,27 @@ function toIdentity(entry: EmployeeDocumentEntry): IdentityPair | null {
   return { contactId: entry.contactId, contactDbId: entry.contactDbId };
 }
 
-export async function listEmployeeDocuments(employeeResourceId: string): Promise<RemoteFileIdentity[] | null> {
+type EmployeeListResult = { ok: true; data: RemoteFileIdentity[] } | { ok: false; failure: ZvooveFailureFields };
+
+async function listEmployeeDocumentsChecked(employeeResourceId: string): Promise<EmployeeListResult> {
   const result = await zvooveGet(`/temp-staffing-de/v5/employees/${encodeURIComponent(employeeResourceId)}/documents`);
   if (!result.success) {
-    return null;
+    return { ok: false, failure: failureFields(result.error) };
   }
   const parsed = employeeDocumentsPagedResponseSchema.safeParse(result.data);
   if (!parsed.success) {
+    return { ok: false, failure: { errorCode: "invalid_response" } };
+  }
+  return { ok: true, data: parsed.data.data.map(toIdentity).filter((identity): identity is IdentityPair => identity !== null) };
+}
+
+export async function listEmployeeDocuments(employeeResourceId: string, onFailure?: ListFailureSink): Promise<RemoteFileIdentity[] | null> {
+  const result = await listEmployeeDocumentsChecked(employeeResourceId);
+  if (!result.ok) {
+    onFailure?.(result.failure);
     return null;
   }
-  return parsed.data.data.map(toIdentity).filter((identity): identity is IdentityPair => identity !== null);
+  return result.data;
 }
 
 async function downloadAndMatches(
@@ -56,14 +75,9 @@ async function downloadAndMatches(
   contactDbId: number,
   expectedSha256: string,
   expectedBytes: number,
-): Promise<boolean | null> {
-  const result = await zvooveGetBinary(`/temp-staffing-de/v1/documents/${contactId}/${contactDbId}/content`, {
-    timeoutMs: transferTimeoutMs(expectedBytes),
-  });
-  if (!result.success) {
-    return null;
-  }
-  return sha256Hex(result.data) === expectedSha256;
+): Promise<{ matches: boolean | null; failure?: ZvooveFailureFields }> {
+  const result = await readbackMatches(contactId, contactDbId, expectedSha256, transferTimeoutMs(expectedBytes));
+  return result.match === null ? { matches: null, failure: result.failure } : { matches: result.match };
 }
 
 export type EmployeeDocumentExportResult =
@@ -79,17 +93,41 @@ export type EmployeeDocumentExportResult =
       zvooveContactDbId?: number;
     };
 
-export async function exportDocumentToEmployee(params: {
+type EmployeeExportParams = {
   employeeResourceId: string;
   fileBuffer: Buffer;
   filename: string;
   mimeType: string;
   expectedSha256: string;
-}): Promise<EmployeeDocumentExportResult> {
-  const before = await listEmployeeDocuments(params.employeeResourceId);
-  if (before === null) {
+  /** Log correlation only (export attempt, document type, ordinal); never affects the export. */
+  correlation?: DocumentLogCorrelation;
+};
+
+const EMPLOYEE_ROUTE = "employee_file";
+
+export async function exportDocumentToEmployee(params: EmployeeExportParams): Promise<EmployeeDocumentExportResult> {
+  const result = await exportDocumentToEmployeeUnlogged(params);
+  if (result.outcome !== "success") {
+    logDocumentExportOutcome({
+      outcome: result.outcome,
+      stage: result.failureStage,
+      route: EMPLOYEE_ROUTE,
+      errorCode: result.errorCode,
+      httpStatus: result.errorHttpStatus,
+      fileSizeBytes: params.fileBuffer.length,
+      correlation: params.correlation,
+    });
+  }
+  return result;
+}
+
+async function exportDocumentToEmployeeUnlogged(params: EmployeeExportParams): Promise<EmployeeDocumentExportResult> {
+  const beforeResult = await listEmployeeDocumentsChecked(params.employeeResourceId);
+  if (!beforeResult.ok) {
+    logDocumentReadFailure({ stage: "file_listing", route: EMPLOYEE_ROUTE, failure: beforeResult.failure, correlation: params.correlation });
     return { outcome: "failed", failureStage: "file_listing" };
   }
+  const before = beforeResult.data;
 
   const uploadResult = await zvoovePostMultipart(
     `/temp-staffing-de/v1/employees/${encodeURIComponent(params.employeeResourceId)}/files`,
@@ -99,12 +137,28 @@ export async function exportDocumentToEmployee(params: {
   );
 
   const reconcileUpload = async (triggerErrorCode: ZvooveErrorCode, triggerHttpStatus?: number): Promise<EmployeeDocumentExportResult> => {
+    let listFailure: ZvooveFailureFields | undefined;
+    let verifyFailure: ZvooveFailureFields | undefined;
     const reconciled = await reconcileAmbiguousWrite<IdentityPair, IdentityPair>({
       before,
       keyOf: (identity) => `${identity.contactId}#${identity.contactDbId}`,
-      listCurrent: () => listEmployeeDocuments(params.employeeResourceId),
-      verify: (identity) => downloadAndMatches(identity.contactId, identity.contactDbId, params.expectedSha256, params.fileBuffer.length),
+      listCurrent: () => listEmployeeDocuments(params.employeeResourceId, (failure) => (listFailure = failure)),
+      verify: async (identity) => {
+        const check = await downloadAndMatches(identity.contactId, identity.contactDbId, params.expectedSha256, params.fileBuffer.length);
+        verifyFailure = check.failure;
+        return check.matches;
+      },
       identityOf: (identity) => identity,
+      onSummary: (summary) =>
+        logReconciliationSummary({
+          stage: "file_upload",
+          route: EMPLOYEE_ROUTE,
+          trigger: { errorCode: triggerErrorCode, httpStatus: triggerHttpStatus },
+          summary,
+          listFailure,
+          verifyFailure,
+          correlation: params.correlation,
+        }),
     });
     if (reconciled.outcome === "success") {
       return { outcome: "success", zvooveContactId: reconciled.identity.contactId, zvooveContactDbId: reconciled.identity.contactDbId };
@@ -113,7 +167,16 @@ export async function exportDocumentToEmployee(params: {
   };
 
   if (!uploadResult.success) {
-    if (isAmbiguousZvooveError(uploadResult.error)) {
+    const ambiguous = isAmbiguousZvooveError(uploadResult.error);
+    logDocumentWriteFailure({
+      stage: "employee_file_upload",
+      route: EMPLOYEE_ROUTE,
+      failure: failureFields(uploadResult.error),
+      ambiguous,
+      fileSizeBytes: params.fileBuffer.length,
+      correlation: params.correlation,
+    });
+    if (ambiguous) {
       return reconcileUpload(uploadResult.error.code, uploadResult.error.status);
     }
     return { outcome: "failed", errorCode: uploadResult.error.code, errorHttpStatus: uploadResult.error.status, failureStage: "file_upload" };
@@ -127,13 +190,13 @@ export async function exportDocumentToEmployee(params: {
     return reconcileUpload("invalid_response");
   }
 
-  const matches = await downloadAndMatches(
+  const readback = await downloadAndMatches(
     parsedUpload.data.contactId,
     parsedUpload.data.contactDbId,
     params.expectedSha256,
     params.fileBuffer.length,
   );
-  if (matches === true) {
+  if (readback.matches === true) {
     return { outcome: "success", zvooveContactId: parsedUpload.data.contactId, zvooveContactDbId: parsedUpload.data.contactDbId };
   }
 
@@ -142,6 +205,13 @@ export async function exportDocumentToEmployee(params: {
   // reasoning for reusing "invalid_response" here (Ticket T11.1).
   // The upload answered with a file identity, so it is kept (see the
   // candidate adapter): the file exists and a recovery verifies exactly it.
+  logReadbackUnconfirmed({
+    stage: "file_readback",
+    route: EMPLOYEE_ROUTE,
+    reason: readback.matches === null ? "verify_unreadable" : "checksum_mismatch",
+    failure: readback.failure,
+    correlation: params.correlation,
+  });
   return {
     outcome: "reconciliation_required",
     errorCode: "invalid_response",

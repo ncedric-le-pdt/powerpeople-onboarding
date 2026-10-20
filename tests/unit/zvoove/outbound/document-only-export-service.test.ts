@@ -101,6 +101,8 @@ describe("exportDocumentsForApplicant — orchestration", () => {
       officeBranch: "Mannheim",
       resolvedResourceType: "candidate",
       resolvedResourceId: "300006125",
+      claimAcquiredAtMs: undefined,
+      attemptId: CLAIM.attemptId,
     });
     expect(mockFinalize).toHaveBeenCalledTimes(1);
     expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ claimToken: CLAIM.claimToken, status: "success", attemptedFields: [] }));
@@ -210,6 +212,10 @@ describe("identity read failure diagnostics (caller boundary)", () => {
         timedOut: false,
         networkError: false,
         responseFailure: null,
+        durationMs: null,
+        timeoutMs: null,
+        retryAfterSec: null,
+        traceId: null,
         correlationId: attemptId,
       });
       expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(CLAIM.claimToken);

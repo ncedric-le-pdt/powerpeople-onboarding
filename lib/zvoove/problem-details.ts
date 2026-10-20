@@ -32,6 +32,11 @@ export type ZvooveProblemSummary = {
 const TYPE_PATTERN = /^https?:\/\/[A-Za-z0-9._~:/#-]{1,200}$/;
 const TRACE_ID_PATTERN = /^[A-Za-z0-9|:._-]{1,128}$/;
 const VALIDATION_FIELD_PATTERN = /^[A-Za-z0-9_.$[\]]{1,64}$/;
+/** True for a value that is safe to log as a zvoove request/trace identifier. */
+export function isSafeTraceId(value: string): boolean {
+  return TRACE_ID_PATTERN.test(value);
+}
+
 const MAX_VALIDATION_FIELDS = 20;
 const MAX_TITLE_LENGTH = 120;
 const MAX_DETAIL_LENGTH = 100_000;

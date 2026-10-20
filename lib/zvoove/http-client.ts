@@ -2,7 +2,7 @@ import "server-only";
 import { getZvooveConfig } from "./config";
 import { type ZvooveError, zvooveError, isDefinitiveRejectionStatus } from "./errors";
 import { transferTimeoutMs } from "./transfer-timeout";
-import { summarizeProblemDetails, type ZvooveProblemSummary } from "./problem-details";
+import { isSafeTraceId, summarizeProblemDetails, type ZvooveProblemSummary } from "./problem-details";
 
 // Conservative fixed timeout for a synchronous server-to-server GET.
 // No existing timeout/AbortController convention exists elsewhere in
@@ -50,7 +50,9 @@ export async function zvooveGet(path: string): Promise<ZvooveGetResult<unknown>>
   }
 
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutMs = REQUEST_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -63,22 +65,21 @@ export async function zvooveGet(path: string): Promise<ZvooveGetResult<unknown>>
       signal: controller.signal,
     });
   } catch (err) {
-    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
-    return { success: false, error };
+    return { success: false, error: transportError(err, { startedAt, timeoutMs }) };
   } finally {
     clearTimeout(timeoutHandle);
   }
 
   const statusError = mapGetStatusToError(response.status);
   if (statusError) {
-    return { success: false, error: statusError };
+    return { success: false, error: await responseFailure(statusError, response, { startedAt, timeoutMs }) };
   }
 
   let data: unknown;
   try {
     data = await response.json();
   } catch {
-    return { success: false, error: zvooveError("invalid_response", response.status) };
+    return { success: false, error: { ...zvooveError("invalid_response", response.status), ...callTiming({ startedAt, timeoutMs }) } };
   }
 
   return { success: true, data };
@@ -107,7 +108,9 @@ export async function zvoovePut(path: string, body: unknown): Promise<ZvooveGetR
   }
 
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutMs = REQUEST_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -122,15 +125,14 @@ export async function zvoovePut(path: string, body: unknown): Promise<ZvooveGetR
       signal: controller.signal,
     });
   } catch (err) {
-    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
-    return { success: false, error };
+    return { success: false, error: transportError(err, { startedAt, timeoutMs }) };
   } finally {
     clearTimeout(timeoutHandle);
   }
 
   const statusError = mapPutStatusToError(response.status);
   if (statusError) {
-    return { success: false, error: statusError };
+    return { success: false, error: await responseFailure(statusError, response, { startedAt, timeoutMs }) };
   }
 
   // 204 No Content has no body by definition — never call .json() on it.
@@ -171,7 +173,9 @@ export async function zvoovePostJson(path: string, body: unknown): Promise<Zvoov
   }
 
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutMs = REQUEST_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -186,15 +190,14 @@ export async function zvoovePostJson(path: string, body: unknown): Promise<Zvoov
       signal: controller.signal,
     });
   } catch (err) {
-    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
-    return { success: false, error };
+    return { success: false, error: transportError(err, { startedAt, timeoutMs }) };
   } finally {
     clearTimeout(timeoutHandle);
   }
 
   const statusError = mapPostStatusToError(response.status);
   if (statusError) {
-    return { success: false, error: await withProblemSummary(statusError, response) };
+    return { success: false, error: await responseFailure(statusError, response, { startedAt, timeoutMs }, true) };
   }
 
   if (response.status === 204) {
@@ -255,7 +258,9 @@ export async function zvoovePostMultipart(
   form.append(fileFieldName, new Blob([new Uint8Array(file.buffer)], { type: file.mimeType }), file.filename);
 
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), transferTimeoutMs(file.buffer.length));
+  const timeoutMs = transferTimeoutMs(file.buffer.length);
+  const startedAt = Date.now();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -269,15 +274,14 @@ export async function zvoovePostMultipart(
       signal: controller.signal,
     });
   } catch (err) {
-    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
-    return { success: false, error };
+    return { success: false, error: transportError(err, { startedAt, timeoutMs }) };
   } finally {
     clearTimeout(timeoutHandle);
   }
 
   const statusError = mapPostStatusToError(response.status);
   if (statusError) {
-    return { success: false, error: await withProblemSummary(statusError, response) };
+    return { success: false, error: await responseFailure(statusError, response, { startedAt, timeoutMs }, true) };
   }
 
   if (response.status === 204) {
@@ -294,30 +298,115 @@ export async function zvoovePostMultipart(
   return { success: true, data };
 }
 
-// Diagnostic-only bounds for reading a rejected write's ProblemDetails
+// Diagnostic-only bounds for reading a failed call's ProblemDetails
 // body. The request's own timeout is already cleared once fetch()
 // resolves, so the body read needs a timer of its own.
 const PROBLEM_BODY_MAX_BYTES = 16 * 1024;
 const PROBLEM_BODY_READ_TIMEOUT_MS = 2_000;
 
+type CallTiming = { startedAt: number; timeoutMs: number };
+
+// Diagnostic-only metadata: how long the call ran and which timeout bound it.
+// Nothing here changes a timeout, a retry or an outcome.
+function callTiming(timing: CallTiming): { durationMs: number; timeoutMs: number } {
+  return { durationMs: Math.max(0, Date.now() - timing.startedAt), timeoutMs: timing.timeoutMs };
+}
+
+/** `timeout` (our own abort) or `network_error`, with how long the call ran. */
+function transportError(err: unknown, timing: CallTiming): ZvooveError {
+  const base = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
+  return { ...base, ...callTiming(timing) };
+}
+
+const MAX_RETRY_AFTER_SEC = 86_400;
+
 /**
- * Best-effort diagnostic enrichment for a rejected POST (candidate
- * Kontakt create / file upload investigation): only for a definitive
- * rejection status (400, 413, 415, 422) with a
- * JSON/problem+json Content-Type, attaches a sanitized, whitelisted
- * summary (problem-details.ts) of the documented ProblemDetails body.
- *
- * Never changes the error's code or status, never throws, never logs,
- * and never returns any part of the raw body — any read/parse failure,
- * timeout, oversized body, or non-JSON response simply yields the
- * original error unchanged (i.e. `problem` absent).
+ * Retry-After as whole seconds (delta-seconds or HTTP-date form), clamped to
+ * [0, 24 h]; anything else is dropped. Read for diagnosis only — it is never
+ * waited on.
  */
-async function withProblemSummary(error: ZvooveError, response: Response): Promise<ZvooveError> {
-  if (!isDefinitiveRejectionStatus(response.status)) {
-    return error;
+function parseRetryAfterSec(value: string | null | undefined): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (/^\d{1,9}$/.test(trimmed)) {
+    return Math.min(Number(trimmed), MAX_RETRY_AFTER_SEC);
   }
-  const problem = await readProblemSummary(response);
-  return problem ? { ...error, problem } : error;
+  // An HTTP-date always contains letters (weekday/month); this keeps stray
+  // numeric strings such as "-5" from being parsed as a date.
+  if (!/[A-Za-z]/.test(trimmed)) return undefined;
+  const at = Date.parse(trimmed);
+  if (Number.isNaN(at)) return undefined;
+  return Math.min(Math.max(0, Math.ceil((at - Date.now()) / 1000)), MAX_RETRY_AFTER_SEC);
+}
+
+// Request/trace identifier headers. NOT documented by zvoove in anything
+// public (see docs/zvoove-export-diagnostics.md); these are the conventional
+// names and are read opportunistically. Absent headers are simply skipped.
+const TRACE_HEADERS = ["x-request-id", "x-correlation-id", "x-trace-id", "request-id"] as const;
+const TRACEPARENT_PATTERN = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/i;
+
+function readTraceId(response: Response): string | undefined {
+  try {
+    const headers = response.headers;
+    if (!headers || typeof headers.get !== "function") return undefined;
+    for (const name of TRACE_HEADERS) {
+      const value = headers.get(name)?.trim();
+      if (value && isSafeTraceId(value)) return value;
+    }
+    const match = TRACEPARENT_PATTERN.exec(headers.get("traceparent")?.trim() ?? "");
+    return match ? match[1] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readRetryAfter(response: Response): number | undefined {
+  try {
+    const headers = response.headers;
+    return !headers || typeof headers.get !== "function" ? undefined : parseRetryAfterSec(headers.get("retry-after"));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Builds the error for a non-success HTTP status: the mapped code and status
+ * unchanged, plus timing, a validated Retry-After and trace identifier, and —
+ * for statuses whose ProblemDetails body is worth summarizing (a write's
+ * 400/413/415/422 rejections, any verb's 429 and 5xx) with a JSON Content-Type — the sanitized,
+ * whitelisted summary (problem-details.ts) of that body.
+ *
+ * Never changes the error's code or status, never throws, never logs, and
+ * never returns any part of the raw body. Any read/parse failure, timeout,
+ * oversized body or non-JSON response simply leaves `problem` absent. The body
+ * read is bounded (16 KiB, 2 s) and only happens on an already-failed call.
+ */
+async function responseFailure(
+  error: ZvooveError,
+  response: Response,
+  timing: CallTiming,
+  isWrite = false,
+): Promise<ZvooveError> {
+  const enriched: ZvooveError = { ...error, ...callTiming(timing) };
+  const retryAfterSec = readRetryAfter(response);
+  if (retryAfterSec !== undefined) enriched.retryAfterSec = retryAfterSec;
+  const traceId = readTraceId(response);
+  if (traceId !== undefined) enriched.traceId = traceId;
+
+  if (isProblemBodyStatus(response.status, isWrite)) {
+    const problem = await readProblemSummary(response);
+    if (problem) {
+      enriched.problem = problem;
+      if (enriched.traceId === undefined && problem.traceId !== undefined) enriched.traceId = problem.traceId;
+    }
+  }
+  return enriched;
+}
+
+// A write's definitive rejections (400/413/415/422) are summarized as before;
+// 429 and every 5xx are summarized for any verb. A GET/PUT 400 stays unread.
+function isProblemBodyStatus(status: number, isWrite: boolean): boolean {
+  return (isWrite && isDefinitiveRejectionStatus(status)) || status === 429 || status >= 500;
 }
 
 async function readProblemSummary(response: Response): Promise<ZvooveProblemSummary | undefined> {
@@ -386,7 +475,9 @@ export async function zvooveGetBinary(
   }
 
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -399,22 +490,21 @@ export async function zvooveGetBinary(
       signal: controller.signal,
     });
   } catch (err) {
-    const error = err instanceof Error && err.name === "AbortError" ? zvooveError("timeout") : zvooveError("network_error");
-    return { success: false, error };
+    return { success: false, error: transportError(err, { startedAt, timeoutMs }) };
   } finally {
     clearTimeout(timeoutHandle);
   }
 
   const statusError = mapGetStatusToError(response.status);
   if (statusError) {
-    return { success: false, error: statusError };
+    return { success: false, error: await responseFailure(statusError, response, { startedAt, timeoutMs }) };
   }
 
   try {
     const arrayBuffer = await response.arrayBuffer();
     return { success: true, data: Buffer.from(arrayBuffer) };
   } catch {
-    return { success: false, error: zvooveError("invalid_response", response.status) };
+    return { success: false, error: { ...zvooveError("invalid_response", response.status), ...callTiming({ startedAt, timeoutMs }) } };
   }
 }
 

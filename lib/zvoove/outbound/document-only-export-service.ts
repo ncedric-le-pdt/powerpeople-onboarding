@@ -85,6 +85,7 @@ export async function exportDocumentsForApplicant(
       resolvedResourceType: identity.resourceType,
       resolvedResourceId: identity.resourceId,
       claimAcquiredAtMs: claim.acquiredAtMs,
+      attemptId: claim.attemptId,
     });
 
     if (phase.outcome === "phase_error") {
