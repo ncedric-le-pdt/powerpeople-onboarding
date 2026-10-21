@@ -13,7 +13,7 @@ import {
   saveEmploymentCurrentStatus,
   SHORT_TERM_YEAR_CHANGED_MESSAGE,
 } from "@/lib/applicants/profile-service";
-import { CURRENT_STATUS_VALUES } from "@/lib/onboarding/employment-options";
+import { CURRENT_STATUS_VALUES, SECONDARY_QUESTION_VERSION } from "@/lib/onboarding/employment-options";
 import { berlinToday, berlinYear } from "@/lib/utils/berlin-date";
 
 const RESUME_TOKEN_COOKIE_NAME = "pp_onboarding_v1";
@@ -37,11 +37,19 @@ const shortTermEmploymentYearSchema = z.number().int();
  * before New Year), the save is refused with code "year_changed" so the
  * question is asked again for the new year; update_employment_v2
  * performs the same check itself (P0006) as the final authority.
+ *
+ * `secondaryQuestionVersion` is the wording marker of the form that produced `input`. The answer to the
+ * Nebenbeschäftigung question is confirmed (secondary_employment_confirmed_at) ONLY when it equals
+ * SECONDARY_QUESTION_VERSION exactly and `input` passed the full employment validation (which requires an
+ * explicit Ja/Nein). A missing or different value - a form rendered before the question was reworded, an older
+ * client, a tampered request - still saves, but never confirms, so an old Ja stays unconfirmed and the
+ * applicant has to answer the revised question before the final submission (the guard and the database gate).
  */
 export async function saveEmploymentAction(
   resumeTokenId: string,
   input: EmploymentFormValues,
   shortTermEmploymentYear: number,
+  secondaryQuestionVersion?: unknown,
 ): Promise<SaveEmploymentActionResult> {
   const parsedResumeTokenId = resumeTokenIdSchema.safeParse(resumeTokenId);
   if (!parsedResumeTokenId.success) {
@@ -89,6 +97,8 @@ export async function saveEmploymentAction(
   const result = await saveEmployment(
     session.applicantId,
     toEmploymentPayload(parsedInput.data, parsedYear.data),
+    // Strict equality on purpose: no coercion, no trimming, no prefix match.
+    { secondaryQuestionConfirmed: secondaryQuestionVersion === SECONDARY_QUESTION_VERSION },
   );
 
   if (!result.success) {

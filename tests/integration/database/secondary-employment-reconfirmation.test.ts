@@ -181,6 +181,24 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nebenbeschäftigung reconfirmation
       expectRpcSuccess(await submitLegacy(id));
     });
 
+    test("a stale old-wording form (its save carries no confirmation) leaves an old Ja unconfirmed and the submission is still refused", async () => {
+      const id = await inProgress();
+      await pool.query(`update public.applicant_profiles set has_secondary_employment = true, secondary_employment_type = 'mini_job', secondary_employer_name = 'Nebenjob GmbH', ${MARKER} = null where applicant_id = $1`, [id]);
+
+      // what the application sends for a request without a valid wording marker: p_secondary_question_confirmed = null
+      expectRpcSuccess(await saveValidEmploymentV2(client, id, { ...typedYes, secondaryQuestionConfirmed: null }));
+      expect(await row(id)).toMatchObject({ ja: true, marker: null });
+      expect(await complete(id)).toBe(false);
+
+      const error = expectRpcError(await submitLegacy(id), "P0008");
+      expect(error.hint).toBe("employment_incomplete");
+      expect((await pool.query("select status from public.applicants where id = $1", [id])).rows[0].status).toBe("in_progress");
+
+      // only the revised form (confirmation sent) resolves it
+      expectRpcSuccess(await saveValidEmploymentV2(client, id, { ...typedYes, secondaryQuestionConfirmed: true }));
+      expectRpcSuccess(await submitLegacy(id));
+    });
+
     test("an existing Nein is submitted without any reconfirmation", async () => {
       const id = await inProgress();
       await setHistorical(id, false);

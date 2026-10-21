@@ -465,6 +465,9 @@ export const SHORT_TERM_YEAR_CHANGED_MESSAGE =
 export async function saveEmployment(
   applicantId: string,
   payload: EmploymentPayload,
+  // Required, no default: whether the form that produced this payload showed the revised Nebenbeschäftigung
+  // question (see SECONDARY_QUESTION_VERSION). false never confirms and clears an earlier confirmation.
+  options: { secondaryQuestionConfirmed: boolean },
 ): Promise<SaveEmploymentResult> {
   const supabase = createAdminClient();
 
@@ -488,9 +491,9 @@ export async function saveEmployment(
     p_short_term_employment_days: payload.shortTermEmploymentDays,
     p_short_term_employment_year: payload.shortTermEmploymentYear,
     p_secondary_employer_name: payload.secondaryEmployerName,
-    // The Employment step only reaches this call with an explicit Ja/Nein for the revised question (the
-    // schema refuses an empty answer, and an unconfirmed old Ja is shown blank), so this save confirms it.
-    p_secondary_question_confirmed: true,
+    // true only when the form identified itself as the revised wording AND the payload carries an explicit
+    // Ja/Nein (the schema refuses an empty answer); otherwise null, which never confirms.
+    p_secondary_question_confirmed: options.secondaryQuestionConfirmed ? true : null,
   });
 
   if (error) {

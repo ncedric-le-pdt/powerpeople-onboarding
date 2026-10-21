@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
+import { SECONDARY_QUESTION_VERSION } from "@/lib/onboarding/employment-options";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EmploymentForm } from "@/components/onboarding/employment-form";
@@ -274,6 +275,7 @@ describe("EmploymentForm — current status and its conditional fields", () => {
       RESUME_TOKEN_ID,
       expect.objectContaining({ desiredStartDate: "" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -373,6 +375,7 @@ describe("EmploymentForm — secondary employment", () => {
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: value }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -431,6 +434,7 @@ describe("EmploymentForm — secondary employment", () => {
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: "mini_job", secondaryEmploymentOther: "" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 });
@@ -552,6 +556,7 @@ describe("EmploymentForm — Nebenbeschäftigung: Vollzeit removed, employer / t
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: "part_time", secondaryEmployerName: "Nebenjob GmbH" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -575,6 +580,7 @@ describe("EmploymentForm — Nebenbeschäftigung: Vollzeit removed, employer / t
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmployerName: "", secondaryEmploymentType: "" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
 
     await user.selectOptions(secondaryEmploymentSelect(), "Ja");
@@ -643,6 +649,7 @@ describe("EmploymentForm — Nebenbeschäftigung: Vollzeit removed, employer / t
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: "part_time", secondaryEmployerName: "Alter Arbeitgeber" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 });
@@ -1080,6 +1087,7 @@ describe("EmploymentForm (T2) — Hauptbeschäftigung and Werkstudent", () => {
         currentEmploymentType: "",
       }),
       2026,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -1197,6 +1205,7 @@ describe("EmploymentForm (T2) — Vorbeschäftigung über Personaldienstleister"
         priorAgencyClientName: "Kunde GmbH",
       }),
       2026,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -1277,6 +1286,7 @@ describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () 
       RESUME_TOKEN_ID,
       expect.objectContaining({ hadShortTermEmploymentThisYear: "yes", shortTermEmploymentDays: "20" }),
       2026,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -1400,6 +1410,7 @@ describe("EmploymentForm (T2) — drifted Vorbeschäftigung period requires expl
       RESUME_TOKEN_ID,
       expect.objectContaining({ hadTempAgencyEmployment18m: "yes", priorAgencyTo: "2025-03-15" }),
       2026,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 });
@@ -1458,3 +1469,21 @@ describe("EmploymentForm — Nebenbeschäftigung reconfirmation", () => {
     expect(secondaryEmploymentSelect()).toHaveValue("yes");
   });
 });
+
+describe("EmploymentForm — wording marker", () => {
+  test("every save identifies the form as the revised Nebenbeschäftigung wording", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm({ initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "job_seeking", hasSecondaryEmployment: "" }, secondaryReconfirmationNeeded: true });
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
+    await user.click(screen.getByRole("button", SAVE));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    const call = mockedSaveAction.mock.calls[0];
+    expect(call[1]).toMatchObject({ hasSecondaryEmployment: "no" });
+    expect(call[3]).toBe(SECONDARY_QUESTION_VERSION);
+  });
+});
+

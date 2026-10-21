@@ -16,6 +16,7 @@ import {
   CURRENT_STATUS_OPTIONS,
   EMPLOYER_STATUSES,
   HAS_SECONDARY_EMPLOYMENT_OPTIONS,
+  SECONDARY_QUESTION_VERSION,
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
   secondaryEmploymentTypeFallbackLabel,
   YES_NO_OPTIONS,
@@ -385,7 +386,7 @@ export function EmploymentForm({
 
   const onSubmit = async (data: EmploymentFormValues) => {
     setServerError(null);
-    const result = await saveEmploymentAction(resumeTokenId, data, dateContext.year);
+    const result = await saveEmploymentAction(resumeTokenId, data, dateContext.year, SECONDARY_QUESTION_VERSION);
     if (!result.success) {
       setServerError(result.error);
       if (result.code === "year_changed") {

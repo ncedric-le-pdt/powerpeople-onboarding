@@ -94,6 +94,13 @@ historical records, and staff can set the answer through Bearbeiten.
 Stale browser tabs rendered before the restart may report a generic error on the first action after the deploy (existing
 characteristic of server actions); a reload shows the current form. Pages rendered with catalog v3 remain submittable (v3 stays in the registry).
 
+**Stale employment forms never confirm.** The revised Employment form sends a wording marker
+(`SECONDARY_QUESTION_VERSION`) with every save; `saveEmploymentAction` confirms the Nebenbeschäftigung answer only when the
+marker matches exactly and the full employment validation passed. A tab rendered before the deploy cannot send it (and Next.js
+does not guarantee that server-action IDs change between builds), so its save is stored but never sets
+`secondary_employment_confirmed_at`: an old Ja stays unconfirmed, Review blocks Absenden, and the database gate refuses the
+submission. The same save clears an earlier confirmation, i.e. the safe direction (the applicant is asked once more).
+
 ## Compatibility matrix (verified by `tests/upgrade/tax-id-other-employer/run.sh`)
 
 | | Old app + stage 1 | New app + stage 1 | New app + stage 2 | Old app + stage 2 |
