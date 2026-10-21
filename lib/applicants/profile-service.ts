@@ -228,6 +228,8 @@ export type BankDetailsDraft = {
   accountHolder: string | null;
   iban: string | null;
   taxId: string | null;
+  /** Steuer-ID follow-up answer: true = Ja, false = Nein, null = not answered (never Nein). */
+  taxIdProvidedToOtherEmployer: boolean | null;
   socialSecurityNumber: string | null;
   /** BANK-02: what was determined for the stored IBAN (all null for rows saved before BANK-02). */
   bankIdentification: StoredBankIdentification;
@@ -251,7 +253,7 @@ export async function loadBankDetailsDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "account_holder, iban, tax_id, social_security_number, bank_code, bank_name, bic, bank_lookup_status, bank_directory_version, bank_identified_at",
+      "account_holder, iban, tax_id, tax_id_provided_to_other_employer, social_security_number, bank_code, bank_name, bic, bank_lookup_status, bank_directory_version, bank_identified_at",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -271,6 +273,7 @@ export async function loadBankDetailsDraft(
     accountHolder: data.account_holder,
     iban: data.iban,
     taxId: data.tax_id,
+    taxIdProvidedToOtherEmployer: data.tax_id_provided_to_other_employer,
     socialSecurityNumber: data.social_security_number,
     bankIdentification: toStoredBankIdentification(data),
   };
@@ -307,6 +310,7 @@ export async function saveBankDetails(
     p_account_holder: payload.accountHolder,
     p_iban: payload.iban,
     p_tax_id: payload.taxId,
+    p_tax_id_provided_to_other_employer: payload.taxIdProvidedToOtherEmployer,
     p_social_security_number: payload.socialSecurityNumber,
     ...toIdentificationRpcParams(identification),
   });

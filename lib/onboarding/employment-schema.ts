@@ -125,10 +125,10 @@ export function createEmploymentSchema(context: EmploymentDateContext) {
       // since every applicant must answer this question.
       hasSecondaryEmployment: optionalFromSet(
         HAS_SECONDARY_EMPLOYMENT_VALUES,
-        "Bitte geben Sie an, ob Sie bereits beschäftigt sind oder eine weitere Nebenbeschäftigung ausüben.",
+        "Bitte geben Sie an, ob Sie aktuell eine Nebenbeschäftigung ausüben.",
       ).refine(
         (value) => value !== "",
-        "Bitte geben Sie an, ob Sie bereits beschäftigt sind oder eine weitere Nebenbeschäftigung ausüben.",
+        "Bitte geben Sie an, ob Sie aktuell eine Nebenbeschäftigung ausüben.",
       ),
 
       // Optional at the per-field level — required only when

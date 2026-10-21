@@ -10,6 +10,11 @@ import {
   FORM_VERSION_2026_10_26_V2,
   FORM_CATALOG_2026_11_01_V3,
   FORM_VERSION_2026_11_01_V3,
+  FORM_CATALOG_2026_11_05_V4,
+  FORM_VERSION_2026_11_05_V4,
+  HAS_SECONDARY_QUESTION_V4,
+  SHORT_TERM_DAYS_QUESTION_V4,
+  TAX_ID_OTHER_EMPLOYER_QUESTION_V4,
   INFORMATION_CORRECT_WORDING_V3,
   ONBOARDING_FORM_VERSION,
   RELEASED_FORM_CATALOGS,
@@ -43,6 +48,7 @@ const PINNED_CATALOG_SHA256: Record<string, string> = {
   "2026-10-26-v1": "09236a43fa562780b45167b1a8a025d4894ad3c9d3c761676f7e4db9085dfdfe",
   "2026-10-26-v2": "fc19b81d62bd3b5717fe4fd1df2d0c5c925e93c6c2fc7fdb51d6d95fd783fe28",
   "2026-11-01-v3": "f526f3e92b5a223a1a4a19042e37051c40e8955edc09d964547116cbd5955e6c",
+  "2026-11-05-v4": "7fd3c11d739a5b16db2a2a748d2e4512fc7d7eec65ebd17d786bde0e31c7c28b",
 };
 
 const ROOT = process.cwd();
@@ -233,7 +239,8 @@ describe("catalog wording equals the wording in the applicant forms", () => {
   ];
   const appears = (source: string, text: string) => variants(normalize(text)).some((variant) => source.includes(variant));
 
-  for (const section of FORM_CATALOG_2026_10_26_V1.sections) {
+  // The live forms render the CURRENT catalog; released versions are pinned by hash above.
+  for (const section of CURRENT_FORM_CATALOG.sections) {
     const file = SECTION_SOURCES[section.id];
 
     test(`${section.id}: every label, hint, group heading and helper text appears in ${file}`, () => {
@@ -286,7 +293,7 @@ describe("catalog wording equals the wording in the applicant forms", () => {
   test("v1 and v2 carry the original confirmations; v3 only rewords information_correct", () => {
     for (const entry of RELEASED_FORM_CATALOGS) {
       expect(entry.catalog.privacy_notice).toEqual(FORM_CATALOG_2026_10_26_V1.privacy_notice);
-      if (entry.version === FORM_VERSION_2026_11_01_V3) continue;
+      if (entry.version === FORM_VERSION_2026_11_01_V3 || entry.version === FORM_VERSION_2026_11_05_V4) continue;
       expect(entry.catalog.declarations).toEqual(FORM_CATALOG_2026_10_26_V1.declarations);
     }
     expect(FORM_CATALOG_2026_10_26_V2.declarations).toEqual(FORM_CATALOG_2026_10_26_V1.declarations);
@@ -382,13 +389,14 @@ describe("catalog 2026-10-26-v2 (bank identification)", () => {
     "bank.identification_origin",
   ];
 
-  test("v1 is untouched and v3 is the current version", () => {
-    expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_11_01_V3);
-    expect(CURRENT_FORM_CATALOG).toBe(FORM_CATALOG_2026_11_01_V3);
+  test("v1 is untouched and v4 is the current version", () => {
+    expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_11_05_V4);
+    expect(CURRENT_FORM_CATALOG).toBe(FORM_CATALOG_2026_11_05_V4);
     expect(RELEASED_FORM_CATALOGS.map((entry) => [entry.version, entry.legacyBound])).toEqual([
       [FORM_VERSION_2026_10_26_V1, true],
       [FORM_VERSION_2026_10_26_V2, false],
       [FORM_VERSION_2026_11_01_V3, false],
+      [FORM_VERSION_2026_11_05_V4, false],
     ]);
   });
 
@@ -466,6 +474,75 @@ describe("catalog 2026-10-26-v2 (bank identification)", () => {
     const origin = v2Fields.find((field) => field.id === "bank.identification_origin")!;
     for (const option of origin.options ?? []) {
       expect(option.label).not.toMatch(/gesehen|gelesen|bestätigt|angezeigt|zugestimmt/i);
+    }
+  });
+});
+
+describe("catalog 2026-11-05-v4 (Steuer-ID question, employment wording)", () => {
+  const v3Fields = allFields(FORM_CATALOG_2026_11_01_V3);
+  const v4Fields = allFields(FORM_CATALOG_2026_11_05_V4);
+  const v4Field = (id: string) => v4Fields.find((field) => field.id === id)!;
+
+  test("v3 keeps its original wording (the question and heading the released form showed)", () => {
+    const v3 = (id: string) => v3Fields.find((field) => field.id === id)!;
+    expect(v3("employment.has_secondary").label).toBe(
+      "Sind Sie bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung aus?",
+    );
+    expect(v3("employment.short_term_days").label).toBe("Anzahl der Tage im Jahr {year}");
+    expect(v3Fields.some((field) => field.id === "bank.tax_id_other_employer")).toBe(false);
+    const employment = FORM_CATALOG_2026_11_01_V3.sections.find((section) => section.id === "employment")!;
+    expect(employment.groups!.find((group) => group.id === "secondary")!.heading).toBe("Nebenbeschäftigung");
+  });
+
+  test("the new question is a mandatory Ja/Nein boolean right after bank.tax_id", () => {
+    const ids = v4Fields.map((field) => field.id);
+    expect(ids[ids.indexOf("bank.tax_id") + 1]).toBe("bank.tax_id_other_employer");
+    expect(v4Field("bank.tax_id_other_employer")).toEqual({
+      id: "bank.tax_id_other_employer",
+      label: TAX_ID_OTHER_EMPLOYER_QUESTION_V4,
+      type: "boolean",
+      required: true,
+      source: { table: "profile", column: "tax_id_provided_to_other_employer" },
+    });
+    expect(TAX_ID_OTHER_EMPLOYER_QUESTION_V4).toBe(
+      "Haben Sie Ihre Steueridentifikationsnummer bei einem anderen Arbeitgeber abgegeben und werden darüber abgerechnet?",
+    );
+    // Always asked: independent of whether a Steuer-ID was entered.
+    expect(v4Field("bank.tax_id_other_employer").applies_when).toBeUndefined();
+    expect(v4Field("bank.tax_id").required).toBe(false);
+  });
+
+  test("approved employment wording", () => {
+    expect(HAS_SECONDARY_QUESTION_V4).toBe("Üben Sie aktuell eine Nebenbeschäftigung aus?");
+    expect(v4Field("employment.has_secondary").label).toBe(HAS_SECONDARY_QUESTION_V4);
+    expect(SHORT_TERM_DAYS_QUESTION_V4).toBe("Wie viele Tage waren Sie im Jahr {year} bereits kurzfristig beschäftigt?");
+    expect(v4Field("employment.short_term_days").label).toBe(SHORT_TERM_DAYS_QUESTION_V4);
+    const employment = FORM_CATALOG_2026_11_05_V4.sections.find((section) => section.id === "employment")!;
+    expect(employment.groups!.find((group) => group.id === "secondary")!.heading).toBe("Aktuelle Nebenbeschäftigung");
+  });
+
+  test("v4 differs from v3 in exactly those four places (storage columns and rules are unchanged)", () => {
+    const normalizeCatalog = (catalog: FormCatalog): FormCatalog => {
+      const copy = structuredClone(catalog);
+      const employment = copy.sections.find((section) => section.id === "employment")!;
+      employment.groups!.find((group) => group.id === "secondary")!.heading = "<changed>";
+      for (const section of copy.sections) {
+        section.fields = section.fields.filter((field) => field.id !== "bank.tax_id_other_employer");
+        for (const field of section.fields) {
+          if (field.id === "employment.has_secondary" || field.id === "employment.short_term_days") field.label = "<changed>";
+        }
+      }
+      return copy;
+    };
+    expect(normalizeCatalog(FORM_CATALOG_2026_11_05_V4)).toEqual(normalizeCatalog(FORM_CATALOG_2026_11_01_V3));
+    expect(FORM_CATALOG_2026_11_05_V4.declarations).toEqual(FORM_CATALOG_2026_11_01_V3.declarations);
+    expect(FORM_CATALOG_2026_11_05_V4.privacy_notice).toEqual(FORM_CATALOG_2026_11_01_V3.privacy_notice);
+    // Same columns, same rules for every field that existed in v3.
+    for (const field of v3Fields) {
+      const next = v4Field(field.id);
+      expect(next.source).toEqual(field.source);
+      expect(next.applies_when).toEqual(field.applies_when);
+      expect(next.type).toBe(field.type);
     }
   });
 });

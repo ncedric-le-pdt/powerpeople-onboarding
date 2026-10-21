@@ -162,8 +162,8 @@ test.describe("Staff Bearbeiten", () => {
 
       await section(page, "Steuer").getByRole("button", { name: "Bearbeiten" }).click();
       const tax = page.getByRole("form", { name: "Steuer bearbeiten" });
-      await expect(tax.getByLabel(/^Steuer-ID/)).toHaveValue("86095742719");
-      await tax.getByLabel(/^Steuer-ID/).fill("47036892816");
+      await expect(tax.getByLabel("Steuer-ID", { exact: true })).toHaveValue("86095742719");
+      await tax.getByLabel("Steuer-ID", { exact: true }).fill("47036892816");
       await tax.getByRole("button", { name: "Speichern" }).click();
       await expect(section(page, "Steuer").getByText("47036892816", { exact: true })).toBeVisible();
 
@@ -420,5 +420,54 @@ test.describe("Staff Bearbeiten", () => {
     await expect(page).toHaveURL(/\/office\/login$/);
     await page.goto(`/lohn/applicants/${randomUUID()}`);
     await expect(page).toHaveURL(/\/lohn\/login$/);
+  });
+});
+
+test.describe("Staff Bearbeiten — Steuer-ID follow-up answer", () => {
+  const QUESTION = "Steuer-ID bei anderem Arbeitgeber abgegeben und darüber abgerechnet";
+
+  test("Office sees the stored answer, a historical NULL reads 'Nicht angegeben' (not Nein), and can correct it without it being forced", async ({
+    page,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const applicantId = await createSubmittedApplicant(serviceClient, tracker);
+    const answerRow = () => section(page, "Steuer").getByText(QUESTION, { exact: true }).locator("..");
+    await loginOffice(page);
+
+    // Answered Nein at submission.
+    await page.goto(`/office/applicants/${applicantId}`);
+    await expect(answerRow()).toContainText("Nein");
+
+    // A historical applicant (submitted before the question existed): unanswered, never Nein.
+    await dbPool.query(
+      "update public.applicant_profiles set tax_id_provided_to_other_employer = null where applicant_id = $1",
+      [applicantId],
+    );
+    await page.goto(`/office/applicants/${applicantId}`);
+    await expect(answerRow()).toContainText("Nicht angegeben");
+    await expect(answerRow()).not.toContainText("Nein");
+
+    // Correcting only the Steuer-ID keeps the answer unanswered.
+    await section(page, "Steuer").getByRole("button", { name: "Bearbeiten" }).click();
+    const tax = page.getByRole("form", { name: "Steuer bearbeiten" });
+    await expect(tax.getByLabel(QUESTION)).toHaveValue("");
+    await tax.getByLabel("Steuer-ID", { exact: true }).fill("47036892816");
+    await tax.getByRole("button", { name: "Speichern" }).click();
+    await expect(section(page, "Steuer").getByText("47036892816", { exact: true })).toBeVisible();
+    await expect(answerRow()).toContainText("Nicht angegeben");
+
+    // Setting the answer works and is shown.
+    await section(page, "Steuer").getByRole("button", { name: "Bearbeiten" }).click();
+    await page.getByRole("form", { name: "Steuer bearbeiten" }).getByLabel(QUESTION).selectOption({ label: "Ja" });
+    await page.getByRole("form", { name: "Steuer bearbeiten" }).getByRole("button", { name: "Speichern" }).click();
+    await expect(answerRow()).toContainText("Ja");
+
+    const stored = await dbPool.query(
+      "select tax_id_provided_to_other_employer as a from public.applicant_profiles where applicant_id = $1",
+      [applicantId],
+    );
+    expect(stored.rows[0].a).toBe(true);
   });
 });

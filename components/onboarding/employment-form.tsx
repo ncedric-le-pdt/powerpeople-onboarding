@@ -517,7 +517,7 @@ export function EmploymentForm({
         {...register("desiredStartDate")}
       />
 
-      <h2 className="text-base font-semibold text-brand-charcoal">Nebenbeschäftigung</h2>
+      <h2 className="text-base font-semibold text-brand-charcoal">Aktuelle Nebenbeschäftigung</h2>
       <p className="-mt-3 text-sm text-brand-muted">
         Eine zusätzliche Beschäftigung, die Sie derzeit neben Ihrer aktuellen Tätigkeit ausüben.
       </p>
@@ -527,7 +527,7 @@ export function EmploymentForm({
         name="hasSecondaryEmployment"
         render={({ field, fieldState }) => (
           <Select
-            label="Sind Sie bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung aus?"
+            label="Üben Sie aktuell eine Nebenbeschäftigung aus?"
             placeholder="Bitte wählen"
             required
             options={hasSecondaryEmploymentOptions}
@@ -680,7 +680,7 @@ export function EmploymentForm({
 
       {showShortTermEmploymentDays && (
         <Input
-          label={`Anzahl der Tage im Jahr ${dateContext.year}`}
+          label={`Wie viele Tage waren Sie im Jahr ${dateContext.year} bereits kurzfristig beschäftigt?`}
           inputMode="numeric"
           required
           error={errors.shortTermEmploymentDays?.message}

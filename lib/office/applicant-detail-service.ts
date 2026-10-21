@@ -107,6 +107,8 @@ export type OfficeApplicantDetail = {
    */
   bankIdentification: StoredBankIdentification;
   taxId: string | null;
+  /** true = Ja, false = Nein, null = not answered (historical rows; never Nein). */
+  taxIdProvidedToOtherEmployer: boolean | null;
   /**
    * The full, unmasked value (Ticket P1-A2): authorized Office staff need
    * the actual number for HR/payroll processing until it is transferred to
@@ -190,6 +192,7 @@ type OfficeGetApplicantDetailRpcRow = {
   account_holder: string | null;
   iban: string | null;
   tax_id: string | null;
+  tax_id_provided_to_other_employer: boolean | null;
   social_security_number: string | null;
 
   insurance_type: string | null;
@@ -292,6 +295,7 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     // Filled in by getOfficeApplicantDetail from office_get_applicant_bank.
     bankIdentification: EMPTY_STORED_BANK_IDENTIFICATION,
     taxId: row.tax_id,
+    taxIdProvidedToOtherEmployer: row.tax_id_provided_to_other_employer,
     socialSecurityNumber: row.social_security_number,
 
     insuranceType: row.insurance_type,

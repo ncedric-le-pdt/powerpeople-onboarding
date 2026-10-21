@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { bankDetailsNeedAttention } from "@/lib/onboarding/bank-details-schema";
+import { bankDetailsNeedAttention, taxIdQuestionNeedsAttention } from "@/lib/onboarding/bank-details-schema";
 import {
   loadPersonalDataDraft,
   loadAddressDraft,
@@ -107,6 +107,13 @@ export type ReviewDraft = {
    * submit_applicant_onboarding (P0004, hint bank_details_invalid).
    */
   bankNeedsAttention: boolean;
+  /**
+   * True only for an IN-PROGRESS applicant who has not yet answered the Steuer-ID follow-up
+   * question (stored NULL, never read as Nein) - drives a Review notice and blocks Absenden.
+   * Guidance only; the authority is submit_applicant_onboarding (P0004, hint
+   * tax_id_other_employer_missing).
+   */
+  taxQuestionNeedsAttention: boolean;
   /**
    * EIN-01C: fingerprints of the bank information THIS page shows (holder + IBAN, bank facts).
    * They travel to the browser and back with "Absenden"; the submit RPC refuses when the stored
@@ -286,7 +293,7 @@ function buildEmploymentSection(draft: EmploymentDraft, resumeTokenId: string): 
   }
 
   if (draft.hasSecondaryEmployment !== null) {
-    rows.push({ label: "Nebenbeschäftigung", value: yesNoLabel(draft.hasSecondaryEmployment) });
+    rows.push({ label: "Aktuelle Nebenbeschäftigung", value: yesNoLabel(draft.hasSecondaryEmployment) });
     if (draft.hasSecondaryEmployment) {
       rows.push({
         label: "Art der Nebenbeschäftigung",
@@ -314,7 +321,7 @@ function buildEmploymentSection(draft: EmploymentDraft, resumeTokenId: string): 
     });
     if (draft.hadTempAgencyEmployment18m) {
       rows.push(
-        { label: "Personaldienstleister", value: displayValue(draft.priorAgencyEmployerName) },
+        { label: "Personaldienstleister (Arbeitgeber)", value: displayValue(draft.priorAgencyEmployerName) },
         {
           label: "Zeitraum",
           value: `${formatGermanDate(draft.priorAgencyFrom)} – ${formatGermanDate(draft.priorAgencyTo)}`,
@@ -372,6 +379,13 @@ function buildBankDetailsSection(draft: BankDetailsDraft, resumeTokenId: string)
       { label: "IBAN", value: maskTrailing4(draft.iban) },
       ...bankRows,
       { label: "Steuer-ID", value: maskTrailing4(draft.taxId) },
+      {
+        label: "Steuer-ID bei anderem Arbeitgeber abgegeben und darüber abgerechnet",
+        value:
+          typeof draft.taxIdProvidedToOtherEmployer === "boolean"
+            ? yesNoLabel(draft.taxIdProvidedToOtherEmployer)
+            : "–",
+      },
       {
         label: "Sozialversicherungsnummer",
         value: maskTrailing4(draft.socialSecurityNumber),
@@ -592,6 +606,8 @@ export async function loadReviewDraft(
       employmentNeedsRevisitToday(employment, berlinToday()),
     bankNeedsAttention:
       applicantState.status === "in_progress" && bankDetailsNeedAttention(bankDetails),
+    taxQuestionNeedsAttention:
+      applicantState.status === "in_progress" && taxIdQuestionNeedsAttention(bankDetails),
     reviewedBank: reviewedBankFingerprints({
       accountHolder: bankDetails.accountHolder,
       iban: bankDetails.iban,
@@ -611,6 +627,8 @@ export type SubmitApplicantOnboardingResult =
 export type SubmitRefusalCode =
   | "employment_needs_attention"
   | "bank_details_need_attention"
+  // The Steuer-ID follow-up question is unanswered (the database refused: nothing was written).
+  | "tax_question_need_attention"
   // The questionnaire changed between rendering the Review page and submitting it, or the
   // page was rendered for a catalog this server no longer serves: reload and confirm again.
   | "form_outdated"
@@ -639,6 +657,11 @@ export type SubmissionFormEvidence = {
 // or the stored IBAN is invalid. The applicant's recovery is the bank step.
 export const BANK_DETAILS_NEED_ATTENTION_MESSAGE =
   "Bitte prüfen Sie zuerst Ihre Bank- und Steuerangaben: Kontoinhaber und eine gültige IBAN sind erforderlich.";
+
+// Steuer-ID follow-up question: submit_applicant_onboarding refuses a first submission with
+// P0004 (hint tax_id_other_employer_missing) while the stored answer is NULL. Recovery: the bank step.
+export const TAX_QUESTION_NEED_ATTENTION_MESSAGE =
+  "Bitte beantworten Sie zuerst in den Bank- und Steuerangaben, ob Sie Ihre Steuer-ID bei einem anderen Arbeitgeber abgegeben haben.";
 
 // T6: submit_applicant_onboarding refuses a first submission with
 // P0008 (hint employment_incomplete | employment_revisit) when the stored
@@ -707,6 +730,13 @@ export async function submitApplicantOnboarding(
         success: false,
         error: BANK_DETAILS_NEED_ATTENTION_MESSAGE,
         code: "bank_details_need_attention",
+      };
+    }
+    if (rpcError.code === "P0004" && rpcError.hint === "tax_id_other_employer_missing") {
+      return {
+        success: false,
+        error: TAX_QUESTION_NEED_ATTENTION_MESSAGE,
+        code: "tax_question_need_attention",
       };
     }
     return { success: false, error: GENERIC_ERROR_MESSAGE };

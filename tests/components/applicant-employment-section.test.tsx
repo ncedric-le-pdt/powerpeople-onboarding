@@ -148,7 +148,7 @@ describe("ApplicantEmploymentSection", () => {
     test("secondary-employment detail rows only appear when hasSecondaryEmployment is true", () => {
       render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ hasSecondaryEmployment: false })} />);
 
-      expect(rowValue("Nebenbeschäftigung")).toBe("Nein");
+      expect(rowValue("Aktuelle Nebenbeschäftigung")).toBe("Nein");
       expect(screen.queryByText("Art der Nebenbeschäftigung")).not.toBeInTheDocument();
     });
 
@@ -163,7 +163,7 @@ describe("ApplicantEmploymentSection", () => {
         />,
       );
 
-      expect(rowValue("Nebenbeschäftigung")).toBe("Ja");
+      expect(rowValue("Aktuelle Nebenbeschäftigung")).toBe("Ja");
       expect(rowValue("Art der Nebenbeschäftigung")).toBe("Sonstiges");
       expect(rowValue("Sonstige Nebenbeschäftigung")).toBe("Kellnern");
     });
@@ -222,7 +222,7 @@ describe("ApplicantEmploymentSection", () => {
     test("a NULL Nebenbeschäftigung answer shows 'Nicht angegeben'", () => {
       render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ hasSecondaryEmployment: null })} />);
 
-      expect(rowValue("Nebenbeschäftigung")).toBe("Nicht angegeben");
+      expect(rowValue("Aktuelle Nebenbeschäftigung")).toBe("Nicht angegeben");
     });
   });
 
@@ -233,7 +233,7 @@ describe("ApplicantEmploymentSection", () => {
       render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail(HISTORICAL_T2_FIELDS)} />);
 
       expect(rowValue(LABEL)).toBe("Nicht angegeben");
-      expect(screen.queryByText("Arbeitgeber (Personaldienstleister)")).not.toBeInTheDocument();
+      expect(screen.queryByText("Personaldienstleister (Arbeitgeber)")).not.toBeInTheDocument();
       expect(screen.queryByText("Von")).not.toBeInTheDocument();
       expect(screen.queryByText("Bis")).not.toBeInTheDocument();
       expect(screen.queryByText("Kunde / Einsatzbetrieb")).not.toBeInTheDocument();
@@ -243,7 +243,7 @@ describe("ApplicantEmploymentSection", () => {
       render(<ApplicantEmploymentSection detail={buildOfficeApplicantDetail({ hadTempAgencyEmployment18m: false })} />);
 
       expect(rowValue(LABEL)).toBe("Nein");
-      expect(screen.queryByText("Arbeitgeber (Personaldienstleister)")).not.toBeInTheDocument();
+      expect(screen.queryByText("Personaldienstleister (Arbeitgeber)")).not.toBeInTheDocument();
       expect(screen.queryByText("Kunde / Einsatzbetrieb")).not.toBeInTheDocument();
     });
 
@@ -263,7 +263,7 @@ describe("ApplicantEmploymentSection", () => {
       );
 
       expect(rowValue(LABEL)).toBe("Ja");
-      expect(rowValue("Arbeitgeber (Personaldienstleister)")).toBe("Zeitarbeit Nord GmbH");
+      expect(rowValue("Personaldienstleister (Arbeitgeber)")).toBe("Zeitarbeit Nord GmbH");
       expect(rowValue("Von")).toBe("01.02.2023");
       expect(rowValue("Bis")).toBe("31.03.2024");
       expect(rowValue("Kunde / Einsatzbetrieb")).toBe("Lager Süd AG");

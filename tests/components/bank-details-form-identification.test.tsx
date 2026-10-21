@@ -31,7 +31,7 @@ const FOREIGN_IBAN = "GB29NWBK60161331926819";
 const COMMERZBANK: BankLookupResponse = { status: "identified", bankName: "Commerzbank", bic: "COBADEFFXXX" };
 const DKB: BankLookupResponse = { status: "identified", bankName: "Deutsche Kreditbank Berlin", bic: "BYLADEM1001" };
 
-const EMPTY: BankDetailsFormValues = { accountHolder: "", iban: "", taxId: "", socialSecurityNumber: "" };
+const EMPTY: BankDetailsFormValues = { accountHolder: "", iban: "", taxId: "", taxIdProvidedToOtherEmployer: "no", socialSecurityNumber: "" };
 
 function renderForm(props: Partial<React.ComponentProps<typeof BankDetailsForm>> = {}) {
   return render(<BankDetailsForm resumeTokenId={RESUME_TOKEN_ID} initialValues={EMPTY} {...props} />);
@@ -238,7 +238,7 @@ describe("applicant bank identification", () => {
 
     await waitFor(() => expect(mockedSave).toHaveBeenCalledTimes(1));
     const [, payload] = mockedSave.mock.calls[0];
-    expect(Object.keys(payload).sort()).toEqual(["accountHolder", "iban", "socialSecurityNumber", "taxId"]);
+    expect(Object.keys(payload).sort()).toEqual(["accountHolder", "iban", "socialSecurityNumber", "taxId", "taxIdProvidedToOtherEmployer"]);
     expect(mockedSave.mock.calls[0]).toHaveLength(2);
   });
 

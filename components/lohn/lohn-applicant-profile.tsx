@@ -130,7 +130,7 @@ export function LohnApplicantProfileSection({ profile, edit }: LohnApplicantProf
           {status === "apprentice" && (
             <Row label="Ausbildungsbetrieb" value={displayValue(profile.apprenticeshipCompanyName)} />
           )}
-          <Row label="Nebenbeschäftigung" value={displayBoolean(profile.hasSecondaryEmployment)} />
+          <Row label="Aktuelle Nebenbeschäftigung" value={displayBoolean(profile.hasSecondaryEmployment)} />
           {profile.hasSecondaryEmployment === true && (
             <Row
               label="Art der Nebenbeschäftigung"
@@ -152,7 +152,7 @@ export function LohnApplicantProfileSection({ profile, edit }: LohnApplicantProf
           />
           {profile.hadTempAgencyEmployment18m === true && (
             <>
-              <Row label="Arbeitgeber (Personaldienstleister)" value={displayValue(profile.priorAgencyEmployerName)} />
+              <Row label="Personaldienstleister (Arbeitgeber)" value={displayValue(profile.priorAgencyEmployerName)} />
               <Row label="Von" value={formatGermanDateOnly(profile.priorAgencyFrom)} />
               <Row label="Bis" value={formatGermanDateOnly(profile.priorAgencyTo)} />
               <Row label="Kunde / Einsatzbetrieb" value={displayValue(profile.priorAgencyClientName)} />
@@ -164,6 +164,10 @@ export function LohnApplicantProfileSection({ profile, edit }: LohnApplicantProf
 
         <ProfileCard id="tax" title="Steuer" section="tax" edit={edit}>
           <Row label="Steuer-ID" value={displayValue(profile.taxId)} />
+          <Row
+            label="Steuer-ID bei anderem Arbeitgeber abgegeben und darüber abgerechnet"
+            value={displayBoolean(profile.taxIdProvidedToOtherEmployer)}
+          />
         </ProfileCard>
 
         <ProfileCard id="social-insurance" title="Versicherung" section="insurance" edit={edit}>

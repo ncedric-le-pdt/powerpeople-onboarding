@@ -28,7 +28,7 @@ export function staffSchemaFor(section: StaffSection, context: EmploymentDateCon
     case "bank":
       return bankDetailsSchema.pick({ accountHolder: true, iban: true });
     case "tax":
-      return bankDetailsSchema.pick({ taxId: true });
+      return bankDetailsSchema.pick({ taxId: true, taxIdProvidedToOtherEmployer: true });
     case "insurance":
       return z.object({
         socialSecurityNumber: bankDetailsSchema.shape.socialSecurityNumber,
@@ -65,6 +65,8 @@ const TOLERATED_WHEN_UNCHANGED_AND_EMPTY = new Set([
   "hasSecondaryEmployment",
   "hadTempAgencyEmployment18m",
   "hadShortTermEmploymentThisYear",
+  // Historical rows carry NULL (never Nein); staff may correct the Steuer-ID without answering it.
+  "taxIdProvidedToOtherEmployer",
 ]);
 
 // Conditional details that were introduced after older applicants answered

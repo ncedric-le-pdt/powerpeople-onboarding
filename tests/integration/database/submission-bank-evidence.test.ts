@@ -20,6 +20,8 @@ import {
   FORM_VERSION_2026_10_26_V1,
   FORM_VERSION_2026_10_26_V2,
   FORM_VERSION_2026_11_01_V3,
+  FORM_VERSION_2026_11_05_V4,
+  FORM_CATALOG_2026_11_01_V3,
   ONBOARDING_FORM_VERSION,
   type CatalogField,
 } from "@/lib/onboarding/form-catalog";
@@ -92,6 +94,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
       p_account_holder: "Max Mustermann",
       p_iban: iban,
       p_tax_id: null,
+      p_tax_id_provided_to_other_employer: false,
       p_social_security_number: null,
       p_bank_code: identification?.code ?? null,
       p_bank_name: identification?.name ?? null,
@@ -196,18 +199,38 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
         [FORM_VERSION_2026_10_26_V1, true],
         [FORM_VERSION_2026_10_26_V2, false],
         [FORM_VERSION_2026_11_01_V3, false],
+        [FORM_VERSION_2026_11_05_V4, false],
       ]);
       expect(rows[0].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_10_26_V1));
       expect(rows[0].catalog_jcs_sha256).toBe(HASH_V1);
       expect(rows[1].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_10_26_V2));
       expect(rows[1].catalog_jcs_sha256).toBe(HASH_V2);
-      expect(rows[2].catalog_canonical).toBe(catalogCanonicalText(CURRENT_FORM_CATALOG));
-      expect(rows[2].catalog_jcs_sha256).toBe(catalogSha256(CURRENT_FORM_CATALOG));
+      // v3 stays stored exactly as released; v4 is the current catalog.
+      expect(rows[2].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_11_01_V3));
+      expect(rows[2].catalog_jcs_sha256).toBe(catalogSha256(FORM_CATALOG_2026_11_01_V3));
+      expect(rows[3].catalog_canonical).toBe(catalogCanonicalText(CURRENT_FORM_CATALOG));
+      expect(rows[3].catalog_jcs_sha256).toBe(catalogSha256(CURRENT_FORM_CATALOG));
       expect(HASH_V1).not.toBe(HASH_V2);
-      expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_11_01_V3);
+      expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_11_05_V4);
     });
 
-    test("the current catalog (v3, reworded information_correct) is submittable and recorded in the snapshot", async () => {
+    test("v3 (reworded information_correct) is still submittable by a page rendered before v4 and recorded in the snapshot", async () => {
+      const a = await applicant(COMMERZBANK_IBAN, COMMERZBANK);
+      expectRpcSuccess(
+        await submitV2(a.applicantId, a.resumeTokenId, {
+          p_form_version: FORM_VERSION_2026_11_01_V3,
+          p_catalog_sha256: catalogSha256(FORM_CATALOG_2026_11_01_V3),
+        }),
+      );
+      const row = (await loadSubmission(a.applicantId))!;
+      expect(row.form_version).toBe(FORM_VERSION_2026_11_01_V3);
+      expect(JSON.stringify(row.snapshot)).toContain("Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden.");
+      // The v3 wording and field list: no Steuer-ID follow-up question, the original employment question.
+      const fieldIds = (row.snapshot.sections as Array<{ fields: Array<{ id: string }> }>).flatMap((section) => section.fields.map((field) => field.id));
+      expect(fieldIds).not.toContain("bank.tax_id_other_employer");
+    });
+
+    test("the current catalog (v4) is submittable and its snapshot records the new question with the stored answer", async () => {
       const a = await applicant(COMMERZBANK_IBAN, COMMERZBANK);
       expectRpcSuccess(
         await submitV2(a.applicantId, a.resumeTokenId, {
@@ -216,8 +239,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
         }),
       );
       const row = (await loadSubmission(a.applicantId))!;
-      expect(row.form_version).toBe(FORM_VERSION_2026_11_01_V3);
-      expect(JSON.stringify(row.snapshot)).toContain("Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden.");
+      expect(row.form_version).toBe(FORM_VERSION_2026_11_05_V4);
+      const fields = (row.snapshot.sections as Array<{ fields: Array<{ id: string; label: string }> }>).flatMap((section) => section.fields);
+      const ids = fields.map((field) => field.id);
+      expect(ids[ids.indexOf("bank.tax_id") + 1]).toBe("bank.tax_id_other_employer");
+      const question = fields.find((field) => field.id === "bank.tax_id_other_employer")!;
+      expect(question.label).toBe("Haben Sie Ihre Steueridentifikationsnummer bei einem anderen Arbeitgeber abgegeben und werden darüber abgerechnet?");
+      expect(question).toMatchObject({ status: "answered", value: false, value_label: "Nein", required: true });
+      expect(fields.find((field) => field.id === "employment.has_secondary")!.label).toBe("Üben Sie aktuell eine Nebenbeschäftigung aus?");
     });
 
     test("the strict entry point accepts exactly the version/hash pairs of released catalogs", async () => {

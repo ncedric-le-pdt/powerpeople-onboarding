@@ -58,6 +58,8 @@ export type LohnApplicantProfile = {
 
   /** Full value, not masked (approved for authorized Lohn staff). */
   taxId: string | null;
+  /** true = Ja, false = Nein, null = not answered (historical rows; never Nein). */
+  taxIdProvidedToOtherEmployer: boolean | null;
 
   /** Full value, not masked (approved for authorized Lohn staff). */
   socialSecurityNumber: string | null;
@@ -94,6 +96,7 @@ type ProfileRpcRow = {
   short_term_employment_days: number | null;
   short_term_employment_year: number | null;
   tax_id: string | null;
+  tax_id_provided_to_other_employer: boolean | null;
   social_security_number: string | null;
   insurance_type: string | null;
   insurance_status: string | null;
@@ -158,6 +161,7 @@ export async function getLohnApplicantProfile(
       shortTermEmploymentYear: row.short_term_employment_year,
 
       taxId: row.tax_id,
+      taxIdProvidedToOtherEmployer: row.tax_id_provided_to_other_employer,
 
       socialSecurityNumber: row.social_security_number,
       insuranceType: row.insurance_type,

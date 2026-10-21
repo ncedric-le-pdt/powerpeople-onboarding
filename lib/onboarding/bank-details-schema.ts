@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { requiredText } from "@/lib/onboarding/form-validators";
+import { YES_NO_VALUES } from "@/lib/onboarding/employment-options";
 import { normalizeIban, isValidIban } from "@/lib/utils/iban";
 import { normalizeTaxId, isValidTaxId } from "@/lib/utils/tax-id";
 import {
@@ -41,6 +42,17 @@ export const bankDetailsSchema = z.object({
       (normalized) => normalized.length === 0 || isValidTaxId(normalized),
       { message: "Bitte geben Sie eine gültige Steuer-ID ein." },
     ),
+  // Required explicit Ja/Nein (Steuer-ID follow-up question), asked whether or not a
+  // Steuer-ID was entered. "yes"/"no" are form-safe stand-ins for the database boolean;
+  // "" means unanswered and is refused here, so an unanswered question can never be saved
+  // (and never turns into Nein). There is deliberately no default.
+  taxIdProvidedToOtherEmployer: z
+    .string()
+    .trim()
+    .refine((value) => YES_NO_VALUES.has(value), {
+      message:
+        "Bitte geben Sie an, ob Sie Ihre Steuer-ID bei einem anderen Arbeitgeber abgegeben haben.",
+    }),
   // Optional (Ticket P1-A2), exactly like taxId: normalize first (trim,
   // remove internal spaces, uppercase), treat an empty normalized result
   // as "not supplied", and check only a supplied value against the
@@ -67,6 +79,8 @@ export type BankDetailsPayload = {
   accountHolder: string;
   iban: string;
   taxId: string | null;
+  /** Always an explicit answer: the schema refuses "" before a payload is built. */
+  taxIdProvidedToOtherEmployer: boolean;
   socialSecurityNumber: string | null;
 };
 
@@ -84,9 +98,22 @@ export function toBankDetailsPayload(
     accountHolder: values.accountHolder,
     iban: values.iban,
     taxId: values.taxId === "" ? null : values.taxId,
+    taxIdProvidedToOtherEmployer: values.taxIdProvidedToOtherEmployer === "yes",
     socialSecurityNumber:
       values.socialSecurityNumber === "" ? null : values.socialSecurityNumber,
   };
+}
+
+/**
+ * Steuer-ID follow-up question: whether an IN-PROGRESS applicant still has to answer it. Only a
+ * stored NULL counts as unanswered - Nein (false) is an answer. Pure guidance for the Review page;
+ * the authority is submit_applicant_onboarding (P0004, hint tax_id_other_employer_missing).
+ */
+export function taxIdQuestionNeedsAttention(draft: {
+  taxIdProvidedToOtherEmployer: boolean | null;
+}): boolean {
+  // typeof, not === null: anything that is not a stored boolean is unanswered, never Nein.
+  return typeof draft.taxIdProvidedToOtherEmployer !== "boolean";
 }
 
 /**

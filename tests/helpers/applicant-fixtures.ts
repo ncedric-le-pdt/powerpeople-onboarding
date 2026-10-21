@@ -255,6 +255,8 @@ export type BankDetailsOverrides = Partial<{
   accountHolder: string;
   iban: string;
   taxId: string | null;
+  /** null = leave the question unanswered (the RPC keeps a stored answer; a fresh row stays NULL). */
+  taxIdProvidedToOtherEmployer: boolean | null;
   socialSecurityNumber: string | null;
 }>;
 
@@ -262,6 +264,7 @@ const DEFAULT_BANK_DETAILS: Required<BankDetailsOverrides> = {
   accountHolder: "Max Mustermann",
   iban: "DE89370400440532013000",
   taxId: null,
+  taxIdProvidedToOtherEmployer: false,
   socialSecurityNumber: null,
 };
 
@@ -276,6 +279,7 @@ export async function saveValidBankDetails(
     p_account_holder: values.accountHolder,
     p_iban: values.iban,
     p_tax_id: values.taxId,
+    p_tax_id_provided_to_other_employer: values.taxIdProvidedToOtherEmployer,
     p_social_security_number: values.socialSecurityNumber,
   });
 }

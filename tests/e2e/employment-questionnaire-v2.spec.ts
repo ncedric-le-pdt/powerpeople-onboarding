@@ -23,11 +23,11 @@ function agencySelect(page: Page) {
 }
 
 function shortTermSelect(page: Page, year: number) {
-  return page.getByLabel(`Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt?`);
+  return page.getByLabel(new RegExp(`^Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt\\?`));
 }
 
 function secondarySelect(page: Page) {
-  return page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/);
+  return page.getByLabel(/Üben Sie aktuell eine Nebenbeschäftigung aus/);
 }
 
 async function seedToEmployment(
@@ -73,7 +73,7 @@ test.describe("Employment questionnaire v2 (T2)", () => {
     await page.getByLabel("Beschäftigt von", { exact: false }).fill(from);
     await page.getByLabel("Beschäftigt bis", { exact: false }).fill(today);
     await page.getByLabel("Kunde / Einsatzbetrieb", { exact: false }).fill("Kunde GmbH");
-    await page.getByLabel(`Anzahl der Tage im Jahr ${year}`, { exact: false }).fill("15");
+    await page.getByLabel(`Wie viele Tage waren Sie im Jahr ${year}`, { exact: false }).fill("15");
     await page.getByRole("button", SAVE).click();
     await expect(page).toHaveURL(new RegExp(`/onboarding/${applicant.resumeTokenId}/bank-tax$`));
 
@@ -107,7 +107,7 @@ test.describe("Employment questionnaire v2 (T2)", () => {
     await expect(agencySelect(page)).toHaveValue("yes");
     await expect(page.getByLabel("Beschäftigt bis", { exact: false })).toHaveValue(today);
     await expect(shortTermSelect(page, year)).toHaveValue("yes");
-    await expect(page.getByLabel(`Anzahl der Tage im Jahr ${year}`, { exact: false })).toHaveValue("15");
+    await expect(page.getByLabel(`Wie viele Tage waren Sie im Jahr ${year}`, { exact: false })).toHaveValue("15");
 
     // Nein clears the conditional details on the next save.
     await agencySelect(page).selectOption({ label: "Nein" });
@@ -392,7 +392,7 @@ test.describe("Employment questionnaire v2 (T2)", () => {
 
     await page.goto(`/onboarding/${applicant.resumeTokenId}/review`);
     await expect(page.getByRole("heading", { name: "Beschäftigungsangaben" })).toBeVisible();
-    await expect(page.getByText("Personaldienstleister", { exact: true })).toBeVisible();
+    await expect(page.getByText("Personaldienstleister (Arbeitgeber)", { exact: true })).toBeVisible();
     await expect(page.getByText("Bitte ergänzen bzw. aktualisieren:")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Beschäftigungsangaben ergänzen" })).toHaveCount(0);
   });

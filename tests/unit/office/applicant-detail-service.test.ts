@@ -76,6 +76,7 @@ const FULL_DETAIL_ROW = {
   account_holder: "Anna Muster",
   iban: "DE89370400440532013000",
   tax_id: "12345678901",
+  tax_id_provided_to_other_employer: false,
   social_security_number: "65170839J003",
 
   insurance_type: "gesetzlich",
@@ -265,6 +266,7 @@ describe("getOfficeApplicantDetail", () => {
     expect(result.status).toBe("found");
     if (result.status !== "found") throw new Error("expected found");
     expect(result.detail.taxId).toBe("12345678901");
+    expect(result.detail.taxIdProvidedToOtherEmployer).toBe(false);
   });
 
   test("a null IBAN/Steuer-ID stays null, not an error", async () => {

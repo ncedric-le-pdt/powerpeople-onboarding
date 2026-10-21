@@ -72,7 +72,7 @@ export function ApplicantEmploymentSection({ detail, headerAction }: ApplicantEm
       {detail.currentStatus === "apprentice" && (
         <DetailRow label="Ausbildungsbetrieb" value={displayValue(detail.apprenticeshipCompanyName)} />
       )}
-      <DetailRow label="Nebenbeschäftigung" value={displayBoolean(detail.hasSecondaryEmployment)} />
+      <DetailRow label="Aktuelle Nebenbeschäftigung" value={displayBoolean(detail.hasSecondaryEmployment)} />
       {detail.hasSecondaryEmployment === true && (
         <DetailRow
           label="Art der Nebenbeschäftigung"
@@ -95,7 +95,7 @@ export function ApplicantEmploymentSection({ detail, headerAction }: ApplicantEm
       {detail.hadTempAgencyEmployment18m === true && (
         <>
           <DetailRow
-            label="Arbeitgeber (Personaldienstleister)"
+            label="Personaldienstleister (Arbeitgeber)"
             value={displayValue(detail.priorAgencyEmployerName)}
           />
           <DetailRow label="Von" value={formatGermanDateOnly(detail.priorAgencyFrom)} />

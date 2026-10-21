@@ -114,6 +114,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-02 bank identification", { ti
       p_account_holder: holder,
       p_iban: iban,
       p_tax_id: null,
+      p_tax_id_provided_to_other_employer: false,
       p_social_security_number: null,
       ...identificationParams(id),
     });
@@ -147,6 +148,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-02 bank identification", { ti
           p_account_holder: "Erika Mustermann",
           p_iban: COMMERZBANK_IBAN,
           p_tax_id: null,
+          p_tax_id_provided_to_other_employer: false,
           p_social_security_number: null,
         }),
       );

@@ -39,6 +39,13 @@ export default async function BankTaxPage({
     accountHolder: draft?.accountHolder ?? "",
     iban: draft?.iban ?? "",
     taxId: draft?.taxId ?? "",
+    // Unanswered (null) stays "" so the select shows its placeholder - never "no".
+    taxIdProvidedToOtherEmployer:
+      draft?.taxIdProvidedToOtherEmployer == null
+        ? ""
+        : draft.taxIdProvidedToOtherEmployer
+          ? "yes"
+          : "no",
     socialSecurityNumber: draft?.socialSecurityNumber ?? "",
   };
 

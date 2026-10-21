@@ -301,7 +301,7 @@ test.describe("Office applicant detail", () => {
     await expect(employment.getByText("T3 Arbeitgeber GmbH", { exact: true })).toBeVisible();
     await expect(row("Beschäftigungsumfang")).toHaveText("Teilzeit");
     await expect(row("Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)")).toHaveText("Ja");
-    await expect(row("Arbeitgeber (Personaldienstleister)")).toHaveText("T3 Zeitarbeit GmbH");
+    await expect(row("Personaldienstleister (Arbeitgeber)")).toHaveText("T3 Zeitarbeit GmbH");
     await expect(employment.locator("div", { has: page.locator("dt", { hasText: /^Von$/ }) }).locator("dd")).toHaveText(german(from));
     await expect(employment.locator("div", { has: page.locator("dt", { hasText: /^Bis$/ }) }).locator("dd")).toHaveText(german(to));
     await expect(row("Kunde / Einsatzbetrieb")).toHaveText("T3 Einsatzbetrieb AG");

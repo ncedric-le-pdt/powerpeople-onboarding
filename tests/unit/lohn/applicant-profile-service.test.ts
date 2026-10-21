@@ -40,6 +40,7 @@ const FULL_ROW = {
   short_term_employment_days: 11,
   short_term_employment_year: 2026,
   tax_id: TAX_ID,
+  tax_id_provided_to_other_employer: false,
   social_security_number: SSN,
   insurance_type: "gesetzlich",
   insurance_status: "self",
@@ -98,6 +99,7 @@ describe("getLohnApplicantProfile", () => {
         shortTermEmploymentDays: 11,
         shortTermEmploymentYear: 2026,
         taxId: TAX_ID,
+        taxIdProvidedToOtherEmployer: false,
         socialSecurityNumber: SSN,
         insuranceType: "gesetzlich",
         insuranceStatus: "self",
@@ -113,7 +115,7 @@ describe("getLohnApplicantProfile", () => {
     if (result.status !== "found") return;
     const { applicantId, ...rest } = result.profile;
     expect(applicantId).toBe(APPLICANT);
-    expect(Object.keys(rest)).toHaveLength(26);
+    expect(Object.keys(rest)).toHaveLength(27);
     for (const [key, value] of Object.entries(rest)) {
       expect(value, key).toBeNull();
     }

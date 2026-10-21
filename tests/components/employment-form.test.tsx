@@ -115,7 +115,7 @@ function currentStatusSelect() {
 }
 
 function secondaryEmploymentSelect() {
-  return screen.getByLabelText(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/);
+  return screen.getByLabelText(/Üben Sie aktuell eine Nebenbeschäftigung aus/);
 }
 
 function agencySelect() {
@@ -123,9 +123,9 @@ function agencySelect() {
 }
 
 function shortTermSelect(year = DATE_CONTEXT.year) {
-  return screen.getByLabelText(`Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt?`, {
-    exact: false,
-  });
+  // Anchored: the days question ("Wie viele Tage waren Sie im Jahr … bereits kurzfristig
+  // beschäftigt?") contains this wording as a substring.
+  return screen.getByLabelText(new RegExp(`^Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt\\?`));
 }
 
 // T2: answers the questions every applicant must now answer (Hauptbeschäftigung
@@ -303,7 +303,7 @@ describe("EmploymentForm — secondary employment", () => {
 
     expect(
       await screen.findByText(
-        "Bitte geben Sie an, ob Sie bereits beschäftigt sind oder eine weitere Nebenbeschäftigung ausüben.",
+        "Bitte geben Sie an, ob Sie aktuell eine Nebenbeschäftigung ausüben.",
       ),
     ).toBeInTheDocument();
     expect(mockedSaveAction).not.toHaveBeenCalled();
@@ -1246,7 +1246,7 @@ describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () 
     renderForm({ dateContext: { today: "2027-01-01", year: 2027 } });
     expect(shortTermSelect(2027)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Kurzfristige Beschäftigung im Jahr 2027" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Nebenbeschäftigung" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Aktuelle Nebenbeschäftigung" })).toBeInTheDocument();
   });
 
   test("Ja reveals and requires the number of days (1..366)", async () => {
@@ -1257,7 +1257,7 @@ describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () 
     await user.selectOptions(agencySelect(), "Nein");
     await user.selectOptions(shortTermSelect(), "Ja");
 
-    const days = screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false });
+    const days = screen.getByLabelText("Wie viele Tage waren Sie im Jahr 2026", { exact: false });
     await user.click(screen.getByRole("button", SAVE));
     expect(await screen.findByText("Bitte geben Sie die Anzahl der Tage ein.")).toBeInTheDocument();
 
@@ -1318,14 +1318,14 @@ describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () 
     await user.selectOptions(secondaryEmploymentSelect(), "Nein");
     await user.selectOptions(agencySelect(), "Nein");
     await user.selectOptions(shortTermSelect(), "Ja");
-    await user.type(screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false }), "5");
+    await user.type(screen.getByLabelText("Wie viele Tage waren Sie im Jahr 2026", { exact: false }), "5");
     await user.click(screen.getByRole("button", SAVE));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Das Kalenderjahr hat gewechselt.");
     expect(refreshMock).toHaveBeenCalled();
     expect(pushMock).not.toHaveBeenCalled();
     expect(shortTermSelect()).toHaveValue("");
-    expect(screen.queryByLabelText("Anzahl der Tage im Jahr 2026", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Wie viele Tage waren Sie im Jahr 2026", { exact: false })).not.toBeInTheDocument();
     expect(screen.getByText(/bezog sich auf ein vorheriges Kalenderjahr/)).toBeInTheDocument();
   });
 });
@@ -1357,7 +1357,7 @@ describe("EmploymentForm (T2) — resume restores saved answers", () => {
     expect(screen.getByLabelText("Beschäftigt bis", { exact: false })).toHaveValue("2025-12-31");
     expect(screen.getByLabelText("Kunde / Einsatzbetrieb", { exact: false })).toHaveValue("Kunde GmbH");
     expect(shortTermSelect()).toHaveValue("yes");
-    expect(screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false })).toHaveValue("14");
+    expect(screen.getByLabelText("Wie viele Tage waren Sie im Jahr 2026", { exact: false })).toHaveValue("14");
     expect(screen.queryByText(/vorheriges Kalenderjahr/)).not.toBeInTheDocument();
     expect(screen.queryByText(/hat sich seit Ihrer letzten Angabe verschoben/)).not.toBeInTheDocument();
   });

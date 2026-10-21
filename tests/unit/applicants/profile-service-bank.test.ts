@@ -14,7 +14,7 @@ import { loadBankDetailsDraft, saveBankDetails } from "@/lib/applicants/profile-
 import { identifyBankFromIban } from "@/lib/bank/directory";
 
 const APPLICANT_ID = "33333333-3333-4333-8333-333333333333";
-const PAYLOAD = { accountHolder: "Erika Mustermann", iban: "DE89370400440532013000", taxId: null, socialSecurityNumber: null };
+const PAYLOAD = { accountHolder: "Erika Mustermann", iban: "DE89370400440532013000", taxId: null, taxIdProvidedToOtherEmployer: true, socialSecurityNumber: null };
 
 beforeEach(() => {
   rpcMock.mockReset().mockResolvedValue({ error: null });
@@ -32,6 +32,7 @@ describe("saveBankDetails (BANK-02)", () => {
       p_account_holder: "Erika Mustermann",
       p_iban: "DE89370400440532013000",
       p_tax_id: null,
+      p_tax_id_provided_to_other_employer: true,
       p_social_security_number: null,
       p_bank_code: "37040044",
       p_bank_name: "Commerzbank",
@@ -87,7 +88,7 @@ describe("loadBankDetailsDraft (BANK-02)", () => {
     const draft = await loadBankDetailsDraft(APPLICANT_ID);
 
     expect(selectMock).toHaveBeenCalledWith(
-      "account_holder, iban, tax_id, social_security_number, bank_code, bank_name, bic, bank_lookup_status, bank_directory_version, bank_identified_at",
+      "account_holder, iban, tax_id, tax_id_provided_to_other_employer, social_security_number, bank_code, bank_name, bic, bank_lookup_status, bank_directory_version, bank_identified_at",
     );
     expect(draft?.bankIdentification).toEqual({
       status: "identified",

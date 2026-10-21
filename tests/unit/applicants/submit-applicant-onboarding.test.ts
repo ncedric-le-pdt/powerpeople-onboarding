@@ -29,6 +29,7 @@ const {
   submitApplicantOnboarding,
   EMPLOYMENT_NEEDS_ATTENTION_MESSAGE,
   BANK_DETAILS_NEED_ATTENTION_MESSAGE,
+  TAX_QUESTION_NEED_ATTENTION_MESSAGE,
   FORM_OUTDATED_MESSAGE,
   REVIEW_OUTDATED_MESSAGE,
 } = await import("@/lib/applicants/review-service");
@@ -180,6 +181,27 @@ describe("submitApplicantOnboarding — P0008 employment gate (T6)", () => {
     expect(BANK_DETAILS_NEED_ATTENTION_MESSAGE).toMatch(/Bank- und Steuerangaben.*Kontoinhaber.*IBAN/);
     expect(JSON.stringify(result)).not.toMatch(/P0004|bank_details_invalid|internal/);
     expect(selectMock).not.toHaveBeenCalled();
+  });
+
+  test("P0004 / tax_id_other_employer_missing -> tax question recovery code and a German actionable message", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "P0004", hint: "tax_id_other_employer_missing", message: "internal: tax id question is unanswered" },
+    });
+    const result = await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE);
+    expect(result).toEqual({
+      success: false,
+      error: TAX_QUESTION_NEED_ATTENTION_MESSAGE,
+      code: "tax_question_need_attention",
+    });
+    expect(TAX_QUESTION_NEED_ATTENTION_MESSAGE).toMatch(/Steuer-ID.*anderen Arbeitgeber/);
+    expect(JSON.stringify(result)).not.toMatch(/P0004|tax_id_other_employer_missing|internal/);
+    expect(selectMock).not.toHaveBeenCalled();
+  });
+
+  test("tax_id_other_employer_missing under another error code is NOT the recovery case", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0008", hint: "tax_id_other_employer_missing", message: "x" } });
+    expect(await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).toEqual({ success: false, error: GENERIC });
   });
 
   test("bank_details_invalid under another error code is NOT the recovery case", async () => {
