@@ -364,10 +364,38 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Steuer-ID follow-up question — d
       expect(await answerOf(id)).toBe(false);
     });
 
-    test("whole-section saves only: the answer must be present, and unknown keys are refused", async () => {
+    test("whole-section saves: tax_id is required, the answer key is optional (older applications), unknown keys are refused", async () => {
       const id = await createSubmittedApplicant(client, tracker);
-      await expectInvalid(id, { tax_id: TAX_ID_A }, "missing_key");
+      await expectInvalid(id, { [ANSWER]: true }, "missing_key");
       await expectInvalid(id, { tax_id: TAX_ID_A, [ANSWER]: true, extra: 1 }, "unknown_key");
+    });
+
+    test("an OLDER application that only sends tax_id keeps working and the stored answer is kept (rollout compatibility)", async () => {
+      const id = await createSubmittedApplicant(client, tracker);
+      await setAnswer(id, true);
+      const state = await getEditState(client, office.userId, "office", id);
+      const result = await callStaffUpdate(client, {
+        actorUserId: office.userId,
+        role: "office",
+        applicantId: id,
+        section: "tax",
+        values: { tax_id: TAX_ID_B },
+        version: state.version,
+      });
+      const [saved] = expectRpcSuccess(result) as Array<{ outcome: string; changed_fields: string[] }>;
+      expect(saved.outcome).toBe("saved");
+      expect(saved.changed_fields).toEqual(["tax_id"]);
+      expect(await answerOf(id)).toBe(true);
+      expect((await currentSectionValues(pool, id, "tax")).tax_id).toBe(TAX_ID_B);
+
+      // and with a historical NULL the omitted key does not invent an answer
+      await setAnswer(id, null);
+      const again = await getEditState(client, office.userId, "office", id);
+      const second = expectRpcSuccess(
+        await callStaffUpdate(client, { actorUserId: office.userId, role: "office", applicantId: id, section: "tax", values: { tax_id: TAX_ID_A }, version: again.version }),
+      ) as Array<{ outcome: string }>;
+      expect(second[0].outcome).toBe("saved");
+      expect(await answerOf(id)).toBeNull();
     });
 
     test("an invalid Steuer-ID is still refused with its own hint, whatever the answer", async () => {

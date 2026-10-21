@@ -3,6 +3,7 @@ import {
   employmentNeedsRevisitToday,
   isEmploymentAnswersComplete,
   isPriorAgencyOutsideWindow,
+  isSecondaryReconfirmationNeeded,
   isShortTermAnswerStale,
   toEmploymentFormValues,
   type StoredEmploymentAnswers,
@@ -17,6 +18,7 @@ const complete: StoredEmploymentAnswers = {
   otherCurrentStatus: null,
   desiredStartDate: null,
   hasSecondaryEmployment: false,
+  secondaryEmploymentConfirmed: true,
   secondaryEmploymentType: null,
   secondaryEmploymentOther: null,
   secondaryEmployerName: null,
@@ -241,5 +243,57 @@ describe("employmentNeedsRevisitToday (T2 in-progress Review decision) vs persis
     expect(
       employmentNeedsRevisitToday({ ...complete, hadTempAgencyEmployment18m: null }, today),
     ).toBe(true);
+  });
+});
+
+describe("Nebenbeschäftigung reconfirmation (question reworded to \"Üben Sie aktuell eine Nebenbeschäftigung aus?\")", () => {
+  const TODAY = "2026-11-05";
+  const typedYes: StoredEmploymentAnswers = {
+    ...complete,
+    hasSecondaryEmployment: true,
+    secondaryEmploymentType: "mini_job",
+    secondaryEmployerName: "Nebenjob GmbH",
+  };
+  const year = Number(TODAY.slice(0, 4));
+  const withYear = (a: StoredEmploymentAnswers): StoredEmploymentAnswers => ({
+    ...a,
+    hadShortTermEmploymentThisYear: false,
+    shortTermEmploymentYear: year,
+  });
+
+  test("a confirmed Ja is complete", () => {
+    expect(isEmploymentAnswersComplete(withYear({ ...typedYes, secondaryEmploymentConfirmed: true }), TODAY)).toBe(true);
+  });
+
+  test("an old Ja without confirmation is incomplete and needs a revisit - the stored answer is not changed", () => {
+    const old = withYear({ ...typedYes, secondaryEmploymentConfirmed: false });
+    expect(isEmploymentAnswersComplete(old, TODAY)).toBe(false);
+    expect(employmentNeedsRevisitToday(old, TODAY)).toBe(true);
+    expect(isSecondaryReconfirmationNeeded(old)).toBe(true);
+    expect(old.hasSecondaryEmployment).toBe(true);
+  });
+
+  test("Nein needs no reconfirmation, confirmed or not", () => {
+    for (const confirmed of [true, false]) {
+      const no = withYear({ ...complete, hasSecondaryEmployment: false, secondaryEmploymentConfirmed: confirmed });
+      expect(isEmploymentAnswersComplete(no, TODAY)).toBe(true);
+      expect(isSecondaryReconfirmationNeeded(no)).toBe(false);
+    }
+  });
+
+  test("an unanswered question (null) is not a reconfirmation case but stays incomplete", () => {
+    const unanswered = withYear({ ...complete, hasSecondaryEmployment: null, secondaryEmploymentConfirmed: false });
+    expect(isSecondaryReconfirmationNeeded(unanswered)).toBe(false);
+    expect(isEmploymentAnswersComplete(unanswered, TODAY)).toBe(false);
+  });
+
+  test("form defaults: an old Ja is NOT prefilled; everything else is", () => {
+    const old = toEmploymentFormValues({ ...typedYes, secondaryEmploymentConfirmed: false }, year);
+    expect(old.hasSecondaryEmployment).toBe("");
+    expect(old.secondaryEmploymentType).toBe("mini_job");
+    expect(old.secondaryEmployerName).toBe("Nebenjob GmbH");
+    expect(toEmploymentFormValues({ ...typedYes, secondaryEmploymentConfirmed: true }, year).hasSecondaryEmployment).toBe("yes");
+    expect(toEmploymentFormValues({ ...complete, hasSecondaryEmployment: false, secondaryEmploymentConfirmed: false }, year).hasSecondaryEmployment).toBe("no");
+    expect(toEmploymentFormValues(null, year).hasSecondaryEmployment).toBe("");
   });
 });

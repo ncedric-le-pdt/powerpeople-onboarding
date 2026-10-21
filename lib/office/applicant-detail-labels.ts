@@ -40,6 +40,23 @@ export function displayBoolean(value: boolean | null): string {
   return value ? "Ja" : "Nein";
 }
 
+/** Shown behind a Nebenbeschäftigung "Ja" that was given for the earlier, broader question. */
+export const SECONDARY_EMPLOYMENT_UNCONFIRMED_NOTE = "frühere Fragestellung, nicht bestätigt";
+
+/**
+ * The Nebenbeschäftigung answer for staff. The question was reworded from "Sind Sie bereits beschäftigt oder
+ * üben Sie eine weitere Nebenbeschäftigung aus?" to "Üben Sie aktuell eine Nebenbeschäftigung aus?". A stored Ja
+ * without a confirmation marker was given for the earlier wording and may have meant a main employment only, so
+ * it is shown as such - never as a plain, confirmed Ja. Nein and NULL read as before.
+ */
+export function displaySecondaryEmployment(
+  value: boolean | null,
+  confirmedAt: string | null,
+): string {
+  if (value === true && confirmedAt === null) return `Ja (${SECONDARY_EMPLOYMENT_UNCONFIRMED_NOTE})`;
+  return displayBoolean(value);
+}
+
 type LabelOption = { value: string; label: string };
 
 /**

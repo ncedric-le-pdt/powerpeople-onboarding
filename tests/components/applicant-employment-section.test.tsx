@@ -376,3 +376,28 @@ describe("ApplicantEmploymentSection", () => {
     });
   });
 });
+
+describe("ApplicantEmploymentSection — Nebenbeschäftigung answered under the earlier question", () => {
+  test("a Ja without confirmation is shown with the historical indication, never as a plain Ja", () => {
+    render(
+      <ApplicantEmploymentSection
+        detail={buildOfficeApplicantDetail({ hasSecondaryEmployment: true, secondaryEmploymentConfirmedAt: null, secondaryEmploymentType: "mini_job" })}
+      />,
+    );
+    expect(rowValue("Aktuelle Nebenbeschäftigung")).toBe("Ja (frühere Fragestellung, nicht bestätigt)");
+  });
+
+  test.each([
+    [false, null, "Nein"],
+    [false, "2026-11-05T09:00:00+00:00", "Nein"],
+    [null, null, "Nicht angegeben"],
+    [true, "2026-11-05T09:00:00+00:00", "Ja"],
+  ])("%s with marker %s reads %s", (answer, confirmedAt, text) => {
+    render(
+      <ApplicantEmploymentSection
+        detail={buildOfficeApplicantDetail({ hasSecondaryEmployment: answer, secondaryEmploymentConfirmedAt: confirmedAt })}
+      />,
+    );
+    expect(rowValue("Aktuelle Nebenbeschäftigung")).toBe(text);
+  });
+});

@@ -333,6 +333,12 @@ export type EmploymentDraft = {
   weeklyHours: string | null;
   employmentPriority: string | null;
   hasSecondaryEmployment: boolean | null;
+  /**
+   * Whether the applicant answered the revised question "Üben Sie aktuell eine Nebenbeschäftigung aus?"
+   * (secondary_employment_confirmed_at is set). An older Ja that is not confirmed may have meant a main
+   * employment only and has to be reconfirmed before submission; Nein never needs it.
+   */
+  secondaryEmploymentConfirmed: boolean;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
   secondaryEmployerName: string | null;
@@ -383,7 +389,7 @@ export async function loadEmploymentDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_type, secondary_employment_other, secondary_employer_name, apprenticeship_company_name, current_employer_name, current_employment_type, had_temp_agency_employment_18m, prior_agency_employer_name, prior_agency_from, prior_agency_to, prior_agency_client_name, had_short_term_employment_this_year, short_term_employment_days, short_term_employment_year",
+      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_confirmed_at, secondary_employment_type, secondary_employment_other, secondary_employer_name, apprenticeship_company_name, current_employer_name, current_employment_type, had_temp_agency_employment_18m, prior_agency_employer_name, prior_agency_from, prior_agency_to, prior_agency_client_name, had_short_term_employment_this_year, short_term_employment_days, short_term_employment_year",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -407,6 +413,7 @@ export async function loadEmploymentDraft(
     weeklyHours: data.weekly_hours === null ? null : String(data.weekly_hours),
     employmentPriority: data.employment_priority,
     hasSecondaryEmployment: data.has_secondary_employment,
+    secondaryEmploymentConfirmed: data.secondary_employment_confirmed_at !== null,
     secondaryEmploymentType: data.secondary_employment_type,
     secondaryEmploymentOther: data.secondary_employment_other,
     secondaryEmployerName: data.secondary_employer_name,
@@ -481,6 +488,9 @@ export async function saveEmployment(
     p_short_term_employment_days: payload.shortTermEmploymentDays,
     p_short_term_employment_year: payload.shortTermEmploymentYear,
     p_secondary_employer_name: payload.secondaryEmployerName,
+    // The Employment step only reaches this call with an explicit Ja/Nein for the revised question (the
+    // schema refuses an empty answer, and an unconfirmed old Ja is shown blank), so this save confirms it.
+    p_secondary_question_confirmed: true,
   });
 
   if (error) {

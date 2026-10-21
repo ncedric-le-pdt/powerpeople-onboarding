@@ -42,6 +42,7 @@ import { maskTrailing4 } from "@/lib/utils/masking";
 import { effectiveBankFacts, resolveBankView } from "@/lib/bank/resolve";
 import { reviewedBankFingerprints, type ReviewedBankFingerprints } from "@/lib/applicants/review-fingerprint";
 import { ensureBankIdentification } from "@/lib/bank/ensure-identification";
+import { findApplicationGateRefusal } from "@/lib/applicants/submission-guard";
 import { bankNameLabel, bicLabel } from "@/lib/bank/types";
 
 const GENERIC_ERROR_MESSAGE =
@@ -686,6 +687,16 @@ export async function submitApplicantOnboarding(
   evidence: SubmissionFormEvidence,
 ): Promise<SubmitApplicantOnboardingResult> {
   const supabase = createAdminClient();
+
+  // The questionnaire rules (Steuer-ID question answered, Nebenbeschäftigung reconfirmed, ...) hold from the
+  // moment this application is live, whether or not the matching database gate is active yet. Nothing is written.
+  const refusal = await findApplicationGateRefusal(applicantId);
+  if (refusal === "tax_question") {
+    return { success: false, error: TAX_QUESTION_NEED_ATTENTION_MESSAGE, code: "tax_question_need_attention" };
+  }
+  if (refusal === "employment") {
+    return { success: false, error: EMPLOYMENT_NEEDS_ATTENTION_MESSAGE, code: "employment_needs_attention" };
+  }
 
   await ensureBankIdentification(applicantId);
 

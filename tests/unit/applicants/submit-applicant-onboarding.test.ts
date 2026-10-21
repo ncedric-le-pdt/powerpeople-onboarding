@@ -15,6 +15,10 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 vi.mock("@/lib/applicants/profile-service", () => ({}));
+
+// The application-side gate has its own tests (submission-guard.test.ts); here it never refuses.
+const { guardMock } = vi.hoisted(() => ({ guardMock: vi.fn() }));
+vi.mock("@/lib/applicants/submission-guard", () => ({ findApplicationGateRefusal: guardMock }));
 vi.mock("@/lib/applicants/document-service", () => ({}));
 
 const { ensureMock, callOrder } = vi.hoisted(() => ({ ensureMock: vi.fn(), callOrder: [] as string[] }));
@@ -54,6 +58,8 @@ beforeEach(() => {
   selectMock.mockReset();
   ensureMock.mockReset();
   ensureMock.mockResolvedValue(undefined);
+  guardMock.mockReset();
+  guardMock.mockResolvedValue(null);
   callOrder.length = 0;
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -227,5 +233,24 @@ describe("submitApplicantOnboarding — P0008 employment gate (T6)", () => {
       status: "submitted",
       submittedAt: "2026-10-06T10:00:00Z",
     });
+  });
+});
+
+describe("submitApplicantOnboarding — application-side gates (independent of the database gate activation)", () => {
+  test.each([
+    ["tax_question", TAX_QUESTION_NEED_ATTENTION_MESSAGE, "tax_question_need_attention"],
+    ["employment", EMPLOYMENT_NEEDS_ATTENTION_MESSAGE, "employment_needs_attention"],
+  ])("a %s refusal stops the submission before anything is written or sent to the database", async (refusal, message, code) => {
+    guardMock.mockResolvedValue(refusal);
+    expect(await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).toEqual({ success: false, error: message, code });
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(ensureMock).not.toHaveBeenCalled();
+  });
+
+  test("no refusal: the database RPC runs as before", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: null });
+    selectMock.mockResolvedValue({ data: { status: "submitted", submitted_at: "2026-10-06T10:00:00Z" }, error: null });
+    await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE);
+    expect(rpcMock).toHaveBeenCalledTimes(1);
   });
 });

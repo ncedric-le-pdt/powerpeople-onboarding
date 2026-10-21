@@ -24,6 +24,8 @@ export type StoredEmploymentAnswers = {
   otherCurrentStatus: string | null;
   desiredStartDate: string | null;
   hasSecondaryEmployment: boolean | null;
+  /** The revised question ("Üben Sie aktuell eine Nebenbeschäftigung aus?") was answered; see EmploymentDraft. */
+  secondaryEmploymentConfirmed: boolean;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
   secondaryEmployerName: string | null;
@@ -73,6 +75,9 @@ export function isEmploymentAnswersComplete(
     return false;
   }
   if (answers.hasSecondaryEmployment === null) return false;
+  // Reconfirmation (twin of internal_employment_answers_complete): an older Ja was given for a question that
+  // also covered a main employment; it only counts once the revised question was answered. Nein never needs it.
+  if (answers.hasSecondaryEmployment && !answers.secondaryEmploymentConfirmed) return false;
   if (answers.hasSecondaryEmployment && answers.secondaryEmploymentType === null) return false;
   if (answers.secondaryEmploymentType === "other" && isBlank(answers.secondaryEmploymentOther)) {
     return false;
@@ -131,6 +136,14 @@ export function isEmploymentAnswersComplete(
 }
 
 /**
+ * A stored Ja exists from before the question was reworded to "Üben Sie aktuell eine Nebenbeschäftigung
+ * aus?". It is kept as stored but is NOT prefilled: the applicant answers the revised question explicitly.
+ */
+export function isSecondaryReconfirmationNeeded(answers: StoredEmploymentAnswers): boolean {
+  return answers.hasSecondaryEmployment === true && !answers.secondaryEmploymentConfirmed;
+}
+
+/**
  * A short-term answer exists but was given for a different calendar year
  * (typically: answered in December, resumed in January). It must be
  * answered again — never silently carried over to the new year.
@@ -183,7 +196,10 @@ function booleanToYesNo(value: boolean | null): string {
 /**
  * Stored answers -> Employment form defaults (resume/edit). A short-term
  * answer from another calendar year is NOT prefilled (neither Ja/Nein nor
- * the days), so the applicant has to answer explicitly for `year`.
+ * the days), so the applicant has to answer explicitly for `year`. An
+ * unconfirmed older Nebenbeschäftigung "Ja" is not prefilled either (the type
+ * and employer entered with it are in the defaults, but the form clears them while the block is hidden), so the
+ * applicant has to choose again and, for Ja, enter the details afresh.
  */
 export function toEmploymentFormValues(
   answers: StoredEmploymentAnswers | null,
@@ -195,7 +211,10 @@ export function toEmploymentFormValues(
     currentStatus: answers?.currentStatus ?? "",
     otherCurrentStatus: answers?.otherCurrentStatus ?? "",
     desiredStartDate: answers?.desiredStartDate ?? "",
-    hasSecondaryEmployment: booleanToYesNo(answers?.hasSecondaryEmployment ?? null),
+    hasSecondaryEmployment:
+      answers !== null && isSecondaryReconfirmationNeeded(answers)
+        ? ""
+        : booleanToYesNo(answers?.hasSecondaryEmployment ?? null),
     secondaryEmploymentType: answers?.secondaryEmploymentType ?? "",
     secondaryEmploymentOther: answers?.secondaryEmploymentOther ?? "",
     secondaryEmployerName: answers?.secondaryEmployerName ?? "",

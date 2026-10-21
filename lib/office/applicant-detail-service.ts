@@ -72,6 +72,8 @@ export type OfficeApplicantDetail = {
   weeklyHours: string | null;
   employmentPriority: string | null;
   hasSecondaryEmployment: boolean | null;
+  /** NULL = a stored Ja was given for the earlier, broader question (see displaySecondaryEmployment). */
+  secondaryEmploymentConfirmedAt: string | null;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
   secondaryEmployerName: string | null;
@@ -174,6 +176,7 @@ type OfficeGetApplicantDetailRpcRow = {
   weekly_hours: number | string | null;
   employment_priority: string | null;
   has_secondary_employment: boolean | null;
+  secondary_employment_confirmed_at: string | null;
   secondary_employment_type: string | null;
   secondary_employment_other: string | null;
   secondary_employer_name: string | null;
@@ -275,6 +278,7 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     weeklyHours: row.weekly_hours === null ? null : String(row.weekly_hours),
     employmentPriority: row.employment_priority,
     hasSecondaryEmployment: row.has_secondary_employment,
+    secondaryEmploymentConfirmedAt: row.secondary_employment_confirmed_at,
     secondaryEmploymentType: row.secondary_employment_type,
     secondaryEmploymentOther: row.secondary_employment_other,
     secondaryEmployerName: row.secondary_employer_name,

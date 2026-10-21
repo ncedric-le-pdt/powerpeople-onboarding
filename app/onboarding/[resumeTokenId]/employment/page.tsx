@@ -11,6 +11,7 @@ import {
 import { certificateDocumentTypeForStatus } from "@/lib/onboarding/document-requirements";
 import {
   isPriorAgencyOutsideWindow,
+  isSecondaryReconfirmationNeeded,
   isShortTermAnswerStale,
   toEmploymentFormValues,
 } from "@/lib/onboarding/employment-answers";
@@ -74,6 +75,7 @@ export default async function EmploymentPage({
   // for dateContext.year, with a notice explaining why.
   const initialValues = toEmploymentFormValues(draft, dateContext.year);
   const shortTermAnswerStale = draft ? isShortTermAnswerStale(draft, dateContext.year) : false;
+  const secondaryReconfirmationNeeded = draft ? isSecondaryReconfirmationNeeded(draft) : false;
   const priorAgencyOutsideWindow = draft
     ? isPriorAgencyOutsideWindow(draft, dateContext.today)
     : false;
@@ -145,6 +147,7 @@ export default async function EmploymentPage({
         initialValues={initialValues}
         dateContext={dateContext}
         shortTermAnswerStale={shortTermAnswerStale}
+        secondaryReconfirmationNeeded={secondaryReconfirmationNeeded}
         priorAgencyOutsideWindow={priorAgencyOutsideWindow}
         certificateRequirement={certificateRequirement}
         certificateDocuments={certificateDocuments}

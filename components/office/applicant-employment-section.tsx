@@ -3,6 +3,7 @@ import { DetailSection } from "@/components/office/detail-section";
 import { DetailRow } from "@/components/office/detail-row";
 import {
   displayBoolean,
+  displaySecondaryEmployment,
   displayValue,
   formatCurrentEmploymentTypeLabel,
   formatDetailCurrentStatusLabel,
@@ -72,7 +73,10 @@ export function ApplicantEmploymentSection({ detail, headerAction }: ApplicantEm
       {detail.currentStatus === "apprentice" && (
         <DetailRow label="Ausbildungsbetrieb" value={displayValue(detail.apprenticeshipCompanyName)} />
       )}
-      <DetailRow label="Aktuelle Nebenbeschäftigung" value={displayBoolean(detail.hasSecondaryEmployment)} />
+      <DetailRow
+        label="Aktuelle Nebenbeschäftigung"
+        value={displaySecondaryEmployment(detail.hasSecondaryEmployment, detail.secondaryEmploymentConfirmedAt)}
+      />
       {detail.hasSecondaryEmployment === true && (
         <DetailRow
           label="Art der Nebenbeschäftigung"

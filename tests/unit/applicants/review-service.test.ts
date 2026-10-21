@@ -153,6 +153,7 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
   const t2Complete = {
     currentStatus: "employed",
     hasSecondaryEmployment: false,
+    secondaryEmploymentConfirmed: true,
     currentEmployerName: "Beispiel GmbH",
     currentEmploymentType: "part_time",
     hadTempAgencyEmployment18m: false,
@@ -255,6 +256,21 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
 
     const no = await employment({ ...t2Complete, hasSecondaryEmployment: false, secondaryEmployerName: "stale" });
     expect(no.rows.map((row) => row.label)).not.toContain("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)");
+  });
+
+  test("an old Nebenbeschäftigung Ja without confirmation needs attention (the stored answer is shown unchanged); Nein does not", async () => {
+    const old = await employment({
+      ...t2Complete,
+      hasSecondaryEmployment: true,
+      secondaryEmploymentConfirmed: false,
+      secondaryEmploymentType: "mini_job",
+      secondaryEmployerName: "Neben GmbH",
+    });
+    expect(old.review.employmentNeedsAttention).toBe(true);
+    expect(old.rows).toContainEqual({ label: "Aktuelle Nebenbeschäftigung", value: "Ja" });
+
+    const nein = await employment({ ...t2Complete, hasSecondaryEmployment: false, secondaryEmploymentConfirmed: false });
+    expect(nein.review.employmentNeedsAttention).toBe(false);
   });
 
   test("an in-progress applicant with a typed Nebenbeschäftigung and no employer name needs attention", async () => {

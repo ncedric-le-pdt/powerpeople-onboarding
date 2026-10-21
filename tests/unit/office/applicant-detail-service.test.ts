@@ -59,6 +59,7 @@ const FULL_DETAIL_ROW = {
   weekly_hours: "40",
   employment_priority: "primary",
   has_secondary_employment: false,
+  secondary_employment_confirmed_at: "2026-11-05T09:00:00+00:00",
   secondary_employment_type: null,
   secondary_employment_other: null,
   apprenticeship_company_name: null,
@@ -267,6 +268,7 @@ describe("getOfficeApplicantDetail", () => {
     if (result.status !== "found") throw new Error("expected found");
     expect(result.detail.taxId).toBe("12345678901");
     expect(result.detail.taxIdProvidedToOtherEmployer).toBe(false);
+    expect(result.detail.secondaryEmploymentConfirmedAt).toBe("2026-11-05T09:00:00+00:00");
   });
 
   test("a null IBAN/Steuer-ID stays null, not an error", async () => {

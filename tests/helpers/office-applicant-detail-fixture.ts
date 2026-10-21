@@ -42,6 +42,7 @@ export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDet
     weeklyHours: "40",
     employmentPriority: "primary",
     hasSecondaryEmployment: false,
+    secondaryEmploymentConfirmedAt: "2026-11-05T09:00:00+00:00",
     secondaryEmploymentType: null,
     secondaryEmploymentOther: null,
     secondaryEmployerName: null,

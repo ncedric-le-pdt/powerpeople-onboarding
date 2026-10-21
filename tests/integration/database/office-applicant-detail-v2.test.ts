@@ -117,7 +117,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_get_applicant_detail_v2", {
     for (const key of Object.keys(old)) {
       expect(next[key], key).toEqual(old[key]);
     }
-    expect(Object.keys(next).length).toBe(Object.keys(old).length + 11);
+    // +11 employment columns (T1) +2: the Steuer-ID follow-up answer and the Nebenbeschäftigung confirmation marker.
+    expect(Object.keys(next).length).toBe(Object.keys(old).length + 13);
     expect(next.current_status).toBe("working_student");
   });
 

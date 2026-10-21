@@ -197,6 +197,9 @@ export type EmploymentV2Overrides = EmploymentOverrides &
     hadShortTermEmploymentThisYear: boolean | null;
     shortTermEmploymentDays: number | null;
     shortTermEmploymentYear: number | null;
+    // The new application states that the applicant answered the revised Nebenbeschäftigung question; the
+    // default (true) is what the current application sends. null = an older application build (parameter omitted).
+    secondaryQuestionConfirmed: boolean | null;
   }>;
 
 const DEFAULT_EMPLOYMENT_V2 = {
@@ -211,6 +214,7 @@ const DEFAULT_EMPLOYMENT_V2 = {
   shortTermEmploymentDays: null as number | null,
   // Resolved at call time (the current Berlin calendar year), never frozen.
   shortTermEmploymentYear: undefined as number | null | undefined,
+  secondaryQuestionConfirmed: true as boolean | null,
 };
 
 /** update_employment_v2 with valid defaults (Hauptbeschäftigung, Vollzeit, no prior agency, no short-term). */
@@ -248,6 +252,7 @@ export async function saveValidEmploymentV2(
     p_short_term_employment_days: values.shortTermEmploymentDays,
     p_short_term_employment_year: year,
     p_secondary_employer_name: secondaryEmployerName,
+    p_secondary_question_confirmed: values.secondaryQuestionConfirmed,
   });
 }
 

@@ -52,6 +52,9 @@ type EmploymentFormProps = {
   // T2: a saved short-term answer belonged to another calendar year and
   // was therefore not prefilled.
   shortTermAnswerStale: boolean;
+  // A stored Nebenbeschäftigung "Ja" from before the question was reworded: it is not prefilled and has to be
+  // answered again ("Üben Sie aktuell eine Nebenbeschäftigung aus?").
+  secondaryReconfirmationNeeded: boolean;
   // T2: a saved Vorbeschäftigung "Ja" period no longer overlaps the
   // rolling 18-month window.
   priorAgencyOutsideWindow: boolean;
@@ -94,6 +97,7 @@ export function EmploymentForm({
   initialValues,
   dateContext,
   shortTermAnswerStale,
+  secondaryReconfirmationNeeded,
   priorAgencyOutsideWindow,
   certificateRequirement,
   certificateDocuments,
@@ -521,6 +525,13 @@ export function EmploymentForm({
       <p className="-mt-3 text-sm text-brand-muted">
         Eine zusätzliche Beschäftigung, die Sie derzeit neben Ihrer aktuellen Tätigkeit ausüben.
       </p>
+
+      {secondaryReconfirmationNeeded && hasSecondaryEmployment === "" && (
+        <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Wir haben diese Frage präzisiert. Bitte beantworten Sie sie neu: Gemeint ist nur eine
+          zusätzliche Beschäftigung neben Ihrer aktuellen Tätigkeit, nicht Ihre Haupttätigkeit.
+        </p>
+      )}
 
       <Controller
         control={control}

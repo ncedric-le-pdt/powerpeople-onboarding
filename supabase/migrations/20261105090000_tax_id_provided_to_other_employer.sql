@@ -1,41 +1,53 @@
--- Steuer-ID follow-up question: "Haben Sie Ihre Steueridentifikationsnummer bei einem anderen
--- Arbeitgeber abgegeben und werden darüber abgerechnet?" (Ja/Nein).
+-- Questionnaire update, step 1 of 2: SCHEMA AND APPLICATION COMPATIBILITY (no submission gate).
 --
--- Stored in applicant_profiles.tax_id_provided_to_other_employer (nullable boolean):
---   true / false  the applicant's explicit answer
---   NULL          never answered - every historical row, and any draft that has not reached the
---                 answer yet. NULL is never read as Nein and no row is backfilled.
--- There is no Zvoove destination for this field; it is PowerPeople data only.
+-- 1) Steuer-ID follow-up question: "Haben Sie Ihre Steueridentifikationsnummer bei einem anderen
+--    Arbeitgeber abgegeben und werden darüber abgerechnet?" (Ja/Nein), stored in
+--    applicant_profiles.tax_id_provided_to_other_employer (nullable boolean):
+--      true / false  the applicant's explicit answer
+--      NULL          never answered - every historical row, and any draft that has not reached the
+--                    answer yet. NULL is never read as Nein and no row is backfilled.
+--    No Zvoove destination; PowerPeople data only.
+-- 2) Nebenbeschäftigung reconfirmation: the question changed from "Sind Sie bereits beschäftigt oder
+--    üben Sie eine weitere Nebenbeschäftigung aus?" to "Üben Sie aktuell eine Nebenbeschäftigung aus?".
+--    An older Ja may have meant a main employment only. applicant_profiles.secondary_employment_confirmed_at
+--    (nullable timestamptz) is set ONLY when an application states that the applicant answered the revised
+--    question (update_employment_v2's new parameter) or when a staff member explicitly changes the answer.
+--    It is NULL for every existing row (no backfill, no existing answer is changed). Nein is not
+--    reconfirmed. Submitted records are untouched.
 --
--- Every function below starts from its CURRENT live definition (the whole migration chain applied
--- to a fresh database), not from the migration that first created it:
---   update_bank_details              gains an optional trailing parameter, so the argument list
---                                    changes: the 10-argument function is DROPPED and the new one
---                                    CREATED (CREATE OR REPLACE would leave the old one callable
---                                    next to it). An omitted answer keeps the stored one, so an
---                                    in-flight older application build neither fails nor erases it.
---   office_get_applicant_detail_v2   one more RETURNS TABLE column -> DROP + CREATE.
---   lohn_get_applicant_profile       one more RETURNS TABLE column -> DROP + CREATE.
---   internal_staff_section_keys      the 'tax' section now has two keys.
---   staff_update_applicant_profile   same signature: saves both 'tax' fields, rejects a blanked answer.
---   internal_submit_applicant_onboarding
---                                    same signature: a first submission needs an explicit answer
---                                    (P0004, hint tax_id_other_employer_missing). The idempotent
---                                    'submitted' replay returns before the check, so historical
---                                    submitted applicants are never re-evaluated.
--- Forward-only; nothing is rewritten, backfilled or deleted.
+-- This migration is deliberately compatible with the PREVIOUS application version, so it can be applied
+-- first and the application deployed afterwards; nothing here can make an old application fail or
+-- block a submission:
+--   update_bank_details          gains an optional trailing parameter (DROP + CREATE, because the argument
+--                                list changes). An omitted answer keeps the stored one.
+--   update_employment_v2         gains an optional trailing parameter (DROP + CREATE). Omitted = the save
+--                                does NOT confirm and clears the marker (the old application asked the old
+--                                wording), so an unrelated or older save can never confirm an old Ja.
+--   update_employment            same signature; clears the marker (it cannot carry a confirmation).
+--   office_get_applicant_detail_v2, lohn_get_applicant_profile
+--                                return the tax answer and the marker (RETURNS TABLE changes -> DROP + CREATE).
+--   internal_staff_section_keys / staff_update_applicant_profile
+--                                the 'tax' section gains the answer key, but the key is OPTIONAL: an older
+--                                application that only sends tax_id keeps working and the stored answer is kept.
+--                                A staff change of the Nebenbeschäftigung answer sets the marker.
+-- The SUBMISSION GATES (unanswered tax question, unconfirmed old Ja) are NOT part of this migration; they are
+-- activated by the separate migration 20261105110000_questionnaire_submit_gates.sql, after the application that
+-- asks the questions is live. Forward-only; nothing is rewritten, backfilled or deleted.
 
--- 1) Column. Column-level SELECT for the server only (service_role has no table-level SELECT);
+-- 1) Columns. Column-level SELECT for the server only (service_role has no table-level SELECT);
 -- anon/authenticated hold nothing on this table.
 revoke all on table public.applicant_profiles from anon, authenticated;
 
 alter table public.applicant_profiles
-  add column tax_id_provided_to_other_employer boolean;
+  add column tax_id_provided_to_other_employer boolean,
+  add column secondary_employment_confirmed_at timestamp with time zone;
 
 comment on column public.applicant_profiles.tax_id_provided_to_other_employer is
   'Applicant answer to: has the Steuer-ID been given to another employer who runs the payroll with it. true = Ja, false = Nein, NULL = not answered (historical rows and unfinished drafts; never Nein). Not exported to Zvoove.';
+comment on column public.applicant_profiles.secondary_employment_confirmed_at is
+  'When the applicant (or a staff member) explicitly answered the revised question "Üben Sie aktuell eine Nebenbeschäftigung aus?". NULL = never answered in that wording (every row saved before it): a stored has_secondary_employment = true may then have meant a main employment. Never backfilled, never set by an unrelated save.';
 
-grant select (tax_id_provided_to_other_employer) on public.applicant_profiles to service_role;
+grant select (tax_id_provided_to_other_employer, secondary_employment_confirmed_at) on public.applicant_profiles to service_role;
 
 -- 2) update_bank_details (signature changes: DROP + CREATE, privileges restated)
 drop function public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text);
@@ -118,11 +130,11 @@ revoke all on function public.update_bank_details(uuid, text, text, text, text, 
 revoke all on function public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text, boolean) from authenticated;
 grant execute on function public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text, boolean) to service_role;
 
--- 3) office_get_applicant_detail_v2 (RETURNS TABLE changes: DROP + CREATE)
+-- 3) Read models (RETURNS TABLE changes: DROP + CREATE)
 drop function public.office_get_applicant_detail_v2(uuid, public.branch_enum);
 
 create function public.office_get_applicant_detail_v2(p_applicant_id uuid, p_office_branch branch_enum DEFAULT NULL::branch_enum)
- RETURNS TABLE(applicant_id uuid, status applicant_status_enum, current_step integer, last_activity_at timestamp with time zone, created_at timestamp with time zone, submitted_at timestamp with time zone, completed_at timestamp with time zone, first_name text, last_name text, date_of_birth date, place_of_birth text, country_of_birth text, nationality text, gender text, salutation text, marital_status text, email text, contact_phone text, street text, house_number text, address_addition text, postal_code text, city text, country text, current_status current_status_enum, other_current_status text, preferred_employment_type employment_type_enum, desired_start_date date, weekly_hours numeric, employment_priority employment_priority_enum, has_secondary_employment boolean, secondary_employment_type secondary_employment_type_enum, secondary_employment_other text, secondary_employer_name text, apprenticeship_company_name text, current_employer_name text, current_employment_type current_employment_type_enum, had_temp_agency_employment_18m boolean, prior_agency_employer_name text, prior_agency_from date, prior_agency_to date, prior_agency_client_name text, had_short_term_employment_this_year boolean, short_term_employment_days integer, short_term_employment_year integer, account_holder text, iban text, tax_id text, tax_id_provided_to_other_employer boolean, social_security_number text, insurance_type insurance_type_enum, insurance_status insurance_status_enum, provider_name text, is_eu_citizen boolean, residence_permit_valid_until date, work_permit_valid_until date, information_correct boolean, privacy_notice_acknowledged boolean, document_authenticity_confirmed boolean, privacy_notice_version text, declarations_confirmed_at timestamp with time zone)
+ RETURNS TABLE(applicant_id uuid, status applicant_status_enum, current_step integer, last_activity_at timestamp with time zone, created_at timestamp with time zone, submitted_at timestamp with time zone, completed_at timestamp with time zone, first_name text, last_name text, date_of_birth date, place_of_birth text, country_of_birth text, nationality text, gender text, salutation text, marital_status text, email text, contact_phone text, street text, house_number text, address_addition text, postal_code text, city text, country text, current_status current_status_enum, other_current_status text, preferred_employment_type employment_type_enum, desired_start_date date, weekly_hours numeric, employment_priority employment_priority_enum, has_secondary_employment boolean, secondary_employment_type secondary_employment_type_enum, secondary_employment_other text, secondary_employer_name text, secondary_employment_confirmed_at timestamp with time zone, apprenticeship_company_name text, current_employer_name text, current_employment_type current_employment_type_enum, had_temp_agency_employment_18m boolean, prior_agency_employer_name text, prior_agency_from date, prior_agency_to date, prior_agency_client_name text, had_short_term_employment_this_year boolean, short_term_employment_days integer, short_term_employment_year integer, account_holder text, iban text, tax_id text, tax_id_provided_to_other_employer boolean, social_security_number text, insurance_type insurance_type_enum, insurance_status insurance_status_enum, provider_name text, is_eu_citizen boolean, residence_permit_valid_until date, work_permit_valid_until date, information_correct boolean, privacy_notice_acknowledged boolean, document_authenticity_confirmed boolean, privacy_notice_version text, declarations_confirmed_at timestamp with time zone)
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
@@ -182,6 +194,7 @@ begin
     p.secondary_employment_type,
     p.secondary_employment_other,
     p.secondary_employer_name,
+    p.secondary_employment_confirmed_at,
     p.apprenticeship_company_name,
     p.current_employer_name,
     p.current_employment_type,
@@ -223,11 +236,10 @@ revoke all on function public.office_get_applicant_detail_v2(uuid, public.branch
 revoke all on function public.office_get_applicant_detail_v2(uuid, public.branch_enum) from authenticated;
 grant execute on function public.office_get_applicant_detail_v2(uuid, public.branch_enum) to service_role;
 
--- 4) lohn_get_applicant_profile (RETURNS TABLE changes: DROP + CREATE)
 drop function public.lohn_get_applicant_profile(uuid, uuid);
 
 create function public.lohn_get_applicant_profile(p_lohn_user_id uuid, p_applicant_id uuid)
- RETURNS TABLE(applicant_id uuid, is_eu_citizen boolean, residence_permit_valid_until date, work_permit_valid_until date, current_status current_status_enum, other_current_status text, apprenticeship_company_name text, current_employer_name text, current_employment_type current_employment_type_enum, desired_start_date date, has_secondary_employment boolean, secondary_employment_type secondary_employment_type_enum, secondary_employment_other text, secondary_employer_name text, had_temp_agency_employment_18m boolean, prior_agency_employer_name text, prior_agency_from date, prior_agency_to date, prior_agency_client_name text, had_short_term_employment_this_year boolean, short_term_employment_days integer, short_term_employment_year integer, tax_id text, tax_id_provided_to_other_employer boolean, social_security_number text, insurance_type insurance_type_enum, insurance_status insurance_status_enum, provider_name text)
+ RETURNS TABLE(applicant_id uuid, is_eu_citizen boolean, residence_permit_valid_until date, work_permit_valid_until date, current_status current_status_enum, other_current_status text, apprenticeship_company_name text, current_employer_name text, current_employment_type current_employment_type_enum, desired_start_date date, has_secondary_employment boolean, secondary_employment_type secondary_employment_type_enum, secondary_employment_other text, secondary_employer_name text, secondary_employment_confirmed_at timestamp with time zone, had_temp_agency_employment_18m boolean, prior_agency_employer_name text, prior_agency_from date, prior_agency_to date, prior_agency_client_name text, had_short_term_employment_this_year boolean, short_term_employment_days integer, short_term_employment_year integer, tax_id text, tax_id_provided_to_other_employer boolean, social_security_number text, insurance_type insurance_type_enum, insurance_status insurance_status_enum, provider_name text)
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO ''
@@ -263,6 +275,7 @@ begin
     p.secondary_employment_type,
     p.secondary_employment_other,
     p.secondary_employer_name,
+    p.secondary_employment_confirmed_at,
     p.had_temp_agency_employment_18m,
     p.prior_agency_employer_name,
     p.prior_agency_from,
@@ -289,7 +302,320 @@ revoke all on function public.lohn_get_applicant_profile(uuid, uuid) from anon;
 revoke all on function public.lohn_get_applicant_profile(uuid, uuid) from authenticated;
 grant execute on function public.lohn_get_applicant_profile(uuid, uuid) to service_role;
 
--- 5) Staff corrections: the 'tax' section now carries both fields (same signatures; ACLs unchanged)
+-- 4) Employment saves (update_employment_v2: signature changes -> DROP + CREATE)
+drop function public.update_employment_v2(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text, text, text, boolean, text, date, date, text, boolean, integer, integer, text);
+
+create function public.update_employment_v2(p_applicant_id uuid, p_current_status text, p_other_current_status text, p_desired_start_date date, p_has_secondary_employment boolean, p_secondary_employment_type secondary_employment_type_enum, p_secondary_employment_other text, p_apprenticeship_company_name text, p_current_employer_name text, p_current_employment_type text, p_had_temp_agency_employment_18m boolean, p_prior_agency_employer_name text, p_prior_agency_from date, p_prior_agency_to date, p_prior_agency_client_name text, p_had_short_term_employment_this_year boolean, p_short_term_employment_days integer, p_short_term_employment_year integer, p_secondary_employer_name text DEFAULT NULL::text, p_secondary_question_confirmed boolean DEFAULT NULL::boolean)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_today date := public.internal_berlin_today();
+  v_year integer := extract(year from public.internal_berlin_today())::integer;
+  v_window_start date := public.internal_prior_agency_window_start(public.internal_berlin_today());
+  v_employer text := nullif(btrim(p_current_employer_name), '');
+  v_prior_employer text := nullif(btrim(p_prior_agency_employer_name), '');
+  v_prior_client text := nullif(btrim(p_prior_agency_client_name), '');
+  v_secondary_employer text := nullif(btrim(p_secondary_employer_name), '');
+begin
+  -- T6: take the profile row lock BEFORE the in-progress check. A save
+  -- that started before a submission committed then waits here and, once
+  -- the lock is granted, sees the committed 'submitted' status (P0003)
+  -- instead of overwriting the employment data that passed the submission
+  -- gate. Lock order is profile -> applicants (the same as
+  -- submit_applicant_onboarding), so no lock cycle exists.
+  perform 1
+  from public.applicant_profiles
+  where applicant_id = p_applicant_id
+  for update;
+
+  perform public.assert_applicant_in_progress(p_applicant_id);
+
+  -- Existing conditional completeness rules (identical to update_employment).
+  if p_current_status is null
+    or (p_current_status = 'other' and (p_other_current_status is null or btrim(p_other_current_status) = ''))
+    or (p_current_status = 'apprentice' and (p_apprenticeship_company_name is null or btrim(p_apprenticeship_company_name) = ''))
+    or p_has_secondary_employment is null
+    or (p_has_secondary_employment and p_secondary_employment_type is null)
+    or (p_secondary_employment_type = 'other' and (p_secondary_employment_other is null or btrim(p_secondary_employment_other) = ''))
+    -- 'full_time' stays in the enum for historical rows but is no longer
+    -- an accepted answer for a Nebenbeschäftigung.
+    or (p_has_secondary_employment and p_secondary_employment_type = 'full_time')
+  then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  -- Nebenbeschäftigung with a type needs a non-blank employer / training
+  -- company of at most 100 characters. Any value sent while the answer is
+  -- "no" is ignored and cleared below.
+  if p_has_secondary_employment
+    and p_secondary_employment_type is not null
+    and (v_secondary_employer is null or char_length(v_secondary_employer) > 100)
+  then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  -- Hauptbeschäftigung needs employer + Vollzeit/Teilzeit; Werkstudent
+  -- needs the employer. The type of anything else (and of a Werkstudent)
+  -- is ignored and cleared below.
+  if p_current_status = 'employed'
+    and (v_employer is null
+         or p_current_employment_type is null
+         or p_current_employment_type not in ('full_time', 'part_time'))
+  then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  if p_current_status = 'working_student' and v_employer is null then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  if p_current_status in ('employed', 'working_student') and char_length(v_employer) > 100 then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  -- Vorbeschäftigung.
+  if p_had_temp_agency_employment_18m is null then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  if p_had_temp_agency_employment_18m
+    and (v_prior_employer is null
+         or v_prior_client is null
+         or char_length(v_prior_employer) > 100
+         or char_length(v_prior_client) > 100
+         or p_prior_agency_from is null
+         or p_prior_agency_to is null
+         or p_prior_agency_from > p_prior_agency_to
+         or p_prior_agency_to > v_today
+         or p_prior_agency_to < v_window_start)
+  then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  -- Kurzfristige Beschäftigung: the answer (Ja or Nein) must carry the
+  -- current Berlin calendar year; a different year means the caller's view
+  -- is stale (e.g. the form was opened before New Year).
+  if p_had_short_term_employment_this_year is null or p_short_term_employment_year is null then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  if p_short_term_employment_year <> v_year then
+    raise exception 'short-term employment year is not the current year'
+      using errcode = 'P0006', hint = 'year_changed';
+  end if;
+
+  if p_had_short_term_employment_this_year
+    and (p_short_term_employment_days is null
+         or p_short_term_employment_days not between 1 and 366)
+  then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  -- Stale-value clearing: every conditional column is set only when its
+  -- own condition holds and forced to null otherwise.
+  update public.applicant_profiles
+  set
+    current_status = p_current_status::public.current_status_enum,
+    other_current_status = case
+      when p_current_status = 'other' then p_other_current_status
+      else null
+    end,
+    desired_start_date = p_desired_start_date,
+    has_secondary_employment = p_has_secondary_employment,
+    secondary_employment_type = case
+      when p_has_secondary_employment then p_secondary_employment_type
+      else null
+    end,
+    secondary_employment_other = case
+      when p_has_secondary_employment and p_secondary_employment_type = 'other' then p_secondary_employment_other
+      else null
+    end,
+    secondary_employer_name = case
+      when p_has_secondary_employment and p_secondary_employment_type is not null then v_secondary_employer
+      else null
+    end,
+    apprenticeship_company_name = case
+      when p_current_status = 'apprentice' then p_apprenticeship_company_name
+      else null
+    end,
+    current_employer_name = case
+      when p_current_status in ('employed', 'working_student') then v_employer
+      else null
+    end,
+    current_employment_type = case
+      when p_current_status = 'employed' then p_current_employment_type::public.current_employment_type_enum
+      else null
+    end,
+    had_temp_agency_employment_18m = p_had_temp_agency_employment_18m,
+    prior_agency_employer_name = case when p_had_temp_agency_employment_18m then v_prior_employer else null end,
+    prior_agency_from = case when p_had_temp_agency_employment_18m then p_prior_agency_from else null end,
+    prior_agency_to = case when p_had_temp_agency_employment_18m then p_prior_agency_to else null end,
+    prior_agency_client_name = case when p_had_temp_agency_employment_18m then v_prior_client else null end,
+    had_short_term_employment_this_year = p_had_short_term_employment_this_year,
+    short_term_employment_days = case
+      when p_had_short_term_employment_this_year then p_short_term_employment_days
+      else null
+    end,
+    short_term_employment_year = p_short_term_employment_year,
+    -- Nebenbeschäftigung reconfirmation: set ONLY when the caller states that the applicant answered the
+    -- revised question ("Üben Sie aktuell eine Nebenbeschäftigung aus?"). An older application build
+    -- (parameter omitted) can never confirm; its save clears the marker, because it asked the old wording.
+    secondary_employment_confirmed_at = case when p_secondary_question_confirmed is true then now() else null end
+  where public.applicant_profiles.applicant_id = p_applicant_id;
+  -- preferred_employment_type, weekly_hours, and employment_priority
+  -- are deliberately absent from this SET list — their existing stored
+  -- values remain completely untouched.
+
+  if not found then
+    raise exception 'applicant profile not found for %', p_applicant_id
+      using errcode = 'P0002';
+  end if;
+
+  update public.applicants
+  set
+    current_step = greatest(public.applicants.current_step, 4),
+    last_activity_at = now()
+  where public.applicants.id = p_applicant_id;
+
+  if not found then
+    raise exception 'applicant not found for %', p_applicant_id
+      using errcode = 'P0002';
+  end if;
+
+  return p_applicant_id;
+end;
+$function$;
+
+revoke all on function public.update_employment_v2(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text, text, text, boolean, text, date, date, text, boolean, integer, integer, text, boolean) from public;
+revoke all on function public.update_employment_v2(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text, text, text, boolean, text, date, date, text, boolean, integer, integer, text, boolean) from anon;
+revoke all on function public.update_employment_v2(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text, text, text, boolean, text, date, date, text, boolean, integer, integer, text, boolean) from authenticated;
+grant execute on function public.update_employment_v2(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text, text, text, boolean, text, date, date, text, boolean, integer, integer, text, boolean) to service_role;
+
+CREATE OR REPLACE FUNCTION public.update_employment(p_applicant_id uuid, p_current_status text, p_other_current_status text, p_desired_start_date date, p_has_secondary_employment boolean, p_secondary_employment_type secondary_employment_type_enum, p_secondary_employment_other text, p_apprenticeship_company_name text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  -- T6: take the profile row lock BEFORE the in-progress check. A save
+  -- that started before a submission committed then waits here and, once
+  -- the lock is granted, sees the committed 'submitted' status (P0003)
+  -- instead of overwriting the employment data that passed the submission
+  -- gate. Lock order is profile -> applicants (the same as
+  -- submit_applicant_onboarding), so no lock cycle exists.
+  perform 1
+  from public.applicant_profiles
+  where applicant_id = p_applicant_id
+  for update;
+
+  perform public.assert_applicant_in_progress(p_applicant_id);
+
+  -- Conditional completeness validation. Generic P0004 for every
+  -- incompleteness reason; never reveals which condition failed, same
+  -- convention as submit_applicant_onboarding.
+  -- 'working_student' is refused here: this legacy signature cannot carry
+  -- the employer name that status requires (use update_employment_v2).
+  if p_current_status is null
+    or p_current_status = 'working_student'
+    or (p_current_status = 'other' and (p_other_current_status is null or btrim(p_other_current_status) = ''))
+    or (p_current_status = 'apprentice' and (p_apprenticeship_company_name is null or btrim(p_apprenticeship_company_name) = ''))
+    or p_has_secondary_employment is null
+    or (p_has_secondary_employment and p_secondary_employment_type is null)
+    or (p_secondary_employment_type = 'other' and (p_secondary_employment_other is null or btrim(p_secondary_employment_other) = ''))
+    -- 'full_time' stays in the enum for historical rows but is no longer
+    -- an accepted answer for a Nebenbeschäftigung.
+    or (p_has_secondary_employment and p_secondary_employment_type = 'full_time')
+  then
+    raise exception 'employment profile is incomplete'
+      using errcode = 'P0004';
+  end if;
+
+  -- Stale-value clearing happens here too (defense in depth alongside
+  -- toEmploymentPayload's identical client-side nulling): each
+  -- conditional column is only ever set to its supplied value when its
+  -- own condition holds, and forced to null otherwise, regardless of
+  -- what the caller actually passed for it.
+  update public.applicant_profiles
+  set
+    current_status = p_current_status::public.current_status_enum,
+    other_current_status = case
+      when p_current_status = 'other' then p_other_current_status
+      else null
+    end,
+    desired_start_date = p_desired_start_date,
+    has_secondary_employment = p_has_secondary_employment,
+    secondary_employment_confirmed_at = null,
+    secondary_employment_type = case
+      when p_has_secondary_employment then p_secondary_employment_type
+      else null
+    end,
+    secondary_employment_other = case
+      when p_has_secondary_employment and p_secondary_employment_type = 'other' then p_secondary_employment_other
+      else null
+    end,
+    -- Compatibility: this signature never carries the secondary employer,
+    -- so it keeps the stored value while a typed Nebenbeschäftigung stays
+    -- answered and clears it otherwise. The completeness predicate and the
+    -- submission gate stay authoritative for a missing name.
+    secondary_employer_name = case
+      when p_has_secondary_employment and p_secondary_employment_type is not null
+        then public.applicant_profiles.secondary_employer_name
+      else null
+    end,
+    apprenticeship_company_name = case
+      when p_current_status = 'apprentice' then p_apprenticeship_company_name
+      else null
+    end,
+    -- Compatibility (new in this migration): this signature never sends
+    -- the Hauptbeschäftigung employer/type, so an 'employed' save keeps
+    -- what is stored, and any other status clears them.
+    current_employer_name = case
+      when p_current_status = 'employed' then public.applicant_profiles.current_employer_name
+      else null
+    end,
+    current_employment_type = case
+      when p_current_status = 'employed' then public.applicant_profiles.current_employment_type
+      else null
+    end
+  where public.applicant_profiles.applicant_id = p_applicant_id;
+  -- preferred_employment_type, weekly_hours, and employment_priority
+  -- are deliberately absent from this SET list — their existing stored
+  -- values remain completely untouched.
+
+  if not found then
+    raise exception 'applicant profile not found for %', p_applicant_id
+      using errcode = 'P0002';
+  end if;
+
+  update public.applicants
+  set
+    current_step = greatest(public.applicants.current_step, 4),
+    last_activity_at = now()
+  where public.applicants.id = p_applicant_id;
+
+  if not found then
+    raise exception 'applicant not found for %', p_applicant_id
+      using errcode = 'P0002';
+  end if;
+
+  return p_applicant_id;
+end;
+$function$;
+
+-- 5) Staff corrections (same signatures; ACLs unchanged)
 CREATE OR REPLACE FUNCTION public.internal_staff_section_keys(p_section text)
  RETURNS text[]
  LANGUAGE sql
@@ -379,7 +705,9 @@ begin
   ) then
     raise exception 'unknown key' using errcode = 'P0004', hint = 'unknown_key';
   end if;
-  if exists (select 1 from unnest(v_keys) as k where not (p_values ? k)) then
+  -- The Steuer-ID answer key is optional for an older application build that only knows tax_id; when it
+  -- is omitted the stored answer is kept (see the 'tax' branch below).
+  if exists (select 1 from unnest(v_keys) as k where not (p_values ? k) and k <> 'tax_id_provided_to_other_employer') then
     raise exception 'missing key' using errcode = 'P0004', hint = 'missing_key';
   end if;
 
@@ -493,7 +821,9 @@ begin
     );
   elsif p_section = 'tax' then
     v_t := regexp_replace(coalesce(public.internal_staff_json_text(p_values, 'tax_id'), ''), '\s+', '', 'g');
-    v_tax_other := public.internal_staff_json_bool(p_values, 'tax_id_provided_to_other_employer');
+    v_tax_other := case when p_values ? 'tax_id_provided_to_other_employer'
+                        then public.internal_staff_json_bool(p_values, 'tax_id_provided_to_other_employer')
+                        else (v_old ->> 'tax_id_provided_to_other_employer')::boolean end;
     v_new := jsonb_build_object(
       'tax_id', nullif(v_t, ''),
       'tax_id_provided_to_other_employer', v_tax_other
@@ -728,6 +1058,8 @@ begin
       other_current_status = v_new ->> 'other_current_status',
       desired_start_date = v_desired,
       has_secondary_employment = v_has_secondary,
+      -- A staff member who explicitly sets Ja/Nein on the (revised) question confirms it; an unchanged value does not.
+      secondary_employment_confirmed_at = case when 'has_secondary_employment' = any (v_changed) then now() else secondary_employment_confirmed_at end,
       secondary_employment_type = (v_new ->> 'secondary_employment_type')::public.secondary_employment_type_enum,
       secondary_employment_other = v_new ->> 'secondary_employment_other',
       secondary_employer_name = v_new ->> 'secondary_employer_name',
@@ -902,323 +1234,5 @@ begin
   changed_fields := v_changed;
   version := v_version;
   return next;
-end;
-$function$;
-
--- 6) Submit gate (same signature; ACL unchanged)
-CREATE OR REPLACE FUNCTION public.internal_submit_applicant_onboarding(p_applicant_id uuid, p_information_correct boolean, p_privacy_notice_acknowledged boolean, p_document_authenticity_confirmed boolean, p_privacy_notice_version text, p_form_version text, p_catalog_sha256 text, p_session_resume_token_id uuid, p_evidence_level text)
- RETURNS uuid
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  v_status public.applicant_status_enum;
-  v_first_name text;
-  v_last_name text;
-  v_date_of_birth date;
-  v_place_of_birth text;
-  v_country_of_birth text;
-  v_street text;
-  v_house_number text;
-  v_postal_code text;
-  v_city text;
-  v_country text;
-  v_contact_phone text;
-  v_nationality text;
-  v_gender text;
-  v_salutation text;
-  v_marital_status text;
-  v_branch public.branch_enum;
-  v_current_status public.current_status_enum;
-  v_other_current_status text;
-  v_preferred_employment_type public.employment_type_enum;
-  v_desired_start_date date;
-  v_weekly_hours numeric;
-  v_employment_priority public.employment_priority_enum;
-  v_account_holder text;
-  v_iban text;
-  v_tax_id text;
-  v_tax_other boolean;
-  v_insurance_type public.insurance_type_enum;
-  v_insurance_status public.insurance_status_enum;
-  v_provider_name text;
-  v_is_eu_citizen boolean;
-  v_has_active_document boolean;
-  v_trimmed_privacy_notice_version text;
-  v_now timestamptz := now();
-  v_form_version text;
-  v_cat_privacy_version text;
-  v_snapshot jsonb;
-begin
-  -- T6 lock. Serializes this submission against any other submission and
-  -- against every employment save (update_employment_v2 / update_employment
-  -- take the same profile row lock with their UPDATE, profile first and
-  -- applicants second, the same order used here, so no lock cycle). The
-  -- employment gate below therefore reads exactly the row this transaction
-  -- goes on to submit. A missing profile is reported by the existing checks.
-  perform 1
-  from public.applicant_profiles
-  where applicant_id = p_applicant_id
-  for update;
-
-  -- A. Applicant existence/status. Idempotent on 'submitted': return
-  -- immediately, before any further check or write. 'completed'/
-  -- 'archived' are rejected — only 'in_progress' may perform a first
-  -- submission.
-  select status into v_status
-  from public.applicants
-  where id = p_applicant_id;
-
-  if not found then
-    raise exception 'applicant not found for %', p_applicant_id
-      using errcode = 'P0002';
-  end if;
-
-  if v_status = 'submitted' then
-    return p_applicant_id;
-  end if;
-
-  if v_status <> 'in_progress' then
-    raise exception 'applicant is not in progress'
-      using errcode = 'P0003';
-  end if;
-
-  -- B. Applicant-profile existence, loading exactly the stored values
-  -- needed for the completeness checks below. Nothing here trusts
-  -- client input for what's "complete" — only the database row.
-  select
-    first_name, last_name, date_of_birth, place_of_birth, country_of_birth,
-    street, house_number, postal_code, city, country, contact_phone,
-    nationality, gender, salutation, marital_status, branch,
-    current_status, other_current_status, preferred_employment_type,
-    desired_start_date, weekly_hours, employment_priority,
-    account_holder, iban, tax_id, tax_id_provided_to_other_employer,
-    insurance_type, insurance_status, provider_name,
-    is_eu_citizen
-  into
-    v_first_name, v_last_name, v_date_of_birth, v_place_of_birth, v_country_of_birth,
-    v_street, v_house_number, v_postal_code, v_city, v_country, v_contact_phone,
-    v_nationality, v_gender, v_salutation, v_marital_status, v_branch,
-    v_current_status, v_other_current_status, v_preferred_employment_type,
-    v_desired_start_date, v_weekly_hours, v_employment_priority,
-    v_account_holder, v_iban, v_tax_id, v_tax_other,
-    v_insurance_type, v_insurance_status, v_provider_name,
-    v_is_eu_citizen
-  from public.applicant_profiles
-  where applicant_id = p_applicant_id;
-
-  if not found then
-    raise exception 'applicant profile not found for %', p_applicant_id
-      using errcode = 'P0002';
-  end if;
-
-  -- C. Required profile completeness. Generic P0004 for every
-  -- incompleteness reason; never reveals which column.
-  -- preferred_employment_type/weekly_hours/employment_priority/
-  -- desired_start_date are deliberately not checked here — see this
-  -- function's own prior migrations for why. place_of_birth,
-  -- country_of_birth, gender, and marital_status were made required by
-  -- an earlier migration (the Personal Data step's own remaining
-  -- optional fields, made mandatory for the Mannheim pilot); branch is
-  -- newly required here (this migration) — the branch/Standort ticket's
-  -- own requirement that every applicant choose one of the 5 branches
-  -- before completing onboarding.
-  if v_first_name is null or v_last_name is null or v_date_of_birth is null
-    or v_place_of_birth is null or v_country_of_birth is null
-    or v_street is null or v_house_number is null or v_postal_code is null
-    or v_city is null or v_country is null or v_contact_phone is null
-    or v_nationality is null or v_gender is null or v_salutation is null
-    or v_marital_status is null
-    or v_branch is null
-    or v_current_status is null
-    or v_account_holder is null or v_iban is null
-    or v_insurance_type is null or v_insurance_status is null or v_provider_name is null
-    or v_is_eu_citizen is null
-  then
-    raise exception 'applicant profile is incomplete'
-      using errcode = 'P0004';
-  end if;
-
-  -- BANK-01: a present value is not enough. The account holder must contain
-  -- a non-whitespace character and the stored IBAN must be valid (judged in
-  -- normalized form, like the Zvoove export does). Hint bank_details_invalid
-  -- lets the application send the applicant back to the bank step.
-  if v_account_holder !~ '\S'
-    or not public.internal_is_valid_iban(upper(regexp_replace(v_iban, '\s+', '', 'g')))
-  then
-    raise exception 'bank details are invalid'
-      using errcode = 'P0004', hint = 'bank_details_invalid';
-  end if;
-
-  -- Steuer-ID-Zusatzfrage: a first submission needs an explicit Ja or Nein. NULL (never
-  -- answered) is not accepted and is never treated as Nein. Reached only by a genuine first
-  -- submission (the 'submitted' replay returned above), so historical submitted applicants
-  -- keep their NULL. Hint tax_id_other_employer_missing lets the application send the
-  -- applicant back to the bank/tax step.
-  if v_tax_other is null then
-    raise exception 'tax id question is unanswered'
-      using errcode = 'P0004', hint = 'tax_id_other_employer_missing';
-  end if;
-
-  -- Conditional: the stored is_eu_citizen must match what nationality
-  -- currently derives to. A single IS DISTINCT FROM comparison catches
-  -- both an unrecognized nationality (the helper returns null here,
-  -- distinct from the already-confirmed non-null v_is_eu_citizen above)
-  -- and any other drift between the two columns.
-  if public.derive_is_eu_citizen_from_nationality(v_nationality) is distinct from v_is_eu_citizen
-  then
-    raise exception 'applicant profile is incomplete'
-      using errcode = 'P0004';
-  end if;
-
-  -- Conditional: other_current_status only required when
-  -- current_status = 'other' (mirrors employment-schema.ts's
-  -- superRefine exactly).
-  if v_current_status = 'other'
-    and (v_other_current_status is null or btrim(v_other_current_status) = '')
-  then
-    raise exception 'applicant profile is incomplete'
-      using errcode = 'P0004';
-  end if;
-
-  -- T6: authoritative employment gate, evaluated for Berlin TODAY inside
-  -- this transaction on the locked row; nothing here trusts the Review
-  -- page or the client. Reached only by a genuine first submission
-  -- (in_progress): the 'submitted' replay returned above and
-  -- completed/archived were rejected with P0003, so no historical
-  -- applicant is ever evaluated. No write has happened yet.
-  --   employment_incomplete  persisted answers incomplete under the T1
-  --                          contract (incl. a short-term answer for
-  --                          another Berlin calendar year)
-  --   employment_revisit     answers complete, but a saved Ja
-  --                          Vorbeschäftigung period has drifted entirely
-  --                          out of today's rolling 18-month window
-  if not public.internal_employment_answers_complete(p_applicant_id) then
-    raise exception 'employment answers are incomplete'
-      using errcode = 'P0008', hint = 'employment_incomplete';
-  end if;
-
-  if not public.internal_employment_submission_ready_today(p_applicant_id) then
-    raise exception 'employment answers need to be revisited'
-      using errcode = 'P0008', hint = 'employment_revisit';
-  end if;
-
-  -- The former non-EU "both permit booleans required" check is gone —
-  -- residence/work permit uploads (and their expiry dates) are now
-  -- entirely optional, regardless of EU status.
-
-  -- D. Declaration validation. information_correct and
-  -- privacy_notice_acknowledged are always required.
-  -- document_authenticity_confirmed is required only when at least one
-  -- non-superseded uploaded document exists (uploaded, verified, or
-  -- rejected — pending_upload and superseded never count) for an ACTIVE
-  -- document type. Retired document types (public.is_retired_document_
-  -- type) never count: the applicant's Review page no longer lists them,
-  -- so it never asks for this confirmation because of one, and counting
-  -- one here would reject that submission.
-  if p_information_correct is distinct from true
-    or p_privacy_notice_acknowledged is distinct from true
-  then
-    raise exception 'required declarations are not confirmed'
-      using errcode = 'P0004';
-  end if;
-
-  select exists (
-    select 1
-    from public.applicant_documents
-    where applicant_id = p_applicant_id
-      and status in ('uploaded', 'verified', 'rejected')
-      and not public.is_retired_document_type(document_type)
-  ) into v_has_active_document;
-
-  if v_has_active_document and p_document_authenticity_confirmed is distinct from true then
-    raise exception 'document authenticity must be confirmed'
-      using errcode = 'P0004';
-  end if;
-
-  -- E. Privacy version: caller-supplied, never hardcoded here.
-  v_trimmed_privacy_notice_version := btrim(p_privacy_notice_version);
-  if v_trimmed_privacy_notice_version = '' then
-    raise exception 'privacy notice version is required'
-      using errcode = 'P0004';
-  end if;
-
-  -- E2. EIN-01B evidence: the immutable submission snapshot, built from the rows locked above in
-  -- this same transaction. FAIL-CLOSED: any error here aborts the whole submission. Nothing about
-  -- PDF generation, storage or any network call happens here.
-  if p_evidence_level = 'legacy_unconfirmed' then
-    -- The caller (the five-argument entry point) cannot confirm wording or session. It binds to the
-    -- single registry row flagged legacy_bound = the wording of the already-deployed application.
-    -- No such row -> refuse rather than guess.
-    select f.form_version, f.catalog -> 'privacy_notice' ->> 'version'
-      into v_form_version, v_cat_privacy_version
-      from public.onboarding_form_versions f where f.legacy_bound;
-    if not found then
-      raise exception 'legacy submissions are not accepted' using errcode = 'P0004', hint = 'legacy_binding_missing';
-    end if;
-  elsif p_evidence_level = 'confirmed' then
-    -- The strict entry point: the application proves which catalog it rendered (by hash), which
-    -- privacy notice version its wording refers to, and the session that is submitting.
-    select f.form_version, f.catalog -> 'privacy_notice' ->> 'version'
-      into v_form_version, v_cat_privacy_version
-      from public.onboarding_form_versions f
-      where f.form_version = p_form_version and f.catalog_jcs_sha256 = p_catalog_sha256;
-    if not found then
-      raise exception 'catalog not confirmed' using errcode = 'P0004', hint = 'catalog_mismatch';
-    end if;
-    if v_trimmed_privacy_notice_version is distinct from v_cat_privacy_version then
-      raise exception 'privacy notice version mismatch' using errcode = 'P0004', hint = 'privacy_version_mismatch';
-    end if;
-    if p_session_resume_token_id is distinct from
-       (select a.resume_token_id from public.applicants a where a.id = p_applicant_id) then
-      raise exception 'session is no longer current' using errcode = 'P0003', hint = 'session_changed';
-    end if;
-  else
-    raise exception 'unknown evidence level' using errcode = 'P0004', hint = 'evidence_level_unknown';
-  end if;
-
-  v_snapshot := public.internal_build_submission_snapshot(
-    p_applicant_id, v_form_version, v_now,
-    p_information_correct, p_privacy_notice_acknowledged, p_document_authenticity_confirmed,
-    v_trimmed_privacy_notice_version, p_session_resume_token_id, p_evidence_level);
-
-  insert into public.applicant_submissions
-    (applicant_id, submitted_at, snapshot_schema, form_version, privacy_notice_version, evidence_level,
-     snapshot_canonical, snapshot, snapshot_sha256)
-  values
-    (p_applicant_id, v_now, 'submission-snapshot/1', v_form_version, v_trimmed_privacy_notice_version,
-     p_evidence_level, v_snapshot::text, v_snapshot,
-     encode(sha256(convert_to(v_snapshot::text, 'UTF8')), 'hex'));
-
-  -- F. Atomic submission.
-  update public.applicant_profiles
-  set
-    information_correct = true,
-    privacy_notice_acknowledged = true,
-    document_authenticity_confirmed = v_has_active_document,
-    privacy_notice_version = v_trimmed_privacy_notice_version,
-    declarations_confirmed_at = v_now
-  where applicant_id = p_applicant_id;
-
-  update public.applicants
-  set
-    status = 'submitted',
-    submitted_at = v_now,
-    last_activity_at = v_now,
-    current_step = greatest(current_step, 8)
-  where id = p_applicant_id;
-
-  -- G. Start the Office review workflow at exactly this write boundary.
-  -- Ticket UX refinement, Change 5: the initial workflow state is now
-  -- 'new' ("Neu"), not 'submitted'.
-  insert into public.applicant_office_workflow (applicant_id, status)
-  values (p_applicant_id, 'new')
-  on conflict (applicant_id) do nothing;
-
-  insert into public.applicant_workflow_events (applicant_id, from_status, to_status, changed_by, reason)
-  values (p_applicant_id, null, 'new', null, null);
-
-  return p_applicant_id;
 end;
 $function$;

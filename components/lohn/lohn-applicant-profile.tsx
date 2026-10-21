@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import {
   displayBoolean,
+  displaySecondaryEmployment,
   displayValue,
   formatCurrentEmploymentTypeLabel,
   formatDetailCurrentStatusLabel,
@@ -130,7 +131,10 @@ export function LohnApplicantProfileSection({ profile, edit }: LohnApplicantProf
           {status === "apprentice" && (
             <Row label="Ausbildungsbetrieb" value={displayValue(profile.apprenticeshipCompanyName)} />
           )}
-          <Row label="Aktuelle Nebenbeschäftigung" value={displayBoolean(profile.hasSecondaryEmployment)} />
+          <Row
+            label="Aktuelle Nebenbeschäftigung"
+            value={displaySecondaryEmployment(profile.hasSecondaryEmployment, profile.secondaryEmploymentConfirmedAt)}
+          />
           {profile.hasSecondaryEmployment === true && (
             <Row
               label="Art der Nebenbeschäftigung"

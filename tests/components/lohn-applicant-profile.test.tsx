@@ -20,6 +20,7 @@ function profile(overrides: Partial<LohnApplicantProfile> = {}): LohnApplicantPr
     currentEmploymentType: null,
     desiredStartDate: "2026-11-01",
     hasSecondaryEmployment: false,
+    secondaryEmploymentConfirmedAt: "2026-11-05T09:00:00+00:00",
     secondaryEmploymentType: null,
     secondaryEmploymentOther: null,
     secondaryEmployerName: null,
@@ -47,6 +48,7 @@ const HISTORICAL: Partial<LohnApplicantProfile> = {
   currentStatus: null,
   desiredStartDate: null,
   hasSecondaryEmployment: null,
+  secondaryEmploymentConfirmedAt: null,
   currentEmployerName: null,
   currentEmploymentType: null,
   hadTempAgencyEmployment18m: null,
@@ -299,6 +301,16 @@ describe("Beschäftigung", () => {
   });
 
   describe("Nebenbeschäftigung", () => {
+    test("a Ja without confirmation (earlier, broader question) carries the historical indication", () => {
+      render(<LohnApplicantProfileSection profile={profile({ hasSecondaryEmployment: true, secondaryEmploymentConfirmedAt: null, secondaryEmploymentType: "mini_job" })} />);
+      expect(rowValue("Beschäftigung", "Aktuelle Nebenbeschäftigung")).toBe("Ja (frühere Fragestellung, nicht bestätigt)");
+    });
+
+    test("Nein with no marker is a plain Nein", () => {
+      render(<LohnApplicantProfileSection profile={profile({ hasSecondaryEmployment: false, secondaryEmploymentConfirmedAt: null })} />);
+      expect(rowValue("Beschäftigung", "Aktuelle Nebenbeschäftigung")).toBe("Nein");
+    });
+
     test("NULL: Nicht angegeben and stale children suppressed", () => {
       render(
         <LohnApplicantProfileSection

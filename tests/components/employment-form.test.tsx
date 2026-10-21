@@ -86,6 +86,7 @@ function renderForm(
     certificateReadOnly: boolean;
     dateContext: { today: string; year: number };
     shortTermAnswerStale: boolean;
+    secondaryReconfirmationNeeded: boolean;
     priorAgencyOutsideWindow: boolean;
   }> = {},
 ) {
@@ -95,6 +96,7 @@ function renderForm(
       initialValues={overrides.initialValues ?? EMPTY_INITIAL_VALUES}
       dateContext={overrides.dateContext ?? DATE_CONTEXT}
       shortTermAnswerStale={overrides.shortTermAnswerStale ?? false}
+      secondaryReconfirmationNeeded={overrides.secondaryReconfirmationNeeded ?? false}
       priorAgencyOutsideWindow={overrides.priorAgencyOutsideWindow ?? false}
       certificateRequirement={overrides.certificateRequirement ?? null}
       certificateDocuments={[]}
@@ -1399,5 +1401,60 @@ describe("EmploymentForm (T2) — drifted Vorbeschäftigung period requires expl
       expect.objectContaining({ hadTempAgencyEmployment18m: "yes", priorAgencyTo: "2025-03-15" }),
       2026,
     );
+  });
+});
+
+describe("EmploymentForm — Nebenbeschäftigung reconfirmation", () => {
+  const NOTICE = /Wir haben diese Frage präzisiert/;
+  const oldYes = {
+    ...EMPTY_INITIAL_VALUES,
+    currentStatus: "job_seeking",
+    hasSecondaryEmployment: "",
+    secondaryEmploymentType: "mini_job",
+    secondaryEmployerName: "Nebenjob GmbH",
+  };
+
+  test("an old Ja is shown unanswered with a notice, and cannot be saved without an explicit answer", async () => {
+    const user = userEvent.setup();
+    renderForm({ initialValues: oldYes, secondaryReconfirmationNeeded: true });
+
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    expect(secondaryEmploymentSelect()).toHaveValue("");
+    expect(screen.queryByLabelText("Art der bestehenden Beschäftigung", { exact: false })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", SAVE));
+    expect(
+      await screen.findByText("Bitte geben Sie an, ob Sie aktuell eine Nebenbeschäftigung ausüben."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("answering Ja again removes the notice and asks for the type and employer afresh (the hidden fields were cleared)", async () => {
+    const user = userEvent.setup();
+    renderForm({ initialValues: oldYes, secondaryReconfirmationNeeded: true });
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Art der bestehenden Beschäftigung", { exact: false })).toHaveValue("");
+  });
+
+  test("answering Nein saves a plain Nein", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm({ initialValues: oldYes, secondaryReconfirmationNeeded: true });
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
+    await user.click(screen.getByRole("button", SAVE));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction.mock.calls[0][1]).toMatchObject({ hasSecondaryEmployment: "no", secondaryEmploymentType: "", secondaryEmployerName: "" });
+  });
+
+  test("no reconfirmation needed: no notice", () => {
+    renderForm({ initialValues: { ...oldYes, hasSecondaryEmployment: "yes" }, secondaryReconfirmationNeeded: false });
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    expect(secondaryEmploymentSelect()).toHaveValue("yes");
   });
 });
