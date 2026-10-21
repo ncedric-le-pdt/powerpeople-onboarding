@@ -155,12 +155,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-02 bank identification", { ti
       expect(await stored(id)).toMatchObject({ iban: COMMERZBANK_IBAN, ...NONE });
     });
 
-    test("the previous 5-argument signature is replaced by the 10-argument one (named arguments with defaults keep old callers working)", async () => {
+    test("the previous 5-argument signature is replaced by the current one (named arguments with defaults keep old callers working)", async () => {
+      // BANK-02 made it a 10-argument function; the Steuer-ID follow-up question (20261105090000) appended the optional
+      // p_tax_id_provided_to_other_employer boolean, so the current signature has 11 arguments. Neither older signature may remain.
       const { rows } = await pool.query(
         `select to_regprocedure('public.update_bank_details(uuid, text, text, text, text)') as old_signature,
-                to_regprocedure('public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text)') as new_signature`,
+                to_regprocedure('public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text)') as bank_02_signature,
+                to_regprocedure('public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text, boolean)') as new_signature`,
       );
       expect(rows[0].old_signature).toBeNull();
+      expect(rows[0].bank_02_signature).toBeNull();
       expect(rows[0].new_signature).not.toBeNull();
     });
 

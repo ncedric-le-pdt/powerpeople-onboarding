@@ -27,7 +27,8 @@ test.describe("Steuer-ID follow-up question", () => {
     await page.goto(`/onboarding/${applicant.resumeTokenId}/bank-tax`);
     const question = page.getByLabel(QUESTION);
     await expect(question).toHaveValue("");
-    await expect(page.getByText("Bitte wählen")).toBeVisible();
+    // The placeholder is a hidden, disabled <option>: assert that it is the selected one, not that it is visible.
+    expect(await question.evaluate((el) => (el as HTMLSelectElement).selectedOptions[0]?.textContent)).toBe("Bitte wählen");
 
     // The question comes right after the Steuer-ID input.
     const labels = await page.locator("form label").allInnerTexts();
