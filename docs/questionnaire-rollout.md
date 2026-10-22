@@ -34,6 +34,11 @@ There are three intervals. Each is covered differently:
 | B. new app live, stage 2 not yet applied | no | yes | no | **Protected by the application**: `submitApplicantOnboarding` calls `findApplicationGateRefusal` first and refuses an in-progress applicant with an unanswered tax question or an unconfirmed old Ja *before* any database call. The Review page also disables Absenden. |
 | C. stage 2 applied | no | yes | yes | Protected twice (application + database authority). |
 
+The guard **fails closed**: if it cannot read what it needs for an applicant it cannot rule out as already submitted (the status read
+fails or throws, the Supabase client cannot be created, or either draft read fails) it refuses the first submission with the
+generic, retryable error and calls no submission RPC. Only a *verified* submitted/completed/archived status keeps the idempotent
+replay, and a missing applicant is left to the database (P0002).
+
 Interval B is therefore safe by construction – that is the purpose of the application-side check – and stage 2 only adds
 the database as the final authority (and protects against any other caller of the RPC).
 

@@ -691,6 +691,12 @@ export async function submitApplicantOnboarding(
   // The questionnaire rules (Steuer-ID question answered, Nebenbeschäftigung reconfirmed, ...) hold from the
   // moment this application is live, whether or not the matching database gate is active yet. Nothing is written.
   const refusal = await findApplicationGateRefusal(applicantId);
+  if (refusal === "unavailable") {
+    // The guard could not read the stored answers: fail closed. Generic and retryable; nothing is written, no
+    // submission RPC is called, and neither the applicant nor the error detail is logged.
+    console.error("Failed to verify submission preconditions");
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
   if (refusal === "tax_question") {
     return { success: false, error: TAX_QUESTION_NEED_ATTENTION_MESSAGE, code: "tax_question_need_attention" };
   }

@@ -11,21 +11,38 @@ import { berlinToday } from "@/lib/utils/berlin-date";
 // when the gate migration (20261105110000_questionnaire_submit_gates.sql) is activated - see
 // docs/questionnaire-rollout.md. It only ever REFUSES a first submission of an in-progress applicant; it never
 // writes, and it is never applied to submitted/completed/archived applicants (their replay stays idempotent).
+//
+// FAIL CLOSED: when the guard cannot read what it needs to judge an applicant whose status it could not rule out
+// as "already submitted" (the status read fails or throws, the Supabase client cannot be created, or a draft read
+// fails), it answers "unavailable" and the submission is refused with a generic, retryable error before any
+// database call that could submit. It never returns "no refusal" on a failed read.
 
-export type ApplicationGateRefusal = "tax_question" | "employment";
+export type ApplicationGateRefusal = "tax_question" | "employment" | "unavailable";
 
 export async function findApplicationGateRefusal(applicantId: string): Promise<ApplicationGateRefusal | null> {
-  const supabase = createAdminClient();
+  try {
+    const supabase = createAdminClient();
 
-  const { data, error } = await supabase.from("applicants").select("status").eq("id", applicantId).maybeSingle();
-  if (error || !data || data.status !== "in_progress") {
-    // Unknown or no longer in progress: the database decides (it is idempotent for submitted applicants).
+    const { data, error } = await supabase.from("applicants").select("status").eq("id", applicantId).maybeSingle();
+    if (error) return "unavailable";
+
+    // No such applicant: there is nothing to guard and the database refuses it (P0002).
+    if (!data) return null;
+
+    // Verified submitted / completed / archived: the idempotent replay is left exactly as it was.
+    if (data.status !== "in_progress") return null;
+
+    const [bank, employment] = await Promise.all([loadBankDetailsDraft(applicantId), loadEmploymentDraft(applicantId)]);
+
+    // The draft loaders return null when their read fails (or the profile row is missing). For an in-progress
+    // applicant neither may pass unchecked.
+    if (!bank || !employment) return "unavailable";
+
+    if (taxIdQuestionNeedsAttention(bank)) return "tax_question";
+    if (employmentNeedsRevisitToday(employment, berlinToday())) return "employment";
     return null;
+  } catch {
+    // Deliberately no logging of the error object or the applicant id: it could carry personal data.
+    return "unavailable";
   }
-
-  const [bank, employment] = await Promise.all([loadBankDetailsDraft(applicantId), loadEmploymentDraft(applicantId)]);
-
-  if (bank && taxIdQuestionNeedsAttention(bank)) return "tax_question";
-  if (employment && employmentNeedsRevisitToday(employment, berlinToday())) return "employment";
-  return null;
 }

@@ -247,6 +247,30 @@ describe("submitApplicantOnboarding — application-side gates (independent of t
     expect(ensureMock).not.toHaveBeenCalled();
   });
 
+  test("'unavailable' (the guard could not read the stored answers) fails closed: generic retryable error, nothing is sent or logged with applicant data", async () => {
+    guardMock.mockResolvedValue("unavailable");
+    const result = await submitApplicantOnboarding("applicant-with-pii-id", PAYLOAD, EVIDENCE);
+    expect(result).toEqual({ success: false, error: GENERIC });
+    expect(result).not.toHaveProperty("code");
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(ensureMock).not.toHaveBeenCalled();
+    expect(selectMock).not.toHaveBeenCalled();
+    expect(JSON.stringify((console.error as unknown as { mock: { calls: unknown[] } }).mock.calls)).not.toContain("applicant-with-pii-id");
+  });
+
+  test("the database RPC is only reached when the guard answered null", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: null });
+    selectMock.mockResolvedValue({ data: { status: "submitted", submitted_at: "2026-10-06T10:00:00Z" }, error: null });
+    for (const refusal of ["tax_question", "employment", "unavailable"]) {
+      guardMock.mockResolvedValue(refusal);
+      expect((await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).success).toBe(false);
+    }
+    expect(rpcMock).not.toHaveBeenCalled();
+    guardMock.mockResolvedValue(null);
+    expect((await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).success).toBe(true);
+    expect(rpcMock).toHaveBeenCalledTimes(1);
+  });
+
   test("no refusal: the database RPC runs as before", async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
     selectMock.mockResolvedValue({ data: { status: "submitted", submitted_at: "2026-10-06T10:00:00Z" }, error: null });
