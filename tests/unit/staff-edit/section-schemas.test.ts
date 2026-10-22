@@ -54,7 +54,7 @@ const EMPLOYMENT: StaffFormValues = {
 };
 
 const BANK: StaffFormValues = { accountHolder: "Max Mustermann", iban: "DE89 3704 0044 0532 0130 00" };
-const TAX: StaffFormValues = { taxId: "86095742719" };
+const TAX: StaffFormValues = { taxId: "86095742719", taxIdProvidedToOtherEmployer: "no" };
 const INSURANCE: StaffFormValues = {
   socialSecurityNumber: "",
   insuranceType: "gesetzlich",
@@ -126,6 +126,10 @@ describe("validateStaffSection — the canonical applicant validation, reused", 
     expect(errorsOf(validate("bank", { accountHolder: "" }))).toHaveProperty("accountHolder");
     expect(errorsOf(validate("tax", { taxId: "12345678901" }))).toHaveProperty("taxId");
     expect(validate("tax", { taxId: "" }).ok).toBe(true);
+    // Ja and Nein are both valid answers; anything else is refused.
+    expect(validate("tax", { taxIdProvidedToOtherEmployer: "yes" }).ok).toBe(true);
+    expect(validate("tax", { taxIdProvidedToOtherEmployer: "no" }).ok).toBe(true);
+    expect(errorsOf(validate("tax", { taxIdProvidedToOtherEmployer: "maybe" }))).toHaveProperty("taxIdProvidedToOtherEmployer");
     expect(errorsOf(validate("insurance", { socialSecurityNumber: "15070649C104" }))).toHaveProperty("socialSecurityNumber");
     expect(validate("insurance", { socialSecurityNumber: "15070649C103" }).ok).toBe(true);
   });
@@ -341,5 +345,37 @@ describe("validateStaffSection — bank section is never tolerated when invalid 
 
   test("an unrelated section is not affected by legacy-invalid bank values", () => {
     expect(validate("tax", {}, BASE.tax).ok).toBe(true);
+  });
+});
+
+describe("validateStaffSection — Steuer-ID follow-up answer", () => {
+  const HISTORICAL_TAX: StaffFormValues = { taxId: "86095742719", taxIdProvidedToOtherEmployer: "" };
+
+  test("a historical unanswered (NULL) question is tolerated while it stays unchanged", () => {
+    expect(validateStaffSection("tax", HISTORICAL_TAX, HISTORICAL_TAX, CONTEXT).ok).toBe(true);
+    // Correcting only the Steuer-ID does not force an answer.
+    expect(
+      validateStaffSection("tax", { ...HISTORICAL_TAX, taxId: "47036892816" }, HISTORICAL_TAX, CONTEXT).ok,
+    ).toBe(true);
+  });
+
+  test("staff can set Ja or Nein on a historical NULL", () => {
+    for (const answer of ["yes", "no"]) {
+      const result = validateStaffSection("tax", { ...HISTORICAL_TAX, taxIdProvidedToOtherEmployer: answer }, HISTORICAL_TAX, CONTEXT);
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.values.tax_id_provided_to_other_employer).toBe(answer === "yes");
+    }
+  });
+
+  test("an answered question cannot be blanked out again", () => {
+    const stored = { taxId: "86095742719", taxIdProvidedToOtherEmployer: "no" };
+    const result = validateStaffSection("tax", { ...stored, taxIdProvidedToOtherEmployer: "" }, stored, CONTEXT);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.fieldErrors).toHaveProperty("taxIdProvidedToOtherEmployer");
+  });
+
+  test("an unanswered question maps to NULL in the database values, never to false", () => {
+    const result = validateStaffSection("tax", HISTORICAL_TAX, HISTORICAL_TAX, CONTEXT);
+    expect(result.ok && result.values.tax_id_provided_to_other_employer).toBeNull();
   });
 });

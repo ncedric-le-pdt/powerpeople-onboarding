@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   bankDetailsNeedAttention,
+  taxIdQuestionNeedsAttention,
   bankDetailsSchema,
   toBankDetailsPayload,
   type BankDetailsFormValues,
@@ -14,6 +15,7 @@ const basePayload = {
   accountHolder: "Max Mustermann",
   iban: VALID_IBAN,
   taxId: "",
+  taxIdProvidedToOtherEmployer: "yes",
   socialSecurityNumber: "",
 };
 
@@ -169,6 +171,7 @@ describe("bankDetailsSchema — socialSecurityNumber", () => {
       bankDetailsSchema.safeParse({
         ...basePayload,
         taxId: VALID_TAX_ID,
+        taxIdProvidedToOtherEmployer: "yes",
         socialSecurityNumber: "",
       }).success,
     ).toBe(true);
@@ -180,6 +183,7 @@ describe("toBankDetailsPayload", () => {
     accountHolder: "Max Mustermann",
     iban: VALID_IBAN,
     taxId: "",
+    taxIdProvidedToOtherEmployer: "yes",
     socialSecurityNumber: "",
   };
 
@@ -245,5 +249,56 @@ describe("bankDetailsNeedAttention (BANK-01)", () => {
   test("a holder and a valid IBAN (even stored with spaces / lowercase) do not", () => {
     expect(bankDetailsNeedAttention({ accountHolder: "Erika Beispiel", iban: VALID_IBAN })).toBe(false);
     expect(bankDetailsNeedAttention({ accountHolder: "Erika Beispiel", iban: "de89 3704 0044 0532 0130 00" })).toBe(false);
+  });
+});
+
+describe("taxIdProvidedToOtherEmployer (Steuer-ID follow-up question)", () => {
+  const withAnswer = (answer: string, taxId = "") =>
+    bankDetailsSchema.safeParse({ ...basePayload, taxId, taxIdProvidedToOtherEmployer: answer });
+  const MESSAGE = "Bitte geben Sie an, ob Sie Ihre Steuer-ID bei einem anderen Arbeitgeber abgegeben haben.";
+
+  test.each(["yes", "no"])("accepts %s", (answer) => {
+    expect(withAnswer(answer).success).toBe(true);
+  });
+
+  test.each(["", "   ", "maybe", "true", "Ja", "Nein"])("refuses %j with the German message", (answer) => {
+    const result = withAnswer(answer);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toEqual([MESSAGE]);
+    }
+  });
+
+  test("is required whether or not a Steuer-ID was entered", () => {
+    expect(withAnswer("", "").success).toBe(false);
+    expect(withAnswer("", VALID_TAX_ID).success).toBe(false);
+    expect(withAnswer("no", "").success).toBe(true);
+    expect(withAnswer("yes", VALID_TAX_ID).success).toBe(true);
+  });
+
+  test("an invalid Steuer-ID is still refused with its own message, whatever the answer", () => {
+    const result = withAnswer("no", "12345678901");
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toEqual(["Bitte geben Sie eine gültige Steuer-ID ein."]);
+    }
+  });
+
+  test("the payload carries a real boolean: Ja -> true, Nein -> false (never null)", () => {
+    const base = { accountHolder: "Max", iban: VALID_IBAN, taxId: "", socialSecurityNumber: "" };
+    expect(toBankDetailsPayload({ ...base, taxIdProvidedToOtherEmployer: "yes" }).taxIdProvidedToOtherEmployer).toBe(true);
+    expect(toBankDetailsPayload({ ...base, taxIdProvidedToOtherEmployer: "no" }).taxIdProvidedToOtherEmployer).toBe(false);
+  });
+});
+
+describe("taxIdQuestionNeedsAttention", () => {
+  test("only a stored NULL is unanswered; Nein is an answer", () => {
+    expect(taxIdQuestionNeedsAttention({ taxIdProvidedToOtherEmployer: null })).toBe(true);
+    expect(taxIdQuestionNeedsAttention({ taxIdProvidedToOtherEmployer: false })).toBe(false);
+    expect(taxIdQuestionNeedsAttention({ taxIdProvidedToOtherEmployer: true })).toBe(false);
+  });
+
+  test("anything that is not a boolean counts as unanswered, never as Nein", () => {
+    expect(taxIdQuestionNeedsAttention({} as { taxIdProvidedToOtherEmployer: boolean | null })).toBe(true);
   });
 });

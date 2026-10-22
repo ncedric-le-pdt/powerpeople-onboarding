@@ -44,6 +44,8 @@ export type LohnApplicantProfile = {
   currentEmploymentType: LohnCurrentEmploymentType | null;
   desiredStartDate: string | null;
   hasSecondaryEmployment: boolean | null;
+  /** NULL = a stored Ja was given for the earlier, broader question (see displaySecondaryEmployment). */
+  secondaryEmploymentConfirmedAt: string | null;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
   secondaryEmployerName: string | null;
@@ -58,6 +60,8 @@ export type LohnApplicantProfile = {
 
   /** Full value, not masked (approved for authorized Lohn staff). */
   taxId: string | null;
+  /** true = Ja, false = Nein, null = not answered (historical rows; never Nein). */
+  taxIdProvidedToOtherEmployer: boolean | null;
 
   /** Full value, not masked (approved for authorized Lohn staff). */
   socialSecurityNumber: string | null;
@@ -82,6 +86,7 @@ type ProfileRpcRow = {
   current_employment_type: LohnCurrentEmploymentType | null;
   desired_start_date: string | null;
   has_secondary_employment: boolean | null;
+  secondary_employment_confirmed_at: string | null;
   secondary_employment_type: string | null;
   secondary_employment_other: string | null;
   secondary_employer_name: string | null;
@@ -94,6 +99,7 @@ type ProfileRpcRow = {
   short_term_employment_days: number | null;
   short_term_employment_year: number | null;
   tax_id: string | null;
+  tax_id_provided_to_other_employer: boolean | null;
   social_security_number: string | null;
   insurance_type: string | null;
   insurance_status: string | null;
@@ -145,6 +151,7 @@ export async function getLohnApplicantProfile(
       currentEmploymentType: row.current_employment_type,
       desiredStartDate: row.desired_start_date,
       hasSecondaryEmployment: row.has_secondary_employment,
+      secondaryEmploymentConfirmedAt: row.secondary_employment_confirmed_at,
       secondaryEmploymentType: row.secondary_employment_type,
       secondaryEmploymentOther: row.secondary_employment_other,
       secondaryEmployerName: row.secondary_employer_name,
@@ -158,6 +165,7 @@ export async function getLohnApplicantProfile(
       shortTermEmploymentYear: row.short_term_employment_year,
 
       taxId: row.tax_id,
+      taxIdProvidedToOtherEmployer: row.tax_id_provided_to_other_employer,
 
       socialSecurityNumber: row.social_security_number,
       insuranceType: row.insurance_type,

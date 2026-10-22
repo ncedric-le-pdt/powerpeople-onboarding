@@ -129,7 +129,7 @@ export async function fillEmploymentStep(page: Page, input: EmploymentInput): Pr
       .fill(input.desiredStartDate);
   }
   await page
-    .getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/)
+    .getByLabel(/Üben Sie aktuell eine Nebenbeschäftigung aus/)
     .selectOption({ label: input.hasSecondaryEmployment });
   if (input.secondaryEmploymentType) {
     await page
@@ -166,11 +166,11 @@ export async function fillEmploymentStep(page: Page, input: EmploymentInput): Pr
     await page.getByLabel("Kunde / Einsatzbetrieb", { exact: false }).fill(input.priorAgency.clientName);
   }
   await page
-    .getByLabel(/Waren Sie im Jahr \d{4} bereits kurzfristig beschäftigt\?/)
+    .getByLabel(/^Waren Sie im Jahr \d{4} bereits kurzfristig beschäftigt\?/)
     .selectOption({ label: input.shortTermEmploymentDays !== undefined ? "Ja" : "Nein" });
   if (input.shortTermEmploymentDays !== undefined) {
     await page
-      .getByLabel(/Anzahl der Tage im Jahr \d{4}/)
+      .getByLabel(/Wie viele Tage waren Sie im Jahr \d{4}/)
       .fill(String(input.shortTermEmploymentDays));
   }
 }
@@ -179,6 +179,8 @@ export type BankDetailsInput = {
   accountHolder: string;
   iban: string;
   taxId?: string;
+  /** The mandatory Steuer-ID follow-up question; the helper answers "Nein" unless told otherwise. */
+  taxIdProvidedToOtherEmployer?: "Ja" | "Nein" | null;
   socialSecurityNumber?: string;
 };
 
@@ -187,6 +189,12 @@ export async function fillBankTaxStep(page: Page, input: BankDetailsInput): Prom
   await page.getByLabel("IBAN", { exact: false }).fill(input.iban);
   if (input.taxId) {
     await page.getByLabel("Steuer-ID", { exact: false }).fill(input.taxId);
+  }
+  // null = deliberately leave the question unanswered (to test the refusal).
+  if (input.taxIdProvidedToOtherEmployer !== null) {
+    await page
+      .getByLabel(/^Haben Sie Ihre Steueridentifikationsnummer bei einem anderen Arbeitgeber abgegeben/)
+      .selectOption({ label: input.taxIdProvidedToOtherEmployer ?? "Nein" });
   }
   if (input.socialSecurityNumber) {
     await page.getByLabel("Sozialversicherungsnummer").fill(input.socialSecurityNumber);

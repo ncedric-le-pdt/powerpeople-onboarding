@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
+import { SECONDARY_QUESTION_VERSION } from "@/lib/onboarding/employment-options";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EmploymentForm } from "@/components/onboarding/employment-form";
@@ -86,6 +87,7 @@ function renderForm(
     certificateReadOnly: boolean;
     dateContext: { today: string; year: number };
     shortTermAnswerStale: boolean;
+    secondaryReconfirmationNeeded: boolean;
     priorAgencyOutsideWindow: boolean;
   }> = {},
 ) {
@@ -95,6 +97,7 @@ function renderForm(
       initialValues={overrides.initialValues ?? EMPTY_INITIAL_VALUES}
       dateContext={overrides.dateContext ?? DATE_CONTEXT}
       shortTermAnswerStale={overrides.shortTermAnswerStale ?? false}
+      secondaryReconfirmationNeeded={overrides.secondaryReconfirmationNeeded ?? false}
       priorAgencyOutsideWindow={overrides.priorAgencyOutsideWindow ?? false}
       certificateRequirement={overrides.certificateRequirement ?? null}
       certificateDocuments={[]}
@@ -115,7 +118,7 @@ function currentStatusSelect() {
 }
 
 function secondaryEmploymentSelect() {
-  return screen.getByLabelText(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/);
+  return screen.getByLabelText(/Üben Sie aktuell eine Nebenbeschäftigung aus/);
 }
 
 function agencySelect() {
@@ -123,9 +126,9 @@ function agencySelect() {
 }
 
 function shortTermSelect(year = DATE_CONTEXT.year) {
-  return screen.getByLabelText(`Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt?`, {
-    exact: false,
-  });
+  // Anchored: the days question ("Wie viele Tage waren Sie im Jahr … bereits kurzfristig
+  // beschäftigt?") contains this wording as a substring.
+  return screen.getByLabelText(new RegExp(`^Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt\\?`));
 }
 
 // T2: answers the questions every applicant must now answer (Hauptbeschäftigung
@@ -272,6 +275,7 @@ describe("EmploymentForm — current status and its conditional fields", () => {
       RESUME_TOKEN_ID,
       expect.objectContaining({ desiredStartDate: "" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -303,7 +307,7 @@ describe("EmploymentForm — secondary employment", () => {
 
     expect(
       await screen.findByText(
-        "Bitte geben Sie an, ob Sie bereits beschäftigt sind oder eine weitere Nebenbeschäftigung ausüben.",
+        "Bitte geben Sie an, ob Sie aktuell eine Nebenbeschäftigung ausüben.",
       ),
     ).toBeInTheDocument();
     expect(mockedSaveAction).not.toHaveBeenCalled();
@@ -371,6 +375,7 @@ describe("EmploymentForm — secondary employment", () => {
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: value }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -429,6 +434,7 @@ describe("EmploymentForm — secondary employment", () => {
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: "mini_job", secondaryEmploymentOther: "" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 });
@@ -550,6 +556,7 @@ describe("EmploymentForm — Nebenbeschäftigung: Vollzeit removed, employer / t
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: "part_time", secondaryEmployerName: "Nebenjob GmbH" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -573,6 +580,7 @@ describe("EmploymentForm — Nebenbeschäftigung: Vollzeit removed, employer / t
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmployerName: "", secondaryEmploymentType: "" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
 
     await user.selectOptions(secondaryEmploymentSelect(), "Ja");
@@ -641,6 +649,7 @@ describe("EmploymentForm — Nebenbeschäftigung: Vollzeit removed, employer / t
       RESUME_TOKEN_ID,
       expect.objectContaining({ secondaryEmploymentType: "part_time", secondaryEmployerName: "Alter Arbeitgeber" }),
       DATE_CONTEXT.year,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 });
@@ -1078,6 +1087,7 @@ describe("EmploymentForm (T2) — Hauptbeschäftigung and Werkstudent", () => {
         currentEmploymentType: "",
       }),
       2026,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -1195,6 +1205,7 @@ describe("EmploymentForm (T2) — Vorbeschäftigung über Personaldienstleister"
         priorAgencyClientName: "Kunde GmbH",
       }),
       2026,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -1246,7 +1257,7 @@ describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () 
     renderForm({ dateContext: { today: "2027-01-01", year: 2027 } });
     expect(shortTermSelect(2027)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Kurzfristige Beschäftigung im Jahr 2027" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Nebenbeschäftigung" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Aktuelle Nebenbeschäftigung" })).toBeInTheDocument();
   });
 
   test("Ja reveals and requires the number of days (1..366)", async () => {
@@ -1257,7 +1268,7 @@ describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () 
     await user.selectOptions(agencySelect(), "Nein");
     await user.selectOptions(shortTermSelect(), "Ja");
 
-    const days = screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false });
+    const days = screen.getByLabelText("Wie viele Tage waren Sie im Jahr 2026", { exact: false });
     await user.click(screen.getByRole("button", SAVE));
     expect(await screen.findByText("Bitte geben Sie die Anzahl der Tage ein.")).toBeInTheDocument();
 
@@ -1275,6 +1286,7 @@ describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () 
       RESUME_TOKEN_ID,
       expect.objectContaining({ hadShortTermEmploymentThisYear: "yes", shortTermEmploymentDays: "20" }),
       2026,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 
@@ -1318,14 +1330,14 @@ describe("EmploymentForm (T2) — Kurzfristige Beschäftigung (year-bound)", () 
     await user.selectOptions(secondaryEmploymentSelect(), "Nein");
     await user.selectOptions(agencySelect(), "Nein");
     await user.selectOptions(shortTermSelect(), "Ja");
-    await user.type(screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false }), "5");
+    await user.type(screen.getByLabelText("Wie viele Tage waren Sie im Jahr 2026", { exact: false }), "5");
     await user.click(screen.getByRole("button", SAVE));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Das Kalenderjahr hat gewechselt.");
     expect(refreshMock).toHaveBeenCalled();
     expect(pushMock).not.toHaveBeenCalled();
     expect(shortTermSelect()).toHaveValue("");
-    expect(screen.queryByLabelText("Anzahl der Tage im Jahr 2026", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Wie viele Tage waren Sie im Jahr 2026", { exact: false })).not.toBeInTheDocument();
     expect(screen.getByText(/bezog sich auf ein vorheriges Kalenderjahr/)).toBeInTheDocument();
   });
 });
@@ -1357,7 +1369,7 @@ describe("EmploymentForm (T2) — resume restores saved answers", () => {
     expect(screen.getByLabelText("Beschäftigt bis", { exact: false })).toHaveValue("2025-12-31");
     expect(screen.getByLabelText("Kunde / Einsatzbetrieb", { exact: false })).toHaveValue("Kunde GmbH");
     expect(shortTermSelect()).toHaveValue("yes");
-    expect(screen.getByLabelText("Anzahl der Tage im Jahr 2026", { exact: false })).toHaveValue("14");
+    expect(screen.getByLabelText("Wie viele Tage waren Sie im Jahr 2026", { exact: false })).toHaveValue("14");
     expect(screen.queryByText(/vorheriges Kalenderjahr/)).not.toBeInTheDocument();
     expect(screen.queryByText(/hat sich seit Ihrer letzten Angabe verschoben/)).not.toBeInTheDocument();
   });
@@ -1398,6 +1410,80 @@ describe("EmploymentForm (T2) — drifted Vorbeschäftigung period requires expl
       RESUME_TOKEN_ID,
       expect.objectContaining({ hadTempAgencyEmployment18m: "yes", priorAgencyTo: "2025-03-15" }),
       2026,
+      SECONDARY_QUESTION_VERSION,
     );
   });
 });
+
+describe("EmploymentForm — Nebenbeschäftigung reconfirmation", () => {
+  const NOTICE = /Wir haben diese Frage präzisiert/;
+  const oldYes = {
+    ...EMPTY_INITIAL_VALUES,
+    currentStatus: "job_seeking",
+    hasSecondaryEmployment: "",
+    secondaryEmploymentType: "mini_job",
+    secondaryEmployerName: "Nebenjob GmbH",
+  };
+
+  test("an old Ja is shown unanswered with a notice, and cannot be saved without an explicit answer", async () => {
+    const user = userEvent.setup();
+    renderForm({ initialValues: oldYes, secondaryReconfirmationNeeded: true });
+
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    expect(secondaryEmploymentSelect()).toHaveValue("");
+    expect(screen.queryByLabelText("Art der bestehenden Beschäftigung", { exact: false })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", SAVE));
+    expect(
+      await screen.findByText("Bitte geben Sie an, ob Sie aktuell eine Nebenbeschäftigung ausüben."),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("answering Ja again removes the notice and asks for the type and employer afresh (the hidden fields were cleared)", async () => {
+    const user = userEvent.setup();
+    renderForm({ initialValues: oldYes, secondaryReconfirmationNeeded: true });
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Ja");
+
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Art der bestehenden Beschäftigung", { exact: false })).toHaveValue("");
+  });
+
+  test("answering Nein saves a plain Nein", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm({ initialValues: oldYes, secondaryReconfirmationNeeded: true });
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
+    await user.click(screen.getByRole("button", SAVE));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction.mock.calls[0][1]).toMatchObject({ hasSecondaryEmployment: "no", secondaryEmploymentType: "", secondaryEmployerName: "" });
+  });
+
+  test("no reconfirmation needed: no notice", () => {
+    renderForm({ initialValues: { ...oldYes, hasSecondaryEmployment: "yes" }, secondaryReconfirmationNeeded: false });
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    expect(secondaryEmploymentSelect()).toHaveValue("yes");
+  });
+});
+
+describe("EmploymentForm — wording marker", () => {
+  test("every save identifies the form as the revised Nebenbeschäftigung wording", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm({ initialValues: { ...EMPTY_INITIAL_VALUES, currentStatus: "job_seeking", hasSecondaryEmployment: "" }, secondaryReconfirmationNeeded: true });
+
+    await user.selectOptions(secondaryEmploymentSelect(), "Nein");
+    await answerT2Questions(user);
+    await user.click(screen.getByRole("button", SAVE));
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    const call = mockedSaveAction.mock.calls[0];
+    expect(call[1]).toMatchObject({ hasSecondaryEmployment: "no" });
+    expect(call[3]).toBe(SECONDARY_QUESTION_VERSION);
+  });
+});
+

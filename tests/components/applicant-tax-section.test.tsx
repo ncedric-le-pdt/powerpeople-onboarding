@@ -26,3 +26,17 @@ describe("ApplicantTaxSection", () => {
     expect(screen.getByText("Nicht angegeben")).toBeInTheDocument();
   });
 });
+
+describe("ApplicantTaxSection — Steuer-ID follow-up answer", () => {
+  const LABEL = "Steuer-ID bei anderem Arbeitgeber abgegeben und darüber abgerechnet";
+  const valueOf = () => screen.getByText(LABEL).closest("div")!.querySelector("dd")!.textContent;
+
+  test.each([
+    [true, "Ja"],
+    [false, "Nein"],
+    [null, "Nicht angegeben"],
+  ])("%s is shown as %s", (answer, text) => {
+    render(<ApplicantTaxSection detail={buildOfficeApplicantDetail({ taxIdProvidedToOtherEmployer: answer })} />);
+    expect(valueOf()).toBe(text);
+  });
+});

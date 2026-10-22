@@ -184,6 +184,7 @@ function buildDraft(overrides: Partial<ReviewFormDraft> = {}): ReviewFormDraft {
     hasQualifyingDocument: overrides.hasQualifyingDocument ?? false,
     employmentNeedsAttention: overrides.employmentNeedsAttention ?? false,
     bankNeedsAttention: overrides.bankNeedsAttention ?? false,
+    taxQuestionNeedsAttention: overrides.taxQuestionNeedsAttention ?? false,
     reviewedBank: overrides.reviewedBank ?? REVIEWED_BANK,
   };
 }
@@ -1184,6 +1185,67 @@ describe("ReviewForm — Bankangaben need attention (BANK-01)", () => {
       `/onboarding/${RESUME_TOKEN_ID}/bank-tax`,
     );
     expect(screen.queryByText(/konnten nicht gespeichert werden/)).not.toBeInTheDocument();
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("ReviewForm — Steuer-ID follow-up question unanswered", () => {
+  async function confirmDeclarations(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(
+      screen.getByRole("checkbox", { name: "Ich bestätige, dass ich die vorstehenden Angaben selbst gemacht habe und die Angaben vollständig und richtig sind. Eventuelle Änderungen müssen umgehend der power people GmbH mitgeteilt werden." }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /Datenschutzerklärung/ }));
+  }
+
+  test("unanswered: notice with a link to the bank/tax step, Absenden disabled and nothing sent", async () => {
+    const user = userEvent.setup();
+    renderReview(buildDraft({ taxQuestionNeedsAttention: true }));
+
+    const bankSection = screen.getByRole("heading", { name: "Bank- und Steuerangaben" }).closest("section")!;
+    expect(within(bankSection).getByText("Bitte ergänzen:")).toBeInTheDocument();
+    expect(within(bankSection).getByRole("link", { name: "Steuerangaben ergänzen" })).toHaveAttribute(
+      "href",
+      `/onboarding/${RESUME_TOKEN_ID}/bank-tax`,
+    );
+
+    await confirmDeclarations(user);
+    const submit = screen.getByRole("button", { name: "Angaben verbindlich absenden" });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(mockedSubmitAction).not.toHaveBeenCalled();
+  });
+
+  test("answered: no notice, Absenden enabled", () => {
+    renderReview(buildDraft({ taxQuestionNeedsAttention: false }));
+    expect(screen.queryByRole("link", { name: "Steuerangaben ergänzen" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Angaben verbindlich absenden" })).toBeEnabled();
+  });
+
+  test.each(["submitted", "completed", "archived"])("%s applicants never see the notice", (status) => {
+    renderReview(
+      buildDraft({
+        taxQuestionNeedsAttention: true,
+        applicant: { email: "applicant@example.invalid", status, submittedAt: null, completedAt: null },
+      }),
+    );
+    expect(screen.queryByRole("link", { name: "Steuerangaben ergänzen" })).not.toBeInTheDocument();
+  });
+
+  test("an authoritative database refusal shows the message with a link to the step and refreshes", async () => {
+    const user = userEvent.setup();
+    const message =
+      "Bitte beantworten Sie zuerst in den Bank- und Steuerangaben, ob Sie Ihre Steuer-ID bei einem anderen Arbeitgeber abgegeben haben.";
+    mockedSubmitAction.mockResolvedValue({ success: false, error: message, code: "tax_question_need_attention" });
+    renderReview(buildDraft({ taxQuestionNeedsAttention: false }));
+    await confirmDeclarations(user);
+    await user.click(screen.getByRole("button", { name: "Angaben verbindlich absenden" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(within(alert).getByRole("link", { name: "Zu den Steuerangaben" })).toHaveAttribute(
+      "href",
+      `/onboarding/${RESUME_TOKEN_ID}/bank-tax`,
+    );
     await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
   });
 });

@@ -24,6 +24,7 @@ const FORM = {
   accountHolder: "Erika Mustermann",
   iban: "de89 3704 0044 0532 0130 00",
   taxId: "",
+  taxIdProvidedToOtherEmployer: "yes",
   socialSecurityNumber: "",
 };
 
@@ -74,7 +75,7 @@ describe("saveBankDetailsAction", () => {
     expect(saveMock).toHaveBeenCalledTimes(1);
     const [applicantId, payload, identification] = saveMock.mock.calls[0];
     expect(applicantId).toBe(APPLICANT_ID);
-    expect(payload).toEqual({ accountHolder: "Erika Mustermann", iban: "DE89370400440532013000", taxId: null, socialSecurityNumber: null });
+    expect(payload).toEqual({ accountHolder: "Erika Mustermann", iban: "DE89370400440532013000", taxId: null, taxIdProvidedToOtherEmployer: true, socialSecurityNumber: null });
     expect(identification).toEqual({
       status: "identified",
       bankCode: "37040044",
@@ -90,7 +91,7 @@ describe("saveBankDetailsAction", () => {
     await saveBankDetailsAction(RESUME_TOKEN_ID, tampered as never);
 
     const [, payload, identification] = saveMock.mock.calls[0];
-    expect(Object.keys(payload).sort()).toEqual(["accountHolder", "iban", "socialSecurityNumber", "taxId"]);
+    expect(Object.keys(payload).sort()).toEqual(["accountHolder", "iban", "socialSecurityNumber", "taxId", "taxIdProvidedToOtherEmployer"]);
     expect(identification).toMatchObject({ bankName: "Commerzbank", bic: "COBADEFFXXX", bankCode: "37040044" });
     expect(JSON.stringify(saveMock.mock.calls)).not.toContain("Fake Bank");
     expect(JSON.stringify(saveMock.mock.calls)).not.toContain("FAKEDEFFXXX");

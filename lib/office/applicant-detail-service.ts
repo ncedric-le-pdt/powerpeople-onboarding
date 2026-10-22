@@ -72,6 +72,8 @@ export type OfficeApplicantDetail = {
   weeklyHours: string | null;
   employmentPriority: string | null;
   hasSecondaryEmployment: boolean | null;
+  /** NULL = a stored Ja was given for the earlier, broader question (see displaySecondaryEmployment). */
+  secondaryEmploymentConfirmedAt: string | null;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
   secondaryEmployerName: string | null;
@@ -107,6 +109,8 @@ export type OfficeApplicantDetail = {
    */
   bankIdentification: StoredBankIdentification;
   taxId: string | null;
+  /** true = Ja, false = Nein, null = not answered (historical rows; never Nein). */
+  taxIdProvidedToOtherEmployer: boolean | null;
   /**
    * The full, unmasked value (Ticket P1-A2): authorized Office staff need
    * the actual number for HR/payroll processing until it is transferred to
@@ -172,6 +176,7 @@ type OfficeGetApplicantDetailRpcRow = {
   weekly_hours: number | string | null;
   employment_priority: string | null;
   has_secondary_employment: boolean | null;
+  secondary_employment_confirmed_at: string | null;
   secondary_employment_type: string | null;
   secondary_employment_other: string | null;
   secondary_employer_name: string | null;
@@ -190,6 +195,7 @@ type OfficeGetApplicantDetailRpcRow = {
   account_holder: string | null;
   iban: string | null;
   tax_id: string | null;
+  tax_id_provided_to_other_employer: boolean | null;
   social_security_number: string | null;
 
   insurance_type: string | null;
@@ -272,6 +278,7 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     weeklyHours: row.weekly_hours === null ? null : String(row.weekly_hours),
     employmentPriority: row.employment_priority,
     hasSecondaryEmployment: row.has_secondary_employment,
+    secondaryEmploymentConfirmedAt: row.secondary_employment_confirmed_at,
     secondaryEmploymentType: row.secondary_employment_type,
     secondaryEmploymentOther: row.secondary_employment_other,
     secondaryEmployerName: row.secondary_employer_name,
@@ -292,6 +299,7 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
     // Filled in by getOfficeApplicantDetail from office_get_applicant_bank.
     bankIdentification: EMPTY_STORED_BANK_IDENTIFICATION,
     taxId: row.tax_id,
+    taxIdProvidedToOtherEmployer: row.tax_id_provided_to_other_employer,
     socialSecurityNumber: row.social_security_number,
 
     insuranceType: row.insurance_type,

@@ -512,7 +512,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
   // from database default privileges, or lose SECURITY DEFINER / the
   // empty search_path.
   test.each([
-    "public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text)",
+    "public.update_bank_details(uuid, text, text, text, text, text, text, text, text, text, boolean)",
     "public.set_bank_identification(uuid, text, text, text, text, text)",
     "public.staff_update_applicant_profile(uuid, text, uuid, text, jsonb, timestamptz, text, text, text, text, text)",
     "public.office_get_applicant_bank(uuid, public.branch_enum)",
@@ -521,7 +521,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("grants and RLS — service_role", 
     "public.office_get_applicant_detail(uuid, public.branch_enum)",
     "public.office_get_applicant_detail_v2(uuid, public.branch_enum)",
     "public.update_employment(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text)",
-    "public.update_employment_v2(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text, text, text, boolean, text, date, date, text, boolean, integer, integer, text)",
+    "public.update_employment_v2(uuid, text, text, date, boolean, public.secondary_employment_type_enum, text, text, text, text, boolean, text, date, date, text, boolean, integer, integer, text, boolean)",
     "public.lohn_get_applicant_profile(uuid, uuid)",
     "public.lohn_get_review_progress(uuid, uuid)",
   ])("recreated function %s: service_role-only EXECUTE, SECURITY DEFINER, empty search_path", async (signature) => {

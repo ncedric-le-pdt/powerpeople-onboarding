@@ -16,6 +16,7 @@ import {
   CURRENT_STATUS_OPTIONS,
   EMPLOYER_STATUSES,
   HAS_SECONDARY_EMPLOYMENT_OPTIONS,
+  SECONDARY_QUESTION_VERSION,
   SECONDARY_EMPLOYMENT_TYPE_OPTIONS,
   secondaryEmploymentTypeFallbackLabel,
   YES_NO_OPTIONS,
@@ -52,6 +53,9 @@ type EmploymentFormProps = {
   // T2: a saved short-term answer belonged to another calendar year and
   // was therefore not prefilled.
   shortTermAnswerStale: boolean;
+  // A stored Nebenbeschäftigung "Ja" from before the question was reworded: it is not prefilled and has to be
+  // answered again ("Üben Sie aktuell eine Nebenbeschäftigung aus?").
+  secondaryReconfirmationNeeded: boolean;
   // T2: a saved Vorbeschäftigung "Ja" period no longer overlaps the
   // rolling 18-month window.
   priorAgencyOutsideWindow: boolean;
@@ -94,6 +98,7 @@ export function EmploymentForm({
   initialValues,
   dateContext,
   shortTermAnswerStale,
+  secondaryReconfirmationNeeded,
   priorAgencyOutsideWindow,
   certificateRequirement,
   certificateDocuments,
@@ -381,7 +386,7 @@ export function EmploymentForm({
 
   const onSubmit = async (data: EmploymentFormValues) => {
     setServerError(null);
-    const result = await saveEmploymentAction(resumeTokenId, data, dateContext.year);
+    const result = await saveEmploymentAction(resumeTokenId, data, dateContext.year, SECONDARY_QUESTION_VERSION);
     if (!result.success) {
       setServerError(result.error);
       if (result.code === "year_changed") {
@@ -517,17 +522,24 @@ export function EmploymentForm({
         {...register("desiredStartDate")}
       />
 
-      <h2 className="text-base font-semibold text-brand-charcoal">Nebenbeschäftigung</h2>
+      <h2 className="text-base font-semibold text-brand-charcoal">Aktuelle Nebenbeschäftigung</h2>
       <p className="-mt-3 text-sm text-brand-muted">
         Eine zusätzliche Beschäftigung, die Sie derzeit neben Ihrer aktuellen Tätigkeit ausüben.
       </p>
+
+      {secondaryReconfirmationNeeded && hasSecondaryEmployment === "" && (
+        <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Wir haben diese Frage präzisiert. Bitte beantworten Sie sie neu: Gemeint ist nur eine
+          zusätzliche Beschäftigung neben Ihrer aktuellen Tätigkeit, nicht Ihre Haupttätigkeit.
+        </p>
+      )}
 
       <Controller
         control={control}
         name="hasSecondaryEmployment"
         render={({ field, fieldState }) => (
           <Select
-            label="Sind Sie bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung aus?"
+            label="Üben Sie aktuell eine Nebenbeschäftigung aus?"
             placeholder="Bitte wählen"
             required
             options={hasSecondaryEmploymentOptions}
@@ -680,7 +692,7 @@ export function EmploymentForm({
 
       {showShortTermEmploymentDays && (
         <Input
-          label={`Anzahl der Tage im Jahr ${dateContext.year}`}
+          label={`Wie viele Tage waren Sie im Jahr ${dateContext.year} bereits kurzfristig beschäftigt?`}
           inputMode="numeric"
           required
           error={errors.shortTermEmploymentDays?.message}

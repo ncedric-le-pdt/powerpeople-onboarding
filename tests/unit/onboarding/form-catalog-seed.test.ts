@@ -14,6 +14,7 @@ const SEED_MIGRATION_FILES: Record<string, string> = {
   "2026-10-26-v1": "20261026091000_form_catalog_2026_10_26_v1.sql",
   "2026-10-26-v2": "20261027092000_form_catalog_2026_10_26_v2.sql",
   "2026-11-01-v3": "20261101090000_form_catalog_2026_11_01_v3.sql",
+  "2026-11-05-v4": "20261105100000_form_catalog_2026_11_05_v4.sql",
 };
 
 const MIGRATIONS_DIR = path.join(process.cwd(), "supabase", "migrations");

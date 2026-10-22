@@ -20,6 +20,7 @@ function profile(overrides: Partial<LohnApplicantProfile> = {}): LohnApplicantPr
     currentEmploymentType: null,
     desiredStartDate: "2026-11-01",
     hasSecondaryEmployment: false,
+    secondaryEmploymentConfirmedAt: "2026-11-05T09:00:00+00:00",
     secondaryEmploymentType: null,
     secondaryEmploymentOther: null,
     secondaryEmployerName: null,
@@ -32,6 +33,7 @@ function profile(overrides: Partial<LohnApplicantProfile> = {}): LohnApplicantPr
     shortTermEmploymentDays: null,
     shortTermEmploymentYear: 2026,
     taxId: TAX_ID,
+    taxIdProvidedToOtherEmployer: false,
     socialSecurityNumber: SSN,
     insuranceType: "gesetzlich",
     insuranceStatus: "self",
@@ -46,6 +48,7 @@ const HISTORICAL: Partial<LohnApplicantProfile> = {
   currentStatus: null,
   desiredStartDate: null,
   hasSecondaryEmployment: null,
+  secondaryEmploymentConfirmedAt: null,
   currentEmployerName: null,
   currentEmploymentType: null,
   hadTempAgencyEmployment18m: null,
@@ -53,6 +56,7 @@ const HISTORICAL: Partial<LohnApplicantProfile> = {
   shortTermEmploymentDays: null,
   shortTermEmploymentYear: null,
   taxId: null,
+  taxIdProvidedToOtherEmployer: null,
   socialSecurityNumber: null,
   insuranceType: null,
   insuranceStatus: null,
@@ -286,7 +290,7 @@ describe("Beschäftigung", () => {
   test("historical applicant: every answer reads (Noch) nicht angegeben, nothing defaults to Nein", () => {
     render(<LohnApplicantProfileSection profile={profile(HISTORICAL)} />);
     expect(rowValue("Beschäftigung", "Aktueller Status")).toBe("Noch nicht angegeben");
-    expect(rowValue("Beschäftigung", "Nebenbeschäftigung")).toBe("Nicht angegeben");
+    expect(rowValue("Beschäftigung", "Aktuelle Nebenbeschäftigung")).toBe("Nicht angegeben");
     expect(rowValue("Beschäftigung", "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)")).toBe("Nicht angegeben");
     expect(rowValue("Beschäftigung", "Kurzfristige Beschäftigung")).toBe("Nicht angegeben");
     expect(rowValue("Beschäftigung", "Frühestmöglicher Eintrittstermin")).toBe("Nicht angegeben");
@@ -297,13 +301,23 @@ describe("Beschäftigung", () => {
   });
 
   describe("Nebenbeschäftigung", () => {
+    test("a Ja without confirmation (earlier, broader question) carries the historical indication", () => {
+      render(<LohnApplicantProfileSection profile={profile({ hasSecondaryEmployment: true, secondaryEmploymentConfirmedAt: null, secondaryEmploymentType: "mini_job" })} />);
+      expect(rowValue("Beschäftigung", "Aktuelle Nebenbeschäftigung")).toBe("Ja (frühere Fragestellung, nicht bestätigt)");
+    });
+
+    test("Nein with no marker is a plain Nein", () => {
+      render(<LohnApplicantProfileSection profile={profile({ hasSecondaryEmployment: false, secondaryEmploymentConfirmedAt: null })} />);
+      expect(rowValue("Beschäftigung", "Aktuelle Nebenbeschäftigung")).toBe("Nein");
+    });
+
     test("NULL: Nicht angegeben and stale children suppressed", () => {
       render(
         <LohnApplicantProfileSection
           profile={profile({ hasSecondaryEmployment: null, secondaryEmploymentType: "other", secondaryEmploymentOther: "stale" })}
         />,
       );
-      expect(rowValue("Beschäftigung", "Nebenbeschäftigung")).toBe("Nicht angegeben");
+      expect(rowValue("Beschäftigung", "Aktuelle Nebenbeschäftigung")).toBe("Nicht angegeben");
       expect(hasRow("Beschäftigung", "Art der Nebenbeschäftigung")).toBe(false);
       expect(hasRow("Beschäftigung", "Sonstige Nebenbeschäftigung")).toBe(false);
       expect(screen.queryByText("stale")).toBeNull();
@@ -315,7 +329,7 @@ describe("Beschäftigung", () => {
           profile={profile({ hasSecondaryEmployment: false, secondaryEmploymentType: "mini_job", secondaryEmploymentOther: "stale" })}
         />,
       );
-      expect(rowValue("Beschäftigung", "Nebenbeschäftigung")).toBe("Nein");
+      expect(rowValue("Beschäftigung", "Aktuelle Nebenbeschäftigung")).toBe("Nein");
       expect(hasRow("Beschäftigung", "Art der Nebenbeschäftigung")).toBe(false);
       expect(screen.queryByText("stale")).toBeNull();
     });
@@ -324,7 +338,7 @@ describe("Beschäftigung", () => {
       const { unmount } = render(
         <LohnApplicantProfileSection profile={profile({ hasSecondaryEmployment: true, secondaryEmploymentType: "mini_job", secondaryEmploymentOther: "stale" })} />,
       );
-      expect(rowValue("Beschäftigung", "Nebenbeschäftigung")).toBe("Ja");
+      expect(rowValue("Beschäftigung", "Aktuelle Nebenbeschäftigung")).toBe("Ja");
       expect(rowValue("Beschäftigung", "Art der Nebenbeschäftigung")).toBe("Minijob");
       expect(hasRow("Beschäftigung", "Sonstige Nebenbeschäftigung")).toBe(false);
       unmount();
@@ -390,7 +404,7 @@ describe("Beschäftigung", () => {
     test("true: Ja with employer, German dates and client", () => {
       render(<LohnApplicantProfileSection profile={profile({ hadTempAgencyEmployment18m: true, ...AGENCY })} />);
       expect(rowValue("Beschäftigung", LABEL)).toBe("Ja");
-      expect(rowValue("Beschäftigung", "Arbeitgeber (Personaldienstleister)")).toBe("ZA AG");
+      expect(rowValue("Beschäftigung", "Personaldienstleister (Arbeitgeber)")).toBe("ZA AG");
       expect(rowValue("Beschäftigung", "Von")).toBe("15.01.2025");
       expect(rowValue("Beschäftigung", "Bis")).toBe("31.03.2025");
       expect(rowValue("Beschäftigung", "Kunde / Einsatzbetrieb")).toBe("Kunde GmbH");
@@ -402,7 +416,7 @@ describe("Beschäftigung", () => {
     ] as const)("%s: %s and stale children suppressed", (answer, label) => {
       render(<LohnApplicantProfileSection profile={profile({ hadTempAgencyEmployment18m: answer, ...AGENCY })} />);
       expect(rowValue("Beschäftigung", LABEL)).toBe(label);
-      for (const row of ["Arbeitgeber (Personaldienstleister)", "Von", "Bis", "Kunde / Einsatzbetrieb"]) {
+      for (const row of ["Personaldienstleister (Arbeitgeber)", "Von", "Bis", "Kunde / Einsatzbetrieb"]) {
         expect(hasRow("Beschäftigung", row)).toBe(false);
       }
       expect(screen.queryByText("ZA AG")).toBeNull();
@@ -472,6 +486,15 @@ describe("Steuer", () => {
   test("NULL: Nicht angegeben", () => {
     render(<LohnApplicantProfileSection profile={profile({ taxId: null })} />);
     expect(rowValue("Steuer", "Steuer-ID")).toBe("Nicht angegeben");
+  });
+
+  test.each([
+    [true, "Ja"],
+    [false, "Nein"],
+    [null, "Nicht angegeben"],
+  ])("follow-up answer %s is shown as %s (a historical NULL is never Nein)", (answer, text) => {
+    render(<LohnApplicantProfileSection profile={profile({ taxIdProvidedToOtherEmployer: answer })} />);
+    expect(rowValue("Steuer", "Steuer-ID bei anderem Arbeitgeber abgegeben und darüber abgerechnet")).toBe(text);
   });
 });
 

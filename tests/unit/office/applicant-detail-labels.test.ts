@@ -234,3 +234,13 @@ describe("formatZvooveDocumentErrorExplanation", () => {
     expect(formatZvooveDocumentErrorExplanation("something_new")).toBe("Unbekannter Fehler.");
   });
 });
+
+describe("displaySecondaryEmployment (question reworded to \"Üben Sie aktuell eine Nebenbeschäftigung aus?\")", () => {
+  test("only a Ja without confirmation gets the historical indication", async () => {
+    const { displaySecondaryEmployment } = await import("@/lib/office/applicant-detail-labels");
+    expect(displaySecondaryEmployment(true, null)).toBe("Ja (frühere Fragestellung, nicht bestätigt)");
+    expect(displaySecondaryEmployment(true, "2026-11-05T09:00:00+00:00")).toBe("Ja");
+    expect(displaySecondaryEmployment(false, null)).toBe("Nein");
+    expect(displaySecondaryEmployment(null, null)).toBe("Nicht angegeben");
+  });
+});

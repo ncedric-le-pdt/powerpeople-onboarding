@@ -34,9 +34,14 @@ export const FORM_VERSION_2026_10_26_V2 = "2026-10-26-v2";
 //       confirms having made the statements personally and that changes must be reported).
 //       Everything else is identical to v2.
 export const FORM_VERSION_2026_11_01_V3 = "2026-11-01-v3";
+//   v4  v3 plus the Steuer-ID follow-up question (bank.tax_id_other_employer, mandatory Ja/Nein
+//       right after bank.tax_id) and clearer employment wording: "Aktuelle Nebenbeschäftigung"
+//       (heading and question) and the days question of the Kurzfristige Beschäftigung.
+//       Everything else is identical to v3.
+export const FORM_VERSION_2026_11_05_V4 = "2026-11-05-v4";
 
 /** The version the applicant UI renders and the submission records. */
-export const ONBOARDING_FORM_VERSION = FORM_VERSION_2026_11_01_V3;
+export const ONBOARDING_FORM_VERSION = FORM_VERSION_2026_11_05_V4;
 
 export type CatalogOption = { value: string; label: string };
 
@@ -671,8 +676,43 @@ function buildCatalogV3(): FormCatalog {
 
 export const FORM_CATALOG_2026_11_01_V3: FormCatalog = buildCatalogV3();
 
+export const TAX_ID_OTHER_EMPLOYER_QUESTION_V4 =
+  "Haben Sie Ihre Steueridentifikationsnummer bei einem anderen Arbeitgeber abgegeben und werden darüber abgerechnet?";
+export const HAS_SECONDARY_QUESTION_V4 = "Üben Sie aktuell eine Nebenbeschäftigung aus?";
+export const SHORT_TERM_DAYS_QUESTION_V4 = "Wie viele Tage waren Sie im Jahr {year} bereits kurzfristig beschäftigt?";
+
+function buildCatalogV4(): FormCatalog {
+  const catalog = structuredClone(FORM_CATALOG_2026_11_01_V3);
+  const fieldById = (id: string): CatalogField => {
+    const found = catalog.sections.flatMap((section) => section.fields).find((field) => field.id === id);
+    if (!found) throw new Error(`form catalog v3 has no ${id} field to change`);
+    return found;
+  };
+
+  const employment = catalog.sections.find((section) => section.id === "employment");
+  const secondaryGroup = employment?.groups?.find((group) => group.id === "secondary");
+  if (!secondaryGroup) throw new Error("form catalog v3 has no employment group 'secondary'");
+  secondaryGroup.heading = "Aktuelle Nebenbeschäftigung";
+  fieldById("employment.has_secondary").label = HAS_SECONDARY_QUESTION_V4;
+  fieldById("employment.short_term_days").label = SHORT_TERM_DAYS_QUESTION_V4;
+
+  const bankSection = catalog.sections.find((section) => section.id === "bank_tax");
+  const taxIdIndex = bankSection?.fields.findIndex((field) => field.id === "bank.tax_id") ?? -1;
+  if (!bankSection || taxIdIndex < 0) throw new Error("form catalog v3 has no bank.tax_id field to follow");
+  bankSection.fields.splice(taxIdIndex + 1, 0, {
+    id: "bank.tax_id_other_employer",
+    label: TAX_ID_OTHER_EMPLOYER_QUESTION_V4,
+    type: "boolean",
+    required: true,
+    source: { table: "profile", column: "tax_id_provided_to_other_employer" },
+  });
+  return catalog;
+}
+
+export const FORM_CATALOG_2026_11_05_V4: FormCatalog = buildCatalogV4();
+
 /** The catalog the applicant UI renders and the submission records. */
-export const CURRENT_FORM_CATALOG: FormCatalog = FORM_CATALOG_2026_11_01_V3;
+export const CURRENT_FORM_CATALOG: FormCatalog = FORM_CATALOG_2026_11_05_V4;
 
 // Released versions, newest last. The seed migration of each version carries its catalog;
 // `legacyBound` marks the version whose wording equals what the first deployed application
@@ -681,4 +721,5 @@ export const RELEASED_FORM_CATALOGS: { version: string; catalog: FormCatalog; le
   { version: FORM_VERSION_2026_10_26_V1, catalog: FORM_CATALOG_2026_10_26_V1, legacyBound: true },
   { version: FORM_VERSION_2026_10_26_V2, catalog: FORM_CATALOG_2026_10_26_V2, legacyBound: false },
   { version: FORM_VERSION_2026_11_01_V3, catalog: FORM_CATALOG_2026_11_01_V3, legacyBound: false },
+  { version: FORM_VERSION_2026_11_05_V4, catalog: FORM_CATALOG_2026_11_05_V4, legacyBound: false },
 ];

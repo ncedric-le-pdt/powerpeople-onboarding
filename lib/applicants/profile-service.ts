@@ -228,6 +228,8 @@ export type BankDetailsDraft = {
   accountHolder: string | null;
   iban: string | null;
   taxId: string | null;
+  /** Steuer-ID follow-up answer: true = Ja, false = Nein, null = not answered (never Nein). */
+  taxIdProvidedToOtherEmployer: boolean | null;
   socialSecurityNumber: string | null;
   /** BANK-02: what was determined for the stored IBAN (all null for rows saved before BANK-02). */
   bankIdentification: StoredBankIdentification;
@@ -251,7 +253,7 @@ export async function loadBankDetailsDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "account_holder, iban, tax_id, social_security_number, bank_code, bank_name, bic, bank_lookup_status, bank_directory_version, bank_identified_at",
+      "account_holder, iban, tax_id, tax_id_provided_to_other_employer, social_security_number, bank_code, bank_name, bic, bank_lookup_status, bank_directory_version, bank_identified_at",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -271,6 +273,7 @@ export async function loadBankDetailsDraft(
     accountHolder: data.account_holder,
     iban: data.iban,
     taxId: data.tax_id,
+    taxIdProvidedToOtherEmployer: data.tax_id_provided_to_other_employer,
     socialSecurityNumber: data.social_security_number,
     bankIdentification: toStoredBankIdentification(data),
   };
@@ -307,6 +310,7 @@ export async function saveBankDetails(
     p_account_holder: payload.accountHolder,
     p_iban: payload.iban,
     p_tax_id: payload.taxId,
+    p_tax_id_provided_to_other_employer: payload.taxIdProvidedToOtherEmployer,
     p_social_security_number: payload.socialSecurityNumber,
     ...toIdentificationRpcParams(identification),
   });
@@ -329,6 +333,12 @@ export type EmploymentDraft = {
   weeklyHours: string | null;
   employmentPriority: string | null;
   hasSecondaryEmployment: boolean | null;
+  /**
+   * Whether the applicant answered the revised question "Üben Sie aktuell eine Nebenbeschäftigung aus?"
+   * (secondary_employment_confirmed_at is set). An older Ja that is not confirmed may have meant a main
+   * employment only and has to be reconfirmed before submission; Nein never needs it.
+   */
+  secondaryEmploymentConfirmed: boolean;
   secondaryEmploymentType: string | null;
   secondaryEmploymentOther: string | null;
   secondaryEmployerName: string | null;
@@ -379,7 +389,7 @@ export async function loadEmploymentDraft(
   const { data, error } = await supabase
     .from("applicant_profiles")
     .select(
-      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_type, secondary_employment_other, secondary_employer_name, apprenticeship_company_name, current_employer_name, current_employment_type, had_temp_agency_employment_18m, prior_agency_employer_name, prior_agency_from, prior_agency_to, prior_agency_client_name, had_short_term_employment_this_year, short_term_employment_days, short_term_employment_year",
+      "current_status, other_current_status, preferred_employment_type, desired_start_date, weekly_hours, employment_priority, has_secondary_employment, secondary_employment_confirmed_at, secondary_employment_type, secondary_employment_other, secondary_employer_name, apprenticeship_company_name, current_employer_name, current_employment_type, had_temp_agency_employment_18m, prior_agency_employer_name, prior_agency_from, prior_agency_to, prior_agency_client_name, had_short_term_employment_this_year, short_term_employment_days, short_term_employment_year",
     )
     .eq("applicant_id", applicantId)
     .maybeSingle();
@@ -403,6 +413,7 @@ export async function loadEmploymentDraft(
     weeklyHours: data.weekly_hours === null ? null : String(data.weekly_hours),
     employmentPriority: data.employment_priority,
     hasSecondaryEmployment: data.has_secondary_employment,
+    secondaryEmploymentConfirmed: data.secondary_employment_confirmed_at !== null,
     secondaryEmploymentType: data.secondary_employment_type,
     secondaryEmploymentOther: data.secondary_employment_other,
     secondaryEmployerName: data.secondary_employer_name,
@@ -454,6 +465,9 @@ export const SHORT_TERM_YEAR_CHANGED_MESSAGE =
 export async function saveEmployment(
   applicantId: string,
   payload: EmploymentPayload,
+  // Required, no default: whether the form that produced this payload showed the revised Nebenbeschäftigung
+  // question (see SECONDARY_QUESTION_VERSION). false never confirms and clears an earlier confirmation.
+  options: { secondaryQuestionConfirmed: boolean },
 ): Promise<SaveEmploymentResult> {
   const supabase = createAdminClient();
 
@@ -477,6 +491,9 @@ export async function saveEmployment(
     p_short_term_employment_days: payload.shortTermEmploymentDays,
     p_short_term_employment_year: payload.shortTermEmploymentYear,
     p_secondary_employer_name: payload.secondaryEmployerName,
+    // true only when the form identified itself as the revised wording AND the payload carries an explicit
+    // Ja/Nein (the schema refuses an empty answer); otherwise null, which never confirms.
+    p_secondary_question_confirmed: options.secondaryQuestionConfirmed ? true : null,
   });
 
   if (error) {

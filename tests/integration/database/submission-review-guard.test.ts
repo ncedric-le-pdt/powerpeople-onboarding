@@ -71,6 +71,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("reviewed-bank guard of the strict 
       p_account_holder: holder,
       p_iban: iban,
       p_tax_id: null,
+      p_tax_id_provided_to_other_employer: false,
       p_social_security_number: null,
       p_bank_code: identification?.code ?? null,
       p_bank_name: identification?.name ?? null,

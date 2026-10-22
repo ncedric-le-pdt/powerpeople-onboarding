@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 // masking) is exercised.
 vi.mock("server-only", () => ({}));
 
+const TAX_QUESTION_LABEL = "Steuer-ID bei anderem Arbeitgeber abgegeben und darüber abgerechnet";
+
 const { loadBankDetailsDraftMock, loadPersonalDataDraftMock, allNullDraft, state } = vi.hoisted(() => ({
   loadBankDetailsDraftMock: vi.fn(),
   loadPersonalDataDraftMock: vi.fn(),
@@ -101,9 +103,10 @@ describe("loadReviewDraft — Sozialversicherungsnummer (Ticket P1-A2)", () => {
       "Bank",
       "BIC",
       "Steuer-ID",
+      TAX_QUESTION_LABEL,
       "Sozialversicherungsnummer",
     ]);
-    expect(rows[5].value).toBe("••••••••J003");
+    expect(rows[6].value).toBe("••••••••J003");
     expect(JSON.stringify(draft)).not.toContain(SOCIAL_SECURITY_NUMBER);
   });
 
@@ -150,6 +153,7 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
   const t2Complete = {
     currentStatus: "employed",
     hasSecondaryEmployment: false,
+    secondaryEmploymentConfirmed: true,
     currentEmployerName: "Beispiel GmbH",
     currentEmploymentType: "part_time",
     hadTempAgencyEmployment18m: false,
@@ -181,7 +185,7 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
       { label: "Aktueller Status", value: "Hauptbeschäftigung" },
       { label: "Arbeitgeber", value: "Beispiel GmbH" },
       { label: "Beschäftigungsumfang", value: "Teilzeit" },
-      { label: "Nebenbeschäftigung", value: "Nein" },
+      { label: "Aktuelle Nebenbeschäftigung", value: "Nein" },
       { label: "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)", value: "Nein" },
       { label: `Kurzfristige Beschäftigung im Jahr ${year}`, value: "Nein" },
       { label: "Frühestmöglicher Eintrittstermin", value: "01.11.2026" },
@@ -224,12 +228,12 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
     expect(rows).toEqual([
       { label: "Aktueller Status", value: "Werkstudent" },
       { label: "Arbeitgeber", value: "Werk AG" },
-      { label: "Nebenbeschäftigung", value: "Ja" },
+      { label: "Aktuelle Nebenbeschäftigung", value: "Ja" },
       { label: "Art der Nebenbeschäftigung", value: "Sonstiges" },
       { label: "Sonstige Nebenbeschäftigung", value: "Nachhilfe" },
       { label: "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)", value: "Nachhilfe-Institut GmbH" },
       { label: "Vorbeschäftigung über Personaldienstleister (letzte 18 Monate)", value: "Ja" },
-      { label: "Personaldienstleister", value: "ZA AG" },
+      { label: "Personaldienstleister (Arbeitgeber)", value: "ZA AG" },
       { label: "Zeitraum", value: "01.03.2025 – 31.12.2025" },
       { label: "Kunde / Einsatzbetrieb", value: "Kunde GmbH" },
       { label: `Kurzfristige Beschäftigung im Jahr ${year}`, value: "Ja, 20 Tage" },
@@ -252,6 +256,21 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
 
     const no = await employment({ ...t2Complete, hasSecondaryEmployment: false, secondaryEmployerName: "stale" });
     expect(no.rows.map((row) => row.label)).not.toContain("Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)");
+  });
+
+  test("an old Nebenbeschäftigung Ja without confirmation needs attention (the stored answer is shown unchanged); Nein does not", async () => {
+    const old = await employment({
+      ...t2Complete,
+      hasSecondaryEmployment: true,
+      secondaryEmploymentConfirmed: false,
+      secondaryEmploymentType: "mini_job",
+      secondaryEmployerName: "Neben GmbH",
+    });
+    expect(old.review.employmentNeedsAttention).toBe(true);
+    expect(old.rows).toContainEqual({ label: "Aktuelle Nebenbeschäftigung", value: "Ja" });
+
+    const nein = await employment({ ...t2Complete, hasSecondaryEmployment: false, secondaryEmploymentConfirmed: false });
+    expect(nein.review.employmentNeedsAttention).toBe(false);
   });
 
   test("an in-progress applicant with a typed Nebenbeschäftigung and no employer name needs attention", async () => {
@@ -306,7 +325,7 @@ describe("loadReviewDraft — Beschäftigungsangaben (T2)", () => {
       );
       expect(rows).toEqual([
         { label: "Aktueller Status", value: "Hauptbeschäftigung" },
-        { label: "Nebenbeschäftigung", value: "Nein" },
+        { label: "Aktuelle Nebenbeschäftigung", value: "Nein" },
         { label: "Frühestmöglicher Eintrittstermin", value: "–" },
       ]);
       expect(review.employmentNeedsAttention).toBe(false);
@@ -542,9 +561,51 @@ describe("loadReviewDraft — bank facts on the Review page (EIN-01C)", () => {
       "Kontoinhaber",
       "IBAN",
       "Steuer-ID",
+      TAX_QUESTION_LABEL,
       "Sozialversicherungsnummer",
     ]);
     draftWith("DE00 not an iban");
     expect((await loadBankTaxRows()).rows.map((row) => row.label)).not.toContain("Bank");
   });
+});
+
+describe("loadReviewDraft — Steuer-ID follow-up question", () => {
+  async function review(bank: Record<string, unknown>, status = "in_progress") {
+    state.status = status;
+    loadPersonalDataDraftMock.mockResolvedValue(allNullDraft());
+    loadBankDetailsDraftMock.mockResolvedValue(allNullDraft(bank));
+    const result = await loadReviewDraft(APPLICANT_ID, RESUME_TOKEN_ID);
+    if (!result) throw new Error("expected a review draft");
+    return result;
+  }
+  const answerRow = (draft: Awaited<ReturnType<typeof review>>) =>
+    draft.sections.find((section) => section.id === "bank-tax")!.rows.find((row) => row.label === TAX_QUESTION_LABEL)!;
+
+  afterEach(() => {
+    state.status = "in_progress";
+  });
+
+  test("true is shown as Ja and false as Nein; neither needs attention", async () => {
+    const yes = await review({ taxIdProvidedToOtherEmployer: true });
+    expect(answerRow(yes).value).toBe("Ja");
+    expect(yes.taxQuestionNeedsAttention).toBe(false);
+    const no = await review({ taxIdProvidedToOtherEmployer: false });
+    expect(answerRow(no).value).toBe("Nein");
+    expect(no.taxQuestionNeedsAttention).toBe(false);
+  });
+
+  test("an unanswered question (NULL) is shown as a placeholder - never as Nein - and needs attention", async () => {
+    const draft = await review({ taxIdProvidedToOtherEmployer: null });
+    expect(answerRow(draft).value).toBe("–");
+    expect(draft.taxQuestionNeedsAttention).toBe(true);
+  });
+
+  test.each(["submitted", "completed", "archived"])(
+    "%s applicants with NULL are never flagged and are not reopened",
+    async (status) => {
+      const draft = await review({ taxIdProvidedToOtherEmployer: null }, status);
+      expect(draft.taxQuestionNeedsAttention).toBe(false);
+      expect(answerRow(draft).value).toBe("–");
+    },
+  );
 });

@@ -30,14 +30,24 @@ const VALID_TAX_ID = "01234567896";
 const MALFORMED_TAX_ID = "12345678901";
 const VALID_SOCIAL_SECURITY_NUMBER = "65170839J003";
 
+// A brand-new applicant: nothing entered, and in particular the Steuer-ID follow-up question
+// unanswered (no default).
 const EMPTY_INITIAL_VALUES: BankDetailsFormValues = {
   accountHolder: "",
   iban: "",
   taxId: "",
+  taxIdProvidedToOtherEmployer: "",
   socialSecurityNumber: "",
 };
 
-function renderForm(initialValues: BankDetailsFormValues = EMPTY_INITIAL_VALUES) {
+// The same blank form with the follow-up question already answered, so the older tests (which are
+// about other fields) can save without having to pick an answer first.
+const EMPTY_ANSWERED_VALUES: BankDetailsFormValues = {
+  ...EMPTY_INITIAL_VALUES,
+  taxIdProvidedToOtherEmployer: "no",
+};
+
+function renderForm(initialValues: BankDetailsFormValues = EMPTY_ANSWERED_VALUES) {
   return render(<BankDetailsForm resumeTokenId={RESUME_TOKEN_ID} initialValues={initialValues} />);
 }
 
@@ -136,6 +146,7 @@ describe("BankDetailsForm", () => {
       accountHolder: "Max Mustermann",
       iban: VALID_IBAN,
       taxId: VALID_TAX_ID,
+      taxIdProvidedToOtherEmployer: "yes",
       socialSecurityNumber: "",
     });
 
@@ -156,6 +167,7 @@ describe("BankDetailsForm", () => {
       accountHolder: "Erika Musterfrau",
       iban: VALID_IBAN,
       taxId: VALID_TAX_ID,
+      taxIdProvidedToOtherEmployer: "yes",
       socialSecurityNumber: VALID_SOCIAL_SECURITY_NUMBER,
     });
 
@@ -313,5 +325,109 @@ describe("BankDetailsForm", () => {
       "href",
       `/onboarding/${RESUME_TOKEN_ID}/employment`,
     );
+  });
+});
+
+describe("BankDetailsForm — Steuer-ID follow-up question", () => {
+  const QUESTION =
+    "Haben Sie Ihre Steueridentifikationsnummer bei einem anderen Arbeitgeber abgegeben und werden darüber abgerechnet?";
+  const questionSelect = () => screen.getByLabelText(QUESTION, { exact: false });
+  const save = () => screen.getByRole("button", { name: "Speichern und weiter" });
+
+  async function fillRequiredBankFields(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText("Kontoinhaber", { exact: false }), "Max Mustermann");
+    await user.type(screen.getByLabelText("IBAN", { exact: false }), VALID_IBAN);
+  }
+
+  test("the question comes directly after Steuer-ID, is required, and has no default answer", () => {
+    renderForm(EMPTY_INITIAL_VALUES);
+
+    const taxId = screen.getByLabelText("Steuer-ID");
+    const question = questionSelect();
+    expect(taxId.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const ssn = screen.getByLabelText("Sozialversicherungsnummer");
+    expect(question.compareDocumentPosition(ssn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(question).toHaveValue("");
+    expect(question).toBeRequired();
+    expect(question).toHaveDisplayValue("Bitte wählen");
+    expect(screen.getByRole("option", { name: "Ja" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Nein" })).toBeInTheDocument();
+  });
+
+  test("an unanswered question blocks saving - even with an empty Steuer-ID - and nothing is sent", async () => {
+    const user = userEvent.setup();
+    renderForm(EMPTY_INITIAL_VALUES);
+
+    await fillRequiredBankFields(user);
+    await user.click(save());
+
+    expect(
+      await screen.findByText(
+        "Bitte geben Sie an, ob Sie Ihre Steuer-ID bei einem anderen Arbeitgeber abgegeben haben.",
+      ),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("the question is answerable and required whether or not a Steuer-ID was entered", async () => {
+    const user = userEvent.setup();
+    renderForm(EMPTY_INITIAL_VALUES);
+
+    await fillRequiredBankFields(user);
+    await user.type(screen.getByLabelText("Steuer-ID"), VALID_TAX_ID);
+    await user.click(save());
+
+    expect(
+      await screen.findByText(
+        "Bitte geben Sie an, ob Sie Ihre Steuer-ID bei einem anderen Arbeitgeber abgegeben haben.",
+      ),
+    ).toBeInTheDocument();
+    expect(mockedSaveAction).not.toHaveBeenCalled();
+  });
+
+  test("Ja is sent as yes", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm(EMPTY_INITIAL_VALUES);
+
+    await fillRequiredBankFields(user);
+    await user.selectOptions(questionSelect(), "Ja");
+    await user.click(save());
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ taxId: "", taxIdProvidedToOtherEmployer: "yes" }),
+    );
+  });
+
+  test("Nein is sent as no", async () => {
+    const user = userEvent.setup();
+    mockedSaveAction.mockResolvedValue({ success: true });
+    renderForm(EMPTY_INITIAL_VALUES);
+
+    await fillRequiredBankFields(user);
+    await user.selectOptions(questionSelect(), "Nein");
+    await user.click(save());
+
+    await waitFor(() => expect(mockedSaveAction).toHaveBeenCalledTimes(1));
+    expect(mockedSaveAction).toHaveBeenCalledWith(
+      RESUME_TOKEN_ID,
+      expect.objectContaining({ taxIdProvidedToOtherEmployer: "no" }),
+    );
+  });
+
+  test.each([
+    ["yes", "Ja"],
+    ["no", "Nein"],
+  ])("resume restores a saved %s answer", (stored, label) => {
+    renderForm({ ...EMPTY_INITIAL_VALUES, taxIdProvidedToOtherEmployer: stored });
+    expect(questionSelect()).toHaveDisplayValue(label);
+  });
+
+  test("a draft without an answer resumes unanswered - it does not turn into Nein", () => {
+    renderForm({ ...EMPTY_INITIAL_VALUES, accountHolder: "Max Mustermann", iban: VALID_IBAN });
+    expect(questionSelect()).toHaveValue("");
+    expect(questionSelect()).not.toHaveDisplayValue("Nein");
   });
 });

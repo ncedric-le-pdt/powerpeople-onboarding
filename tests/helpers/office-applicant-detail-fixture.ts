@@ -42,6 +42,7 @@ export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDet
     weeklyHours: "40",
     employmentPriority: "primary",
     hasSecondaryEmployment: false,
+    secondaryEmploymentConfirmedAt: "2026-11-05T09:00:00+00:00",
     secondaryEmploymentType: null,
     secondaryEmploymentOther: null,
     secondaryEmployerName: null,
@@ -61,6 +62,7 @@ export function buildOfficeApplicantDetail(overrides: Partial<OfficeApplicantDet
     iban: "DE89370400440532013000",
     bankIdentification: EMPTY_STORED_BANK_IDENTIFICATION,
     taxId: "12345678901",
+    taxIdProvidedToOtherEmployer: false,
     socialSecurityNumber: "65170839J003",
 
     insuranceType: "gesetzlich",

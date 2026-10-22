@@ -106,7 +106,7 @@ describe("saving the bank section sends the server-derived identification in the
       return { data: [{ outcome: "saved", block_reason: null, changed_fields: ["tax_id"] }], error: null };
     });
 
-    await saveStaffSection(OFFICE, APPLICANT_ID, "tax", { taxId: "01234567896" }, VERSION);
+    await saveStaffSection(OFFICE, APPLICANT_ID, "tax", { taxId: "01234567896", taxIdProvidedToOtherEmployer: "no" }, VERSION);
 
     expect(Object.keys(updateCall()?.[1] as object).some((key) => key.startsWith("p_bank"))).toBe(false);
   });

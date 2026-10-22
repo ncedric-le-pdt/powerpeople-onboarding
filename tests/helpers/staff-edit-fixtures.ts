@@ -213,7 +213,7 @@ export const SECTION_KEYS = {
     "prior_agency_client_name", "had_short_term_employment_this_year", "short_term_employment_days",
   ],
   bank: ["account_holder", "iban"],
-  tax: ["tax_id"],
+  tax: ["tax_id", "tax_id_provided_to_other_employer"],
   insurance: ["social_security_number", "insurance_type", "insurance_status", "provider_name"],
   residence: ["residence_permit_valid_until", "work_permit_valid_until"],
 } as const;

@@ -15,6 +15,10 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 vi.mock("@/lib/applicants/profile-service", () => ({}));
+
+// The application-side gate has its own tests (submission-guard.test.ts); here it never refuses.
+const { guardMock } = vi.hoisted(() => ({ guardMock: vi.fn() }));
+vi.mock("@/lib/applicants/submission-guard", () => ({ findApplicationGateRefusal: guardMock }));
 vi.mock("@/lib/applicants/document-service", () => ({}));
 
 const { ensureMock, callOrder } = vi.hoisted(() => ({ ensureMock: vi.fn(), callOrder: [] as string[] }));
@@ -29,6 +33,7 @@ const {
   submitApplicantOnboarding,
   EMPLOYMENT_NEEDS_ATTENTION_MESSAGE,
   BANK_DETAILS_NEED_ATTENTION_MESSAGE,
+  TAX_QUESTION_NEED_ATTENTION_MESSAGE,
   FORM_OUTDATED_MESSAGE,
   REVIEW_OUTDATED_MESSAGE,
 } = await import("@/lib/applicants/review-service");
@@ -53,6 +58,8 @@ beforeEach(() => {
   selectMock.mockReset();
   ensureMock.mockReset();
   ensureMock.mockResolvedValue(undefined);
+  guardMock.mockReset();
+  guardMock.mockResolvedValue(null);
   callOrder.length = 0;
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -182,6 +189,27 @@ describe("submitApplicantOnboarding — P0008 employment gate (T6)", () => {
     expect(selectMock).not.toHaveBeenCalled();
   });
 
+  test("P0004 / tax_id_other_employer_missing -> tax question recovery code and a German actionable message", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "P0004", hint: "tax_id_other_employer_missing", message: "internal: tax id question is unanswered" },
+    });
+    const result = await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE);
+    expect(result).toEqual({
+      success: false,
+      error: TAX_QUESTION_NEED_ATTENTION_MESSAGE,
+      code: "tax_question_need_attention",
+    });
+    expect(TAX_QUESTION_NEED_ATTENTION_MESSAGE).toMatch(/Steuer-ID.*anderen Arbeitgeber/);
+    expect(JSON.stringify(result)).not.toMatch(/P0004|tax_id_other_employer_missing|internal/);
+    expect(selectMock).not.toHaveBeenCalled();
+  });
+
+  test("tax_id_other_employer_missing under another error code is NOT the recovery case", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "P0008", hint: "tax_id_other_employer_missing", message: "x" } });
+    expect(await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).toEqual({ success: false, error: GENERIC });
+  });
+
   test("bank_details_invalid under another error code is NOT the recovery case", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "P0008", hint: "bank_details_invalid", message: "x" } });
     expect(await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).toEqual({ success: false, error: GENERIC });
@@ -205,5 +233,48 @@ describe("submitApplicantOnboarding — P0008 employment gate (T6)", () => {
       status: "submitted",
       submittedAt: "2026-10-06T10:00:00Z",
     });
+  });
+});
+
+describe("submitApplicantOnboarding — application-side gates (independent of the database gate activation)", () => {
+  test.each([
+    ["tax_question", TAX_QUESTION_NEED_ATTENTION_MESSAGE, "tax_question_need_attention"],
+    ["employment", EMPLOYMENT_NEEDS_ATTENTION_MESSAGE, "employment_needs_attention"],
+  ])("a %s refusal stops the submission before anything is written or sent to the database", async (refusal, message, code) => {
+    guardMock.mockResolvedValue(refusal);
+    expect(await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).toEqual({ success: false, error: message, code });
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(ensureMock).not.toHaveBeenCalled();
+  });
+
+  test("'unavailable' (the guard could not read the stored answers) fails closed: generic retryable error, nothing is sent or logged with applicant data", async () => {
+    guardMock.mockResolvedValue("unavailable");
+    const result = await submitApplicantOnboarding("applicant-with-pii-id", PAYLOAD, EVIDENCE);
+    expect(result).toEqual({ success: false, error: GENERIC });
+    expect(result).not.toHaveProperty("code");
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(ensureMock).not.toHaveBeenCalled();
+    expect(selectMock).not.toHaveBeenCalled();
+    expect(JSON.stringify((console.error as unknown as { mock: { calls: unknown[] } }).mock.calls)).not.toContain("applicant-with-pii-id");
+  });
+
+  test("the database RPC is only reached when the guard answered null", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: null });
+    selectMock.mockResolvedValue({ data: { status: "submitted", submitted_at: "2026-10-06T10:00:00Z" }, error: null });
+    for (const refusal of ["tax_question", "employment", "unavailable"]) {
+      guardMock.mockResolvedValue(refusal);
+      expect((await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).success).toBe(false);
+    }
+    expect(rpcMock).not.toHaveBeenCalled();
+    guardMock.mockResolvedValue(null);
+    expect((await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE)).success).toBe(true);
+    expect(rpcMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("no refusal: the database RPC runs as before", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: null });
+    selectMock.mockResolvedValue({ data: { status: "submitted", submitted_at: "2026-10-06T10:00:00Z" }, error: null });
+    await submitApplicantOnboarding("a", PAYLOAD, EVIDENCE);
+    expect(rpcMock).toHaveBeenCalledTimes(1);
   });
 });

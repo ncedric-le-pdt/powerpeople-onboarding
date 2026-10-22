@@ -78,7 +78,7 @@ export const STAFF_FORM_FIELDS: Record<StaffSection, readonly StaffFormField[]> 
       name: "apprenticeshipCompanyName", label: "Ausbildungsbetrieb", type: "text", maxLength: 100, required: true,
       visible: (v) => status(v) === "apprentice",
     },
-    { name: "hasSecondaryEmployment", label: "Nebenbeschäftigung", type: "select", options: HAS_SECONDARY_EMPLOYMENT_OPTIONS },
+    { name: "hasSecondaryEmployment", label: "Aktuelle Nebenbeschäftigung", type: "select", options: HAS_SECONDARY_EMPLOYMENT_OPTIONS },
     {
       name: "secondaryEmploymentType", label: "Art der Nebenbeschäftigung", type: "select",
       options: SECONDARY_EMPLOYMENT_TYPE_OPTIONS, required: true,
@@ -99,7 +99,7 @@ export const STAFF_FORM_FIELDS: Record<StaffSection, readonly StaffFormField[]> 
       options: YES_NO_OPTIONS,
     },
     {
-      name: "priorAgencyEmployerName", label: "Arbeitgeber (Personaldienstleister)", type: "text", maxLength: 100,
+      name: "priorAgencyEmployerName", label: "Personaldienstleister (Arbeitgeber)", type: "text", maxLength: 100,
       required: true, visible: (v) => v.hadTempAgencyEmployment18m === "yes",
     },
     {
@@ -125,7 +125,15 @@ export const STAFF_FORM_FIELDS: Record<StaffSection, readonly StaffFormField[]> 
     { name: "accountHolder", label: "Kontoinhaber", type: "text", maxLength: 100, required: true },
     { name: "iban", label: "IBAN", type: "text", maxLength: 42, required: true, autoComplete: "off" },
   ],
-  tax: [{ name: "taxId", label: "Steuer-ID", type: "text", maxLength: 20, autoComplete: "off" }],
+  tax: [
+    { name: "taxId", label: "Steuer-ID", type: "text", maxLength: 20, autoComplete: "off" },
+    {
+      name: "taxIdProvidedToOtherEmployer",
+      label: "Steuer-ID bei anderem Arbeitgeber abgegeben und darüber abgerechnet",
+      type: "select",
+      options: YES_NO_OPTIONS,
+    },
+  ],
   insurance: [
     { name: "socialSecurityNumber", label: "Sozialversicherungsnummer", type: "text", maxLength: 20, autoComplete: "off" },
     { name: "insuranceType", label: "Versicherungsart", type: "select", options: INSURANCE_TYPE_OPTIONS, required: true },

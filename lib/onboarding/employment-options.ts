@@ -59,6 +59,14 @@ export const EMPLOYMENT_PRIORITY_OPTIONS: EmploymentOption[] = [
 // employment-form.tsx's withUnknownValueFallback for the same
 // precedent). Order matches the ticket's specified display order
 // (Nein, then Ja).
+/**
+ * Identifies the revised Nebenbeschäftigung question ("Üben Sie aktuell eine Nebenbeschäftigung aus?").
+ * The Employment form sends it with every save; the server action confirms the answer ONLY when it matches
+ * exactly. A form rendered before the question was reworded (a stale browser tab) cannot send it, so its
+ * Ja is never turned into a confirmed secondary job. Change the value if the question is ever reworded again.
+ */
+export const SECONDARY_QUESTION_VERSION = "secondary-employment-2026-11-05";
+
 export const HAS_SECONDARY_EMPLOYMENT_OPTIONS: EmploymentOption[] = [
   { value: "no", label: "Nein" },
   { value: "yes", label: "Ja" },

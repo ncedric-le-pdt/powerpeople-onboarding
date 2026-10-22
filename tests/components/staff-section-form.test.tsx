@@ -60,7 +60,7 @@ describe("StaffSectionForm", () => {
     expect(screen.getByLabelText(/Sonstiger Status/)).toBeInTheDocument();
     expect(screen.queryByLabelText(/Beschäftigungsumfang/)).not.toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText(/^Nebenbeschäftigung/), "yes");
+    await user.selectOptions(screen.getByLabelText(/^Aktuelle Nebenbeschäftigung/), "yes");
     expect(screen.getByLabelText(/Art der Nebenbeschäftigung/)).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText(/Art der Nebenbeschäftigung/), "mini_job");
     expect(screen.getByLabelText(/Arbeitgeber \/ Ausbildungsbetrieb \(Nebenbeschäftigung\)/)).toBeInTheDocument();

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { DetailSection } from "@/components/office/detail-section";
 import { DetailRow } from "@/components/office/detail-row";
-import { displayValue } from "@/lib/office/applicant-detail-labels";
+import { displayBoolean, displayValue } from "@/lib/office/applicant-detail-labels";
 import type { OfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 
 type ApplicantTaxSectionProps = {
@@ -17,6 +17,10 @@ export function ApplicantTaxSection({ detail, headerAction }: ApplicantTaxSectio
   return (
     <DetailSection title="Steuer" headerAction={headerAction}>
       <DetailRow label="Steuer-ID" value={displayValue(detail.taxId)} />
+      <DetailRow
+        label="Steuer-ID bei anderem Arbeitgeber abgegeben und darüber abgerechnet"
+        value={displayBoolean(detail.taxIdProvidedToOtherEmployer)}
+      />
     </DetailSection>
   );
 }

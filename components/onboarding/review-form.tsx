@@ -266,6 +266,8 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
   const [employmentRefused, setEmploymentRefused] = useState<string | null>(null);
   // BANK-01: same pattern for the bank-details gate (P0004 bank_details_invalid).
   const [bankRefused, setBankRefused] = useState<string | null>(null);
+  // Steuer-ID follow-up question unanswered (P0004 tax_id_other_employer_missing).
+  const [taxRefused, setTaxRefused] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string | null>>({});
 
@@ -296,6 +298,10 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
   const bankBlocksSubmit = !isReadOnly && draft.bankNeedsAttention;
   const bankHref = `/onboarding/${resumeTokenId}/bank-tax`;
 
+  // The Steuer-ID follow-up question has no answer yet (stored NULL, never Nein): the same
+  // step answers it. Guidance only; the authority is submit_applicant_onboarding.
+  const taxBlocksSubmit = !isReadOnly && draft.taxQuestionNeedsAttention;
+
   const reviewSchema = useMemo(
     () => createReviewSchema(draft.hasQualifyingDocument),
     [draft.hasQualifyingDocument],
@@ -317,10 +323,11 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
   });
 
   const onSubmit = async (values: ReviewFormValues) => {
-    if (employmentBlocksSubmit || bankBlocksSubmit) return;
+    if (employmentBlocksSubmit || bankBlocksSubmit || taxBlocksSubmit) return;
     setServerError(null);
     setEmploymentRefused(null);
     setBankRefused(null);
+    setTaxRefused(null);
     const result = await submitReviewAction(resumeTokenId, values, {
       formVersion: formCatalog.version,
       catalogSha256: formCatalog.sha256,
@@ -340,6 +347,11 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
         setBankRefused(result.error);
         // Re-derive bankNeedsAttention from the database, like the
         // employment refusal below.
+        router.refresh();
+        return;
+      }
+      if (result.code === "tax_question_need_attention") {
+        setTaxRefused(result.error);
         router.refresh();
         return;
       }
@@ -528,6 +540,24 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
               </Link>
             </div>
           )}
+          {section.id === "bank-tax" && taxBlocksSubmit && (
+            <div
+              role="status"
+              className="flex flex-col items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"
+            >
+              <p>
+                <span className="font-medium">Bitte ergänzen:</span> Für das Absenden ist die
+                Angabe erforderlich, ob Sie Ihre Steuer-ID bei einem anderen Arbeitgeber abgegeben
+                haben.
+              </p>
+              <Link
+                href={bankHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Steuerangaben ergänzen
+              </Link>
+            </div>
+          )}
           <dl className="divide-y divide-brand-border">
             {section.rows.map((row) => (
               <ReviewRow key={row.label} label={row.label} value={row.value} />
@@ -700,6 +730,18 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
             </p>
           )}
 
+          {taxRefused !== null && (
+            <p role="alert" className="flex flex-col items-start gap-1 text-sm text-red-600">
+              <span>{taxRefused}</span>
+              <Link
+                href={bankHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Zu den Steuerangaben
+              </Link>
+            </p>
+          )}
+
           {bankBlocksSubmit && bankRefused === null && (
             <p className="text-sm text-amber-800">
               Absenden ist erst möglich, wenn Ihre{" "}
@@ -710,6 +752,19 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
                 Bankangaben
               </Link>{" "}
               vollständig sind.
+            </p>
+          )}
+
+          {taxBlocksSubmit && taxRefused === null && (
+            <p className="text-sm text-amber-800">
+              Absenden ist erst möglich, wenn Sie die Frage zur Steuer-ID in den{" "}
+              <Link
+                href={bankHref}
+                className="font-medium text-brand-pink underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+              >
+                Steuerangaben
+              </Link>{" "}
+              beantwortet haben.
             </p>
           )}
 
@@ -735,7 +790,7 @@ export function ReviewForm({ resumeTokenId, draft, formCatalog }: ReviewFormProp
             </Link>
             <Button
               type="submit"
-              disabled={isSubmitting || employmentBlocksSubmit || bankBlocksSubmit}
+              disabled={isSubmitting || employmentBlocksSubmit || bankBlocksSubmit || taxBlocksSubmit}
               className="w-full sm:w-auto"
             >
               {isSubmitting ? "Wird übermittelt …" : "Angaben verbindlich absenden"}

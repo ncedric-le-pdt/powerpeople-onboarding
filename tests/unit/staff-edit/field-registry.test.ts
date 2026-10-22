@@ -86,6 +86,8 @@ describe("staff field registry", () => {
     expect(touchesZvooveField(["first_name", "iban"])).toBe(true);
     expect(touchesZvooveField(["first_name", "last_name"])).toBe(false);
     expect(touchesZvooveField(["tax_id", "social_security_number", "current_employer_name"])).toBe(false);
+    // The Steuer-ID follow-up answer has no Zvoove destination (and must not get one by accident).
+    expect(touchesZvooveField(["tax_id_provided_to_other_employer"])).toBe(false);
     expect(touchesZvooveField([])).toBe(false);
   });
 });

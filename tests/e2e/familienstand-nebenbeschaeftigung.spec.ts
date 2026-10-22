@@ -18,7 +18,7 @@ const SECONDARY_EMPLOYER = "Name des Arbeitgebers / Ausbildungsbetriebs";
 const REVIEW_ROW = "Arbeitgeber / Ausbildungsbetrieb (Nebenbeschäftigung)";
 
 function secondarySelect(page: Page) {
-  return page.getByLabel(/bereits beschäftigt oder üben Sie eine weitere Nebenbeschäftigung/);
+  return page.getByLabel(/Üben Sie aktuell eine Nebenbeschäftigung aus/);
 }
 
 function typeSelect(page: Page) {
@@ -184,7 +184,7 @@ test.describe("Nebenbeschäftigung: Vollzeit retired, employer / training compan
 
     const { year } = berlinTodayForTest();
     await page.getByLabel(/Personaldienstleistungsunternehmen \(Zeitarbeit\) beschäftigt/).selectOption({ label: "Nein" });
-    await page.getByLabel(`Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt?`).selectOption({ label: "Nein" });
+    await page.getByLabel(new RegExp(`^Waren Sie im Jahr ${year} bereits kurzfristig beschäftigt\\?`)).selectOption({ label: "Nein" });
 
     // Mandatory.
     await page.getByRole("button", SAVE).click();

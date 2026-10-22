@@ -82,8 +82,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("secondary employer name", { timeou
           where n.nspname = 'public' and p.proname = 'update_employment_v2'`,
       );
       expect(rows).toHaveLength(1);
-      expect(rows[0].args.endsWith("p_short_term_employment_year integer, p_secondary_employer_name text")).toBe(true);
-      expect(rows[0].defaults).toBe(1);
+      // Two trailing defaulted arguments since the Nebenbeschäftigung reconfirmation (20261105090000): the employer
+      // name and the optional confirmation flag. An older application that omits both still resolves.
+      expect(rows[0].args.endsWith("p_short_term_employment_year integer, p_secondary_employer_name text, p_secondary_question_confirmed boolean")).toBe(true);
+      expect(rows[0].defaults).toBe(2);
       expect(rows[0].secdef).toBe(true);
       expect(rows[0].config).toEqual(["search_path=\"\""]);
       expect(rows[0].acl).toMatch(/service_role=X/);

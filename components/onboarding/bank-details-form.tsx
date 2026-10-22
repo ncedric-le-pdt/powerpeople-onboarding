@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   bankDetailsSchema,
@@ -13,6 +13,8 @@ import { saveBankDetailsAction } from "@/app/onboarding/[resumeTokenId]/bank-tax
 import { BankIdentificationNotice } from "@/components/onboarding/bank-identification-notice";
 import { useBankIdentification, type BankLookupSeed } from "@/components/onboarding/use-bank-identification";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { YES_NO_OPTIONS } from "@/lib/onboarding/employment-options";
 import { Button } from "@/components/ui/button";
 
 type BankDetailsFormProps = {
@@ -85,6 +87,22 @@ export function BankDetailsForm({
         error={errors.taxId?.message}
         disabled={isSubmitting}
         {...register("taxId")}
+      />
+
+      <Controller
+        control={control}
+        name="taxIdProvidedToOtherEmployer"
+        render={({ field, fieldState }) => (
+          <Select
+            label="Haben Sie Ihre Steueridentifikationsnummer bei einem anderen Arbeitgeber abgegeben und werden darüber abgerechnet?"
+            placeholder="Bitte wählen"
+            required
+            options={YES_NO_OPTIONS}
+            error={fieldState.error?.message}
+            disabled={isSubmitting}
+            {...field}
+          />
+        )}
       />
 
       <Input

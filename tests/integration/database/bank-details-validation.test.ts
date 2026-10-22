@@ -468,7 +468,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-01 mandatory account holder a
 
     test("KNOWN DIFFERENCE (documented in the migration): a holder of only U+FEFF is trimmed by JavaScript but not recognized as blank by PostgreSQL", async () => {
       // The form (Zod) refuses it first, so this only documents the database-side backstop.
-      expect(bankDetailsSchema.safeParse({ accountHolder: "\ufeff", iban: VALID_IBAN, taxId: "", socialSecurityNumber: "" }).success).toBe(false);
+      expect(bankDetailsSchema.safeParse({ accountHolder: "\ufeff", iban: VALID_IBAN, taxId: "", taxIdProvidedToOtherEmployer: "no", socialSecurityNumber: "" }).success).toBe(false);
       const id = await draft();
       expectRpcSuccess(await saveValidBankDetails(client, id, { accountHolder: "\ufeff" }));
     });
@@ -662,7 +662,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("BANK-01 mandatory account holder a
       const disagreements: string[] = [];
       for (const [holderLabel, holder] of HOLDERS) {
         for (const [ibanLabel, iban] of IBANS) {
-          const zod = bankDetailsSchema.safeParse({ accountHolder: holder, iban, taxId: "", socialSecurityNumber: "" }).success;
+          const zod = bankDetailsSchema.safeParse({ accountHolder: holder, iban, taxId: "", taxIdProvidedToOtherEmployer: "no", socialSecurityNumber: "" }).success;
           const result = await saveValidBankDetails(client, id, { accountHolder: holder, iban });
           const database = result.error === null;
           if (!database && result.error?.code !== "P0004") throw new Error(`unexpected error ${result.error?.code}`);
