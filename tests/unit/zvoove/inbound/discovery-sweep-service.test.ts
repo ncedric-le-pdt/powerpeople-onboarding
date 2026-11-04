@@ -285,12 +285,20 @@ describe("runZvooveCandidateListDiscoverySweep", () => {
   });
 
   test("after a gap the list window reaches back to cover the gap", async () => {
-    arrange({ continuity: "gap", previousSuccess: "2026-10-02T18:51:00.000Z" });
-    getZvooveCandidateListMock.mockResolvedValueOnce({ success: true, candidates: [] });
+    // The catch-up lookback is capped at 30 days, so the clock is pinned: against the real
+    // date this fixed previousSuccess falls outside the cap and the assertion would expire.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-07T12:00:00.000Z"));
+    try {
+      arrange({ continuity: "gap", previousSuccess: "2026-10-02T18:51:00.000Z" });
+      getZvooveCandidateListMock.mockResolvedValueOnce({ success: true, candidates: [] });
 
-    await runZvooveCandidateListDiscoverySweep();
+      await runZvooveCandidateListDiscoverySweep();
 
-    expect(getZvooveCandidateListMock.mock.calls[0][0].createdAfter <= "2026-10-01").toBe(true);
+      expect(getZvooveCandidateListMock.mock.calls[0][0].createdAfter <= "2026-10-01").toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("HEALTHY: an unknown candidate is recorded as discovered and processed exactly once with candidate_id", async () => {
