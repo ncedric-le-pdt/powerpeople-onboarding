@@ -28,6 +28,9 @@ type ReviewableDocumentRowProps = {
   exportState?: DocumentExportState | null;
   /** The backend can run the Zvoove reconciliation check for this applicant (exported, target type known). */
   reconciliationAvailable?: boolean;
+  /** When the uncertain transfer was recorded, and the server time it was read at (wait indication only). */
+  uncertainSince?: string | null;
+  serverNow?: string | null;
   /** This rejected document's rejection email failed or went stale and can be retried. */
   notificationUnsent?: boolean;
   /**
@@ -72,6 +75,8 @@ export function ReviewableDocumentRow({
   columnCount,
   exportState = null,
   reconciliationAvailable = false,
+  uncertainSince = null,
+  serverNow = null,
   notificationUnsent = false,
   lohnRejectionReason = null,
 }: ReviewableDocumentRowProps) {
@@ -143,6 +148,8 @@ export function ReviewableDocumentRow({
                 <DocumentReconciliationAction
                   applicantId={applicantId}
                   documentId={document.documentId}
+                  uncertainSince={uncertainSince}
+                  serverNow={serverNow}
                   onNotice={setReconciliationNotice}
                 />
               </div>

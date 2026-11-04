@@ -12,6 +12,8 @@ type ReceiptTransferRecoveryProps = {
   receiptId: string;
   /** The backend can run the Zvoove check for this applicant (exported, target type known). */
   reconciliationAvailable: boolean;
+  uncertainSince?: string | null;
+  serverNow?: string | null;
 };
 
 /**
@@ -19,7 +21,7 @@ type ReceiptTransferRecoveryProps = {
  * enforce its checks, offers the same two recoveries as for documents (reading Zvoove, or an
  * explicit, recorded attestation). Nothing here sends anything to Zvoove.
  */
-export function ReceiptTransferRecovery({ applicantId, receiptId, reconciliationAvailable }: ReceiptTransferRecoveryProps) {
+export function ReceiptTransferRecovery({ applicantId, receiptId, reconciliationAvailable, uncertainSince = null, serverNow = null }: ReceiptTransferRecoveryProps) {
   const [notice, setNotice] = useState<ReconciliationNotice | null>(null);
   return (
     <div className="text-sm">
@@ -29,7 +31,14 @@ export function ReceiptTransferRecovery({ applicantId, receiptId, reconciliation
       </p>
       {reconciliationAvailable && (
         <div className="mt-2">
-          <DocumentReconciliationAction applicantId={applicantId} documentId={receiptId} target="receipt" onNotice={setNotice} />
+          <DocumentReconciliationAction
+            applicantId={applicantId}
+            documentId={receiptId}
+            target="receipt"
+            uncertainSince={uncertainSince}
+            serverNow={serverNow}
+            onNotice={setNotice}
+          />
         </div>
       )}
       {notice && (

@@ -11,6 +11,8 @@ import {
 } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import { useApplicantExportState } from "@/components/office/applicant-export-state";
 import type { OfficeDocumentReconciliationCode } from "@/lib/office/zvoove-export-service";
+import { formatRemaining, getAttestationWindow } from "@/lib/office/attestation-window";
+import { formatGermanDateTime } from "@/lib/office/applicant-labels";
 
 type DocumentReconciliationActionProps = {
   applicantId: string;
@@ -18,6 +20,10 @@ type DocumentReconciliationActionProps = {
   documentId: string;
   /** What is reconciled: an applicant document (default) or the system-generated Einreichungsnachweis. */
   target?: "document" | "receipt";
+  /** When the uncertain transfer was recorded (ISO). Without it the UI does not gate; the database decides. */
+  uncertainSince?: string | null;
+  /** Server time (ISO) the page was rendered at; corrects a wrong browser clock. */
+  serverNow?: string | null;
   /**
    * Reports the outcome message to the document row, which keeps showing it
    * after a successful action has changed the row's status (this component
@@ -28,8 +34,16 @@ type DocumentReconciliationActionProps = {
 
 const MIN_NOTE_LENGTH = 5;
 const MAX_NOTE_LENGTH = 800;
+/** After a server-side too_recent, keep the action disabled this long (the browser clock was ahead of the server). */
+const TOO_RECENT_HOLD_MS = 30_000;
 
 export type ReconciliationNotice = { message: string; tone: "success" | "info" | "error" };
+
+const DIALOG_NOTICE_BOX = {
+  success: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  info: "border-blue-200 bg-blue-50 text-blue-800",
+  error: "border-red-200 bg-red-50 text-red-700",
+} as const;
 
 export const RECONCILIATION_NOTICE_STYLES = { success: "text-emerald-700", info: "text-blue-700", error: "text-red-600" } as const;
 
@@ -108,6 +122,8 @@ export function DocumentReconciliationAction({
   applicantId,
   documentId,
   target = "document",
+  uncertainSince = null,
+  serverNow = null,
   onNotice,
 }: DocumentReconciliationActionProps) {
   const router = useRouter();
@@ -117,6 +133,43 @@ export function DocumentReconciliationAction({
   const [note, setNote] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // A refusal is shown inside the dialog, which stays open so it cannot be missed.
+  const [dialogNotice, setDialogNotice] = useState<ReconciliationNotice | null>(null);
+  // The browser clock is only a UX indication: it is corrected by the server time of the render
+  // and, if the database still answers too_recent, held back until the server-side wait is over.
+  const serverNowMs = serverNow ? new Date(serverNow).getTime() : Number.NaN;
+  const clockOffsetRef = useRef(0);
+  const [nowMs, setNowMs] = useState<number>(serverNowMs);
+  const [heldUntilMs, setHeldUntilMs] = useState<number | null>(null);
+  const [justUnlocked, setJustUnlocked] = useState(false);
+
+  const windowInfo = Number.isNaN(serverNowMs) ? null : getAttestationWindow(uncertainSince, nowMs);
+  const heldRemainingMs = heldUntilMs !== null ? Math.max(0, heldUntilMs - nowMs) : 0;
+  const attestRemainingMs = windowInfo ? Math.max(windowInfo.remainingMs, heldRemainingMs) : 0;
+  const attestLocked = attestRemainingMs > 0;
+
+  // A fresh server render (router.refresh) brings a new reference time.
+  const [syncedServerNowMs, setSyncedServerNowMs] = useState<number>(serverNowMs);
+  if (!Object.is(syncedServerNowMs, serverNowMs)) {
+    setSyncedServerNowMs(serverNowMs);
+    setNowMs(serverNowMs);
+  }
+  useEffect(() => {
+    if (!Number.isNaN(serverNowMs)) clockOffsetRef.current = serverNowMs - Date.now();
+  }, [serverNowMs]);
+
+  // Ticks only while a wait is running; the action enables itself when it ends.
+  useEffect(() => {
+    if (!attestLocked) return;
+    const timer = setInterval(() => setNowMs(Date.now() + clockOffsetRef.current), 1000);
+    return () => clearInterval(timer);
+  }, [attestLocked]);
+
+  const wasLockedRef = useRef(attestLocked);
+  useEffect(() => {
+    if (wasLockedRef.current && !attestLocked) setJustUnlocked(true);
+    wasLockedRef.current = attestLocked;
+  }, [attestLocked]);
 
   const noteId = `reconciliation-note-${documentId}`;
   const titleId = `reconciliation-title-${documentId}`;
@@ -132,14 +185,24 @@ export function DocumentReconciliationAction({
   }, [open]);
 
   function openDialog(next: Mode) {
+    if (next === "attest" && attestLocked) return;
     setConfirmed(false);
+    setDialogNotice(null);
     setMode(next);
+  }
+
+  // Leaving the dialog keeps a refusal that would otherwise vanish with it (e.g. "nothing found") on the row.
+  function closeDialog() {
+    if (dialogNotice) onNotice(dialogNotice);
+    setDialogNotice(null);
+    setMode(null);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!mode) return;
     setIsSubmitting(true);
+    setDialogNotice(null);
     let result;
     try {
       if (target === "receipt") {
@@ -155,34 +218,71 @@ export function DocumentReconciliationAction({
       }
     } catch {
       setIsSubmitting(false);
-      setMode(null);
-      onNotice(describe("unexpected_error"));
+      setDialogNotice(describe("unexpected_error"));
       return;
     }
     setIsSubmitting(false);
-    setMode(null);
-    onNotice(describe(result.code));
+    const notice = describe(result.code);
     if (result.documentState) {
+      setDialogNotice(null);
+      setMode(null);
+      onNotice(notice);
       reportExportStates([result.documentState]);
       setNote("");
       router.refresh();
+      return;
     }
+    if (result.code === "too_recent") {
+      // The database is authoritative: hold the action back for a short while even if our clock disagrees.
+      setHeldUntilMs(Date.now() + clockOffsetRef.current + TOO_RECENT_HOLD_MS);
+      setNowMs(Date.now() + clockOffsetRef.current);
+    }
+    setDialogNotice(notice);
   }
 
-  const canSubmit = !isSubmitting && trimmed.length >= MIN_NOTE_LENGTH && (mode !== "attest" || confirmed);
+  const canSubmit = !isSubmitting && trimmed.length >= MIN_NOTE_LENGTH && (mode !== "attest" || (confirmed && !attestLocked));
+  const waitId = `reconciliation-wait-${documentId}`;
 
   return (
-    <div className="flex flex-wrap items-start gap-2">
-      <Button type="button" variant="secondary" onClick={() => openDialog("search")} disabled={isSubmitting}>
-        Mit zvoove abgleichen
-      </Button>
-      <Button type="button" variant="secondary" onClick={() => openDialog("attest")} disabled={isSubmitting}>
-        Datei fehlt in zvoove
-      </Button>
+    <div className="flex flex-col gap-2">
+      {windowInfo && uncertainSince && (
+        <div id={waitId} className="text-sm text-brand-muted" data-testid="reconciliation-wait">
+          <p>
+            Übertragung unklar seit {formatGermanDateTime(uncertainSince)}. „Datei fehlt in zvoove“ ist frühestens ab{" "}
+            {formatGermanDateTime(windowInfo.unlocksAt.toISOString())} möglich.
+          </p>
+          {attestLocked ? (
+            <p className="text-amber-800">
+              Noch gesperrt: {formatRemaining(attestRemainingMs)} verbleibend. zvoove zeigt eine gerade gesendete Datei möglicherweise
+              erst nach einigen Minuten an; eine zu frühe Freigabe könnte eine doppelte Datei erzeugen. „Mit zvoove abgleichen“ ist
+              jederzeit möglich.
+            </p>
+          ) : (
+            <p>Die Wartezeit ist abgelaufen.</p>
+          )}
+          <span role="status" className="sr-only">
+            {justUnlocked && !attestLocked ? "„Datei fehlt in zvoove“ ist jetzt verfügbar." : ""}
+          </span>
+        </div>
+      )}
+      <div className="flex flex-wrap items-start gap-2">
+        <Button type="button" variant="secondary" onClick={() => openDialog("search")} disabled={isSubmitting}>
+          Mit zvoove abgleichen
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => openDialog("attest")}
+          disabled={isSubmitting || attestLocked}
+          aria-describedby={attestLocked ? waitId : undefined}
+        >
+          Datei fehlt in zvoove
+        </Button>
+      </div>
       <dialog
         ref={dialogRef}
-        onClose={() => setMode(null)}
-        onCancel={() => setMode(null)}
+        onClose={closeDialog}
+        onCancel={closeDialog}
         className="w-full max-w-md rounded-2xl border border-brand-border p-0 backdrop:bg-black/30"
         aria-labelledby={titleId}
       >
@@ -229,8 +329,22 @@ export function DocumentReconciliationAction({
               className="rounded-lg border border-brand-border px-4 py-2.5 text-brand-charcoal outline-none transition focus:border-brand-pink focus:ring-2 focus:ring-brand-pink/30 disabled:cursor-not-allowed disabled:opacity-60"
             />
           </div>
+          {mode === "attest" && attestLocked && (
+            <p className="text-sm text-amber-800" data-testid="reconciliation-dialog-wait">
+              Noch gesperrt: {formatRemaining(attestRemainingMs)} verbleibend.
+            </p>
+          )}
+          {dialogNotice && (
+            <p
+              role={dialogNotice.tone === "error" ? "alert" : "status"}
+              data-testid="reconciliation-dialog-notice"
+              className={`rounded-lg border px-3 py-2 text-sm ${DIALOG_NOTICE_BOX[dialogNotice.tone]}`}
+            >
+              {dialogNotice.message}
+            </p>
+          )}
           <div className="flex justify-end gap-3">
-            <Button type="button" variant="secondary" onClick={() => setMode(null)} disabled={isSubmitting}>
+            <Button type="button" variant="secondary" onClick={closeDialog} disabled={isSubmitting}>
               Abbrechen
             </Button>
             <Button type="submit" disabled={!canSubmit}>
