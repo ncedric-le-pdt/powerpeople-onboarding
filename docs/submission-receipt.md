@@ -122,6 +122,46 @@ Verification still required (needs the live tenant):
 
 Then flip the constants in a reviewed PR, set `ZVOOVE_RECEIPT_EXPORT_ENABLED=true`, and watch the first export of one test candidate.
 
+### What Office sees while PE export is not (yet) possible
+
+The receipt row of the Dokumente table always carries a transfer line (`lib/office/receipt-transfer-state.ts`), so the receipt is never
+silently left out:
+
+| State | Shown as |
+| --- | --- |
+| transferred | Exportiert |
+| not activated (constant or environment switch off) | Übertragung blockiert - PE noch nicht aktiviert |
+| employee-linked, no verified destination | Übertragung blockiert - PE-Ziel für Mitarbeiter nicht eingerichtet |
+| not linked to a zvoove record | Übertragung blockiert - keinem zvoove-Datensatz zugeordnet |
+| open, applicant not exported yet | Übertragung ausstehend - wird mit der Übertragung des Bewerbers gesendet |
+| open, applicant exported | Übertragung ausstehend - "Neue Dokumente an zvoove übertragen" sendet den Nachweis |
+| clean failure | Übertragung fehlgeschlagen (retryable) |
+| uncertain | Übertragung unklar - Abgleich erforderlich (never retried automatically) |
+
+With the gate open, an export that finds a receipt that exists but is not generated yet reports it (`receipt_not_ready`) instead of
+reporting a clean success. A legacy applicant without any receipt has none to export. A closed gate returns nothing from the export step
+by design (the blocked state above is the visible signal), so activation work that has not happened cannot turn every export into an issue.
+
+### Activation procedure (candidate-linked applicants)
+
+Everything in code is in place; only the tenant evidence and the two switches are left. Do these in order, stopping at the first failure:
+
+1. Read-only: in zvoove, confirm the Kontakt type `PE` exists (Kontakt-type configuration, or a historical candidate that already has a PE Kontakt).
+2. Name one **test candidate** (never a real applicant) and have the project owner approve one controlled write on it.
+3. On the test candidate only: create a Kontakt with type and subject `PE` using the operator in `ZVOOVE_CONTACT_OPERATOR_ID`, upload a harmless
+   PDF to it, and confirm it reads back byte-identical (the adapter does exactly this and refuses anything else).
+4. Record the evidence (type exists, create accepted, read-back identical, where the Kontakt appears in the zvoove UI) in the PR description.
+5. Reviewed PR: set `PE_CANDIDATE_MAPPING_VERIFIED = true`. Leave `PE_EMPLOYEE_HANDLING_VERIFIED = false` until the employee destination is decided.
+6. Deploy, then set `ZVOOVE_RECEIPT_EXPORT_ENABLED=true` and `ZVOOVE_CONTACT_OPERATOR_ID` in the environment and restart the service
+   (`ZVOOVE_RECEIPT_EXPORT_ENABLED` can be set back to anything else to stop it again without a deploy).
+7. First production export: one already-exported candidate-linked applicant with a finalized receipt. Click "Neue Dokumente an zvoove übertragen".
+   Expect exactly one `success` row with `submission_receipt_id` set, one PE Kontakt in zvoove, and the receipt row reading "Exportiert".
+   A second click must do nothing.
+8. Backfill the remaining finalized receipts of exported candidate-linked applicants through the same button, a few at a time, stopping at
+   the first `failed` or `reconciliation_required`.
+
+Employee-linked applicants stay blocked ("PE-Ziel nicht eingerichtet") until a tenant-verified destination is decided; no destination is invented.
+
 ## Rollout boundary (historical submissions)
 
 Applying the migrations does **not** activate automatic generation. `submission_receipt_rollout` starts empty and, without a boundary row, nothing is

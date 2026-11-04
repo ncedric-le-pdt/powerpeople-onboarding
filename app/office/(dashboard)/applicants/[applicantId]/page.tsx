@@ -37,7 +37,7 @@ import {
 import { listLohnRejectedDocuments } from "@/lib/office/lohn-rejection-service";
 import { getOfficeDocumentExportStates } from "@/lib/office/document-export-state-service";
 import { getOfficeSubmissionReceipt } from "@/lib/office/submission-receipt-service";
-import { isReceiptExportEnabled } from "@/lib/zvoove/outbound/receipt-export-gate";
+import { describeReceiptGate, isReceiptExportEnabled } from "@/lib/zvoove/outbound/receipt-export-gate";
 import { ApplicantExportStateProvider } from "@/components/office/applicant-export-state";
 import { getOfficeApplicantWorkflow, getOfficeApplicantWorkflowHistory } from "@/lib/office/applicant-workflow-service";
 import {
@@ -189,6 +189,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
             (receipt.exportState === "not_exported" || receipt.exportState === "failed") &&
             isReceiptExportEnabled(documentExportStates?.resourceType ?? null)
           }
+          receiptGate={describeReceiptGate(documentExportStates?.resourceType ?? null)}
         />
         <ApplicantSubmissionSection detail={detail} />
         {(detail.notAttended || detail.canMarkNotAttended) && (

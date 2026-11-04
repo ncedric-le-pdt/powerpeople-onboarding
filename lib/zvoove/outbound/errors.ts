@@ -67,6 +67,7 @@ export type DocumentExportIssue = {
 //   presence_unknown   a retry's existing-copy check could not read zvoove
 //   claim_time_budget  not started: not enough claim time left
 //   destination_not_configured  the target (e.g. the PE Kontakt) is not set up
+//   receipt_not_ready  the Einreichungsnachweis exists but is not generated yet
 export type DocumentIssueReason =
   | "source_unreadable"
   | "too_large"
@@ -76,7 +77,8 @@ export type DocumentIssueReason =
   | "uncertain"
   | "presence_unknown"
   | "claim_time_budget"
-  | "destination_not_configured";
+  | "destination_not_configured"
+  | "receipt_not_ready";
 
 // Settled per-document state after an export run — one entry per document
 // the document phase actually looked at (attempted, or skipped because

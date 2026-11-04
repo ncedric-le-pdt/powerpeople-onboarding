@@ -14,7 +14,9 @@ import type { OfficeApplicantDocumentStatus } from "@/lib/office/applicant-detai
  *  - which per-document Zvoove outcomes an export just produced,
  *  - whether the applicant was just exported (the applicant export button
  *    lives in the Prüfstatus card, the documents transfer control in the
- *    Dokumente card).
+ *    Dokumente card),
+ *  - whether the Einreichungsnachweis was just transferred (the transfer
+ *    control reports it, the receipt row shows it).
  *
  * All of it is an overlay on server-rendered data and is only ever set
  * from a successful action's returned result — never optimistically.
@@ -25,18 +27,22 @@ type ApplicantExportStateValue = {
   reviewedStatus: Record<string, OfficeApplicantDocumentStatus>;
   exportStates: Record<string, DocumentExportStateEntry["state"]>;
   applicantExported: boolean;
+  receiptTransferred: boolean;
   reportReviewed: (documentId: string, status: OfficeApplicantDocumentStatus) => void;
   reportExportStates: (entries: DocumentExportStateEntry[]) => void;
   reportApplicantExported: () => void;
+  reportReceiptTransferred: () => void;
 };
 
 const NOOP_VALUE: ApplicantExportStateValue = {
   reviewedStatus: {},
   exportStates: {},
   applicantExported: false,
+  receiptTransferred: false,
   reportReviewed: () => {},
   reportExportStates: () => {},
   reportApplicantExported: () => {},
+  reportReceiptTransferred: () => {},
 };
 
 const ApplicantExportStateContext = createContext<ApplicantExportStateValue>(NOOP_VALUE);
@@ -45,6 +51,7 @@ export function ApplicantExportStateProvider({ children }: { children: ReactNode
   const [reviewedStatus, setReviewedStatus] = useState<ApplicantExportStateValue["reviewedStatus"]>({});
   const [exportStates, setExportStates] = useState<ApplicantExportStateValue["exportStates"]>({});
   const [applicantExported, setApplicantExported] = useState(false);
+  const [receiptTransferred, setReceiptTransferred] = useState(false);
 
   const reportReviewed = useCallback((documentId: string, status: OfficeApplicantDocumentStatus) => {
     setReviewedStatus((prev) => ({ ...prev, [documentId]: status }));
@@ -59,10 +66,20 @@ export function ApplicantExportStateProvider({ children }: { children: ReactNode
     });
   }, []);
   const reportApplicantExported = useCallback(() => setApplicantExported(true), []);
+  const reportReceiptTransferred = useCallback(() => setReceiptTransferred(true), []);
 
   const value = useMemo(
-    () => ({ reviewedStatus, exportStates, applicantExported, reportReviewed, reportExportStates, reportApplicantExported }),
-    [reviewedStatus, exportStates, applicantExported, reportReviewed, reportExportStates, reportApplicantExported],
+    () => ({
+      reviewedStatus,
+      exportStates,
+      applicantExported,
+      receiptTransferred,
+      reportReviewed,
+      reportExportStates,
+      reportApplicantExported,
+      reportReceiptTransferred,
+    }),
+    [reviewedStatus, exportStates, applicantExported, receiptTransferred, reportReviewed, reportExportStates, reportApplicantExported, reportReceiptTransferred],
   );
 
   return <ApplicantExportStateContext.Provider value={value}>{children}</ApplicantExportStateContext.Provider>;

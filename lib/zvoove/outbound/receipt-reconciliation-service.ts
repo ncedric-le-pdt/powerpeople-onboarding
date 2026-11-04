@@ -114,7 +114,7 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
 
     const receipt = await getFinalizedReceiptForExport(claim.applicantId, claim.branch);
     if (receipt === "error") return await incomplete();
-    if (receipt === null) return await notReconcilable();
+    if (receipt === null || receipt === "not_ready") return await notReconcilable();
 
     const verified = await loadVerifiedReceiptBytes(receipt.ref);
     if (!verified.ok) return await incomplete();

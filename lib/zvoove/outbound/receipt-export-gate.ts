@@ -35,3 +35,13 @@ export function isReceiptExportEnabled(resourceType: "candidate" | "employee" | 
   if (resourceType === "employee") return PE_EMPLOYEE_HANDLING_VERIFIED;
   return false;
 }
+
+// Why the receipt export is (not) possible for a target, for the Office display. Same inputs as
+// isReceiptExportEnabled; returns a reason instead of a boolean. Never opens anything.
+export type ReceiptGateStatus = "open" | "not_activated" | "employee_destination_missing" | "unknown_target";
+
+export function describeReceiptGate(resourceType: "candidate" | "employee" | null): ReceiptGateStatus {
+  if (resourceType === null) return "unknown_target";
+  if (resourceType === "employee" && !PE_EMPLOYEE_HANDLING_VERIFIED) return "employee_destination_missing";
+  return isReceiptExportEnabled(resourceType) ? "open" : "not_activated";
+}

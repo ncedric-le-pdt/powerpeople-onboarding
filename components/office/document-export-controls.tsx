@@ -133,7 +133,7 @@ export function DocumentExportControls({
   workflowStatus,
   receiptTransferable = false,
 }: DocumentExportControlsProps) {
-  const { reviewedStatus, exportStates: exportedOverride, applicantExported, reportExportStates } = useApplicantExportState();
+  const { reviewedStatus, exportStates: exportedOverride, applicantExported, reportExportStates, reportReceiptTransferred } = useApplicantExportState();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [display, setDisplay] = useState<ResultDisplay | null>(null);
   // Set once an export run finished successfully: the receipt (sent in the same run) no longer counts.
@@ -187,6 +187,10 @@ export function DocumentExportControls({
     }
     if (result.success) {
       setReceiptSettled(true);
+      // Only a run that actually carried the receipt may tell the receipt row it was transferred.
+      if (receiptPending) {
+        reportReceiptTransferred();
+      }
     }
     setDisplay(describeResult(result));
   }

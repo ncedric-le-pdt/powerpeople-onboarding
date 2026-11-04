@@ -6,6 +6,7 @@ import { DocumentReminderHistoryDialog } from "@/components/office/document-remi
 import { DocumentExportControls } from "@/components/office/document-export-controls";
 import { ReceiptDocumentRow } from "@/components/office/receipt-document-row";
 import type { SubmissionReceiptView } from "@/lib/receipt/receipt-view";
+import type { ReceiptGateVerdict } from "@/lib/office/receipt-transfer-state";
 import type { DocumentExportStates } from "@/lib/office/document-export-state";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import { displayValue, formatDocumentTypeLabel } from "@/lib/office/applicant-detail-labels";
@@ -31,6 +32,8 @@ type ApplicantDocumentsSectionProps = {
   receipt?: SubmissionReceiptView | null;
   /** Server-computed: the receipt is finalized, not yet transferred and its Zvoove export is enabled. */
   receiptTransferable?: boolean;
+  /** Server-computed: whether the PE transfer is possible for this applicant's zvoove target (and why not). */
+  receiptGate?: ReceiptGateVerdict;
 };
 
 const TABLE_COLUMN_COUNT = 5;
@@ -71,6 +74,7 @@ export function ApplicantDocumentsSection({
   lohnRejections = {},
   receipt = null,
   receiptTransferable = false,
+  receiptGate = "not_activated",
 }: ApplicantDocumentsSectionProps) {
   // An applicant without a snapshot (not submitted, or submitted before the evidence model) has no
   // receipt to show; the row appears once there is one, in any of its lifecycle states.
@@ -163,6 +167,8 @@ export function ApplicantDocumentsSection({
                   receipt={receipt}
                   columnCount={TABLE_COLUMN_COUNT}
                   reconciliationAvailable={exportStates?.resourceType != null && workflowStatus === "exported"}
+                  receiptGate={receiptGate}
+                  applicantExported={workflowStatus === "exported"}
                 />
               )}
               {documents.map((document) => {

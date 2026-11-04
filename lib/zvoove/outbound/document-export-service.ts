@@ -1,5 +1,7 @@
 import "server-only";
 import { exceedsExportLimit } from "./export-size-limit";
+import { reasonForAdapterOutcome } from "./issue-reasons";
+import type { ZvooveErrorCode } from "../errors";
 import { optimizeSingleFileForExport } from "./export-optimize";
 import { sha256Hex } from "./document-bytes";
 import { evaluateDocumentEligibility, type ExportablePair } from "./document-eligibility";
@@ -510,27 +512,17 @@ async function runDocumentExportPhaseUnsafe(params: {
 
 type ExportAttemptResult = { state: DocumentExportState; reason?: DocumentIssueReason; failureStage?: DocumentFailureStage };
 
-const DEFINITIVE_UPLOAD_REJECTIONS: ReadonlySet<number> = new Set([400, 413, 415, 422]);
-
 /** Office-safe reason for an adapter outcome (never the raw code or response). */
 function attemptResult(
   adapterResult:
     | { outcome: "success" }
-    | { outcome: "failed"; errorHttpStatus?: number; failureStage: DocumentFailureStage }
+    | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
     | { outcome: "reconciliation_required"; failureStage: DocumentFailureStage },
 ): ExportAttemptResult {
   if (adapterResult.outcome === "success") {
     return { state: "exported" };
   }
-  if (adapterResult.outcome === "reconciliation_required") {
-    return { state: "reconciliation_required", reason: "uncertain", failureStage: adapterResult.failureStage };
-  }
-  if (adapterResult.failureStage === "precheck") {
-    // The adapters stop before any zvoove call only for a file above the size limit.
-    return { state: "failed", reason: "too_large", failureStage: "precheck" };
-  }
-  const rejected = adapterResult.errorHttpStatus !== undefined && DEFINITIVE_UPLOAD_REJECTIONS.has(adapterResult.errorHttpStatus);
-  return { state: "failed", reason: rejected ? "upload_rejected" : "upload_failed", failureStage: adapterResult.failureStage };
+  return { state: adapterResult.outcome, ...reasonForAdapterOutcome(adapterResult) };
 }
 
 async function exportAsCandidate(

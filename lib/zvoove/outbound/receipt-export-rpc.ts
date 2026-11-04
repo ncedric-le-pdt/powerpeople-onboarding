@@ -15,14 +15,14 @@ export type ReceiptForExport = {
 
 /**
  * The applicant's finalized receipt (branch-checked through office_get_submission_receipt).
- * `null` = nothing to export: no receipt yet (pending / failed / legacy applicant without snapshot)
- * or a wrong-branch applicant. `"error"` = the read itself failed (the caller treats it as an issue,
- * never as "nothing to do").
+ * `null` = nothing to export: a legacy applicant without a receipt, or a wrong-branch applicant.
+ * `"not_ready"` = a receipt is expected but not generated yet (pending / generating / failed): the
+ * caller reports it, it is never "nothing to do". `"error"` = the read itself failed (an issue too).
  */
 export async function getFinalizedReceiptForExport(
   applicantId: string,
   officeBranch: string,
-): Promise<ReceiptForExport | null | "error"> {
+): Promise<ReceiptForExport | null | "not_ready" | "error"> {
   const { data, error } = await createAdminClient().rpc("office_get_submission_receipt", {
     p_applicant_id: applicantId,
     p_office_branch: officeBranch,
@@ -32,7 +32,9 @@ export async function getFinalizedReceiptForExport(
     return "error";
   }
   const row = ((data ?? []) as ReceiptRow[])[0];
-  if (!row || !mapReceiptRow(row)) return null;
+  const view = row ? mapReceiptRow(row) : null;
+  if (!row || !view) return null;
+  if (view.state === "pending" || view.state === "generating" || view.state === "failed") return "not_ready";
   const ref = toStoredRef(applicantId, row);
   if (!ref) return null;
   const exportState = (mapReceiptRow(row)?.exportState ?? "not_exported") as ReceiptForExport["exportState"];

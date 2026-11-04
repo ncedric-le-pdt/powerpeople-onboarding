@@ -32,7 +32,8 @@ const REASON_TEXT: Record<NonNullable<OfficeDocumentIssue["reason"]>, string> = 
   uncertain: "Das Ergebnis ist unklar und muss mit zvoove abgeglichen werden.",
   presence_unknown: "Es konnte nicht geprüft werden, ob die Datei bereits in zvoove liegt. Es wurde nichts gesendet.",
   claim_time_budget: "Nicht mehr genug Zeit in diesem Durchlauf; bitte erneut übertragen.",
-  destination_not_configured: "Das Übertragungsziel in zvoove ist nicht eingerichtet.",
+  destination_not_configured: "Das Übertragungsziel in zvoove ist nicht eingerichtet (PE-/Kontakt-Konfiguration prüfen).",
+  receipt_not_ready: "Der Einreichungsnachweis ist noch nicht erstellt. Bitte erst erstellen lassen und dann erneut übertragen.",
 };
 
 const FAILURE_STAGE_LABELS: Record<NonNullable<OfficeDocumentIssue["stage"]>, string> = {

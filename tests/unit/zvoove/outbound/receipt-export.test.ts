@@ -138,21 +138,31 @@ describe("export of a finalized receipt as PE", () => {
     expect(mockRecord.mock.calls[0][0]).not.toHaveProperty("zvooveKontaktId");
   });
 
-  test("nothing to export without a finalized receipt (pending, failed, legacy applicant)", async () => {
+  test("a legacy applicant without any receipt has nothing to export (none is required)", async () => {
     mockGetReceipt.mockResolvedValue(null);
     expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: null });
     expect(mockCandidate).not.toHaveBeenCalled();
   });
 
+  test("a receipt that exists but is not generated yet is reported with its own reason, never silently skipped", async () => {
+    mockGetReceipt.mockResolvedValue("not_ready");
+    expect(await runReceiptExportStep(PARAMS)).toEqual({
+      newlyExportedCount: 0,
+      issue: { documentType: "submission_receipt", outcome: "failed", reason: "receipt_not_ready" },
+    });
+    expect(mockCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
   test("an unreadable receipt state is an issue, never silently 'nothing to do'", async () => {
     mockGetReceipt.mockResolvedValue("error");
-    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: ISSUE_FAILED });
+    expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(mockCandidate).not.toHaveBeenCalled();
   });
 
   test.each(["storage_unavailable", "integrity_failed"] as const)("stored bytes that fail verification (%s) are never sent", async (reason) => {
     mockBytes.mockResolvedValue({ ok: false, reason });
-    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: ISSUE_FAILED });
+    expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(mockCandidate).not.toHaveBeenCalled();
     expect(mockRecord).not.toHaveBeenCalled();
   });
@@ -168,37 +178,50 @@ describe("idempotency and uncertain outcomes", () => {
 
   test("a settled reconciliation_required is blocked from automatic retry and reported", async () => {
     mockSettled.mockResolvedValue({ status: "reconciliation_required", zvooveContactId: null, zvooveContactDbId: null });
-    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: ISSUE_RECON });
+    expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_RECON });
     expect(mockCandidate).not.toHaveBeenCalled();
     expect(mockPresence).not.toHaveBeenCalled();
   });
 
   test("an unreadable settled lookup sends nothing", async () => {
     mockSettled.mockResolvedValue("error");
-    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: ISSUE_FAILED });
+    expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(mockCandidate).not.toHaveBeenCalled();
   });
 
   test("an uncertain upload is recorded reconciliation_required, reported, and attempted exactly once", async () => {
     mockCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "server_error", errorHttpStatus: 500, failureStage: "file_upload", zvooveKontaktId: 7 } as never);
     const result = await runReceiptExportStep(PARAMS);
-    expect(result).toEqual({ newlyExportedCount: 0, issue: ISSUE_RECON });
+    expect(result).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_RECON });
     expect(mockCandidate).toHaveBeenCalledTimes(1);
     expect(mockRecord).toHaveBeenCalledWith(
       expect.objectContaining({ status: "reconciliation_required", errorCode: "server_error", errorHttpStatus: 500, failureStage: "file_upload", zvooveKontaktId: 7 }),
     );
   });
 
+  test.each([
+    ["a definitive upload rejection", { outcome: "failed", errorCode: "unexpected_status", errorHttpStatus: 422, failureStage: "file_upload" }, "upload_rejected", "file_upload"],
+    ["a missing connection/operator configuration", { outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" }, "destination_not_configured", "contact_create"],
+    ["a file above the size limit", { outcome: "failed", failureStage: "precheck" }, "too_large", "precheck"],
+    ["a network failure", { outcome: "failed", errorCode: "network_error", failureStage: "contact_lookup" }, "upload_failed", "contact_lookup"],
+    ["an uncertain upload", { outcome: "reconciliation_required", errorCode: "timeout", failureStage: "file_upload" }, "uncertain", "file_upload"],
+  ])("%s is reported with a closed Office-safe reason and stage, never a raw code", async (_name, adapter, reason, stage) => {
+    mockCandidate.mockResolvedValue(adapter as never);
+    const result = await runReceiptExportStep(PARAMS);
+    expect(result.issue).toMatchObject({ documentType: "submission_receipt", reason, failureStage: stage });
+    expect(JSON.stringify(result)).not.toMatch(/errorCode|errorHttpStatus|422|timeout/);
+  });
+
   test("a clean failure is recorded failed (retryable) and reported", async () => {
     mockCandidate.mockResolvedValue({ outcome: "failed", errorCode: "network_error", failureStage: "contact_lookup" } as never);
     const result = await runReceiptExportStep(PARAMS);
-    expect(result).toEqual({ newlyExportedCount: 0, issue: ISSUE_FAILED });
+    expect(result).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", failureStage: "contact_lookup" }));
   });
 
   test("an outcome that cannot be durably recorded is never treated as success", async () => {
     mockRecord.mockResolvedValue({ recorded: false });
-    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: ISSUE_RECON });
+    expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_RECON });
   });
 
   test("a retry after a possibly-landed upload first reads Zvoove: an identical copy is adopted, nothing is sent", async () => {
@@ -213,7 +236,7 @@ describe("idempotency and uncertain outcomes", () => {
   test("a retry whose Zvoove listing cannot be read sends nothing", async () => {
     mockHasPrior.mockResolvedValue(true);
     mockPresence.mockResolvedValue({ outcome: "unknown", reason: "listing_failed" } as never);
-    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: ISSUE_FAILED });
+    expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(mockCandidate).not.toHaveBeenCalled();
   });
 
@@ -226,7 +249,7 @@ describe("idempotency and uncertain outcomes", () => {
 
   test("not enough claim time left: not attempted, reported, nothing recorded", async () => {
     const result = await runReceiptExportStep({ ...PARAMS, claimDeadlineMs: Date.now() + 1_000 });
-    expect(result).toEqual({ newlyExportedCount: 0, issue: ISSUE_FAILED });
+    expect(result).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(mockCandidate).not.toHaveBeenCalled();
     expect(mockRecord).not.toHaveBeenCalled();
   });
@@ -234,7 +257,7 @@ describe("idempotency and uncertain outcomes", () => {
   test("an unexpected exception never escapes and never sends anything further", async () => {
     mockBytes.mockRejectedValue(new Error("boom with Max Mustermann"));
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: ISSUE_FAILED });
+    expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(JSON.stringify(error.mock.calls)).not.toContain("Mustermann");
     expect(mockCandidate).not.toHaveBeenCalled();
   });
