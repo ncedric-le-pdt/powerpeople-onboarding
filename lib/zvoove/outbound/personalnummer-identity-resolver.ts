@@ -280,11 +280,13 @@ export type ResolvedDocumentIdentity =
  * itself (resource id, Personalnummer match, mismatch codes) is checked
  * exactly as in the full resolver.
  *
- * Personalnummer-first: a matching Personalnummer is sufficient. Names are a
- * secondary signal, consulted (through `loadApplicantNames`, called lazily) only
- * when the stored record has no Personalnummer at all. A present, different
- * Personalnummer is a conflict that a matching name cannot override. An
- * inconclusive result is `personalnummer_unverified`.
+ * Personalnummer-first: a matching Personalnummer is sufficient. A present,
+ * different Personalnummer is a conflict no name can override. A record with no
+ * Personalnummer is never verified, and a name match never authorizes an
+ * export: it is blocked as `personalnummer_name_match_unconfirmed` (names
+ * agree, needs explicit Office verification) or `personalnummer_unverified`
+ * (names differ or are unavailable). `loadApplicantNames` is called lazily and
+ * only to tell those two apart.
  */
 export async function resolvePersonalnummerIdentityCore(
   personalnummer: string,
@@ -303,11 +305,11 @@ export async function resolvePersonalnummerIdentityCore(
     if (verdict === "conflict") {
       return { resolved: false, errorCode: "personalnummer_mismatch" };
     }
-    // The stored record carries no Personalnummer: the already-linked record
-    // is accepted only when both names confirm it. Never searched for or
-    // chosen by name, and never tried against the other resource type.
+    // The stored record carries no Personalnummer, so nothing verifies it and
+    // the export is blocked either way. The names only decide which Office
+    // message applies; they never authorize anything.
     if (await namesConfirm(primary, loadApplicantNames)) {
-      return { resolved: true, resourceType: primary.resourceType, resourceId: storedResourceId, changed: false };
+      return { resolved: false, errorCode: "personalnummer_name_match_unconfirmed" };
     }
     return { resolved: false, errorCode: "personalnummer_unverified" };
   }

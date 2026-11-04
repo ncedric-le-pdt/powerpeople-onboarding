@@ -49,10 +49,16 @@ describe("Personalnummer-first document identity", () => {
     expect(await resolve(names("Erika", "Mustermann"))).toEqual({ resolved: false, errorCode: "personalnummer_unverified" });
   });
 
-  test("names confirm the stored record when it has no Personalnummer (case and spacing tolerant)", async () => {
+  test("matching names never authorize an export when the record has no Personalnummer", async () => {
     mockGet.mockResolvedValueOnce(ok(live({ externalPayrollEmployeeNumber: null, firstName: " erika ", lastName: "MUSTERMANN" })));
-    expect(await resolve(names("Erika", "Mustermann"))).toEqual(RESOLVED);
+    const identity = await resolve(names("Erika", "Mustermann"));
+    expect(identity).toEqual({ resolved: false, errorCode: "personalnummer_name_match_unconfirmed" });
     expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  test("matching names with a missing Personalnummer are blocked for a candidate record too", async () => {
+    mockGet.mockResolvedValueOnce(ok(live({ externalPayrollEmployeeNumber: undefined })));
+    expect(await resolve(names("Erika", "Mustermann"), "candidate")).toEqual({ resolved: false, errorCode: "personalnummer_name_match_unconfirmed" });
   });
 
   test("an unreadable applicant name source fails closed", async () => {
@@ -102,7 +108,7 @@ describe("Personalnummer-first document identity", () => {
     expect(await resolve()).toEqual(RESOLVED);
   });
 
-  test("a malformed name with a missing Personalnummer is just no name signal", async () => {
+  test("a malformed name with a missing Personalnummer is just no name signal (blocked as unverified)", async () => {
     mockGet.mockResolvedValueOnce(ok({ id: 987654321, firstName: 42, lastName: "Mustermann" }));
     expect(await resolve(names("Erika", "Mustermann"))).toEqual({ resolved: false, errorCode: "personalnummer_unverified" });
   });
@@ -119,8 +125,11 @@ describe("Personalnummer-first document identity", () => {
 });
 
 describe("Office result for an inconclusive identity", () => {
-  test("is an actionable identity-review error, not a generic failure", () => {
-    const result = mapDocumentsOnlyOutcome({ status: "failed", errorCode: "personalnummer_unverified" });
-    expect(result).toMatchObject({ success: false, code: "identity_reconciliation_required", nextAction: "manual_review", failedStage: "identity" });
-  });
+  test.each(["personalnummer_unverified", "personalnummer_name_match_unconfirmed"] as const)(
+    "%s is an actionable identity-review error, not a generic failure",
+    (errorCode) => {
+      const result = mapDocumentsOnlyOutcome({ status: "failed", errorCode });
+      expect(result).toMatchObject({ success: false, code: "identity_reconciliation_required", nextAction: "manual_review", failedStage: "identity" });
+    },
+  );
 });
