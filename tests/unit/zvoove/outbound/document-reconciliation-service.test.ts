@@ -14,6 +14,7 @@ import {
   getLohnRejectedDocumentIds,
   resolveDocumentExportByEvidence,
 } from "@/lib/zvoove/outbound/document-export-rpc";
+import { optimizeSingleFileForExport } from "@/lib/zvoove/outbound/export-optimize";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart, zvoovePut } from "@/lib/zvoove/http-client";
 import { registerIdentityReadFailure, buildIdentityReadDiagnostic } from "@/lib/zvoove/outbound/identity-read-diagnostic";
 
@@ -38,6 +39,7 @@ vi.mock("@/lib/zvoove/outbound/document-export-rpc", () => ({
   getLohnRejectedDocumentIds: vi.fn(),
   resolveDocumentExportByEvidence: vi.fn(),
 }));
+vi.mock("@/lib/zvoove/outbound/export-optimize", () => ({ optimizeSingleFileForExport: vi.fn() }));
 vi.mock("@/lib/zvoove/http-client", () => ({
   zvooveGet: vi.fn(),
   zvooveGetBinary: vi.fn(),
@@ -159,6 +161,37 @@ describe("reconcileUncertainDocumentExport — evidence decides", () => {
     const note = mockResolve.mock.calls[0][0].note;
     expect(note).toContain("Zvoove-Mitarbeiter hat Datei geprüft");
     expect(note).toContain("identische Datei gefunden");
+  });
+});
+
+describe("reconcileUncertainDocumentExport — a file above the zvoove limit", () => {
+  test("the optimized copy that was sent is the one looked for; the key stays the stored file's hash", async () => {
+    const original = Buffer.alloc(9_900_001, 1);
+    const sent = Buffer.from("optimized-copy");
+    mockLoadStored.mockResolvedValue({ storagePath: "p", mimeType: "application/pdf", originalFilename: "x.pdf", fileSize: original.length });
+    mockDownload.mockResolvedValue(original);
+    vi.mocked(optimizeSingleFileForExport).mockResolvedValue({ bytes: sent, mimeType: "application/pdf" });
+    remoteFiles({ 2: sent });
+    mockResolve.mockResolvedValue({ resolved: true, resolution: "adopted" });
+
+    const result = await reconcileUncertainDocumentExport(ARGS);
+
+    expect(result).toEqual({ status: "adopted_existing", documentId: "doc-1" });
+    expect(mockResolve).toHaveBeenCalledWith(
+      expect.objectContaining({ sha256Checksum: createHash("sha256").update(original).digest("hex"), zvooveContactDbId: 2 }),
+    );
+    neverWritesToZvoove();
+  });
+
+  test("when no copy within the limit can be produced the check is incomplete and nothing changes", async () => {
+    mockLoadStored.mockResolvedValue({ storagePath: "p", mimeType: "application/pdf", originalFilename: "x.pdf", fileSize: 9_900_001 });
+    mockDownload.mockResolvedValue(Buffer.alloc(9_900_001, 1));
+    vi.mocked(optimizeSingleFileForExport).mockResolvedValue(null);
+
+    const result = await reconcileUncertainDocumentExport(ARGS);
+
+    expect(result).toEqual({ status: "unclear", reason: "verification_incomplete" });
+    expect(mockResolve).not.toHaveBeenCalled();
   });
 });
 

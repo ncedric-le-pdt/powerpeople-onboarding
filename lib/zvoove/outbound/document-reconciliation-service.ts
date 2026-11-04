@@ -4,6 +4,9 @@ import { resolvePersonalnummerIdentityCore } from "./personalnummer-identity-res
 import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { candidateKontaktTypeFor, employeeDocumentRouteFor } from "./document-routing";
 import { buildCombinedPermit, loadSource } from "./document-source";
+import { sha256Hex } from "./document-bytes";
+import { exceedsExportLimit } from "./export-size-limit";
+import { optimizeSingleFileForExport } from "./export-optimize";
 import { listCandidateFileIdentities } from "./candidate-document-adapter";
 import { listEmployeeDocuments } from "./employee-document-adapter";
 import { verifyRemoteDocumentPresence, type PresenceResult, type RemoteFileIdentity } from "./document-presence";
@@ -217,7 +220,17 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
         return await incompleteVerification();
       }
       settled = await lookup(params.documentId, source.sha256);
-      target = { anchorId: params.documentId, checksum: source.sha256, contentChecksum: source.sha256, byteLength: source.bytes.length };
+      // The idempotency key is the stored file's hash, but an oversized file left as its
+      // optimized copy (see prepareDocument), so that copy is what to look for in Zvoove.
+      let sent = { bytes: source.bytes, contentChecksum: source.sha256 };
+      if (exceedsExportLimit(source.bytes.length)) {
+        const optimized = await optimizeSingleFileForExport(source.bytes, source.mimeType);
+        if (!optimized) {
+          return await incompleteVerification();
+        }
+        sent = { bytes: optimized.bytes, contentChecksum: sha256Hex(optimized.bytes) };
+      }
+      target = { anchorId: params.documentId, checksum: source.sha256, contentChecksum: sent.contentChecksum, byteLength: sent.bytes.length };
     }
 
     if (!settled || settled.status !== "reconciliation_required") {
