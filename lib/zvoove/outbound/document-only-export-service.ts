@@ -1,6 +1,6 @@
 import "server-only";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt } from "./export-claim-rpc";
-import { resolvePersonalnummerIdentity } from "./personalnummer-identity-resolver";
+import { resolvePersonalnummerIdentityCore } from "./personalnummer-identity-resolver";
 import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { runDocumentExportPhase } from "./document-export-service";
 import type { DocumentExportIssue, DocumentExportStateEntry, ExportErrorCode } from "./errors";
@@ -59,7 +59,7 @@ export async function exportDocumentsForApplicant(
   const claim = acquired.claim;
 
   try {
-    const identity = await resolvePersonalnummerIdentity(
+    const identity = await resolvePersonalnummerIdentityCore(
       claim.personalnummer,
       claim.resourceType,
       claim.zvooveResourceId ?? "",

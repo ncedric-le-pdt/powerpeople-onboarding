@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { attestDocumentAbsent, reconcileUncertainDocumentExport } from "@/lib/zvoove/outbound/document-reconciliation-service";
 import { combinedEvidenceChecksum, combinePermitFilesToPdf } from "@/lib/zvoove/outbound/combined-permit-pdf";
 import { acquireExportClaim, finalizeExportAttempt, reconcileExportLink } from "@/lib/zvoove/outbound/export-claim-rpc";
-import { resolvePersonalnummerIdentity } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
+import { resolvePersonalnummerIdentityCore } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
 import { downloadDocumentBytes, loadStoredDocument } from "@/lib/zvoove/outbound/document-bytes";
 import {
   findSettledDocumentExport,
@@ -26,7 +26,7 @@ vi.mock("@/lib/zvoove/outbound/export-claim-rpc", () => ({
   finalizeExportAttempt: vi.fn(),
   reconcileExportLink: vi.fn(),
 }));
-vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentity: vi.fn() }));
+vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentityCore: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/document-bytes", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zvoove/outbound/document-bytes")>()),
   downloadDocumentBytes: vi.fn(),
@@ -49,7 +49,7 @@ vi.mock("@/lib/zvoove/http-client", () => ({
 const mockAcquire = vi.mocked(acquireExportClaim);
 const mockFinalize = vi.mocked(finalizeExportAttempt);
 const mockReconcileLink = vi.mocked(reconcileExportLink);
-const mockIdentity = vi.mocked(resolvePersonalnummerIdentity);
+const mockIdentity = vi.mocked(resolvePersonalnummerIdentityCore);
 const mockLoadStored = vi.mocked(loadStoredDocument);
 const mockDownload = vi.mocked(downloadDocumentBytes);
 const mockFindSettled = vi.mocked(findSettledDocumentExport);
@@ -93,7 +93,7 @@ beforeEach(() => {
   mockAcquire.mockResolvedValue({ outcome: "acquired", claim: CLAIM });
   mockFinalize.mockResolvedValue({ finalized: true });
   mockReconcileLink.mockResolvedValue({ reconciled: true });
-  mockIdentity.mockResolvedValue({ resolved: true, resourceType: "candidate", resourceId: "100007136", changed: false, candidate: {} as never });
+  mockIdentity.mockResolvedValue({ resolved: true, resourceType: "candidate", resourceId: "100007136", changed: false });
   mockDocuments.mockResolvedValue([
     { requirementId: "r1", documentType: "residence_permit", isRequired: true, documentId: "doc-1", status: "verified" },
   ]);
@@ -211,7 +211,7 @@ describe("attestDocumentAbsent — a human attestation, never an inference", () 
 
   test("works for employee targets too (the attestation is human evidence, not list-based)", async () => {
     mockAcquire.mockResolvedValue({ outcome: "acquired", claim: { ...CLAIM, resourceType: "employee" } });
-    mockIdentity.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "400000009", changed: false, employee: {} as never });
+    mockIdentity.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "400000009", changed: false });
     mockGet.mockResolvedValue({ success: true, data: { data: [] } });
 
     expect(await attestDocumentAbsent(ARGS)).toEqual({ status: "released", documentId: "doc-1" });
@@ -342,7 +342,7 @@ describe("reconcileUncertainDocumentExport — what is eligible", () => {
 describe("reconcileUncertainDocumentExport — employee targets", () => {
   function employeeTarget() {
     mockAcquire.mockResolvedValue({ outcome: "acquired", claim: { ...CLAIM, resourceType: "employee" } });
-    mockIdentity.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "400000009", changed: false, employee: {} as never });
+    mockIdentity.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "400000009", changed: false });
   }
 
   test("a match on the employee's documents is adopted (route is the PP document type)", async () => {
@@ -521,6 +521,7 @@ describe("identity read failure diagnostics (caller boundary)", () => {
         timeoutMs: null,
         retryAfterSec: null,
         traceId: null,
+        schemaIssues: [],
         correlationId: attemptId,
       });
       expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(CLAIM.claimToken);

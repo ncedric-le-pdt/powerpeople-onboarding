@@ -1,6 +1,6 @@
 import "server-only";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt } from "./export-claim-rpc";
-import { resolvePersonalnummerIdentity } from "./personalnummer-identity-resolver";
+import { resolvePersonalnummerIdentityCore } from "./personalnummer-identity-resolver";
 import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { listCandidateFileIdentities } from "./candidate-document-adapter";
 import { listEmployeeDocuments } from "./employee-document-adapter";
@@ -91,7 +91,7 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
     finish({ status: "not_reconcilable" }, { status: "failed", errorCode: "document_reconciliation_incomplete" });
 
   try {
-    const identity = await resolvePersonalnummerIdentity(
+    const identity = await resolvePersonalnummerIdentityCore(
       claim.personalnummer,
       claim.resourceType,
       claim.zvooveResourceId ?? "",

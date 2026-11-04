@@ -74,6 +74,7 @@ describe("zvoove_identity_read_failed diagnostics", () => {
       timeoutMs: null,
       retryAfterSec: null,
       traceId: null,
+      schemaIssues: [],
       correlationId: ATTEMPT_ID,
     });
     // One GET only: no retry, no fallback after a non-404 failure.
@@ -186,7 +187,7 @@ describe("K: privacy", () => {
     expect(errorSpy).toHaveBeenCalledTimes(1);
     const payload = loggedEvents()[0][1] as Record<string, unknown>;
     expect(Object.keys(payload).sort()).toEqual(
-      ["code", "correlationId", "durationMs", "httpStatus", "networkError", "operation", "responseFailure", "retryAfterSec", "stage", "timedOut", "timeoutMs", "traceId"].sort(),
+      ["code", "correlationId", "durationMs", "httpStatus", "networkError", "operation", "responseFailure", "retryAfterSec", "schemaIssues", "stage", "timedOut", "timeoutMs", "traceId"].sort(),
     );
     const serialized = JSON.stringify(errorSpy.mock.calls);
     for (const forbidden of [PERSONALNUMMER, RESOURCE_ID, "Vorname", "Nachname", "Bearer", "/v3/", "stack", "message"]) {
@@ -246,6 +247,7 @@ describe("diagnostic construction cannot change the resolver outcome", () => {
       timeoutMs: null,
       retryAfterSec: null,
       traceId: null,
+      schemaIssues: [],
     });
   });
 

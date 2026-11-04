@@ -678,6 +678,7 @@ describe("identity read failure diagnostics (caller boundary)", () => {
         timeoutMs: null,
         retryAfterSec: null,
         traceId: null,
+        schemaIssues: [],
         correlationId: attemptId,
       });
       expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(CLAIM.claimToken);

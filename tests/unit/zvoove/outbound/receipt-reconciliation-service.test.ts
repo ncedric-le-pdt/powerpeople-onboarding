@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 import { createHash } from "node:crypto";
 import { attestReceiptAbsent, reconcileUncertainReceiptExport } from "@/lib/zvoove/outbound/receipt-reconciliation-service";
 import { acquireExportClaim, finalizeExportAttempt, reconcileExportLink } from "@/lib/zvoove/outbound/export-claim-rpc";
-import { resolvePersonalnummerIdentity } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
+import { resolvePersonalnummerIdentityCore } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
 import { findSettledReceiptExport, getFinalizedReceiptForExport, resolveReceiptExportByEvidence } from "@/lib/zvoove/outbound/receipt-export-rpc";
 import { loadVerifiedReceiptBytes } from "@/lib/receipt/receipt-service";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart, zvoovePut } from "@/lib/zvoove/http-client";
@@ -16,7 +16,7 @@ vi.mock("@/lib/zvoove/outbound/export-claim-rpc", () => ({
   finalizeExportAttempt: vi.fn(),
   reconcileExportLink: vi.fn(),
 }));
-vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentity: vi.fn() }));
+vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentityCore: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/receipt-export-rpc", () => ({
   findSettledReceiptExport: vi.fn(),
   getFinalizedReceiptForExport: vi.fn(),
@@ -33,7 +33,7 @@ vi.mock("@/lib/zvoove/http-client", () => ({
 
 const mockAcquire = vi.mocked(acquireExportClaim);
 const mockFinalize = vi.mocked(finalizeExportAttempt);
-const mockIdentity = vi.mocked(resolvePersonalnummerIdentity);
+const mockIdentity = vi.mocked(resolvePersonalnummerIdentityCore);
 const mockReceipt = vi.mocked(getFinalizedReceiptForExport);
 const mockBytes = vi.mocked(loadVerifiedReceiptBytes);
 const mockSettled = vi.mocked(findSettledReceiptExport);
@@ -69,7 +69,7 @@ beforeEach(() => {
   mockAcquire.mockResolvedValue({ outcome: "acquired", claim: CLAIM });
   mockFinalize.mockResolvedValue({ finalized: true });
   vi.mocked(reconcileExportLink).mockResolvedValue({ reconciled: true });
-  mockIdentity.mockResolvedValue({ resolved: true, resourceType: "candidate", resourceId: "100007136", changed: false, candidate: {} as never });
+  mockIdentity.mockResolvedValue({ resolved: true, resourceType: "candidate", resourceId: "100007136", changed: false });
   mockReceipt.mockResolvedValue({
     ref: { receiptId: "receipt-1", applicantId: "app-1", storagePath: "p", pdfSha256: SHA, byteSize: PDF.length, submittedAt: "2026-10-14T08:30:00Z" },
     exportState: "reconciliation_required",
@@ -224,6 +224,7 @@ describe("identity read failure diagnostics (caller boundary)", () => {
         timeoutMs: null,
         retryAfterSec: null,
         traceId: null,
+        schemaIssues: [],
         correlationId: attemptId,
       });
       expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(CLAIM.claimToken);

@@ -1,5 +1,10 @@
 import "server-only";
-import { getZvooveCandidateFull, getZvooveEmployeeFull } from "./full-fetch";
+import {
+  getZvooveCandidateFull,
+  getZvooveCandidateIdentityCore,
+  getZvooveEmployeeFull,
+  getZvooveEmployeeIdentityCore,
+} from "./full-fetch";
 import type { ZvooveCandidateFull } from "./schemas/candidate-full";
 import type { ZvooveEmployeeFull } from "./schemas/employee-full";
 import type { ExportErrorCode } from "./errors";
@@ -17,9 +22,17 @@ export type ResolvedExportIdentity =
   | { resolved: false; errorCode: ExportErrorCode };
 
 type FetchOutcome =
-  | { success: true; resourceType: "candidate"; externalPayrollEmployeeNumber: number | null | undefined; candidate: ZvooveCandidateFull }
-  | { success: true; resourceType: "employee"; externalPayrollEmployeeNumber: number | null | undefined; employee: ZvooveEmployeeFull }
+  | { success: true; resourceType: "candidate"; liveId: number; externalPayrollEmployeeNumber: number | null | undefined; candidate: ZvooveCandidateFull }
+  | { success: true; resourceType: "employee"; liveId: number; externalPayrollEmployeeNumber: number | null | undefined; employee: ZvooveEmployeeFull }
   | { success: false; notFound: boolean; diagnostic: IdentityReadDiagnostic };
+
+// Outcome of an identity-only read: no profile object, just what the
+// Personalnummer match needs.
+type CoreOutcome =
+  | { success: true; resourceType: "candidate" | "employee"; liveId: number; externalPayrollEmployeeNumber: number | null | undefined }
+  | { success: false; notFound: boolean; diagnostic: IdentityReadDiagnostic };
+
+type IdentityOutcome = { success: true; resourceType: "candidate" | "employee"; liveId: number; externalPayrollEmployeeNumber: number | null | undefined };
 
 async function fetchByType(
   resourceType: "candidate" | "employee",
@@ -38,6 +51,7 @@ async function fetchByType(
     return {
       success: true,
       resourceType: "candidate",
+      liveId: result.candidate.id,
       externalPayrollEmployeeNumber: result.candidate.externalPayrollEmployeeNumber,
       candidate: result.candidate,
     };
@@ -54,6 +68,7 @@ async function fetchByType(
   return {
     success: true,
     resourceType: "employee",
+    liveId: result.employee.id,
     externalPayrollEmployeeNumber: result.employee.externalPayrollEmployeeNumber,
     employee: result.employee,
   };
@@ -62,10 +77,33 @@ async function fetchByType(
 // The unchanged `zvoove_read_failed` result; the underlying cause is only
 // registered for the caller to log (identity-read-diagnostic.ts), never
 // added to the returned value.
-function readFailed(diagnostic: IdentityReadDiagnostic): ResolvedExportIdentity {
-  const result: ResolvedExportIdentity = { resolved: false, errorCode: "zvoove_read_failed" };
+function readFailed(diagnostic: IdentityReadDiagnostic): { resolved: false; errorCode: ExportErrorCode } {
+  const result: { resolved: false; errorCode: ExportErrorCode } = { resolved: false, errorCode: "zvoove_read_failed" };
   registerIdentityReadFailure(result, diagnostic);
   return result;
+}
+
+async function fetchCoreByType(
+  resourceType: "candidate" | "employee",
+  resourceId: string,
+  stage: IdentityReadStage,
+): Promise<CoreOutcome> {
+  const operation = resourceType === "candidate" ? "candidate_get" : "employee_get";
+  const result =
+    resourceType === "candidate" ? await getZvooveCandidateIdentityCore(resourceId) : await getZvooveEmployeeIdentityCore(resourceId);
+  if (!result.success) {
+    return {
+      success: false,
+      notFound: result.error.code === "not_found",
+      diagnostic: buildIdentityReadDiagnostic(operation, stage, result.error),
+    };
+  }
+  return {
+    success: true,
+    resourceType,
+    liveId: result.identity.id,
+    externalPayrollEmployeeNumber: result.identity.externalPayrollEmployeeNumber,
+  };
 }
 
 function toResolved(outcome: FetchOutcome & { success: true }, resourceId: string, changed: boolean): ResolvedExportIdentity {
@@ -86,13 +124,12 @@ function toResolved(outcome: FetchOutcome & { success: true }, resourceId: strin
  * against a stored value; neither ever discovers or guesses one.
  */
 function matchesPersonalnummer(
-  outcome: FetchOutcome & { success: true },
+  outcome: IdentityOutcome,
   personalnummer: string,
   personalnummerSource: PersonalnummerSource,
 ): boolean {
   if (personalnummerSource === "candidate_id") {
-    const liveId = outcome.resourceType === "candidate" ? outcome.candidate.id : outcome.employee.id;
-    return String(liveId) === personalnummer;
+    return String(outcome.liveId) === personalnummer;
   }
   const epn = outcome.externalPayrollEmployeeNumber;
   return epn !== null && epn !== undefined && String(epn) === personalnummer;
@@ -161,6 +198,55 @@ export async function resolvePersonalnummerIdentity(
     // remedied only by an out-of-band, manually-verified correction via
     // the existing zvoove_update_link_resource (T1), never by this
     // service.
+    return { resolved: false, errorCode: "zvoove_identity_reconciliation_required" };
+  }
+
+  return readFailed(fallback.diagnostic);
+}
+
+export type ResolvedDocumentIdentity =
+  | { resolved: true; resourceType: "candidate" | "employee"; resourceId: string; changed: boolean }
+  | { resolved: false; errorCode: ExportErrorCode };
+
+/**
+ * Same verification and 404-only same-id fallback as
+ * resolvePersonalnummerIdentity, but reads only the identity core of the
+ * resource (schemas/identity-core.ts). For the document phases, which need
+ * the verified resource type and id and nothing from the profile; unrelated
+ * optional zvoove fields can therefore not fail the read. The identity
+ * itself (resource id, Personalnummer match, mismatch codes) is checked
+ * exactly as in the full resolver.
+ */
+export async function resolvePersonalnummerIdentityCore(
+  personalnummer: string,
+  storedResourceType: "candidate" | "employee",
+  storedResourceId: string,
+  personalnummerSource: PersonalnummerSource = "external_payroll_employee_number",
+): Promise<ResolvedDocumentIdentity> {
+  const primary = await fetchCoreByType(storedResourceType, storedResourceId, "primary");
+
+  if (primary.success) {
+    if (matchesPersonalnummer(primary, personalnummer, personalnummerSource)) {
+      return { resolved: true, resourceType: primary.resourceType, resourceId: storedResourceId, changed: false };
+    }
+    return { resolved: false, errorCode: "personalnummer_mismatch" };
+  }
+
+  if (!primary.notFound) {
+    return readFailed(primary.diagnostic);
+  }
+
+  const otherType: "candidate" | "employee" = storedResourceType === "candidate" ? "employee" : "candidate";
+  const fallback = await fetchCoreByType(otherType, storedResourceId, "fallback");
+
+  if (fallback.success) {
+    if (matchesPersonalnummer(fallback, personalnummer, personalnummerSource)) {
+      return { resolved: true, resourceType: fallback.resourceType, resourceId: storedResourceId, changed: true };
+    }
+    return { resolved: false, errorCode: "personalnummer_mismatch_after_fallback" };
+  }
+
+  if (fallback.notFound) {
     return { resolved: false, errorCode: "zvoove_identity_reconciliation_required" };
   }
 
