@@ -1,4 +1,7 @@
 import "server-only";
+import { exceedsExportLimit } from "./export-size-limit";
+import { optimizeSingleFileForExport } from "./export-optimize";
+import { sha256Hex } from "./document-bytes";
 import { evaluateDocumentEligibility, type ExportablePair } from "./document-eligibility";
 import { combinedExportFilename, controlledExportFilename, type DocumentSide } from "@/lib/onboarding/document-sides";
 import { buildCombinedPermit, loadSource } from "./document-source";
@@ -123,13 +126,32 @@ async function prepareDocument(
     return null;
   }
 
+  // The copy that is sent must fit the zvoove limit. A file that fits goes out
+  // exactly as stored; a larger one is replaced by a smaller copy (the stored
+  // original is never changed), and when none fits nothing is uploaded.
+  let sentBytes = source.bytes;
+  let sentMimeType = source.mimeType;
+  let sentContentChecksum = source.sha256;
+  if (exceedsExportLimit(sentBytes.length)) {
+    const optimized = await optimizeSingleFileForExport(sentBytes, sentMimeType);
+    if (!optimized) {
+      console.error("zvoove_document_export_precheck_failed", { documentType: doc.documentType, reason: "too_large" });
+      issues.push({ documentType: doc.documentType, outcome: "failed", reason: "too_large", failureStage: "precheck" });
+      states.push({ documentId: doc.documentId, state: "failed" });
+      return null;
+    }
+    sentBytes = optimized.bytes;
+    sentMimeType = optimized.mimeType;
+    sentContentChecksum = sha256Hex(optimized.bytes);
+  }
+
   return {
     documentType: doc.documentType,
     documentId: doc.documentId,
     route,
     checksum: source.sha256,
-    contentChecksum: source.sha256,
-    bytes: source.bytes,
+    contentChecksum: sentContentChecksum,
+    bytes: sentBytes,
     // Permit documents without a side (uploaded before sides existed) go
     // to Zvoove under a controlled, descriptive name; every other
     // document keeps its original file name, as before.
@@ -137,11 +159,11 @@ async function prepareDocument(
       controlledExportFilename({
         documentType: doc.documentType,
         side: source.side,
-        mimeType: source.mimeType,
+        mimeType: sentMimeType,
         documentId: doc.documentId,
-      }) ?? source.originalFilename,
-    mimeType: source.mimeType,
-    expectedSize: source.bytes.length,
+      }) ?? (sentMimeType === source.mimeType ? source.originalFilename : source.originalFilename.replace(/\.[A-Za-z0-9]{1,5}$/, "") + ".jpg"),
+    mimeType: sentMimeType,
+    expectedSize: sentBytes.length,
     documentIds: [doc.documentId],
   };
 }
@@ -169,6 +191,13 @@ async function preparePair(
   const combined = await buildCombinedPermit(applicantId, pair.documentType, pair.files[0].documentId, pair.files[1].documentId);
   if (!combined) {
     issues.push({ documentType: pair.documentType, outcome: "failed", reason: "conversion_failed", failureStage: "precheck" });
+    states.push({ documentId: pair.files[0].documentId, state: "failed" }, { documentId: pair.files[1].documentId, state: "failed" });
+    return null;
+  }
+
+  if (exceedsExportLimit(combined.bytes.length)) {
+    console.error("zvoove_document_export_precheck_failed", { documentType: pair.documentType, reason: "too_large" });
+    issues.push({ documentType: pair.documentType, outcome: "failed", reason: "too_large", failureStage: "precheck" });
     states.push({ documentId: pair.files[0].documentId, state: "failed" }, { documentId: pair.files[1].documentId, state: "failed" });
     return null;
   }
@@ -495,6 +524,10 @@ function attemptResult(
   }
   if (adapterResult.outcome === "reconciliation_required") {
     return { state: "reconciliation_required", reason: "uncertain", failureStage: adapterResult.failureStage };
+  }
+  if (adapterResult.failureStage === "precheck") {
+    // The adapters stop before any zvoove call only for a file above the size limit.
+    return { state: "failed", reason: "too_large", failureStage: "precheck" };
   }
   const rejected = adapterResult.errorHttpStatus !== undefined && DEFINITIVE_UPLOAD_REJECTIONS.has(adapterResult.errorHttpStatus);
   return { state: "failed", reason: rejected ? "upload_rejected" : "upload_failed", failureStage: adapterResult.failureStage };

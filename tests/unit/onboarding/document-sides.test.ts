@@ -12,6 +12,7 @@ import {
 import {
   MAX_DOCUMENT_FILE_SIZE_BYTES,
   MAX_DOCUMENT_FILE_SIZE_LABEL,
+  resolveMaxDocumentFileSizeBytes,
   DOCUMENT_UPLOAD_REQUIREMENTS_TEXT,
   formatFileSizeMb,
   oversizedFileMessage,
@@ -103,10 +104,23 @@ describe("controlledExportFilename — descriptive, ASCII, independent of the ap
 });
 
 describe("document limits — one source of truth, shown limit equals the technical limit", () => {
-  test("the limit is exactly 10 MB (10,485,760 bytes) as shown to applicants", () => {
-    expect(MAX_DOCUMENT_FILE_SIZE_BYTES).toBe(10_485_760);
-    expect(MAX_DOCUMENT_FILE_SIZE_LABEL).toBe("10 MB");
-    expect(DOCUMENT_UPLOAD_REQUIREMENTS_TEXT).toBe("Erlaubt: PDF, JPG oder PNG, höchstens 10 MB.");
+  test("the default ceiling is exactly 9 MB (9,437,184 bytes) as shown to applicants", () => {
+    expect(MAX_DOCUMENT_FILE_SIZE_BYTES).toBe(9_437_184);
+    expect(MAX_DOCUMENT_FILE_SIZE_LABEL).toBe("9 MB");
+    expect(DOCUMENT_UPLOAD_REQUIREMENTS_TEXT).toBe("Erlaubt: PDF, JPG oder PNG, höchstens 9 MB.");
+  });
+
+  test.each([
+    [undefined, 9_437_184],
+    ["", 9_437_184],
+    ["abc", 9_437_184],
+    ["-5", 9_437_184],
+    ["5000000", 5_000_000],
+    ["100", 1_048_576], // below the floor
+    ["20000000", 10_485_760], // never above the storage hard cap
+    [" 8388608 ", 8_388_608],
+  ])("the upload ceiling is configurable but bounded: %s -> %i", (raw, expected) => {
+    expect(resolveMaxDocumentFileSizeBytes(raw)).toBe(expected);
   });
 
   test.each([
@@ -116,6 +130,7 @@ describe("document limits — one source of truth, shown limit equals the techni
     [13_000_000, "12,4 MB"],
     [10_485_760, "10 MB"],
     [10_485_761, "10 MB"],
+    [9_437_184, "9 MB"],
     [200 * 1_048_576, "200 MB"],
   ])("formatFileSizeMb(%i) = %s", (bytes, expected) => {
     expect(formatFileSizeMb(bytes)).toBe(expected);
@@ -124,8 +139,8 @@ describe("document limits — one source of truth, shown limit equals the techni
   test("the oversize message names the actual size and the limit in MB and bytes", () => {
     const message = oversizedFileMessage(13_000_000);
     expect(message).toContain("12,4 MB");
-    expect(message).toContain("10 MB");
-    expect(message).toContain("10.485.760 Bytes");
+    expect(message).toContain("9 MB");
+    expect(message).toContain("9.437.184 Bytes");
   });
 
   test("nothing in the applicant-facing limit texts invents a Zvoove limit", () => {

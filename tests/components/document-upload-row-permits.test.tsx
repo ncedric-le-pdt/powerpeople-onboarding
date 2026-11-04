@@ -219,11 +219,11 @@ describe("file-size information and warnings (PowerPeople's own limit only)", ()
   test("accepted formats and the maximum size are shown BEFORE a file is chosen", () => {
     renderRow("school_certificate");
 
-    expect(screen.getByText("Erlaubt: PDF, JPG oder PNG, höchstens 10 MB.")).toBeInTheDocument();
+    expect(screen.getByText("Erlaubt: PDF, JPG oder PNG, höchstens 9 MB.")).toBeInTheDocument();
   });
 
-  test("the displayed limit equals the technical limit (10 MB = 10,485,760 bytes)", () => {
-    expect(MAX_DOCUMENT_FILE_SIZE_BYTES).toBe(10_485_760);
+  test("the displayed limit equals the technical limit (9 MB = 9,437,184 bytes)", () => {
+    expect(MAX_DOCUMENT_FILE_SIZE_BYTES).toBe(9_437_184);
   });
 
   test("an oversized file is refused with its actual size, the limit, compression steps and the warning about online tools — nothing is uploaded", async () => {
@@ -237,7 +237,7 @@ describe("file-size information and warnings (PowerPeople's own limit only)", ()
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Ihre Datei hat 12,4 MB");
-    expect(alert).toHaveTextContent("höchstens 10 MB (10.485.760 Bytes)");
+    expect(alert).toHaveTextContent("höchstens 9 MB (9.437.184 Bytes)");
     expect(screen.getByText("So machen Sie die Datei kleiner:")).toBeInTheDocument();
     expect(screen.getByText(/Dateigröße reduzieren/)).toBeInTheDocument();
     expect(screen.getByText(/nicht auf unbekannte Online-Seiten/)).toBeInTheDocument();

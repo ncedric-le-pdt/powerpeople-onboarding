@@ -1,4 +1,5 @@
 import "server-only";
+import { exceedsExportLimit } from "./export-size-limit";
 import { zvooveGet, zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
 import { failureFields, type DocumentLogCorrelation, type ZvooveFailureFields } from "../failure-fields";
@@ -122,6 +123,10 @@ export async function exportDocumentToEmployee(params: EmployeeExportParams): Pr
 }
 
 async function exportDocumentToEmployeeUnlogged(params: EmployeeExportParams): Promise<EmployeeDocumentExportResult> {
+  // Backstop: nothing above the zvoove size limit is ever sent, whoever the caller is.
+  if (exceedsExportLimit(params.fileBuffer.length)) {
+    return { outcome: "failed", failureStage: "precheck" };
+  }
   const beforeResult = await listEmployeeDocumentsChecked(params.employeeResourceId);
   if (!beforeResult.ok) {
     logDocumentReadFailure({ stage: "file_listing", route: EMPLOYEE_ROUTE, failure: beforeResult.failure, correlation: params.correlation });

@@ -1,5 +1,6 @@
 import "server-only";
-import { combinedEvidenceChecksum, combinePermitFilesToPdf, CombinedPdfError } from "./combined-permit-pdf";
+import { combinedEvidenceChecksum, combinePermitFilesToPdf, CombinedPdfError, REDUCED_IMAGE_PROFILES } from "./combined-permit-pdf";
+import { exceedsExportLimit } from "./export-size-limit";
 import { downloadDocumentBytes, loadStoredDocument, sha256Hex } from "./document-bytes";
 import type { DocumentSide } from "@/lib/onboarding/document-sides";
 
@@ -78,10 +79,25 @@ export async function buildCombinedPermit(
 
   let combined: Buffer;
   try {
-    combined = await combinePermitFilesToPdf([
+    const files = [
       { bytes: front.bytes, mimeType: front.mimeType },
       { bytes: back.bytes, mimeType: back.mimeType },
-    ]);
+    ];
+    combined = await combinePermitFilesToPdf(files);
+    // Above the zvoove limit: try a more compact copy (compressed PDF
+    // structure, then smaller pictures). The originals are not touched, and
+    // the caller still refuses whatever remains above the limit.
+    if (exceedsExportLimit(combined.length)) {
+      for (const options of [{ objectStreams: true }, ...REDUCED_IMAGE_PROFILES.map((profile) => ({ profile, objectStreams: true }))]) {
+        const candidate = await combinePermitFilesToPdf(files, options);
+        if (candidate.length < combined.length) {
+          combined = candidate;
+        }
+        if (!exceedsExportLimit(combined.length)) {
+          break;
+        }
+      }
+    }
   } catch (err) {
     console.error("zvoove_document_export_precheck_failed", {
       documentType,

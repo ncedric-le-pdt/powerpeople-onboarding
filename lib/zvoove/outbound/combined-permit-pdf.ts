@@ -48,17 +48,26 @@ export const JPEG_QUALITY = 85;
  * `expectedFormat` guards against a file whose content is not what its stored
  * type claims (sharp would otherwise happily decode e.g. an SVG).
  */
-async function normalizeImage(bytes: Buffer, expectedFormat: "jpeg" | "png"): Promise<Buffer> {
+export type ImageProfile = { maxEdgePx: number; quality: number };
+export const DEFAULT_IMAGE_PROFILE: ImageProfile = { maxEdgePx: MAX_IMAGE_EDGE_PX, quality: JPEG_QUALITY };
+
+/** Progressively smaller profiles, tried only when the default result is above the export limit. */
+export const REDUCED_IMAGE_PROFILES: readonly ImageProfile[] = [
+  { maxEdgePx: 1800, quality: 75 },
+  { maxEdgePx: 1400, quality: 65 },
+];
+
+export async function normalizeImage(bytes: Buffer, expectedFormat: "jpeg" | "png", profile: ImageProfile = DEFAULT_IMAGE_PROFILE): Promise<Buffer> {
   const input = sharp(bytes);
   if ((await input.metadata()).format !== expectedFormat) {
     throw new CombinedPdfError("unreadable_file");
   }
   return input
     .rotate() // bake in EXIF orientation; the output has no EXIF
-    .resize({ width: MAX_IMAGE_EDGE_PX, height: MAX_IMAGE_EDGE_PX, fit: "inside", withoutEnlargement: true })
+    .resize({ width: profile.maxEdgePx, height: profile.maxEdgePx, fit: "inside", withoutEnlargement: true })
     .flatten({ background: "#ffffff" })
     .toColourspace("srgb")
-    .jpeg({ quality: JPEG_QUALITY, chromaSubsampling: "4:4:4", mozjpeg: true })
+    .jpeg({ quality: profile.quality, chromaSubsampling: "4:4:4", mozjpeg: true })
     .toBuffer();
 }
 
@@ -71,7 +80,7 @@ function addImagePage(pdf: PDFDocument, image: PDFImage): void {
   page.drawImage(image, { x: (A4_WIDTH - width) / 2, y: (A4_HEIGHT - height) / 2, width, height });
 }
 
-async function appendSource(target: PDFDocument, source: PermitSourceFile): Promise<void> {
+async function appendSource(target: PDFDocument, source: PermitSourceFile, profile: ImageProfile): Promise<void> {
   try {
     if (source.mimeType === "application/pdf") {
       const input = await PDFDocument.load(source.bytes, { updateMetadata: false });
@@ -85,7 +94,7 @@ async function appendSource(target: PDFDocument, source: PermitSourceFile): Prom
       return;
     }
     if (source.mimeType === "image/jpeg" || source.mimeType === "image/png") {
-      const jpeg = await normalizeImage(source.bytes, source.mimeType === "image/png" ? "png" : "jpeg");
+      const jpeg = await normalizeImage(source.bytes, source.mimeType === "image/png" ? "png" : "jpeg", profile);
       addImagePage(target, await target.embedJpg(jpeg));
       return;
     }
@@ -101,7 +110,10 @@ async function appendSource(target: PDFDocument, source: PermitSourceFile): Prom
  * CombinedPdfError (a closed reason, never file content) when a file is of
  * an unsupported type, encrypted, damaged or empty.
  */
-export async function combinePermitFilesToPdf(sources: PermitSourceFile[]): Promise<Buffer> {
+export async function combinePermitFilesToPdf(
+  sources: PermitSourceFile[],
+  options: { profile?: ImageProfile; objectStreams?: boolean } = {},
+): Promise<Buffer> {
   const pdf = await PDFDocument.create();
   pdf.setCreationDate(FIXED_DATE);
   pdf.setModificationDate(FIXED_DATE);
@@ -111,10 +123,10 @@ export async function combinePermitFilesToPdf(sources: PermitSourceFile[]): Prom
   pdf.setAuthor("");
 
   for (const source of sources) {
-    await appendSource(pdf, source);
+    await appendSource(pdf, source, options.profile ?? DEFAULT_IMAGE_PROFILE);
   }
 
-  return Buffer.from(await pdf.save({ useObjectStreams: false, updateFieldAppearances: false }));
+  return Buffer.from(await pdf.save({ useObjectStreams: options.objectStreams ?? false, updateFieldAppearances: false }));
 }
 
 /**

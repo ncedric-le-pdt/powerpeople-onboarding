@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 
 import { createHash } from "node:crypto";
 import { exportDocumentToCandidate } from "@/lib/zvoove/outbound/candidate-document-adapter";
+import { ZVOOVE_EXPORT_MAX_BYTES } from "@/lib/zvoove/outbound/export-size-limit";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart } from "@/lib/zvoove/http-client";
 
 vi.mock("@/lib/zvoove/http-client", () => ({
@@ -22,11 +23,10 @@ const sha256 = (buffer: Buffer) => createHash("sha256").update(buffer).digest("h
 const contacts = (list: { id: number; contactTypeId: string }[]) => ({ success: true as const, data: list });
 const files = (list: { contactId: number; contactDbId: number }[]) => ({ success: true as const, data: list });
 
-// Synthetic documents only. LARGE has exactly the size of the production
-// case under investigation (10,002,671 bytes): above 10,000,000 and below
-// the 10 MiB upload ceiling.
+// Synthetic documents only. LARGE is a document close to (just below) the
+// zvoove export limit of 9,900,000 bytes.
 const SMALL = Buffer.from("%PDF-1.4 synthetic small document");
-const LARGE = Buffer.alloc(10_002_671, 0x41);
+const LARGE = Buffer.alloc(9_850_000, 0x41);
 const fileFor = (buffer: Buffer) => ({
   candidateResourceId: "100007136",
   kontaktType: "AE" as const,
@@ -64,7 +64,7 @@ describe("document upload — success paths", () => {
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 7, zvooveContactId: 7, zvooveContactDbId: 1 });
   });
 
-  test("a large PDF (10,002,671 bytes) is sent whole, and read back with a size-scaled timeout", async () => {
+  test("a large PDF (9,850,000 bytes) is sent whole, and read back with a size-scaled timeout", async () => {
     existingKontaktNoFiles();
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 7, contactDbId: 2 } });
     mockGetBinary.mockResolvedValue({ success: true, data: LARGE });
@@ -73,9 +73,35 @@ describe("document upload — success paths", () => {
 
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 7, zvooveContactId: 7, zvooveContactDbId: 2 });
     const uploaded = mockPostMultipart.mock.calls[0][2];
-    expect(uploaded.buffer.length).toBe(10_002_671);
-    // 10,002,671 bytes -> 10 s + 10 started MiB * 5 s: not the 10 s used for tiny files.
+    expect(uploaded.buffer.length).toBe(9_850_000);
+    // 9,850,000 bytes -> 10 s + 10 started MiB * 5 s: not the 10 s used for tiny files.
     expect(mockGetBinary).toHaveBeenCalledWith(expect.stringContaining("/documents/7/2/content"), { timeoutMs: 60_000 });
+  });
+});
+
+describe("document upload — the zvoove size limit", () => {
+  test("a document just above the limit is never sent: failed at precheck, no zvoove call at all", async () => {
+    const tooBig = Buffer.alloc(ZVOOVE_EXPORT_MAX_BYTES + 1, 0x41);
+
+    const result = await exportDocumentToCandidate(fileFor(tooBig));
+
+    expect(result).toEqual({ outcome: "failed", failureStage: "precheck" });
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(mockPostMultipart).not.toHaveBeenCalled();
+  });
+
+  test("a document of exactly the limit is still sent", async () => {
+    const exact = Buffer.alloc(ZVOOVE_EXPORT_MAX_BYTES, 0x41);
+    existingKontaktNoFiles();
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 7, contactDbId: 2 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: exact });
+
+    expect((await exportDocumentToCandidate(fileFor(exact))).outcome).toBe("success");
+  });
+
+  test("the limit is strictly below zvoove's 10 MB", () => {
+    expect(ZVOOVE_EXPORT_MAX_BYTES).toBeLessThan(10_000_000);
   });
 });
 
@@ -220,7 +246,7 @@ describe("failure diagnostics log", () => {
       route: "AE",
       errorCode: "unexpected_status",
       httpStatus: 413,
-      fileSizeBytes: 10_002_671,
+      fileSizeBytes: 9_850_000,
       correlationId: null,
     });
     const serialized = JSON.stringify(line);

@@ -1,4 +1,5 @@
 import "server-only";
+import { exceedsExportLimit } from "./export-size-limit";
 import { getZvooveContactOperatorId } from "../config";
 import { zvooveGet, zvoovePostJson, zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveError, type ZvooveErrorCode } from "../errors";
@@ -284,6 +285,10 @@ export async function exportDocumentToCandidate(params: CandidateExportParams): 
 }
 
 async function exportDocumentToCandidateUnlogged(params: CandidateExportParams): Promise<CandidateDocumentExportResult> {
+  // Backstop: nothing above the zvoove size limit is ever sent, whoever the caller is.
+  if (exceedsExportLimit(params.fileBuffer.length)) {
+    return { outcome: "failed", failureStage: "precheck" };
+  }
   const kontakt = await resolveOrCreateKontakt(params.candidateResourceId, params.kontaktType, params.correlation);
   if (kontakt.outcome !== "resolved") {
     return kontakt;

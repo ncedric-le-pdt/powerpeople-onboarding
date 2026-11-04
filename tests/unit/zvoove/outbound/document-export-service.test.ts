@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -16,6 +17,7 @@ import {
   recordDocumentExportResult,
 } from "@/lib/zvoove/outbound/document-export-rpc";
 import { verifyRemoteDocumentPresence } from "@/lib/zvoove/outbound/document-presence";
+import { ZVOOVE_EXPORT_MAX_BYTES } from "@/lib/zvoove/outbound/export-size-limit";
 
 vi.mock("@/lib/zvoove/outbound/document-bytes", () => ({
   downloadDocumentBytes: vi.fn(),
@@ -1266,5 +1268,134 @@ describe("runDocumentExportPhase — cumulative work stays inside the 5 minute e
 
     expect(mockPresence).toHaveBeenCalledTimes(1);
     expect(mockExportCandidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("runDocumentExportPhase — the zvoove size limit (final sent size)", () => {
+  const PERMIT = { requirementId: "req-ae", documentType: "residence_permit", isRequired: false, status: "verified" as const };
+  const SUCCESS = { outcome: "success" as const, zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 };
+  const spyError = () => vi.spyOn(console, "error").mockImplementation(() => {});
+
+  function storedAs(bytes: Buffer, mimeType: string) {
+    mockLoadStored.mockResolvedValue({
+      storagePath: "p",
+      mimeType,
+      originalFilename: mimeType === "image/jpeg" ? "scan.jpg" : "scan.pdf",
+      fileSize: bytes.length,
+      side: null,
+    });
+    mockDownload.mockResolvedValue(bytes);
+  }
+
+  test("a document at exactly the limit is sent as stored, untouched", async () => {
+    const exact = Buffer.alloc(ZVOOVE_EXPORT_MAX_BYTES, 1);
+    storedAs(exact, "application/pdf");
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    // Compared by content, not with toHaveBeenCalledWith: a failing diff of a 9.9 MB buffer exhausts memory.
+    expect(mockExportCandidate.mock.calls[0][0].fileBuffer.equals(exact)).toBe(true);
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+  });
+
+  test("a PDF above the limit that cannot be made to fit is never uploaded: failed, reason too_large, nothing recorded", async () => {
+    spyError();
+    storedAs(Buffer.alloc(ZVOOVE_EXPORT_MAX_BYTES + 1, 1), "application/pdf");
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      outcome: "issues",
+      issues: [{ documentType: "infection_protection_instruction", outcome: "failed", reason: "too_large", failureStage: "precheck" }],
+      states: [{ documentId: "doc-1", state: "failed" }],
+    });
+  });
+
+  test("an image above the limit is sent as a smaller JPEG copy that fits; the idempotency key stays the source hash", async () => {
+    const photo = await sharp(randomBytes(4200 * 4200 * 3), { raw: { width: 4200, height: 4200, channels: 3 } })
+      .jpeg({ quality: 100, chromaSubsampling: "4:4:4" })
+      .toBuffer();
+    expect(photo.length).toBeGreaterThan(ZVOOVE_EXPORT_MAX_BYTES);
+    storedAs(photo, "image/jpeg");
+    vi.mocked(sha256Hex).mockImplementation((buffer: Buffer) => createHash("sha256").update(buffer).digest("hex"));
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    try {
+      await runDocumentExportPhase(PARAMS);
+    } finally {
+      vi.mocked(sha256Hex).mockImplementation(() => "checksumhash");
+    }
+
+    const sent = mockExportCandidate.mock.calls[0][0];
+    expect(sent.fileBuffer.length).toBeLessThanOrEqual(ZVOOVE_EXPORT_MAX_BYTES);
+    expect(sent.mimeType).toBe("image/jpeg");
+    expect(sent.expectedSha256).toBe(createHash("sha256").update(sent.fileBuffer).digest("hex"));
+    expect(mockRecord.mock.calls[0][0].sha256Checksum).toBe(createHash("sha256").update(photo).digest("hex"));
+    expect(mockRecord.mock.calls[0][0].fileSizeBytes).toBe(sent.fileBuffer.length);
+  }, 60_000);
+
+  describe("two verified permit files", () => {
+    const FIRST = { ...PERMIT, documentId: "doc-p1", side: "front" as const };
+    const SECOND = { ...PERMIT, documentId: "doc-p2", side: "back" as const };
+
+    beforeEach(() => {
+      mockLoadStored.mockImplementation(async (_a: string, documentId: string) => ({
+        storagePath: documentId,
+        mimeType: "application/pdf",
+        originalFilename: "scan.pdf",
+        fileSize: `bytes-${documentId}`.length,
+        side: null,
+      }));
+      mockDownload.mockImplementation(async (storagePath: string) => Buffer.from(`bytes-${storagePath}`));
+      mockGetDocuments.mockResolvedValue([FIRST, SECOND]);
+    });
+
+    test("a combined PDF just below the limit is uploaded", async () => {
+      const combined = Buffer.alloc(ZVOOVE_EXPORT_MAX_BYTES - 1, 2);
+      mockCombine.mockResolvedValue(combined);
+      mockExportCandidate.mockResolvedValue(SUCCESS);
+
+      const result = await runDocumentExportPhase(PARAMS);
+
+      expect(mockExportCandidate.mock.calls[0][0].fileBuffer.equals(combined)).toBe(true);
+      expect(mockExportCandidate.mock.calls[0][0].filename).toBe("Aufenthaltstitel.pdf");
+      expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+    });
+
+    test("a combined PDF above the limit after every compaction attempt is never uploaded, and both files report too_large", async () => {
+      spyError();
+      mockCombine.mockResolvedValue(Buffer.alloc(ZVOOVE_EXPORT_MAX_BYTES + 1, 2));
+
+      const result = await runDocumentExportPhase(PARAMS);
+
+      expect(mockCombine.mock.calls.length).toBeGreaterThan(1); // retried with compact options
+      expect(mockExportCandidate).not.toHaveBeenCalled();
+      expect(mockRecord).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        outcome: "issues",
+        issues: [{ documentType: "residence_permit", outcome: "failed", reason: "too_large", failureStage: "precheck" }],
+        states: [
+          { documentId: "doc-p1", state: "failed" },
+          { documentId: "doc-p2", state: "failed" },
+        ],
+      });
+    });
+
+    test("a more compact retry that fits is what gets uploaded", async () => {
+      const big = Buffer.alloc(ZVOOVE_EXPORT_MAX_BYTES + 1, 2);
+      const small = Buffer.alloc(1_000_000, 3);
+      mockCombine.mockResolvedValueOnce(big).mockResolvedValueOnce(small);
+      mockExportCandidate.mockResolvedValue(SUCCESS);
+
+      await runDocumentExportPhase(PARAMS);
+
+      expect(mockExportCandidate.mock.calls[0][0].fileBuffer.equals(small)).toBe(true);
+    });
   });
 });
