@@ -119,7 +119,9 @@ jobs:
   e2e:
     name: E2E (Playwright, fresh production build)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # One worker runs ~490 tests in 24-26 minutes after ~5 minutes of setup, so the job takes
+    # 28-31 minutes: 30 left no margin and cancelled a healthy run ~11 tests before the end.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
