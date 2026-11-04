@@ -9,6 +9,7 @@ export type ExportErrorCode =
   | "applicant_not_exportable"
   | "personalnummer_mismatch"
   | "personalnummer_mismatch_after_fallback"
+  | "personalnummer_unverified"
   | "zvoove_identity_reconciliation_required"
   | "zvoove_read_failed"
   | "zvoove_response_incompatible"

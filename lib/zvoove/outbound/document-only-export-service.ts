@@ -1,6 +1,7 @@
 import "server-only";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt } from "./export-claim-rpc";
 import { resolvePersonalnummerIdentityCore } from "./personalnummer-identity-resolver";
+import { loadApplicantIdentityNames } from "./applicant-identity-names";
 import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { runDocumentExportPhase } from "./document-export-service";
 import type { DocumentExportIssue, DocumentExportStateEntry, ExportErrorCode } from "./errors";
@@ -64,6 +65,7 @@ export async function exportDocumentsForApplicant(
       claim.resourceType,
       claim.zvooveResourceId ?? "",
       claim.personalnummerSource,
+      () => loadApplicantIdentityNames(claim.applicantId),
     );
 
     if (!identity.resolved) {
