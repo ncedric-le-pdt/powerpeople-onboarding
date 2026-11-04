@@ -3,7 +3,7 @@ import { createAndLoginApplicant } from "../helpers/e2e/applicant";
 import { completeNonEuApplicantProfile } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
 import { mintReminderRecoveryToken, recoveryUrlPath } from "../helpers/e2e/recovery";
-import { uploadSideInputFor } from "../helpers/e2e/documents";
+import { uploadInputFor } from "../helpers/e2e/documents";
 import { tinyPngFixture } from "../helpers/storage";
 
 // Explicit "Fertig" for a Nachreichung visit, in the browser: three
@@ -87,7 +87,7 @@ test.describe("Nachreichung Fertig (0, partial and full completion)", () => {
     if (await prompt.getByRole("button", { name: "Jetzt hochladen" }).isVisible()) {
       await prompt.getByRole("button", { name: "Jetzt hochladen" }).click();
     }
-    await uploadSideInputFor(page, "Aufenthaltstitel", "Vorderseite").setInputFiles({
+    await uploadInputFor(page, "Aufenthaltstitel").setInputFiles({
       name: "aufenthalt.png",
       mimeType: fixture.mimeType,
       buffer: Buffer.from(fixture.bytes),
