@@ -34,8 +34,8 @@ export type RecordDocumentExportResultInput = {
   // was sent — pure diagnostics, never applicant-derived text.
   failureStage?: DocumentFailureStage;
   fileSizeBytes?: number;
-  // Present only for a combined front + back PDF: the two source documents
-  // behind this one export (applicantDocumentId is the front). Recorded in
+  // Present only for a combined PDF of two permit files: the two source documents
+  // behind this one export (applicantDocumentId is the first file). Recorded in
   // the same transaction as the export row.
   sourceDocuments?: CombinedExportSource[];
   // SHA-256 of the combined PDF itself (sha256Checksum is derived from the
@@ -45,6 +45,12 @@ export type RecordDocumentExportResultInput = {
 
 export type CombinedExportSource = {
   documentId: string;
+  /**
+   * Position in the combined PDF, not a physical side: "front" is the first
+   * file (the anchor), "back" the second. The database column kept its
+   * original vocabulary so earlier rows stay valid; for them the position
+   * and the labelled side coincide.
+   */
   side: DocumentSide;
   /** SHA-256 of that source file's stored bytes. */
   sha256: string;
@@ -169,6 +175,8 @@ export type ExportableDocument = {
   status: "pending_upload" | "uploaded" | "verified" | "rejected" | null;
   /** Front/back side of a permit file; null for every other document and for older unlabeled files. */
   side?: DocumentSide | null;
+  /** Upload time, used only to order the two files of a combined PDF. */
+  uploadedAt?: string | null;
 };
 
 /**
@@ -201,6 +209,7 @@ export async function getApplicantDocumentsForExport(
     document_id: string | null;
     status: "pending_upload" | "uploaded" | "verified" | "rejected" | null;
     side?: string | null;
+    uploaded_at?: string | null;
   }[];
 
   return rows.map((row) => ({
@@ -210,6 +219,7 @@ export async function getApplicantDocumentsForExport(
     documentId: row.document_id,
     status: row.status,
     side: toDocumentSide(row.side),
+    uploadedAt: row.uploaded_at ?? null,
   }));
 }
 

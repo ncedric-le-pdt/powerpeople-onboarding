@@ -50,7 +50,7 @@ export async function loadSource(applicantId: string, documentType: string, docu
 }
 
 export type CombinedPermit = {
-  /** The combined PDF, Vorseite first. */
+  /** The combined PDF, first file first. */
   bytes: Buffer;
   /** SHA-256 of `bytes`. */
   contentSha256: string;
@@ -60,18 +60,18 @@ export type CombinedPermit = {
 };
 
 /**
- * Reads both sides and merges them into one PDF. Null when a side cannot
- * be read or merged (unsupported, encrypted or damaged file) — the caller
- * uploads and records nothing.
+ * Reads both files and merges them into one PDF, in the order given. Null
+ * when a file cannot be read or merged (unsupported, encrypted or damaged
+ * file) — the caller uploads and records nothing.
  */
 export async function buildCombinedPermit(
   applicantId: string,
   documentType: string,
-  frontDocumentId: string,
-  backDocumentId: string,
+  firstDocumentId: string,
+  secondDocumentId: string,
 ): Promise<CombinedPermit | null> {
-  const front = await loadSource(applicantId, documentType, frontDocumentId);
-  const back = front ? await loadSource(applicantId, documentType, backDocumentId) : null;
+  const front = await loadSource(applicantId, documentType, firstDocumentId);
+  const back = front ? await loadSource(applicantId, documentType, secondDocumentId) : null;
   if (!front || !back) {
     return null;
   }
@@ -95,8 +95,8 @@ export async function buildCombinedPermit(
     contentSha256: sha256Hex(combined),
     evidenceChecksum: combinedEvidenceChecksum(front.sha256, back.sha256),
     sources: [
-      { documentId: frontDocumentId, side: "front", sha256: front.sha256 },
-      { documentId: backDocumentId, side: "back", sha256: back.sha256 },
+      { documentId: firstDocumentId, side: "front", sha256: front.sha256 },
+      { documentId: secondDocumentId, side: "back", sha256: back.sha256 },
     ],
   };
 }

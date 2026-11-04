@@ -126,7 +126,7 @@ describe("Office export state is per side", () => {
   });
 });
 
-describe("Office export — a Vorseite/Rückseite is transferred as ONE PDF, only when both are verified", () => {
+describe("Office export — one verified permit file goes alone, two verified files go as ONE PDF", () => {
   const NOT_EXPORTED: DocumentExportStates = { resourceType: "candidate", states: { "doc-front": "not_exported", "doc-back": "not_exported" } };
 
   test("both sides verified, not yet transferred: the transfer action is offered and no hold notice shows", () => {
@@ -136,36 +136,25 @@ describe("Office export — a Vorseite/Rückseite is transferred as ONE PDF, onl
     expect(screen.queryByTestId("pair-hold-notice")).not.toBeInTheDocument();
   });
 
-  test("only the Vorseite is verified: nothing is offered and the reason names the Rückseite", () => {
+  test("only one file is verified: it is offered without waiting, and no hold notice shows", () => {
     renderSection([item({ ...FRONT, status: "verified" }), item({ ...BACK, status: "uploaded" })], NOT_EXPORTED);
 
-    expect(screen.queryByRole("button", { name: "Neue Dokumente an zvoove übertragen" })).not.toBeInTheDocument();
-    expect(screen.getByTestId("pair-hold-notice")).toHaveTextContent(
-      "Aufenthaltstitel wird erst als ein PDF an zvoove übertragen, wenn Vorseite und Rückseite geprüft sind: Rückseite ist noch nicht geprüft.",
-    );
+    expect(screen.getByRole("button", { name: "Neue Dokumente an zvoove übertragen" })).toBeInTheDocument();
+    expect(screen.queryByTestId("pair-hold-notice")).not.toBeInTheDocument();
   });
 
-  test("the Rückseite was never uploaded: the reason says it is missing", () => {
+  test("a single verified file with no second file is offered too", () => {
     renderSection([item({ ...FRONT, status: "verified" })], { resourceType: "candidate", states: { "doc-front": "not_exported" } });
 
-    expect(screen.queryByRole("button", { name: "Neue Dokumente an zvoove übertragen" })).not.toBeInTheDocument();
-    expect(screen.getByTestId("pair-hold-notice")).toHaveTextContent("Rückseite fehlt");
+    expect(screen.getByRole("button", { name: "Neue Dokumente an zvoove übertragen" })).toBeInTheDocument();
+    expect(screen.queryByText(/fehlt/)).not.toBeInTheDocument();
   });
 
-  test("the reason is shown even before the applicant is exported (the full export holds the pair back as well)", () => {
-    render(
-      <ApplicantExportStateProvider>
-        <ApplicantDocumentsSection
-          applicantId={APPLICANT_ID}
-          history={[]}
-          documents={[item({ ...FRONT, status: "verified" })]}
-          exportStates={null}
-          workflowStatus="export_ready"
-        />
-      </ApplicantExportStateProvider>,
-    );
+  test("no verified file: nothing is offered and nothing is explained away", () => {
+    renderSection([item({ ...FRONT, status: "uploaded" }), item({ ...BACK, status: "rejected" })], NOT_EXPORTED);
 
-    expect(screen.getByTestId("pair-hold-notice")).toHaveTextContent("Rückseite fehlt");
+    expect(screen.queryByRole("button", { name: "Neue Dokumente an zvoove übertragen" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pair-hold-notice")).not.toBeInTheDocument();
   });
 
   test("an older permit file without a side is transferred on its own, no notice", () => {
@@ -239,16 +228,3 @@ describe("Office document history — per side", () => {
   });
 });
 
-describe("Office export — a side that was already exported on its own", () => {
-  test("only the Vorseite was exported earlier: no transfer button, a clear explanation", () => {
-    renderSection([item({ ...FRONT, status: "verified" }), item({ ...BACK, status: "verified" })], {
-      resourceType: "candidate",
-      states: { "doc-front": "exported", "doc-back": "not_exported" },
-    });
-
-    expect(screen.queryByRole("button", { name: "Neue Dokumente an zvoove übertragen" })).not.toBeInTheDocument();
-    expect(screen.getByTestId("pair-hold-notice")).toHaveTextContent(
-      "Vorseite wurde bereits einzeln an zvoove übertragen. Es wird nicht automatisch als PDF erneut übertragen",
-    );
-  });
-});

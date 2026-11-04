@@ -161,9 +161,9 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
       documents.map((doc) => (doc.documentId !== null && lohnRejected.has(doc.documentId) ? { ...doc, status: "rejected" as const } : doc)),
     );
     const single = eligibility.toExport.find((doc) => doc.documentId === params.documentId);
-    // A front or back side is reconciled through the combined PDF it is
+    // One of the two files of a combined PDF is reconciled through the combined PDF it is
     // part of: that is the upload whose outcome may be unclear.
-    const pair = eligibility.pairs.find((p) => p.front.documentId === params.documentId || p.back.documentId === params.documentId);
+    const pair = eligibility.pairs.find((p) => p.files.some((file) => file.documentId === params.documentId));
     const documentType = single?.documentType ?? pair?.documentType;
     if (!documentType) {
       return await notReconcilable();
@@ -193,15 +193,15 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
       });
 
     if (pair) {
-      const combined = await buildCombinedPermit(claim.applicantId, pair.documentType, pair.front.documentId, pair.back.documentId);
+      const combined = await buildCombinedPermit(claim.applicantId, pair.documentType, pair.files[0].documentId, pair.files[1].documentId);
       if (!combined) {
         return await incompleteVerification();
       }
-      const combinedSettled = await lookup(pair.front.documentId, combined.evidenceChecksum);
+      const combinedSettled = await lookup(pair.files[0].documentId, combined.evidenceChecksum);
       if (combinedSettled?.status === "reconciliation_required") {
         settled = combinedSettled;
         target = {
-          anchorId: pair.front.documentId,
+          anchorId: pair.files[0].documentId,
           checksum: combined.evidenceChecksum,
           contentChecksum: combined.contentSha256,
           byteLength: combined.bytes.length,

@@ -1,5 +1,5 @@
 import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
-import { isSidedDocumentType, toDocumentSide } from "@/lib/onboarding/document-sides";
+import { isSidedDocumentType } from "@/lib/onboarding/document-sides";
 import type { ExportableDocument } from "./document-export-rpc";
 
 // Document export eligibility (pure, no I/O, no Zvoove/DB awareness).
@@ -29,101 +29,103 @@ import type { ExportableDocument } from "./document-export-rpc";
 
 export type ExportableDocumentRef = { documentType: string; documentId: string };
 
-// Front/back documents (Aufenthaltstitel, Arbeitserlaubnis).
+// Permit documents (Aufenthaltstitel, Arbeitserlaubnis): up to two files per
+// requirement, no side labels required.
 //
-// A file that carries an explicit side is never exported alone: Vorseite
-// and Rückseite leave as ONE combined PDF, and only once both sides are
-// verified. Until then the available side is held back and the reason is
-// reported (never silently dropped, never exported by itself). A permit
-// file WITHOUT a side (uploaded before sides existed) is not part of a
-// pair and keeps exporting on its own, exactly as before.
-export type SidePairHoldReason =
-  | "missing" // no file for that side
-  | "unverified" // a file exists but is not verified (uploaded, rejected or rejected by Lohn)
-  | "ambiguous"; // more than one verified file for that side
-
+// Each file is judged on its own review status. Of the files that are
+// verified (and not rejected by Lohn):
+//
+//   none      nothing is exported
+//   one       that file is exported alone — a second file that is missing,
+//             unreviewed or rejected never blocks it
+//   two       they leave as ONE combined PDF, in a deterministic order
+//             (see orderPermitFiles)
+//
+// A side label (front/back) is historical metadata only: it influences the
+// order of a combined PDF (Vorseite first) and nothing else.
 export type ExportablePair = {
   documentType: string;
   requirementId: string;
-  front: ExportableDocumentRef;
-  back: ExportableDocumentRef;
-};
-
-export type HeldPair = {
-  documentType: string;
-  requirementId: string;
-  /** Per side: why that side blocks the pair, or null when that side is fine. */
-  front: SidePairHoldReason | null;
-  back: SidePairHoldReason | null;
-  /** The verified file of a side that is ready and waiting for the other. */
-  waitingDocumentIds: string[];
+  /** First and second file of the combined PDF, in export order. */
+  files: [ExportableDocumentRef, ExportableDocumentRef];
 };
 
 export type DocumentEligibility = {
-  /** Documents exported on their own (everything except side-labelled permit files). */
+  /** Documents exported on their own (every other type, and a permit with exactly one verified file). */
   toExport: ExportableDocumentRef[];
-  /** Complete, fully verified front + back pairs: one combined PDF each. */
+  /** Permits with two verified files: one combined PDF each. */
   pairs: ExportablePair[];
-  /** Side-labelled permit documents that are NOT exported yet, with the reason. */
-  held: HeldPair[];
 };
 
-type SideDocument = ExportableDocument;
+type PermitDocument = ExportableDocument;
 
-export function evaluateDocumentEligibility(documents: SideDocument[]): DocumentEligibility {
-  const toExport: ExportableDocumentRef[] = [];
-  const sideGroups = new Map<string, { documentType: string; requirementId: string; front: SideDocument[]; back: SideDocument[] }>();
+const SIDE_RANK: Record<string, number> = { front: 0, back: 1 };
 
-  for (const doc of documents) {
+/**
+ * Deterministic order of the files of one combined PDF: labelled Vorseite
+ * before Rückseite, unlabelled files after labelled ones; then upload time
+ * (oldest first); then the document id. The same set of files always gives
+ * the same order, so a retry rebuilds the same PDF and the same evidence key.
+ */
+export function orderPermitFiles<T extends { documentId: string | null; side?: string | null; uploadedAt?: string | null }>(files: T[]): T[] {
+  return [...files].sort((a, b) => {
+    const rank = (SIDE_RANK[a.side ?? ""] ?? 2) - (SIDE_RANK[b.side ?? ""] ?? 2);
+    if (rank !== 0) return rank;
+    const uploaded = (a.uploadedAt ?? "").localeCompare(b.uploadedAt ?? "");
+    if (uploaded !== 0) return uploaded;
+    return (a.documentId ?? "").localeCompare(b.documentId ?? "");
+  });
+}
+
+export function evaluateDocumentEligibility(documents: PermitDocument[]): DocumentEligibility {
+  // Kept in the order the documents arrived, so a permit file that goes out
+  // alone keeps its place among the other documents.
+  const exportEntries: { index: number; ref: ExportableDocumentRef }[] = [];
+  const permitGroups = new Map<string, { documentType: string; requirementId: string; verified: { index: number; doc: PermitDocument }[] }>();
+
+  for (const [index, doc] of documents.entries()) {
     if (!isActiveDocumentType(doc.documentType)) {
       continue;
     }
-
-    const side = isSidedDocumentType(doc.documentType) ? toDocumentSide(doc.side) : null;
-    if (side !== null && doc.documentId !== null) {
-      const key = `${doc.documentType}:${doc.requirementId}`;
-      let group = sideGroups.get(key);
-      if (!group) {
-        group = { documentType: doc.documentType, requirementId: doc.requirementId, front: [], back: [] };
-        sideGroups.set(key, group);
-      }
-      group[side].push(doc);
+    if (doc.status !== "verified" || doc.documentId === null) {
       continue;
     }
 
-    if (doc.status === "verified" && doc.documentId !== null) {
-      toExport.push({ documentType: doc.documentType, documentId: doc.documentId });
+    if (isSidedDocumentType(doc.documentType)) {
+      const key = `${doc.documentType}:${doc.requirementId}`;
+      let group = permitGroups.get(key);
+      if (!group) {
+        group = { documentType: doc.documentType, requirementId: doc.requirementId, verified: [] };
+        permitGroups.set(key, group);
+      }
+      group.verified.push({ index, doc });
+      continue;
     }
+
+    exportEntries.push({ index, ref: { documentType: doc.documentType, documentId: doc.documentId } });
   }
 
   const pairs: ExportablePair[] = [];
-  const held: HeldPair[] = [];
-
-  for (const group of sideGroups.values()) {
-    const frontVerified = group.front.filter((doc) => doc.status === "verified");
-    const backVerified = group.back.filter((doc) => doc.status === "verified");
-
-    if (frontVerified.length === 1 && backVerified.length === 1) {
+  for (const group of permitGroups.values()) {
+    const ordered = orderPermitFiles(group.verified.map((entry) => entry.doc));
+    if (ordered.length === 2) {
       pairs.push({
         documentType: group.documentType,
         requirementId: group.requirementId,
-        front: { documentType: group.documentType, documentId: frontVerified[0].documentId! },
-        back: { documentType: group.documentType, documentId: backVerified[0].documentId! },
+        files: [
+          { documentType: group.documentType, documentId: ordered[0].documentId! },
+          { documentType: group.documentType, documentId: ordered[1].documentId! },
+        ],
       });
       continue;
     }
-
-    const reasonFor = (all: SideDocument[], verified: SideDocument[]): SidePairHoldReason | null =>
-      verified.length === 1 ? null : verified.length > 1 ? "ambiguous" : all.length === 0 ? "missing" : "unverified";
-
-    held.push({
-      documentType: group.documentType,
-      requirementId: group.requirementId,
-      front: reasonFor(group.front, frontVerified),
-      back: reasonFor(group.back, backVerified),
-      waitingDocumentIds: [...frontVerified, ...backVerified].map((doc) => doc.documentId!),
-    });
+    // One file (the normal case), or - defensively, the database allows two
+    // per requirement - more than two: each goes out on its own.
+    for (const entry of group.verified) {
+      exportEntries.push({ index: entry.index, ref: { documentType: group.documentType, documentId: entry.doc.documentId! } });
+    }
   }
 
-  return { toExport, pairs, held };
+  const toExport = exportEntries.sort((a, b) => a.index - b.index).map((entry) => entry.ref);
+  return { toExport, pairs };
 }

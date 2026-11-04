@@ -788,42 +788,69 @@ describe("runDocumentExportPhase — front/back permit documents leave as ONE co
   });
 
   test.each([
-    ["the back is missing", [FRONT]],
-    ["the front is missing", [BACK]],
-    ["the back is uploaded but not yet verified", [FRONT, { ...BACK, status: "uploaded" as const }]],
-    ["the back was rejected", [FRONT, { ...BACK, status: "rejected" as const }]],
-    ["the front is not yet verified", [{ ...FRONT, status: "uploaded" as const }, BACK]],
-  ])("an incomplete pair is not exported — %s: nothing is read, merged, uploaded or recorded", async (_name, documents) => {
+    ["the second file is missing", [FRONT], "doc-front"],
+    ["the second file is uploaded but not yet verified", [FRONT, { ...BACK, status: "uploaded" as const }], "doc-front"],
+    ["the second file was rejected", [FRONT, { ...BACK, status: "rejected" as const }], "doc-front"],
+    ["only the second-labelled file is verified", [{ ...FRONT, status: "uploaded" as const }, BACK], "doc-back"],
+  ])("a single verified permit file is exported alone — %s: no combining, nothing waits", async (_name, documents, exportedId) => {
     mockGetDocuments.mockResolvedValue(documents);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    const result = await runDocumentExportPhase(PARAMS);
+
+    expect(mockCombine).not.toHaveBeenCalled();
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "AE", fileBuffer: Buffer.from(`bytes-${exportedId}`) }));
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ applicantDocumentId: exportedId, status: "success" });
+    expect(mockRecord.mock.calls[0][0].sourceDocuments).toBeUndefined();
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+  });
+
+  test("no verified permit file exports nothing", async () => {
+    mockGetDocuments.mockResolvedValue([{ ...FRONT, status: "uploaded" as const }, { ...BACK, status: "rejected" as const }]);
 
     const result = await runDocumentExportPhase(PARAMS);
 
     expect(result).toEqual({ outcome: "clear", states: [], newlyExportedCount: 0 });
     expect(mockLoadStored).not.toHaveBeenCalled();
-    expect(mockCombine).not.toHaveBeenCalled();
     expect(mockExportCandidate).not.toHaveBeenCalled();
     expect(mockRecord).not.toHaveBeenCalled();
   });
 
-  test("a side that Lohn rejected counts as unverified: the pair is not exported", async () => {
+  test("a file that Lohn rejected counts as unverified: the other verified file goes out alone", async () => {
     mockGetDocuments.mockResolvedValue([FRONT, BACK]);
     mockLohnRejected.mockResolvedValue(new Set(["doc-back"]));
+    mockExportCandidate.mockResolvedValue(SUCCESS);
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(result).toEqual({ outcome: "clear", states: [], newlyExportedCount: 0 });
-    expect(mockExportCandidate).not.toHaveBeenCalled();
+    expect(mockCombine).not.toHaveBeenCalled();
+    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ applicantDocumentId: "doc-front" });
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
   });
 
-  test("an incomplete pair never blocks an unrelated document", async () => {
+  test("a permit with an unverified second file never blocks an unrelated document", async () => {
     mockGetDocuments.mockResolvedValue([FRONT, VERIFIED_GB_DOC]);
     mockExportCandidate.mockResolvedValue(SUCCESS);
 
     const result = await runDocumentExportPhase(PARAMS);
 
-    expect(mockExportCandidate).toHaveBeenCalledTimes(1);
-    expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ kontaktType: "GB" }));
-    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 1 });
+    expect(mockExportCandidate).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ outcome: "clear", newlyExportedCount: 2 });
+  });
+
+  test("two unlabelled verified files are combined in upload order", async () => {
+    const first = { ...FRONT, documentId: "doc-u1", side: null, uploadedAt: "2026-10-01T00:00:00Z" };
+    const second = { ...FRONT, documentId: "doc-u2", side: null, uploadedAt: "2026-10-02T00:00:00Z" };
+    mockGetDocuments.mockResolvedValue([second, first]);
+    mockExportCandidate.mockResolvedValue(SUCCESS);
+
+    await runDocumentExportPhase(PARAMS);
+
+    expect(mockCombine.mock.calls[0][0].map((file: { bytes: Buffer }) => file.bytes.toString())).toEqual(["bytes-doc-u1", "bytes-doc-u2"]);
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ applicantDocumentId: "doc-u1" });
   });
 
   test("a pair that was already exported is skipped — one settled row covers both sides", async () => {
@@ -1038,20 +1065,28 @@ describe("runDocumentExportPhase — front/back permit documents leave as ONE co
       expect(result).toMatchObject({ outcome: "clear", states: [{ state: "exported" }, { state: "exported" }], newlyExportedCount: 0 });
     });
 
-    test("exactly one side already exported on its own: no combined upload (it would duplicate that side), nothing recorded", async () => {
+    test("exactly one file already exported on its own: no combined upload (it would duplicate that file) — only the other file is sent, alone", async () => {
       mockGetDocuments.mockResolvedValue([FRONT, BACK]);
       mockFindSettled.mockImplementation(async (key) =>
         key.applicantDocumentId === "doc-front" && key.sha256Checksum === legacyKey("doc-front")
           ? { status: "success", createdAt: "2026-10-12T12:00:00Z", zvooveKontaktId: 9, zvooveContactId: 9, zvooveContactDbId: 1 }
           : null,
       );
-      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockExportCandidate.mockResolvedValue(SUCCESS);
 
       const result = await runDocumentExportPhase(PARAMS);
 
-      expect(mockExportCandidate).not.toHaveBeenCalled();
-      expect(mockRecord).not.toHaveBeenCalled();
-      expect(result).toEqual({ outcome: "clear", states: [], newlyExportedCount: 0 });
+            expect(mockExportCandidate).toHaveBeenCalledTimes(1);
+      expect(mockExportCandidate).toHaveBeenCalledWith(expect.objectContaining({ fileBuffer: Buffer.from("bytes-doc-back") }));
+      expect(mockRecord.mock.calls[0][0]).toMatchObject({ applicantDocumentId: "doc-back", sha256Checksum: legacyKey("doc-back") });
+      expect(result).toMatchObject({
+        outcome: "clear",
+        states: [
+          { documentId: "doc-front", state: "exported" },
+          { documentId: "doc-back", state: "exported" },
+        ],
+        newlyExportedCount: 1,
+      });
     });
 
     test("a side whose earlier single upload was uncertain blocks the pair", async () => {

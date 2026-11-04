@@ -40,14 +40,14 @@ import type {
  * Eligibility is always computed from a fresh read, never carried over
  * from claim-acquire time.
  *
- * Aufenthaltstitel and Arbeitserlaubnis consist of a Vorseite and a
- * Rückseite. When both are verified they are merged (Vorseite first) into
- * ONE PDF and sent with ONE upload; the export row is anchored on the
- * Vorseite, its idempotency key is derived from both source hashes, and
- * both source documents are recorded with it (see combined-permit-pdf.ts,
- * document-source.ts and the applicant_zvoove_document_export_sources
- * table). A side whose partner is missing or unverified is never sent on
- * its own. Everything else — the settled-export skip, no automatic retry
+ * Aufenthaltstitel and Arbeitserlaubnis take up to two files. One verified
+ * file is sent alone. When two are verified they are merged (in the order
+ * of orderPermitFiles) into ONE PDF and sent with ONE upload; the export
+ * row is anchored on the first file, its idempotency key is derived from
+ * both source hashes, and both source documents are recorded with it (see
+ * combined-permit-pdf.ts, document-source.ts and the
+ * applicant_zvoove_document_export_sources table). A second file that is
+ * not verified never holds the first back. Everything else — the settled-export skip, no automatic retry
  * after an uncertain outcome, the presence check before a retry, the claim
  * time budget — applies to the pair exactly as to a single document.
  *
@@ -74,9 +74,9 @@ type PreparedDocument = {
   mimeType: string;
   /** Size of `bytes` as sent (for a single file: what the database recorded at upload). */
   expectedSize: number;
-  /** Combined front + back PDF only: the two source documents behind this one upload. */
+  /** Combined PDF only: the two source documents behind this one upload (see CombinedExportSource for the side vocabulary). */
   sources?: { documentId: string; side: DocumentSide; sha256: string }[];
-  /** Every document this upload settles (the anchor, plus the Rückseite of a pair). */
+  /** Every document this upload settles (the anchor, plus the second file of a pair). */
   documentIds: string[];
 };
 
@@ -147,11 +147,12 @@ async function prepareDocument(
 }
 
 /**
- * Front + back -> one PDF "Aufenthaltstitel.pdf" / "Arbeitserlaubnis.pdf".
- * Both originals are read (never modified) and merged in memory, Vorseite
- * first. Returns null — with ONE issue and a failed state for both
- * documents — when a side cannot be read or merged; nothing is uploaded
- * and nothing is recorded, so the pair stays retryable.
+ * Two verified permit files -> one PDF "Aufenthaltstitel.pdf" /
+ * "Arbeitserlaubnis.pdf". Both originals are read (never modified) and
+ * merged in memory in the pair's deterministic order. Returns null — with
+ * ONE issue and a failed state for both documents — when a file cannot be
+ * read or merged; nothing is uploaded and nothing is recorded, so the pair
+ * stays retryable.
  */
 async function preparePair(
   applicantId: string,
@@ -165,16 +166,16 @@ async function preparePair(
     return null;
   }
 
-  const combined = await buildCombinedPermit(applicantId, pair.documentType, pair.front.documentId, pair.back.documentId);
+  const combined = await buildCombinedPermit(applicantId, pair.documentType, pair.files[0].documentId, pair.files[1].documentId);
   if (!combined) {
     issues.push({ documentType: pair.documentType, outcome: "failed", reason: "conversion_failed", failureStage: "precheck" });
-    states.push({ documentId: pair.front.documentId, state: "failed" }, { documentId: pair.back.documentId, state: "failed" });
+    states.push({ documentId: pair.files[0].documentId, state: "failed" }, { documentId: pair.files[1].documentId, state: "failed" });
     return null;
   }
 
   return {
     documentType: pair.documentType,
-    documentId: pair.front.documentId,
+    documentId: pair.files[0].documentId,
     route,
     checksum: combined.evidenceChecksum,
     contentChecksum: combined.contentSha256,
@@ -183,7 +184,7 @@ async function preparePair(
     mimeType: "application/pdf",
     expectedSize: combined.bytes.length,
     sources: combined.sources,
-    documentIds: [pair.front.documentId, pair.back.documentId],
+    documentIds: [pair.files[0].documentId, pair.files[1].documentId],
   };
 }
 
@@ -266,10 +267,9 @@ async function runDocumentExportPhaseUnsafe(params: {
   // from "nothing new to transfer".
   let newlyExportedCount = 0;
 
-  // Documents with a front and a back leave as ONE combined PDF per
-  // complete pair; everything else is exported on its own. A side whose
-  // partner is missing or unverified is in `eligibility.held` and is not
-  // exported at all (the Office UI shows why).
+  // A permit with two verified files leaves as ONE combined PDF; everything
+  // else, including a permit with a single verified file, is exported on its
+  // own. An unverified or missing second file never holds anything back.
   type Unit = { kind: "single"; doc: { documentType: string; documentId: string } } | { kind: "pair"; pair: ExportablePair };
   const units: Unit[] = [
     ...eligibility.toExport.map((doc): Unit => ({ kind: "single", doc })),
@@ -311,11 +311,11 @@ async function runDocumentExportPhaseUnsafe(params: {
     }
 
     if (prepared.sources) {
-      // Evidence from before combined PDFs existed: each side may already
-      // have gone to Zvoove as a file of its own. An uncertain one blocks
-      // the pair (that file may be in Zvoove); two settled ones mean the
-      // permit is already there — nothing is sent again. Exactly one settled
-      // side is held (see below).
+      // Each file may already have gone to Zvoove on its own (before combined
+      // PDFs, or while it was the only verified file). An uncertain one
+      // blocks the pair (that file may be in Zvoove); two settled ones mean
+      // the permit is already there — nothing is sent again. Exactly one
+      // settled file: only the other one is sent (see below).
       const route = prepared.route;
       const legacy = await Promise.all(
         prepared.sources.map((source) =>
@@ -343,15 +343,23 @@ async function runDocumentExportPhaseUnsafe(params: {
         continue;
       }
       if (legacy.some((row) => row?.status === "success")) {
-        // Exactly one side went to Zvoove on its own earlier. A combined PDF
-        // would duplicate it, so nothing is uploaded and nothing is recorded
-        // (the history stays as it is); Office is told in the document list.
-        console.error("zvoove_document_export_deferred", {
-          documentType: prepared.documentType,
-          reason: "partially_exported_pair",
-          ...correlationFields(correlation),
-        });
-        continue;
+        // Exactly one of the two files already went to Zvoove on its own (it
+        // was the only verified file at the time). A combined PDF would send
+        // its content a second time, so only the other file is sent, alone.
+        const settledIndex = legacy.findIndex((row) => row?.status === "success");
+        const remaining = prepared.sources[1 - settledIndex];
+        states.push({ documentId: prepared.sources[settledIndex].documentId, state: "exported" });
+        const single = await prepareDocument(
+          params.applicantId,
+          params.resolvedResourceType,
+          { documentType: prepared.documentType, documentId: remaining.documentId },
+          issues,
+          states,
+        );
+        if (!single) {
+          continue;
+        }
+        prepared = single;
       }
     }
 
