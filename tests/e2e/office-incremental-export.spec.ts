@@ -227,7 +227,10 @@ test.describe("Incremental Zvoove export", () => {
 
     // Zvoove cannot be reached (empty API key): the action must fail closed, say so, and leave every state alone.
     await page.getByRole("button", { name: TRANSFER_BUTTON }).click();
-    await expect(page.getByText(/unerwarteter Fehler aufgetreten/)).toBeVisible();
+    // The identity of the zvoove record could not be verified: Office is told that, in which step, and that nothing was transferred.
+    await expect(page.getByText(/Die zvoove-Identität konnte nicht geprüft werden/)).toBeVisible();
+    await expect(page.getByText(/Es wurde nichts übertragen/)).toBeVisible();
+    await expect(page.getByText(/Betroffener Schritt: Prüfung der zvoove-Identität/)).toBeVisible();
     await expect(documentRow(page, "Infektionsschutz").getByText("Geprüft")).toBeVisible();
     await expect(page.getByRole("button", { name: TRANSFER_BUTTON })).toBeVisible();
 
