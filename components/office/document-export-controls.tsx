@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  describeDocumentIssues,
+  describeExportStage,
+  describeNextAction,
+  IDENTITY_UNVERIFIED_MESSAGE,
+  RESPONSE_INCOMPATIBLE_MESSAGE,
+} from "@/lib/office/export-result-messages";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { exportApplicantDocumentsToZvooveAction } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
@@ -22,7 +29,7 @@ type DocumentExportControlsProps = {
 };
 
 type DisplaySeverity = "success" | "info" | "warning" | "error";
-type ResultDisplay = { message: string; severity: DisplaySeverity };
+type ResultDisplay = { message: string; severity: DisplaySeverity; details?: string[] };
 
 const SEVERITY_STYLES: Record<DisplaySeverity, string> = {
   success: "text-emerald-700",
@@ -36,6 +43,10 @@ const SEVERITY_STYLES: Record<DisplaySeverity, string> = {
  * control may show. Which documents changed state is shown per row (the
  * Zvoove column), not repeated here.
  */
+function withContext(message: string, result: OfficeZvooveDocumentExportResult): string {
+  return [message, describeExportStage(result.failedStage), describeNextAction(result.nextAction)].filter(Boolean).join(" ");
+}
+
 function describeResult(result: OfficeZvooveDocumentExportResult): ResultDisplay {
   if (result.warning === "finalization_uncertain") {
     return {
@@ -52,6 +63,7 @@ function describeResult(result: OfficeZvooveDocumentExportResult): ResultDisplay
       return { message: "Es gibt keine neuen Dokumente zur Übertragung.", severity: "info" };
     case "documents_need_attention":
       return {
+        details: describeDocumentIssues(result.issues),
         message:
           "Nicht alle Dokumente konnten übertragen werden. Bitte prüfen Sie den Status der einzelnen Dokumente. Dokumente mit „Zvoove-Übertragung unklar“ werden nicht automatisch erneut gesendet; sie lassen sich über „Mit zvoove abgleichen“ klären.",
         severity: "error",
@@ -80,6 +92,10 @@ function describeResult(result: OfficeZvooveDocumentExportResult): ResultDisplay
         message: "Die Zvoove-Verknüpfung konnte nicht eindeutig bestätigt werden. Bitte wenden Sie sich an einen Administrator.",
         severity: "error",
       };
+    case "identity_unverified":
+      return { message: withContext(IDENTITY_UNVERIFIED_MESSAGE, result), severity: "error" };
+    case "response_incompatible":
+      return { message: withContext(RESPONSE_INCOMPATIBLE_MESSAGE, result), severity: "error" };
     case "unexpected_error":
       return {
         message: "Es ist ein unerwarteter Fehler aufgetreten. Bitte versuchen Sie es erneut oder wenden Sie sich an einen Administrator.",
@@ -191,8 +207,11 @@ export function DocumentExportControls({
       result = await exportApplicantDocumentsToZvooveAction(applicantId);
     } catch {
       setIsSubmitting(false);
+      // The action itself failed to answer (connection or server error): the result is
+      // unknown, so Office is sent to the per-document status instead of being told to retry blindly.
       setDisplay({
-        message: "Es ist ein unerwarteter Fehler aufgetreten. Bitte versuchen Sie es erneut oder wenden Sie sich an einen Administrator.",
+        message:
+          "Die Antwort des Servers konnte nicht empfangen werden. Ob Dokumente übertragen wurden, ist unklar. Bitte laden Sie die Seite neu und prüfen Sie den Status der einzelnen Dokumente, bevor Sie es erneut versuchen.",
         severity: "error",
       });
       return;
@@ -217,9 +236,16 @@ export function DocumentExportControls({
         </Button>
       )}
       {display && (
-        <p role={display.severity === "error" ? "alert" : "status"} className={`text-sm ${SEVERITY_STYLES[display.severity]}`}>
-          {display.message}
-        </p>
+        <div role={display.severity === "error" ? "alert" : "status"} className={`text-sm ${SEVERITY_STYLES[display.severity]}`}>
+          <p>{display.message}</p>
+          {display.details && display.details.length > 0 && (
+            <ul data-testid="export-issue-details" className="mt-1 list-disc pl-5">
+              {display.details.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );

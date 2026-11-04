@@ -17,7 +17,13 @@ import {
   hasPriorUploadAttempt,
   recordDocumentExportResult,
 } from "./document-export-rpc";
-import type { DocumentExportIssue, DocumentExportState, DocumentExportStateEntry } from "./errors";
+import type {
+  DocumentExportIssue,
+  DocumentExportState,
+  DocumentExportStateEntry,
+  DocumentFailureStage,
+  DocumentIssueReason,
+} from "./errors";
 
 /**
  * The document-export phase — shared by the full applicant export (run
@@ -112,7 +118,7 @@ async function prepareDocument(
 
   const source = await loadSource(applicantId, doc.documentType, doc.documentId);
   if (!source) {
-    issues.push({ documentType: doc.documentType, outcome: "failed" });
+    issues.push({ documentType: doc.documentType, outcome: "failed", reason: "source_unreadable", failureStage: "precheck" });
     states.push({ documentId: doc.documentId, state: "failed" });
     return null;
   }
@@ -161,7 +167,7 @@ async function preparePair(
 
   const combined = await buildCombinedPermit(applicantId, pair.documentType, pair.front.documentId, pair.back.documentId);
   if (!combined) {
-    issues.push({ documentType: pair.documentType, outcome: "failed" });
+    issues.push({ documentType: pair.documentType, outcome: "failed", reason: "conversion_failed", failureStage: "precheck" });
     states.push({ documentId: pair.front.documentId, state: "failed" }, { documentId: pair.back.documentId, state: "failed" });
     return null;
   }
@@ -377,7 +383,7 @@ async function runDocumentExportPhaseUnsafe(params: {
         reason: "claim_time_budget",
         ...correlationFields(correlation),
       });
-      issues.push({ documentType: prepared.documentType, outcome: "failed" });
+      issues.push({ documentType: prepared.documentType, outcome: "failed", reason: "claim_time_budget" });
       pushStates(states, prepared, "failed");
       continue;
     }
@@ -426,13 +432,13 @@ async function runDocumentExportPhaseUnsafe(params: {
 
       if (presence.outcome === "unknown") {
         logPresenceUnknown({ purpose: "retry_guard", presence, correlation });
-        issues.push({ documentType: prepared.documentType, outcome: "failed" });
+        issues.push({ documentType: prepared.documentType, outcome: "failed", reason: "presence_unknown", failureStage: "file_listing" });
         pushStates(states, prepared, "failed");
         continue;
       }
     }
 
-    const state =
+    const { state, reason, failureStage } =
       params.resolvedResourceType === "candidate"
         ? await exportAsCandidate(params, prepared, correlation)
         : await exportAsEmployee(params, prepared, correlation);
@@ -442,7 +448,7 @@ async function runDocumentExportPhaseUnsafe(params: {
       newlyExportedCount += 1;
     }
     if (state !== "exported") {
-      issues.push({ documentType: prepared.documentType, outcome: state });
+      issues.push({ documentType: prepared.documentType, outcome: state, ...(reason ? { reason } : {}), ...(failureStage ? { failureStage } : {}) });
     }
   }
 
@@ -465,11 +471,32 @@ async function runDocumentExportPhaseUnsafe(params: {
   return issues.length > 0 ? { outcome: "issues", issues, states, newlyExportedCount } : { outcome: "clear", states, newlyExportedCount };
 }
 
+type ExportAttemptResult = { state: DocumentExportState; reason?: DocumentIssueReason; failureStage?: DocumentFailureStage };
+
+const DEFINITIVE_UPLOAD_REJECTIONS: ReadonlySet<number> = new Set([400, 413, 415, 422]);
+
+/** Office-safe reason for an adapter outcome (never the raw code or response). */
+function attemptResult(
+  adapterResult:
+    | { outcome: "success" }
+    | { outcome: "failed"; errorHttpStatus?: number; failureStage: DocumentFailureStage }
+    | { outcome: "reconciliation_required"; failureStage: DocumentFailureStage },
+): ExportAttemptResult {
+  if (adapterResult.outcome === "success") {
+    return { state: "exported" };
+  }
+  if (adapterResult.outcome === "reconciliation_required") {
+    return { state: "reconciliation_required", reason: "uncertain", failureStage: adapterResult.failureStage };
+  }
+  const rejected = adapterResult.errorHttpStatus !== undefined && DEFINITIVE_UPLOAD_REJECTIONS.has(adapterResult.errorHttpStatus);
+  return { state: "failed", reason: rejected ? "upload_rejected" : "upload_failed", failureStage: adapterResult.failureStage };
+}
+
 async function exportAsCandidate(
   params: { claimToken: string; applicantId: string; resolvedResourceType: "candidate" | "employee"; resolvedResourceId: string },
   prepared: PreparedDocument,
   correlation: DocumentLogCorrelation,
-): Promise<DocumentExportState> {
+): Promise<ExportAttemptResult> {
   const adapterResult = await exportDocumentToCandidate({
     candidateResourceId: params.resolvedResourceId,
     kontaktType: prepared.route as CandidateKontaktType,
@@ -517,17 +544,17 @@ async function exportAsCandidate(
     // The adapter's outcome is known but could not be durably audited —
     // never silently treated as success regardless of what the adapter
     // itself reported.
-    return "reconciliation_required";
+    return { state: "reconciliation_required", reason: "uncertain" };
   }
 
-  return adapterResult.outcome === "success" ? "exported" : adapterResult.outcome;
+  return attemptResult(adapterResult);
 }
 
 async function exportAsEmployee(
   params: { claimToken: string; applicantId: string; resolvedResourceType: "candidate" | "employee"; resolvedResourceId: string },
   prepared: PreparedDocument,
   correlation: DocumentLogCorrelation,
-): Promise<DocumentExportState> {
+): Promise<ExportAttemptResult> {
   const adapterResult = await exportDocumentToEmployee({
     employeeResourceId: params.resolvedResourceId,
     fileBuffer: prepared.bytes,
@@ -561,8 +588,8 @@ async function exportAsEmployee(
   });
 
   if (!recorded.recorded) {
-    return "reconciliation_required";
+    return { state: "reconciliation_required", reason: "uncertain" };
   }
 
-  return adapterResult.outcome === "success" ? "exported" : adapterResult.outcome;
+  return attemptResult(adapterResult);
 }

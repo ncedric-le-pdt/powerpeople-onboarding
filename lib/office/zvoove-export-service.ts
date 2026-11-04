@@ -10,7 +10,14 @@ import {
   attestReceiptAbsent,
   reconcileUncertainReceiptExport,
 } from "@/lib/zvoove/outbound/receipt-reconciliation-service";
-import type { DocumentExportStateEntry, ExportErrorCode, ExportOutcome } from "@/lib/zvoove/outbound/errors";
+import type {
+  DocumentExportIssue,
+  DocumentExportStateEntry,
+  DocumentFailureStage,
+  DocumentIssueReason,
+  ExportErrorCode,
+  ExportOutcome,
+} from "@/lib/zvoove/outbound/errors";
 import type { Branch } from "@/lib/data/branches";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,6 +38,8 @@ export type OfficeZvooveExportCode =
   | "not_export_ready"
   | "data_invalid"
   | "identity_reconciliation_required"
+  | "identity_unverified"
+  | "response_incompatible"
   | "write_uncertain"
   | "write_unconfirmed"
   | "verification_failed"
@@ -38,6 +47,58 @@ export type OfficeZvooveExportCode =
   | "unexpected_error";
 
 export type OfficeZvooveExportWarning = "finalization_uncertain";
+
+/** Where an export stopped, in Office terms. Closed vocabulary, never derived from a response. */
+export type OfficeExportStage = "claim" | "identity" | "mapping" | "write" | "verification" | "documents" | "receipt";
+
+/** One document that did not settle: its type, outcome and a safe reason/stage. No filename, id or response content. */
+export type OfficeDocumentIssue = {
+  documentType: string;
+  outcome: "failed" | "reconciliation_required";
+  reason?: DocumentIssueReason;
+  stage?: DocumentFailureStage;
+};
+
+/** The stage an internal error code belongs to. */
+export function stageForErrorCode(errorCode: ExportErrorCode): OfficeExportStage {
+  switch (errorCode) {
+    case "export_not_available":
+    case "applicant_not_exportable":
+      return "claim";
+    case "personalnummer_mismatch":
+    case "personalnummer_mismatch_after_fallback":
+    case "zvoove_identity_reconciliation_required":
+    case "zvoove_read_failed":
+    case "zvoove_response_incompatible":
+    case "zvoove_link_reconciliation_failed":
+      return "identity";
+    case "unsupported_resource_type":
+    case "invalid_country_mapping":
+    case "invalid_iban":
+    case "zvoove_mapping_failed":
+    case "zvoove_validation_failed":
+      return "mapping";
+    case "zvoove_write_failed":
+      return "write";
+    case "zvoove_verification_failed":
+      return "verification";
+    case "document_reconciliation_incomplete":
+      return "documents";
+    case "unexpected_error":
+      return "documents";
+  }
+  const _exhaustive: never = errorCode;
+  return _exhaustive;
+}
+
+function toOfficeIssues(issues: DocumentExportIssue[]): OfficeDocumentIssue[] {
+  return issues.map((issue) => ({
+    documentType: issue.documentType,
+    outcome: issue.outcome,
+    ...(issue.reason ? { reason: issue.reason } : {}),
+    ...(issue.failureStage ? { stage: issue.failureStage } : {}),
+  }));
+}
 
 export type OfficeZvooveExportNextAction = "none" | "retry_later" | "correct_data" | "manual_review";
 
@@ -53,6 +114,8 @@ export type OfficeZvooveExportResult = {
    * three-value state; never a filename, path, checksum or Zvoove id.
    */
   documentStates?: DocumentExportStateEntry[];
+  failedStage?: OfficeExportStage;
+  issues?: OfficeDocumentIssue[];
 };
 
 /**
@@ -121,6 +184,9 @@ function mapErrorCode(errorCode: ExportErrorCode): { code: OfficeZvooveExportCod
     case "zvoove_validation_failed":
       return { code: "data_invalid", nextAction: "correct_data" };
     case "zvoove_read_failed":
+      return { code: "identity_unverified", nextAction: "retry_later" };
+    case "zvoove_response_incompatible":
+      return { code: "response_incompatible", nextAction: "manual_review" };
     case "zvoove_link_reconciliation_failed":
     case "document_reconciliation_incomplete":
     case "unexpected_error":
@@ -153,7 +219,7 @@ export function mapExportOutcome(outcome: ExportOutcome): OfficeZvooveExportResu
 
   if (outcome.status === "claim_denied" || outcome.status === "failed") {
     const { code, nextAction } = mapErrorCode(outcome.errorCode);
-    return { success: false, code, nextAction, ...warningField };
+    return { success: false, code, nextAction, failedStage: stageForErrorCode(outcome.errorCode), ...warningField };
   }
 
   if (outcome.status === "success") {
@@ -177,6 +243,8 @@ export function mapExportOutcome(outcome: ExportOutcome): OfficeZvooveExportResu
       success: true,
       code: "exported_documents_need_attention",
       nextAction: "manual_review",
+      failedStage: "documents",
+      issues: toOfficeIssues(outcome.documentIssues),
       documentStates: outcome.documentStates,
       ...warningField,
     };
@@ -185,7 +253,7 @@ export function mapExportOutcome(outcome: ExportOutcome): OfficeZvooveExportResu
   // outcome.status === "verification_failed": PUT + verification GET
   // both completed, but the intended values did not match. A write
   // definitely happened; manual review is required before any retry.
-  return { success: false, code: "verification_failed", nextAction: "manual_review", ...warningField };
+  return { success: false, code: "verification_failed", nextAction: "manual_review", failedStage: "verification", ...warningField };
 }
 
 /**
@@ -240,6 +308,8 @@ export type OfficeZvooveDocumentExportCode =
   | "export_unavailable"
   | "not_exported"
   | "identity_reconciliation_required"
+  | "identity_unverified"
+  | "response_incompatible"
   | "unexpected_error";
 
 export type OfficeZvooveDocumentExportResult = {
@@ -248,6 +318,10 @@ export type OfficeZvooveDocumentExportResult = {
   nextAction: OfficeZvooveExportNextAction;
   warning?: OfficeZvooveExportWarning;
   documentStates?: DocumentExportStateEntry[];
+  /** Where the run stopped; present for a failure that stopped before or outside the per-document results. */
+  failedStage?: OfficeExportStage;
+  /** Per-document reasons for documents that did not settle. */
+  issues?: OfficeDocumentIssue[];
 };
 
 function mapDocumentsOnlyErrorCode(errorCode: ExportErrorCode): {
@@ -264,6 +338,10 @@ function mapDocumentsOnlyErrorCode(errorCode: ExportErrorCode): {
     case "personalnummer_mismatch_after_fallback":
     case "zvoove_identity_reconciliation_required":
       return { code: "identity_reconciliation_required", nextAction: "manual_review" };
+    case "zvoove_read_failed":
+      return { code: "identity_unverified", nextAction: "retry_later" };
+    case "zvoove_response_incompatible":
+      return { code: "response_incompatible", nextAction: "manual_review" };
     default:
       return { code: "unexpected_error", nextAction: "manual_review" };
   }
@@ -281,7 +359,7 @@ export function mapDocumentsOnlyOutcome(outcome: DocumentsOnlyExportOutcome): Of
     case "claim_denied":
     case "failed": {
       const { code, nextAction } = mapDocumentsOnlyErrorCode(outcome.errorCode);
-      return { success: false, code, nextAction, ...warningField };
+      return { success: false, code, nextAction, failedStage: stageForErrorCode(outcome.errorCode), ...warningField };
     }
     case "completed":
       return {
@@ -296,6 +374,8 @@ export function mapDocumentsOnlyOutcome(outcome: DocumentsOnlyExportOutcome): Of
         success: false,
         code: "documents_need_attention",
         nextAction: "manual_review",
+        failedStage: "documents",
+        issues: toOfficeIssues(outcome.documentIssues),
         documentStates: outcome.documentStates,
         ...warningField,
       };

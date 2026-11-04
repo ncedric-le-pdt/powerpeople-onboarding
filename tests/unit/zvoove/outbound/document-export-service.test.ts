@@ -149,7 +149,7 @@ describe("runDocumentExportPhase — documents are judged independently, none bl
 
     expect(result).toEqual({
       outcome: "issues",
-      issues: [{ documentType: "infection_protection_instruction", outcome: "failed" }],
+      issues: [{ documentType: "infection_protection_instruction", outcome: "failed", reason: "upload_failed", failureStage: "file_upload" }],
       states: [
         { documentId: "doc-1", state: "failed" },
         { documentId: "doc-2", state: "exported" },
@@ -892,7 +892,7 @@ describe("runDocumentExportPhase — front/back permit documents leave as ONE co
     });
     expect(result).toEqual({
       outcome: "issues",
-      issues: [{ documentType: "residence_permit", outcome: "reconciliation_required" }],
+      issues: [{ documentType: "residence_permit", outcome: "reconciliation_required", reason: "uncertain", failureStage: "file_upload" }],
       states: [
         { documentId: "doc-front", state: "reconciliation_required" },
         { documentId: "doc-back", state: "reconciliation_required" },
@@ -965,7 +965,7 @@ describe("runDocumentExportPhase — front/back permit documents leave as ONE co
     expect(mockRecord).not.toHaveBeenCalled();
     expect(result).toEqual({
       outcome: "issues",
-      issues: [{ documentType: "residence_permit", outcome: "failed" }],
+      issues: [{ documentType: "residence_permit", outcome: "failed", reason: "conversion_failed", failureStage: "precheck" }],
       states: [
         { documentId: "doc-front", state: "failed" },
         { documentId: "doc-back", state: "failed" },

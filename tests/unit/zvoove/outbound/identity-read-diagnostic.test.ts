@@ -108,7 +108,7 @@ describe("zvoove_identity_read_failed diagnostics", () => {
       data: { id: 987654321, officeId: 100, firstName: "Vorname", lastName: "Nachname", gender: SECRET_VALUE },
     });
     const identity = await resolveAndLog();
-    expect(identity).toEqual({ resolved: false, errorCode: "zvoove_read_failed" });
+    expect(identity).toEqual({ resolved: false, errorCode: "zvoove_response_incompatible" });
     expect(loggedEvents()[0][1]).toMatchObject({ code: "invalid_response", httpStatus: null, responseFailure: "schema_validation_failed" });
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(SECRET_VALUE);
   });

@@ -39,7 +39,6 @@ const DATA_INVALID_CODES: ExportErrorCode[] = [
 ];
 
 const UNEXPECTED_ERROR_CODES: ExportErrorCode[] = [
-  "zvoove_read_failed",
   "zvoove_link_reconciliation_failed",
   "unexpected_error",
 ];
@@ -70,12 +69,12 @@ describe("requestZvooveExport — input validation", () => {
 describe("mapExportOutcome — primary business outcomes", () => {
   test("success -> exported / none", () => {
     const outcome: ExportOutcome = { status: "success", attemptedFields: ["email"] };
-    expect(mapExportOutcome(outcome)).toEqual({ success: true, code: "exported", nextAction: "none" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: true, code: "exported", nextAction: "none" });
   });
 
   test("success + finalizeFailed -> exported / none + finalization_uncertain warning", () => {
     const outcome: ExportOutcome = { status: "success", attemptedFields: ["email"], finalizeFailed: true };
-    expect(mapExportOutcome(outcome)).toEqual({
+    expect(mapExportOutcome(outcome)).toMatchObject({
       success: true,
       code: "exported",
       nextAction: "none",
@@ -85,12 +84,12 @@ describe("mapExportOutcome — primary business outcomes", () => {
 
   test("already_current -> already_current / none", () => {
     const outcome: ExportOutcome = { status: "already_current" };
-    expect(mapExportOutcome(outcome)).toEqual({ success: true, code: "already_current", nextAction: "none" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: true, code: "already_current", nextAction: "none" });
   });
 
   test("already_current + finalizeFailed -> already_current / none + warning", () => {
     const outcome: ExportOutcome = { status: "already_current", finalizeFailed: true };
-    expect(mapExportOutcome(outcome)).toEqual({
+    expect(mapExportOutcome(outcome)).toMatchObject({
       success: true,
       code: "already_current",
       nextAction: "none",
@@ -100,22 +99,22 @@ describe("mapExportOutcome — primary business outcomes", () => {
 
   test("concurrent_export -> concurrent_export / retry_later, never a warning field", () => {
     const outcome: ExportOutcome = { status: "concurrent_export" };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "concurrent_export", nextAction: "retry_later" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "concurrent_export", nextAction: "retry_later" });
   });
 
   test("claim_denied / export_not_available -> export_unavailable / manual_review", () => {
     const outcome: ExportOutcome = { status: "claim_denied", errorCode: "export_not_available" };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "export_unavailable", nextAction: "manual_review" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "export_unavailable", nextAction: "manual_review" });
   });
 
   test("claim_denied / applicant_not_exportable -> not_export_ready / correct_data", () => {
     const outcome: ExportOutcome = { status: "claim_denied", errorCode: "applicant_not_exportable" };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "not_export_ready", nextAction: "correct_data" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "not_export_ready", nextAction: "correct_data" });
   });
 
   test("identity reconciliation required -> identity_reconciliation_required / manual_review", () => {
     const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_identity_reconciliation_required" };
-    expect(mapExportOutcome(outcome)).toEqual({
+    expect(mapExportOutcome(outcome)).toMatchObject({
       success: false,
       code: "identity_reconciliation_required",
       nextAction: "manual_review",
@@ -124,22 +123,22 @@ describe("mapExportOutcome — primary business outcomes", () => {
 
   test.each(DATA_INVALID_CODES)("failed / %s -> data_invalid / correct_data", (errorCode) => {
     const outcome: ExportOutcome = { status: "failed", errorCode };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "data_invalid", nextAction: "correct_data" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "data_invalid", nextAction: "correct_data" });
   });
 
   test("zvoove_write_failed -> write_uncertain / manual_review", () => {
     const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_write_failed" };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "write_uncertain", nextAction: "manual_review" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "write_uncertain", nextAction: "manual_review" });
   });
 
   test("zvoove_verification_failed -> write_unconfirmed / manual_review", () => {
     const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_verification_failed" };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "write_unconfirmed", nextAction: "manual_review" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "write_unconfirmed", nextAction: "manual_review" });
   });
 
   test("verification_failed status -> verification_failed / manual_review", () => {
     const outcome: ExportOutcome = { status: "verification_failed", attemptedFields: ["iban"] };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "verification_failed", nextAction: "manual_review" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "verification_failed", nextAction: "manual_review" });
   });
 
   test("partial_success (profile transferred, a document did not settle) -> a SUCCESS with its own code, so the UI can state both facts separately", () => {
@@ -149,7 +148,7 @@ describe("mapExportOutcome — primary business outcomes", () => {
       documentIssues: [{ documentType: "infection_protection_instruction", outcome: "reconciliation_required" }],
       documentStates: [{ documentId: "doc-1", state: "reconciliation_required" }],
     };
-    expect(mapExportOutcome(outcome)).toEqual({
+    expect(mapExportOutcome(outcome)).toMatchObject({
       success: true,
       code: "exported_documents_need_attention",
       nextAction: "manual_review",
@@ -179,26 +178,50 @@ describe("mapExportOutcome — primary business outcomes", () => {
 
   test.each(UNEXPECTED_ERROR_CODES)("failed / %s -> unexpected_error / manual_review", (errorCode) => {
     const outcome: ExportOutcome = { status: "failed", errorCode };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "unexpected_error", nextAction: "manual_review" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "unexpected_error", nextAction: "manual_review" });
   });
 });
 
 describe("mapExportOutcome — zvoove_read_failed / zvoove_link_reconciliation_failed are never treated as a data problem", () => {
   test("zvoove_read_failed is genuinely operational (network/timeout/auth/server), never a PP data issue — Office must not be told to correct data", () => {
     const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_read_failed" };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "unexpected_error", nextAction: "manual_review" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "identity_unverified", nextAction: "retry_later", failedStage: "identity" });
+  });
+
+  test("an incompatible zvoove response is reported as such, at the identity stage", () => {
+    const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_response_incompatible" };
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "response_incompatible", nextAction: "manual_review", failedStage: "identity" });
+  });
+
+  test("documents-only: read failures and incompatible responses get their own codes", () => {
+    expect(mapDocumentsOnlyOutcome({ status: "failed", errorCode: "zvoove_read_failed" })).toMatchObject({ code: "identity_unverified", failedStage: "identity" });
+    expect(mapDocumentsOnlyOutcome({ status: "failed", errorCode: "zvoove_response_incompatible" })).toMatchObject({ code: "response_incompatible", failedStage: "identity" });
+  });
+
+  test("documents-only: incomplete carries safe per-document reasons and stages, nothing else", () => {
+    const result = mapDocumentsOnlyOutcome({
+      status: "incomplete",
+      newlyExportedCount: 0,
+      documentIssues: [{ documentType: "residence_permit", outcome: "failed", reason: "upload_rejected", failureStage: "file_upload" }],
+      documentStates: [],
+    });
+    expect(result).toMatchObject({
+      code: "documents_need_attention",
+      failedStage: "documents",
+      issues: [{ documentType: "residence_permit", outcome: "failed", reason: "upload_rejected", stage: "file_upload" }],
+    });
   });
 
   test("zvoove_link_reconciliation_failed has no applicant-editable field to correct — Office must not be told to correct data", () => {
     const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_link_reconciliation_failed" };
-    expect(mapExportOutcome(outcome)).toEqual({ success: false, code: "unexpected_error", nextAction: "manual_review" });
+    expect(mapExportOutcome(outcome)).toMatchObject({ success: false, code: "unexpected_error", nextAction: "manual_review" });
   });
 });
 
 describe("mapExportOutcome — finalizeFailed never changes the primary outcome", () => {
   test("failed + finalizeFailed preserves the original failure translation, only adds the warning", () => {
     const outcome: ExportOutcome = { status: "failed", errorCode: "zvoove_write_failed", finalizeFailed: true };
-    expect(mapExportOutcome(outcome)).toEqual({
+    expect(mapExportOutcome(outcome)).toMatchObject({
       success: false,
       code: "write_uncertain",
       nextAction: "manual_review",
@@ -208,7 +231,7 @@ describe("mapExportOutcome — finalizeFailed never changes the primary outcome"
 
   test("verification_failed + finalizeFailed preserves the original translation, only adds the warning", () => {
     const outcome: ExportOutcome = { status: "verification_failed", attemptedFields: [], finalizeFailed: true };
-    expect(mapExportOutcome(outcome)).toEqual({
+    expect(mapExportOutcome(outcome)).toMatchObject({
       success: false,
       code: "verification_failed",
       nextAction: "manual_review",
@@ -233,7 +256,7 @@ describe("mapExportOutcome — no internal detail ever leaks", () => {
     { status: "failed", errorCode: "zvoove_write_failed" },
   ])("result never contains attemptedFields, errorCode, or any key outside the closed contract", (outcome) => {
     const result = mapExportOutcome(outcome);
-    const allowedKeys = new Set(["success", "code", "nextAction", "warning", "documentStates"]);
+    const allowedKeys = new Set(["success", "code", "nextAction", "warning", "documentStates", "failedStage", "issues"]);
     for (const key of Object.keys(result)) {
       expect(allowedKeys.has(key)).toBe(true);
     }
@@ -249,6 +272,7 @@ describe("mapExportOutcome — no internal detail ever leaks", () => {
       "personalnummer_mismatch_after_fallback",
       "zvoove_identity_reconciliation_required",
       "zvoove_read_failed",
+      "zvoove_response_incompatible",
       "zvoove_link_reconciliation_failed",
       "unsupported_resource_type",
       "invalid_country_mapping",
@@ -272,7 +296,7 @@ describe("mapDocumentsOnlyOutcome — closed vocabulary for the documents-only a
   const states = [{ documentId: "doc-1", state: "exported" as const }];
 
   test("completed with something newly sent -> documents_exported", () => {
-    expect(mapDocumentsOnlyOutcome({ status: "completed", newlyExportedCount: 1, documentStates: states })).toEqual({
+    expect(mapDocumentsOnlyOutcome({ status: "completed", newlyExportedCount: 1, documentStates: states })).toMatchObject({
       success: true,
       code: "documents_exported",
       nextAction: "none",
@@ -281,7 +305,7 @@ describe("mapDocumentsOnlyOutcome — closed vocabulary for the documents-only a
   });
 
   test("completed with nothing new to send -> no_documents_to_export (still a success, never an error)", () => {
-    expect(mapDocumentsOnlyOutcome({ status: "completed", newlyExportedCount: 0, documentStates: [] })).toEqual({
+    expect(mapDocumentsOnlyOutcome({ status: "completed", newlyExportedCount: 0, documentStates: [] })).toMatchObject({
       success: true,
       code: "no_documents_to_export",
       nextAction: "none",
@@ -299,7 +323,7 @@ describe("mapDocumentsOnlyOutcome — closed vocabulary for the documents-only a
         { documentId: "doc-2", state: "failed" },
       ],
     };
-    expect(mapDocumentsOnlyOutcome(outcome)).toEqual({
+    expect(mapDocumentsOnlyOutcome(outcome)).toMatchObject({
       success: false,
       code: "documents_need_attention",
       nextAction: "manual_review",
@@ -308,11 +332,11 @@ describe("mapDocumentsOnlyOutcome — closed vocabulary for the documents-only a
   });
 
   test("concurrent_export -> retry_later", () => {
-    expect(mapDocumentsOnlyOutcome({ status: "concurrent_export" })).toEqual({ success: false, code: "concurrent_export", nextAction: "retry_later" });
+    expect(mapDocumentsOnlyOutcome({ status: "concurrent_export" })).toMatchObject({ success: false, code: "concurrent_export", nextAction: "retry_later" });
   });
 
   test("claim_denied applicant_not_exportable (workflow is not exported) -> not_exported", () => {
-    expect(mapDocumentsOnlyOutcome({ status: "claim_denied", errorCode: "applicant_not_exportable" })).toEqual({
+    expect(mapDocumentsOnlyOutcome({ status: "claim_denied", errorCode: "applicant_not_exportable" })).toMatchObject({
       success: false,
       code: "not_exported",
       nextAction: "correct_data",
@@ -320,7 +344,7 @@ describe("mapDocumentsOnlyOutcome — closed vocabulary for the documents-only a
   });
 
   test("claim_denied export_not_available (missing/foreign applicant, no link) -> the same neutral export_unavailable", () => {
-    expect(mapDocumentsOnlyOutcome({ status: "claim_denied", errorCode: "export_not_available" })).toEqual({
+    expect(mapDocumentsOnlyOutcome({ status: "claim_denied", errorCode: "export_not_available" })).toMatchObject({
       success: false,
       code: "export_unavailable",
       nextAction: "manual_review",
@@ -330,7 +354,7 @@ describe("mapDocumentsOnlyOutcome — closed vocabulary for the documents-only a
   test.each<ExportErrorCode>(["personalnummer_mismatch", "personalnummer_mismatch_after_fallback", "zvoove_identity_reconciliation_required"])(
     "failed / %s -> identity_reconciliation_required",
     (errorCode) => {
-      expect(mapDocumentsOnlyOutcome({ status: "failed", errorCode })).toEqual({
+      expect(mapDocumentsOnlyOutcome({ status: "failed", errorCode })).toMatchObject({
         success: false,
         code: "identity_reconciliation_required",
         nextAction: "manual_review",
@@ -338,8 +362,8 @@ describe("mapDocumentsOnlyOutcome — closed vocabulary for the documents-only a
     },
   );
 
-  test.each<ExportErrorCode>(["zvoove_read_failed", "zvoove_link_reconciliation_failed", "unexpected_error"])("failed / %s -> unexpected_error", (errorCode) => {
-    expect(mapDocumentsOnlyOutcome({ status: "failed", errorCode })).toEqual({ success: false, code: "unexpected_error", nextAction: "manual_review" });
+  test.each<ExportErrorCode>(["zvoove_link_reconciliation_failed", "unexpected_error"])("failed / %s -> unexpected_error", (errorCode) => {
+    expect(mapDocumentsOnlyOutcome({ status: "failed", errorCode })).toMatchObject({ success: false, code: "unexpected_error", nextAction: "manual_review" });
   });
 
   test("finalizeFailed only ever adds the warning", () => {
@@ -358,7 +382,7 @@ describe("mapDocumentsOnlyOutcome — closed vocabulary for the documents-only a
     ];
     for (const outcome of outcomes) {
       for (const key of Object.keys(mapDocumentsOnlyOutcome(outcome))) {
-        expect(["success", "code", "nextAction", "warning", "documentStates"]).toContain(key);
+        expect(["success", "code", "nextAction", "warning", "documentStates", "failedStage", "issues"]).toContain(key);
       }
     }
   });

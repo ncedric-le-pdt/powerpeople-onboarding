@@ -87,7 +87,7 @@ describe("resolvePersonalnummerIdentityCore", () => {
 
   test("the same payload still fails the full resolver (structured updates stay strict)", async () => {
     mockGet.mockResolvedValueOnce(ok(liveEmployee({ maritalStatus: "SomethingNew" })));
-    expect(await resolvePersonalnummerIdentity(PERSONALNUMMER, "employee", RESOURCE_ID)).toEqual({ resolved: false, errorCode: "zvoove_read_failed" });
+    expect(await resolvePersonalnummerIdentity(PERSONALNUMMER, "employee", RESOURCE_ID)).toEqual({ resolved: false, errorCode: "zvoove_response_incompatible" });
   });
 
   test("candidate 404 then employee fallback resolves with changed=true", async () => {
@@ -103,14 +103,14 @@ describe("resolvePersonalnummerIdentityCore", () => {
   test("a non-integer id is a failure, never coerced", async () => {
     mockGet.mockResolvedValueOnce(ok(liveEmployee({ id: "987654321" })));
     const identity = await resolvePersonalnummerIdentityCore(PERSONALNUMMER, "employee", RESOURCE_ID);
-    expect(identity).toEqual({ resolved: false, errorCode: "zvoove_read_failed" });
+    expect(identity).toEqual({ resolved: false, errorCode: "zvoove_response_incompatible" });
   });
 
   test("a missing id is a failure", async () => {
     const body: Record<string, unknown> = liveEmployee();
     delete body.id;
     mockGet.mockResolvedValueOnce(ok(body));
-    expect(await resolvePersonalnummerIdentityCore(PERSONALNUMMER, "employee", RESOURCE_ID)).toEqual({ resolved: false, errorCode: "zvoove_read_failed" });
+    expect(await resolvePersonalnummerIdentityCore(PERSONALNUMMER, "employee", RESOURCE_ID)).toEqual({ resolved: false, errorCode: "zvoove_response_incompatible" });
   });
 
   test("Personalnummer mismatch still fails closed", async () => {

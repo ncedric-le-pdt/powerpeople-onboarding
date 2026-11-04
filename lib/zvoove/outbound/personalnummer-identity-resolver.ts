@@ -78,7 +78,10 @@ async function fetchByType(
 // registered for the caller to log (identity-read-diagnostic.ts), never
 // added to the returned value.
 function readFailed(diagnostic: IdentityReadDiagnostic): { resolved: false; errorCode: ExportErrorCode } {
-  const result: { resolved: false; errorCode: ExportErrorCode } = { resolved: false, errorCode: "zvoove_read_failed" };
+  // A body that arrived but did not fit the schema is a different problem
+  // (zvoove changed its format) from an unreachable zvoove: Office is told which.
+  const errorCode: ExportErrorCode = diagnostic.responseFailure === "schema_validation_failed" ? "zvoove_response_incompatible" : "zvoove_read_failed";
+  const result: { resolved: false; errorCode: ExportErrorCode } = { resolved: false, errorCode };
   registerIdentityReadFailure(result, diagnostic);
   return result;
 }

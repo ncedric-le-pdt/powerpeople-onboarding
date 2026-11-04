@@ -247,6 +247,7 @@ const ZVOOVE_EXPORT_ERROR_EXPLANATIONS: Record<ExportErrorCode, string> = {
   personalnummer_mismatch_after_fallback: "Die Personalnummer passte auch nach erneuter Suche nicht zum zvoove-Datensatz.",
   zvoove_identity_reconciliation_required: "Der zvoove-Datensatz konnte nicht eindeutig zugeordnet werden.",
   zvoove_read_failed: "Die Daten konnten nicht aus zvoove gelesen werden (z. B. zvoove nicht erreichbar).",
+  zvoove_response_incompatible: "Das Antwortformat von zvoove war nicht kompatibel; die Identität konnte nicht geprüft werden.",
   zvoove_link_reconciliation_failed: "Die zvoove-Verknüpfung konnte nicht aktualisiert werden.",
   unsupported_resource_type: "Dieser zvoove-Datensatztyp wird nicht unterstützt.",
   invalid_country_mapping:
