@@ -7,7 +7,7 @@ import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./documen
 import { correlationFields, type DocumentLogCorrelation } from "../failure-fields";
 import { logPresenceUnknown } from "./diagnostic-log";
 import { RECEIPT_KONTAKT_TYPE } from "./document-routing";
-import { isReceiptExportEnabled, RECEIPT_DOCUMENT_ROUTE } from "./receipt-export-gate";
+import { isReceiptExportEnabled, isReceiptKontaktCreationAllowed, RECEIPT_DOCUMENT_ROUTE } from "./receipt-export-gate";
 import {
   findSettledReceiptExport,
   getFinalizedReceiptForExport,
@@ -166,6 +166,7 @@ async function runReceiptExportStepUnsafe(params: {
       ? await exportDocumentToCandidate({
           candidateResourceId: params.resolvedResourceId,
           kontaktType: RECEIPT_KONTAKT_TYPE,
+          allowKontaktCreate: isReceiptKontaktCreationAllowed(),
           fileBuffer: bytes,
           filename,
           mimeType: "application/pdf",

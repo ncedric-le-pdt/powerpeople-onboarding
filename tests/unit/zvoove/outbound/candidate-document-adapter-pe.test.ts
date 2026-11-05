@@ -104,4 +104,28 @@ describe("receipt as Kontakt type PE / subject PE (mocked tenant)", () => {
     expect(result).toMatchObject({ outcome: "reconciliation_required", failureStage: "file_upload" });
     expect(mockPostMultipart).toHaveBeenCalledTimes(1);
   });
+
+  test("reuse-only mode (create not verified): no PE Kontakt means no write at all, a clean configuration failure", async () => {
+    mockGet.mockResolvedValueOnce({ success: true, data: [{ id: 4, contactTypeId: "GB" }] });
+
+    const result = await exportDocumentToCandidate({ ...RECEIPT, allowKontaktCreate: false });
+
+    expect(result).toEqual({ outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" });
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(mockPostMultipart).not.toHaveBeenCalled();
+  });
+
+  test("reuse-only mode uploads to an existing PE Kontakt exactly as before, with no create", async () => {
+    mockGet
+      .mockResolvedValueOnce({ success: true, data: [{ id: 9, contactTypeId: "PE" }] })
+      .mockResolvedValueOnce({ success: true, data: [] });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 9, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: BYTES });
+
+    const result = await exportDocumentToCandidate({ ...RECEIPT, allowKontaktCreate: false });
+
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ outcome: "success", zvooveKontaktId: 9 });
+  });
 });

@@ -141,6 +141,7 @@ async function resolveOrCreateKontakt(
   candidateResourceId: string,
   kontaktType: AnyKontaktType,
   correlation?: DocumentLogCorrelation,
+  allowCreate = true,
 ): Promise<ResolveKontaktResult> {
   const beforeResult = await listContacts(candidateResourceId);
   if (!beforeResult.ok) {
@@ -153,6 +154,12 @@ async function resolveOrCreateKontakt(
   const existing = before.find((contact) => contact.contactTypeId === kontaktType);
   if (existing) {
     return { outcome: "resolved", kontaktId: existing.id };
+  }
+
+  if (!allowCreate) {
+    // The caller may only use an existing Kontakt of this type. Nothing was written: a clean,
+    // retryable failure reported to Office as "destination not configured".
+    return { outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" };
   }
 
   const contactOperatorId = getZvooveContactOperatorId();
@@ -256,6 +263,8 @@ type CandidateExportParams = {
   filename: string;
   mimeType: string;
   expectedSha256: string;
+  /** False: upload only to an existing Kontakt of this type, never create one. Default true. */
+  allowKontaktCreate?: boolean;
   /** Log correlation only (export attempt, document type, ordinal); never affects the export. */
   correlation?: DocumentLogCorrelation;
 };
@@ -289,7 +298,7 @@ async function exportDocumentToCandidateUnlogged(params: CandidateExportParams):
   if (exceedsExportLimit(params.fileBuffer.length)) {
     return { outcome: "failed", failureStage: "precheck" };
   }
-  const kontakt = await resolveOrCreateKontakt(params.candidateResourceId, params.kontaktType, params.correlation);
+  const kontakt = await resolveOrCreateKontakt(params.candidateResourceId, params.kontaktType, params.correlation, params.allowKontaktCreate ?? true);
   if (kontakt.outcome !== "resolved") {
     return kontakt;
   }

@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-  PE_CANDIDATE_MAPPING_VERIFIED,
   PE_EMPLOYEE_HANDLING_VERIFIED,
+  PE_KONTAKT_CREATE_VERIFIED,
+  PE_KONTAKT_TYPE_OBSERVED,
   RECEIPT_DOCUMENT_ROUTE,
   describeReceiptGate,
   isReceiptExportEnabled,
+  isReceiptKontaktCreationAllowed,
 } from "@/lib/zvoove/outbound/receipt-export-gate";
 import {
   CANDIDATE_DOCUMENT_ROUTE,
@@ -15,23 +17,35 @@ import {
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe("the PE mapping is unverified, so real PE export is blocked", () => {
-  test("the verification constants are false: no tenant evidence has been recorded", () => {
-    expect(PE_CANDIDATE_MAPPING_VERIFIED).toBe(false);
+describe("what is observed versus verified", () => {
+  test("the PE Kontakt type is observed in the tenant; creating one and the employee destination are not verified", () => {
+    expect(PE_KONTAKT_TYPE_OBSERVED).toBe(true);
+    expect(PE_KONTAKT_CREATE_VERIFIED).toBe(false);
     expect(PE_EMPLOYEE_HANDLING_VERIFIED).toBe(false);
   });
 
+  test("creating a new PE Kontakt is not allowed until it is verified", () => {
+    expect(isReceiptKontaktCreationAllowed()).toBe(false);
+  });
+});
+
+describe("the two switches", () => {
   test.each(["candidate", "employee", null] as const)("disabled for %s without the environment switch", (type) => {
     vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
     expect(isReceiptExportEnabled(type)).toBe(false);
   });
 
-  test.each(["candidate", "employee", null] as const)("the environment switch alone cannot enable it for %s", (type) => {
+  test("candidate: opens only with the environment switch on top of the observed type", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+    expect(isReceiptExportEnabled("candidate")).toBe(true);
+  });
+
+  test.each(["employee", null] as const)("the environment switch alone cannot enable it for %s", (type) => {
     vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
     expect(isReceiptExportEnabled(type)).toBe(false);
   });
 
-  test("only the exact value 'true' counts, and an unknown target is never enabled", () => {
+  test("only the exact value 'true' counts", () => {
     for (const value of ["1", "TRUE", "yes", " true"]) {
       vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", value);
       expect(isReceiptExportEnabled("candidate")).toBe(false);
@@ -40,9 +54,11 @@ describe("the PE mapping is unverified, so real PE export is blocked", () => {
 });
 
 describe("describeReceiptGate — the reason shown to Office", () => {
-  test("every target is not activated while the verification constants are false", () => {
-    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+  test("candidate: not activated without the switch, open with it; employee stays blocked; unknown target", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
     expect(describeReceiptGate("candidate")).toBe("not_activated");
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+    expect(describeReceiptGate("candidate")).toBe("open");
     expect(describeReceiptGate("employee")).toBe("employee_destination_missing");
     expect(describeReceiptGate(null)).toBe("unknown_target");
   });

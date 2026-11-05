@@ -101,6 +101,7 @@ describe("export of a finalized receipt as PE", () => {
     expect(mockCandidate).toHaveBeenCalledWith({
       candidateResourceId: "300000001",
       kontaktType: "PE",
+      allowKontaktCreate: false,
       fileBuffer: BYTES,
       filename: "Einreichungsnachweis_2026-10-14.pdf",
       mimeType: "application/pdf",
@@ -210,6 +211,16 @@ describe("idempotency and uncertain outcomes", () => {
     const result = await runReceiptExportStep(PARAMS);
     expect(result.issue).toMatchObject({ documentType: "submission_receipt", reason, failureStage: stage });
     expect(JSON.stringify(result)).not.toMatch(/errorCode|errorHttpStatus|422|timeout/);
+  });
+
+  test("a candidate without a PE Kontakt while creating one is unverified: recorded failed, Office reason 'destination not configured', no duplicate", async () => {
+    mockCandidate.mockResolvedValue({ outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" } as never);
+    const result = await runReceiptExportStep(PARAMS);
+    expect(mockCandidate).toHaveBeenCalledWith(expect.objectContaining({ allowKontaktCreate: false }));
+    expect(result).toMatchObject({ newlyExportedCount: 0, issue: { outcome: "failed", reason: "destination_not_configured", failureStage: "contact_create" } });
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", failureStage: "contact_create" }));
+    // a second run after the failure is a normal retry of the same key (not settled), never a second Kontakt
+    expect(mockSettled).toHaveBeenCalled();
   });
 
   test("a clean failure is recorded failed (retryable) and reported", async () => {
