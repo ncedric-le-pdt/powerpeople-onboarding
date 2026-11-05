@@ -2,7 +2,6 @@ import "server-only";
 import { loadVerifiedReceiptBytes } from "@/lib/receipt/receipt-service";
 import { receiptFilename } from "@/lib/receipt/receipt-view";
 import { exportDocumentToCandidate, listCandidateFileIdentities } from "./candidate-document-adapter";
-import { exportDocumentToEmployee, listEmployeeDocuments } from "./employee-document-adapter";
 import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./document-presence";
 import { correlationFields, type DocumentLogCorrelation } from "../failure-fields";
 import { logPresenceUnknown } from "./diagnostic-log";
@@ -21,8 +20,10 @@ import type { DocumentExportIssue, DocumentFailureStage, DocumentIssueReason } f
 
 /**
  * Receipt step of the document-export phase: after the applicant's documents, the same Office-
- * triggered export also transfers the Einreichungsnachweis as Kontakt type PE / subject PE - IF the
- * gate (receipt-export-gate.ts) is open. Everything else mirrors the document path exactly:
+ * triggered export also attaches the stored Einreichungsnachweis PDF to the applicant's PE Kontakt
+ * (type PE / subject PE) of the original zvoove candidate, IF ZVOOVE_RECEIPT_EXPORT_ENABLED is set
+ * (receipt-export-gate.ts). The candidate adapter finds the PE Kontakt, creates it only when missing,
+ * uploads and reads the file back; everything else mirrors the document path exactly:
  *
  *   - exact-key idempotency: (receipt, content checksum, target, route) settled -> never re-sent;
  *     a settled 'reconciliation_required' stays blocked from automatic retry and is an issue
@@ -30,12 +31,19 @@ import type { DocumentExportIssue, DocumentFailureStage, DocumentIssueReason } f
  *     adopted, an unreadable listing sends nothing
  *   - the claim's time budget is respected; what does not fit is not attempted
  *   - an uncertain outcome is recorded 'reconciliation_required' and never retried blindly
- *   - the bytes are read back from private storage and verified against the receipt's recorded
- *     SHA-256 before anything leaves; the recorded checksum is that same value (the database
- *     refuses any other)
+ *   - the bytes are the PDF generated and stored at submission, read back from private storage and
+ *     verified against the receipt's recorded SHA-256 before anything leaves; nothing is regenerated
+ *
+ * An applicant that has been converted to an employee since the candidate stage still gets the receipt
+ * in the candidate's PE Kontakt (same numeric zvoove id, the identity the existing export fallback
+ * already relies on), never as an ordinary employee file. The audit row keeps the identity-resolved
+ * target, so a first export after the conversion always reads the Kontakt's files first and adopts a
+ * copy that was sent while the applicant was still a candidate.
  *
  * The receipt is not an applicant document, so it follows none of the document eligibility rules
- * (verified / Lohn-rejected): its only precondition is a finalized receipt. Never throws.
+ * (verified / Lohn-rejected): its only precondition is a finalized receipt. A receipt problem is an
+ * issue of the run (partial_success, "incomplete"), never a failure of the documents already sent.
+ * Never throws.
  */
 export type ReceiptStepResult = {
   /** 1 when this run sent the receipt to Zvoove. */
@@ -43,8 +51,10 @@ export type ReceiptStepResult = {
   issue: DocumentExportIssue | null;
 };
 
-// Only the candidate path has a Kontakt; an employee-resolved result never carries one.
-function kontaktIdOf(result: object): { zvooveKontaktId?: number } {
+// The audit table refuses a Kontakt id on a row whose resolved target is an employee, so it is recorded
+// only for candidate-resolved rows (the receipt still goes to the candidate's PE Kontakt either way).
+function kontaktIdOf(result: object, resolvedResourceType: "candidate" | "employee"): { zvooveKontaktId?: number } {
+  if (resolvedResourceType !== "candidate") return {};
   const id = (result as { zvooveKontaktId?: unknown }).zvooveKontaktId;
   return typeof id === "number" ? { zvooveKontaktId: id } : {};
 }
@@ -118,68 +128,59 @@ async function runReceiptExportStepUnsafe(params: {
   }
 
   const correlation: DocumentLogCorrelation = { attemptId: params.attemptId, documentType: ISSUE_TYPE };
-  const needsGuard = await hasPriorReceiptUploadAttempt(key);
+  // Always read the candidate's files first: a byte-identical receipt that is already there (sent while
+  // the applicant was still a candidate, recorded under another identity, an uncertain earlier attempt, or
+  // attached by hand to one of several PE Kontakte) is adopted instead of uploading a second copy. The
+  // read is strict - an unreadable listing sends nothing - when a copy may well exist (an earlier attempt
+  // that is not a clean success, or an applicant converted since the candidate stage). For a plain first
+  // export it is best effort, so a candidate with a very long or unreadable file list still gets its receipt.
+  const strict = params.resolvedResourceType === "employee" || (await hasPriorReceiptUploadAttempt(key));
   const workAllowance = documentWorkAllowanceMs(bytes.length);
   const timeLeft = params.claimDeadlineMs - Date.now();
-  if (timeLeft < workAllowance + (needsGuard ? MIN_PRESENCE_CHECK_MS : 0)) {
+  if (timeLeft < workAllowance + MIN_PRESENCE_CHECK_MS) {
     console.error("zvoove_document_export_deferred", { documentType: ISSUE_TYPE, reason: "claim_time_budget", ...correlationFields(correlation) });
     return failed("claim_time_budget");
   }
 
-  if (needsGuard) {
-    let presence: Awaited<ReturnType<typeof verifyRemoteDocumentPresence>>;
-    try {
-      presence = await verifyRemoteDocumentPresence({
-        listFiles:
-          params.resolvedResourceType === "candidate"
-            ? (onFailure) => listCandidateFileIdentities(params.resolvedResourceId, onFailure)
-            : (onFailure) => listEmployeeDocuments(params.resolvedResourceId, onFailure),
-        expectedSha256: key.sha256Checksum,
-        expectedBytes: bytes.length,
-        timeBudgetMs: Math.min(RECOVERY_TIME_BUDGET_MS, timeLeft - workAllowance),
-      });
-    } catch {
-      presence = { outcome: "unknown", reason: "listing_failed" };
-    }
+  let presence: Awaited<ReturnType<typeof verifyRemoteDocumentPresence>>;
+  try {
+    presence = await verifyRemoteDocumentPresence({
+      listFiles: (onFailure) => listCandidateFileIdentities(params.resolvedResourceId, onFailure),
+      expectedSha256: key.sha256Checksum,
+      expectedBytes: bytes.length,
+      timeBudgetMs: Math.min(RECOVERY_TIME_BUDGET_MS, timeLeft - workAllowance),
+    });
+  } catch {
+    presence = { outcome: "unknown", reason: "listing_failed" };
+  }
 
-    if (presence.outcome === "found") {
-      const recorded = await recordReceiptExportResult({
-        ...key,
-        claimToken: params.claimToken,
-        applicantId: params.applicantId,
-        status: "success",
-        zvooveContactId: presence.file.contactId,
-        zvooveContactDbId: presence.file.contactDbId,
-        fileSizeBytes: bytes.length,
-      });
-      return recorded.recorded ? NOTHING : issueResult("reconciliation_required", "uncertain");
-    }
-    if (presence.outcome === "unknown") {
-      logPresenceUnknown({ purpose: "receipt_retry_guard", presence, correlation });
-      return failed("presence_unknown", "file_listing");
-    }
+  if (presence.outcome === "found") {
+    const recorded = await recordReceiptExportResult({
+      ...key,
+      claimToken: params.claimToken,
+      applicantId: params.applicantId,
+      status: "success",
+      zvooveContactId: presence.file.contactId,
+      zvooveContactDbId: presence.file.contactDbId,
+      fileSizeBytes: bytes.length,
+    });
+    return recorded.recorded ? NOTHING : issueResult("reconciliation_required", "uncertain");
+  }
+  if (presence.outcome === "unknown") {
+    logPresenceUnknown({ purpose: "receipt_retry_guard", presence, correlation });
+    if (strict) return failed("presence_unknown", "file_listing");
   }
 
   const filename = receiptFilename(receipt.ref.submittedAt);
-  const adapterResult =
-    params.resolvedResourceType === "candidate"
-      ? await exportDocumentToCandidate({
-          candidateResourceId: params.resolvedResourceId,
-          kontaktType: RECEIPT_KONTAKT_TYPE,
-          fileBuffer: bytes,
-          filename,
-          mimeType: "application/pdf",
-          expectedSha256: key.sha256Checksum,
-          correlation,
-        })
-      : await exportDocumentToEmployee({
-          employeeResourceId: params.resolvedResourceId,
-          fileBuffer: bytes,
-          filename,
-          mimeType: "application/pdf",
-          expectedSha256: key.sha256Checksum,
-          correlation,
-        });
+  const adapterResult = await exportDocumentToCandidate({
+    candidateResourceId: params.resolvedResourceId,
+    kontaktType: RECEIPT_KONTAKT_TYPE,
+    fileBuffer: bytes,
+    filename,
+    mimeType: "application/pdf",
+    expectedSha256: key.sha256Checksum,
+    correlation,
+  });
 
   const recorded = await recordReceiptExportResult({
     ...key,
@@ -190,7 +191,7 @@ async function runReceiptExportStepUnsafe(params: {
       ? {
           zvooveContactId: adapterResult.zvooveContactId,
           zvooveContactDbId: adapterResult.zvooveContactDbId,
-          ...kontaktIdOf(adapterResult),
+          ...kontaktIdOf(adapterResult, params.resolvedResourceType),
         }
       : {
           errorCode: adapterResult.errorCode,
@@ -200,7 +201,7 @@ async function runReceiptExportStepUnsafe(params: {
             ? {
                 zvooveContactId: adapterResult.zvooveContactId,
                 zvooveContactDbId: adapterResult.zvooveContactDbId,
-                ...kontaktIdOf(adapterResult),
+                ...kontaktIdOf(adapterResult, params.resolvedResourceType),
               }
             : {}),
         }),

@@ -16,7 +16,7 @@ import {
 } from "./diagnostic-log";
 import type { DocumentFailureStage } from "./errors";
 import type { ListFailureSink, RemoteFileIdentity } from "./document-presence";
-import type { AnyKontaktType } from "./document-routing";
+import { RECEIPT_KONTAKT_TYPE, type AnyKontaktType } from "./document-routing";
 import {
   candidateContactCreateResponseSchema,
   candidateContactFileListSchema,
@@ -95,6 +95,27 @@ async function downloadAndMatches(
   return result.match === null ? { matches: null, failure: result.failure } : { matches: result.match };
 }
 
+/**
+ * Which existing Kontakt PowerPeople files under for this type; null when there is none, in which case
+ * exactly one is created. Only the contact TYPE decides whether a Kontakt exists: a Kontakt of the type
+ * with any Thema (the tenant also holds manually created PE Kontakte with a descriptive one) is reused,
+ * and a differing Thema never causes a second Kontakt to be created.
+ *
+ * With several Kontakte of the type the choice is deterministic, never list order: for PE the Kontakt
+ * PowerPeople created itself (Thema exactly "PE") comes first, then the lowest Kontakt id (the oldest).
+ * A Kontakt that already holds the identical receipt is not chosen here but found earlier: the receipt
+ * step reads the candidate's files and adopts an identical copy without uploading (receipt-export.ts).
+ * AE / IS / GB keep the first Kontakt of the type, as before.
+ */
+export function pickKontakt(contacts: readonly ZvooveCandidateContact[], kontaktType: AnyKontaktType): ZvooveCandidateContact | null {
+  const ofType = contacts.filter((contact) => contact.contactTypeId === kontaktType);
+  if (ofType.length === 0) return null;
+  if (kontaktType !== RECEIPT_KONTAKT_TYPE) return ofType[0];
+  const own = ofType.filter((contact) => contact.subject === kontaktType);
+  const pool = own.length > 0 ? own : ofType;
+  return pool.reduce((lowest, contact) => (contact.id < lowest.id ? contact : lowest));
+}
+
 type ResolveKontaktResult =
   | { outcome: "resolved"; kontaktId: number }
   | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
@@ -150,7 +171,7 @@ async function resolveOrCreateKontakt(
   }
   const before = beforeResult.data;
 
-  const existing = before.find((contact) => contact.contactTypeId === kontaktType);
+  const existing = pickKontakt(before, kontaktType);
   if (existing) {
     return { outcome: "resolved", kontaktId: existing.id };
   }

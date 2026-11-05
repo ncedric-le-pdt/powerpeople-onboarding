@@ -200,7 +200,6 @@ describe("Office: Einreichungsnachweis in Dokumente", () => {
 
   test.each([
     ["not_activated", "blocked", "noch nicht aktiviert"],
-    ["employee_destination_missing", "blocked", "PE-Ziel nicht eingerichtet"],
     ["unknown_target", "blocked", "keinem zvoove-Datensatz zugeordnet"],
   ] as const)("gate %s -> %s", (receiptGate, kind, text) => {
     renderOffice({ receipt: FINALIZED, receiptGate });

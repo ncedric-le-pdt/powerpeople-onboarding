@@ -5,7 +5,7 @@ import { RECONCILIATION_LABEL } from "@/lib/office/document-export-state";
 // failed, uncertain or blocked - never nothing. Pure and client-safe: the gate verdict is computed
 // on the server (describeReceiptGate) and passed in.
 
-export type ReceiptGateVerdict = "open" | "not_activated" | "employee_destination_missing" | "unknown_target";
+export type ReceiptGateVerdict = "open" | "not_activated" | "unknown_target";
 
 export type ReceiptTransferKind = "exported" | "pending" | "failed" | "reconciliation_required" | "blocked";
 
@@ -43,14 +43,6 @@ export function describeReceiptTransferStatus(input: {
       kind: "blocked",
       label: "Übertragung blockiert",
       detail: "Der Bewerber ist keinem zvoove-Datensatz zugeordnet.",
-      tone: "warning",
-    };
-  }
-  if (input.gate === "employee_destination_missing") {
-    return {
-      kind: "blocked",
-      label: "Übertragung blockiert",
-      detail: "Für Mitarbeiter ist in zvoove noch kein Ziel für den Einreichungsnachweis festgelegt (PE-Ziel nicht eingerichtet).",
       tone: "warning",
     };
   }

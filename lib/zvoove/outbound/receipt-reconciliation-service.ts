@@ -4,7 +4,6 @@ import { resolvePersonalnummerIdentityCore } from "./personalnummer-identity-res
 import { loadApplicantIdentityNames } from "./applicant-identity-names";
 import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { listCandidateFileIdentities } from "./candidate-document-adapter";
-import { listEmployeeDocuments } from "./employee-document-adapter";
 import { logPresenceUnknown } from "./diagnostic-log";
 import { verifyRemoteDocumentPresence, type PresenceResult, type RemoteFileIdentity } from "./document-presence";
 import {
@@ -139,10 +138,8 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
         : null;
 
     const presence = await verifyRemoteDocumentPresence({
-      listFiles:
-        identity.resourceType === "candidate"
-          ? (onFailure) => listCandidateFileIdentities(identity.resourceId, onFailure)
-          : (onFailure) => listEmployeeDocuments(identity.resourceId, onFailure),
+      // The receipt lives in the candidate's PE Kontakt, also for an applicant converted to an employee.
+      listFiles: (onFailure) => listCandidateFileIdentities(identity.resourceId, onFailure),
       expectedSha256: key.sha256Checksum,
       expectedBytes: bytes.length,
       knownFile,
