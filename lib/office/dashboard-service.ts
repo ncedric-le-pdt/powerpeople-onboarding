@@ -160,6 +160,13 @@ export type OfficeDocumentUpdateItem = {
   documents: OfficeDocumentUpdateDocument[];
   /** Set only when Office manually put the applicant into In Nachreichung / Nachgereicht via the workflow card. */
   manualWorkflowStatus: Extract<OfficeWorkflowStatus, "missing_info_requested" | "supplied"> | null;
+  /** Applicant answers to Office information requests that Office has not resolved yet, newest first. */
+  informationResponses: OfficeInformationResponseUpdate[];
+};
+
+export type OfficeInformationResponseUpdate = {
+  requestId: string;
+  answeredAt: string;
 };
 
 type DocumentUpdateQueueRpcRow = {
@@ -177,6 +184,7 @@ type DocumentUpdateQueueRpcRow = {
     since: string | null;
   }[];
   workflow_status: "missing_info_requested" | "supplied" | null;
+  information_responses: { request_id: string; answered_at: string }[] | null;
 };
 
 /**
@@ -207,6 +215,10 @@ export async function getOfficeDocumentUpdateQueue(officeBranch: Branch): Promis
     notificationFailed: row.notification_failed,
     lastActivityAt: row.last_activity_at,
     manualWorkflowStatus: row.workflow_status,
+    informationResponses: (row.information_responses ?? []).map((r) => ({
+      requestId: r.request_id,
+      answeredAt: r.answered_at,
+    })),
     documents: row.documents.map((d) => ({
       requirementId: d.requirement_id,
       documentType: d.document_type,

@@ -28,6 +28,9 @@ import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge
 import { NotAttendedButton } from "@/components/office/not-attended-button";
 import { formatApplicantName } from "@/lib/office/applicant-labels";
 import { ApplicantDocumentsSection } from "@/components/office/applicant-documents-section";
+import { ConnectedInformationRequestsSection } from "@/components/office/connected-information-requests-section";
+import { InformationRequestsStateProvider } from "@/components/office/information-requests-state";
+import { getOfficeInformationRequestSnapshot } from "@/lib/office/information-request-service";
 import { ApplicantSubmissionSection } from "@/components/office/applicant-submission-section";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import {
@@ -127,7 +130,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
   const { detail } = result;
   const history = await getOfficeApplicantDocumentHistory(applicantId, session.branch);
   const navigationContext = parseApplicantNavigationContext(await searchParams);
-  const [workflow, workflowHistory, navigation, documentExportStates, unsentRejectionNotifications, lohnRejections, receipt] = await Promise.all([
+  const [workflow, workflowHistory, navigation, documentExportStates, unsentRejectionNotifications, lohnRejections, receipt, informationRequestSnapshot] = await Promise.all([
     getOfficeApplicantWorkflow(applicantId, session.branch),
     getOfficeApplicantWorkflowHistory(applicantId, session.branch),
     loadNavigation(applicantId, session.branch, navigationContext),
@@ -135,6 +138,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
     listUnsentRejectionNotificationDocumentIds(applicantId, session.branch),
     listLohnRejectedDocuments(applicantId),
     getOfficeSubmissionReceipt(applicantId, session.branch),
+    getOfficeInformationRequestSnapshot(applicantId, session.branch),
   ]);
 
   // Staff Bearbeiten: the database decides on every action; this only drives
@@ -155,6 +159,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
 
   return (
     <ApplicantExportStateProvider>
+      <InformationRequestsStateProvider initial={informationRequestSnapshot}>
       <div className="flex flex-col gap-6">
         <ApplicantDetailHeader
           detail={detail}
@@ -191,6 +196,11 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           }
           receiptGate={describeReceiptGate(documentExportStates?.resourceType ?? null)}
         />
+        <ConnectedInformationRequestsSection
+          applicantId={applicantId}
+          fallback={informationRequestSnapshot.requests}
+          canRequest={workflow !== null}
+        />
         <ApplicantSubmissionSection detail={detail} />
         {(detail.notAttended || detail.canMarkNotAttended) && (
           <div className="flex items-center gap-3">
@@ -206,6 +216,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           </div>
         )}
       </div>
+      </InformationRequestsStateProvider>
     </ApplicantExportStateProvider>
   );
 }

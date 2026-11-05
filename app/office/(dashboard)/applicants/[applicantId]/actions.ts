@@ -27,6 +27,16 @@ import {
   sendOfficeDocumentReminderRequest,
   type OfficeDocumentReminderEntry,
 } from "@/lib/office/document-reminder-service";
+import {
+  createOfficeInformationRequest,
+  getOfficeInformationRequestSnapshot,
+  resolveOfficeInformationRequest,
+  retryOfficeInformationRequestDelivery,
+  type OfficeCreateInformationRequestResult,
+  type OfficeResolveInformationRequestResult,
+  type OfficeRetryInformationRequestResult,
+} from "@/lib/office/information-request-service";
+import type { OfficeInformationRequestSnapshot, WithSnapshot } from "@/lib/office/information-request-snapshot";
 import { completeDocumentRequirement, type CompleteDocumentRequirementResult } from "@/lib/office/document-completion-service";
 import { markDocumentNotRequired, type MarkDocumentNotRequiredResult } from "@/lib/office/document-not-required-service";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
@@ -476,4 +486,99 @@ export async function attestReceiptMissingInZvooveAction(
   }
 
   return requestZvooveReceiptAbsenceAttestation(applicantId, note, confirmedMissing, session.userId, session.branch);
+}
+
+const REQUEST_KEY_MAX_LENGTH = 200;
+
+/**
+ * The history as it is right after a successful mutation, returned with the
+ * action result so the page can show it without waiting for a router refresh
+ * (which was observed to intermittently not apply after a Server Action).
+ * A failed re-read is not an error of the mutation: null, and the refresh
+ * remains the fallback.
+ */
+async function snapshotAfterMutation(applicantId: string, branch: Parameters<typeof getOfficeInformationRequestSnapshot>[1]): Promise<OfficeInformationRequestSnapshot | null> {
+  try {
+    return await getOfficeInformationRequestSnapshot(applicantId, branch);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * "Informationen anfordern": creates the request and emails the response link.
+ * requestKey (one per opened dialog) makes a repeated submit a no-op.
+ */
+export async function createInformationRequestAction(
+  applicantId: string,
+  message: string,
+  requestKey: string,
+): Promise<WithSnapshot<OfficeCreateInformationRequestResult>> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  if (
+    !UUID_PATTERN.test(String(applicantId)) ||
+    typeof message !== "string" ||
+    typeof requestKey !== "string" ||
+    requestKey.trim() === "" ||
+    requestKey.length > REQUEST_KEY_MAX_LENGTH
+  ) {
+    return { success: false, error: "Diese Bewerber:in wurde nicht gefunden." };
+  }
+
+  const result = await createOfficeInformationRequest({
+    applicantId,
+    message,
+    requestKey,
+    officeUserId: session.userId,
+    officeBranch: session.branch,
+  });
+  if (!result.success) return result as WithSnapshot<OfficeCreateInformationRequestResult>;
+  return { ...result, snapshot: await snapshotAfterMutation(applicantId, session.branch) };
+}
+
+export async function retryInformationRequestDeliveryAction(
+  applicantId: string,
+  requestId: string,
+): Promise<WithSnapshot<OfficeRetryInformationRequestResult>> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  if (!UUID_PATTERN.test(String(applicantId)) || !UUID_PATTERN.test(String(requestId))) {
+    return { success: false, error: "Diese Informationsanfrage wurde nicht gefunden." };
+  }
+
+  const result = await retryOfficeInformationRequestDelivery({
+    applicantId,
+    requestId,
+    officeUserId: session.userId,
+    officeBranch: session.branch,
+  });
+  if (!result.success) return result as WithSnapshot<OfficeRetryInformationRequestResult>;
+  return { ...result, snapshot: await snapshotAfterMutation(applicantId, session.branch) };
+}
+
+export async function resolveInformationRequestAction(
+  applicantId: string,
+  requestId: string,
+): Promise<WithSnapshot<OfficeResolveInformationRequestResult>> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) {
+    return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  if (!UUID_PATTERN.test(String(applicantId)) || !UUID_PATTERN.test(String(requestId))) {
+    return { success: false, error: "Diese Informationsanfrage wurde nicht gefunden." };
+  }
+
+  const result = await resolveOfficeInformationRequest({
+    applicantId,
+    requestId,
+    officeUserId: session.userId,
+    officeBranch: session.branch,
+  });
+  if (!result.success) return result as WithSnapshot<OfficeResolveInformationRequestResult>;
+  return { ...result, snapshot: await snapshotAfterMutation(applicantId, session.branch) };
 }

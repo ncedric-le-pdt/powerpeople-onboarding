@@ -6,6 +6,7 @@ import { WorkflowActions } from "@/components/office/workflow-actions";
 import { ExportActions } from "@/components/office/export-actions";
 import { ZvooveExportActions } from "@/components/office/zvoove-export-actions";
 import { useApplicantExportState } from "@/components/office/applicant-export-state";
+import { useInformationRequestsState } from "@/components/office/information-requests-state";
 import { ExportHistoryDialog } from "@/components/office/export-history-dialog";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type {
@@ -56,6 +57,8 @@ type TransitionOverride = {
 export function WorkflowStatusControls({ applicantId, workflow, serverEventCount }: WorkflowStatusControlsProps) {
   const [override, setOverride] = useState<TransitionOverride | null>(null);
   const { reportApplicantExported } = useApplicantExportState();
+  const { externalTransition } = useInformationRequestsState();
+  const [handledExternalId, setHandledExternalId] = useState(0);
 
   const active = workflow !== null && override !== null && override.expectedEventCount > serverEventCount ? override : null;
   const status = active?.status ?? workflow?.status ?? null;
@@ -69,6 +72,14 @@ export function WorkflowStatusControls({ applicantId, workflow, serverEventCount
       // every other transition leaves the stored (= displayed) one unchanged.
       clarificationReason: state.newClarificationReason ?? clarificationReason,
     });
+  }
+
+  // A request created from the request section moved the Prüfstatus: show it
+  // like any other returned transition (adjusting state during render, once
+  // per reported transition).
+  if (externalTransition && externalTransition.id !== handledExternalId) {
+    setHandledExternalId(externalTransition.id);
+    handleTransitioned(externalTransition.workflow);
   }
 
   // A confirmed export moves export_ready -> exported and writes exactly

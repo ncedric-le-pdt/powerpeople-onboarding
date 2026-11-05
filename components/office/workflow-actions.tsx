@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/office/confirm-dialog";
-import { ClarificationDialog } from "@/components/office/clarification-dialog";
+import { InformationRequestDialog, informationRequestNotice } from "@/components/office/information-request-dialog";
+import { useInformationRequestsState } from "@/components/office/information-requests-state";
 import { transitionWorkflowAction } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import type {
   OfficeTransitionedWorkflowState,
@@ -40,7 +41,9 @@ type ArmedConfirm = {
  * supplied -> missing_info_requested | export_ready.
  * Every transition goes through a confirmation step first: a reused
  * ConfirmDialog for every transition except * -> missing_info_requested,
- * which needs a reason (ClarificationDialog). Nothing here updates the
+ * which is the "Informationen anfordern" request (InformationRequestDialog):
+ * it emails the applicant and performs the transition in the same database
+ * transaction. Nothing here updates the
  * card optimistically: only after a successful transition is the
  * committed state (returned by the Server Action) handed to
  * onTransitioned, and router.refresh() is still requested for the rest of
@@ -48,15 +51,14 @@ type ArmedConfirm = {
  */
 export function WorkflowActions({ applicantId, status, onTransitioned }: WorkflowActionsProps) {
   const router = useRouter();
+  const { publish } = useInformationRequestsState();
 
   const [armedConfirm, setArmedConfirm] = useState<ArmedConfirm | null>(null);
   const [isSubmittingConfirm, setIsSubmittingConfirm] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
-  const [isClarificationOpen, setClarificationOpen] = useState(false);
-  const [clarificationReason, setClarificationReason] = useState("");
-  const [isSubmittingClarification, setIsSubmittingClarification] = useState(false);
-  const [clarificationError, setClarificationError] = useState<string | null>(null);
+  const [isRequestOpen, setRequestOpen] = useState(false);
+  const [requestNotice, setRequestNotice] = useState<string | null>(null);
 
   function openConfirm(config: ArmedConfirm) {
     setConfirmError(null);
@@ -82,27 +84,17 @@ export function WorkflowActions({ applicantId, status, onTransitioned }: Workflo
     router.refresh();
   }
 
-  function openClarification() {
-    setClarificationReason("");
-    setClarificationError(null);
-    setClarificationOpen(true);
+  function openRequest() {
+    setRequestNotice(null);
+    setRequestOpen(true);
   }
 
-  function closeClarification() {
-    setClarificationOpen(false);
-  }
-
-  async function handleClarificationSubmit() {
-    setClarificationError(null);
-    setIsSubmittingClarification(true);
-    const result = await transitionWorkflowAction(applicantId, "missing_info_requested", clarificationReason);
-    setIsSubmittingClarification(false);
-    if (!result.success) {
-      setClarificationError(result.error);
-      return;
-    }
-    setClarificationOpen(false);
-    onTransitioned?.(result.workflow);
+  function handleRequestCreated(result: Parameters<typeof informationRequestNotice>[0]) {
+    setRequestOpen(false);
+    setRequestNotice(informationRequestNotice(result));
+    publish(result.snapshot);
+    // Only a request that actually moved the Prüfstatus is reported as a transition.
+    if (result.workflow) onTransitioned?.(result.workflow);
     router.refresh();
   }
 
@@ -114,7 +106,7 @@ export function WorkflowActions({ applicantId, status, onTransitioned }: Workflo
     <div className="flex flex-wrap gap-2">
       {status === "new" && (
         <>
-          <Button type="button" variant="secondary" onClick={openClarification}>
+          <Button type="button" variant="secondary" onClick={openRequest}>
             Informationen anfordern
           </Button>
           <Button
@@ -155,7 +147,7 @@ export function WorkflowActions({ applicantId, status, onTransitioned }: Workflo
 
       {status === "supplied" && (
         <>
-          <Button type="button" variant="secondary" onClick={openClarification}>
+          <Button type="button" variant="secondary" onClick={openRequest}>
             Erneut Informationen anfordern
           </Button>
           <Button
@@ -187,15 +179,18 @@ export function WorkflowActions({ applicantId, status, onTransitioned }: Workflo
         error={confirmError}
       />
 
-      <ClarificationDialog
-        open={isClarificationOpen}
-        reason={clarificationReason}
-        onReasonChange={setClarificationReason}
-        onCancel={closeClarification}
-        onSubmit={handleClarificationSubmit}
-        isSubmitting={isSubmittingClarification}
-        error={clarificationError}
+      <InformationRequestDialog
+        applicantId={applicantId}
+        open={isRequestOpen}
+        onClose={() => setRequestOpen(false)}
+        onCreated={handleRequestCreated}
       />
+
+      {requestNotice && (
+        <p role="status" className="basis-full text-sm text-brand-charcoal">
+          {requestNotice}
+        </p>
+      )}
     </div>
   );
 }

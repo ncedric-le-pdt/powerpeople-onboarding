@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WorkflowStatusControls } from "@/components/office/workflow-status-controls";
+import { ConnectedInformationRequestsSection } from "@/components/office/connected-information-requests-section";
+import { InformationRequestsStateProvider } from "@/components/office/information-requests-state";
 import { transitionWorkflowAction } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 import type { OfficeApplicantWorkflow } from "@/lib/office/applicant-workflow-service";
 
@@ -12,9 +14,13 @@ const refreshMock = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: refreshMock }),
 }));
-const { exportApplicantToZvooveActionMock } = vi.hoisted(() => ({ exportApplicantToZvooveActionMock: vi.fn() }));
+const { exportApplicantToZvooveActionMock, createInformationRequestActionMock } = vi.hoisted(() => ({
+  exportApplicantToZvooveActionMock: vi.fn(),
+  createInformationRequestActionMock: vi.fn(),
+}));
 vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
   transitionWorkflowAction: vi.fn(),
+  createInformationRequestAction: createInformationRequestActionMock,
   exportApplicantToZvooveAction: exportApplicantToZvooveActionMock,
   getExportHistoryAction: vi.fn(),
   getZvooveExportHistoryAction: vi.fn(),
@@ -43,6 +49,7 @@ beforeEach(() => {
   refreshMock.mockReset();
   exportApplicantToZvooveActionMock.mockReset();
   mockedTransition.mockReset();
+  createInformationRequestActionMock.mockReset();
 });
 
 describe("WorkflowStatusControls", () => {
@@ -79,15 +86,18 @@ describe("WorkflowStatusControls", () => {
 
   test("requesting information shows the returned status and Rückfragegrund immediately", async () => {
     const user = userEvent.setup();
-    mockedTransition.mockResolvedValue({
+    createInformationRequestActionMock.mockResolvedValue({
       success: true,
+      requestId: "req-1",
+      snapshot: null,
+      delivery: "sent",
       workflow: { status: "missing_info_requested", newClarificationReason: "Bitte Steuer-ID nachreichen" },
     });
     render(<WorkflowStatusControls applicantId={APPLICANT_ID} workflow={workflow()} serverEventCount={1} />);
 
     await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
-    await user.type(screen.getByLabelText(/Rückfragegrund/), "Bitte Steuer-ID nachreichen");
-    await user.click(screen.getByRole("button", { name: "Rückfrage senden" }));
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "Bitte Steuer-ID nachreichen");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
 
     expect(await screen.findByText("In Nachreichung", { exact: true })).toBeInTheDocument();
     expect(screen.getByText(/Rückfragegrund:/).parentElement).toHaveTextContent("Bitte Steuer-ID nachreichen");
@@ -125,6 +135,13 @@ describe("WorkflowStatusControls", () => {
 
   test("chained transitions: a late refresh with OLDER server data never moves the card backwards, and the Rückfragegrund carries over", async () => {
     const user = userEvent.setup();
+    createInformationRequestActionMock.mockResolvedValue({
+      success: true,
+      requestId: "req-1",
+      snapshot: null,
+      delivery: "sent",
+      workflow: { status: "missing_info_requested", newClarificationReason: "Bitte Steuer-ID nachreichen" },
+    });
     mockedTransition.mockImplementation(async (_id, target, reason) => ({
       success: true,
       workflow: { status: target, newClarificationReason: target === "missing_info_requested" ? (reason ?? "").trim() : null },
@@ -133,8 +150,8 @@ describe("WorkflowStatusControls", () => {
 
     // new -> missing_info_requested
     await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
-    await user.type(screen.getByLabelText(/Rückfragegrund/), "Bitte Steuer-ID nachreichen");
-    await user.click(screen.getByRole("button", { name: "Rückfrage senden" }));
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "Bitte Steuer-ID nachreichen");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
     expect(await screen.findByText("In Nachreichung", { exact: true })).toBeInTheDocument();
 
     // missing_info_requested -> supplied, before the first refresh applied
@@ -167,7 +184,9 @@ describe("WorkflowStatusControls", () => {
       />,
     );
     expect(screen.getByText("Exportbereit", { exact: true })).toBeInTheDocument();
-    expect(mockedTransition).toHaveBeenCalledTimes(3);
+    // The first step is the information request (it performs its own transition); the other two are plain transitions.
+    expect(createInformationRequestActionMock).toHaveBeenCalledTimes(1);
+    expect(mockedTransition).toHaveBeenCalledTimes(2);
   });
 
   test("no workflow yet: explicit message and no controls", () => {
@@ -207,4 +226,32 @@ describe("WorkflowStatusControls", () => {
     expect(screen.getByText("Exportbereit", { exact: true })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "An zvoove übertragen" })).toBeInTheDocument();
   });
+
+  test("a request created from the request section moves the Prüfstatus card too, with its message as Rückfragegrund", async () => {
+    const user = userEvent.setup();
+    createInformationRequestActionMock.mockResolvedValue({
+      success: true,
+      requestId: "req-2",
+      snapshot: null,
+      delivery: "sent",
+      workflow: { status: "missing_info_requested", newClarificationReason: "Bitte Nachweis senden" },
+    });
+    render(
+      <InformationRequestsStateProvider initial={{ requests: [], fetchedAt: 1 }}>
+        <WorkflowStatusControls applicantId={APPLICANT_ID} workflow={workflow()} serverEventCount={1} />
+        <ConnectedInformationRequestsSection applicantId={APPLICANT_ID} fallback={[]} canRequest />
+      </InformationRequestsStateProvider>,
+    );
+    expect(screen.getByText("Neu", { exact: true })).toBeInTheDocument();
+
+    // The section's own button (the card has its own "Informationen anfordern" too).
+    const sectionButton = screen.getAllByRole("button", { name: "Informationen anfordern" }).at(-1)!;
+    await user.click(sectionButton);
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "Bitte Nachweis senden");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
+
+    expect(await screen.findByText("In Nachreichung", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText(/Rückfragegrund:/).parentElement).toHaveTextContent("Bitte Nachweis senden");
+  });
 });
+

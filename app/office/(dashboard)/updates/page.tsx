@@ -42,7 +42,7 @@ export default async function OfficeUpdatesPage({ searchParams }: OfficeUpdatesP
       <div>
         <h1 className="text-xl font-semibold text-brand-charcoal">Aktualisierung</h1>
         <p className="mt-1 text-sm text-brand-muted">
-          Bewerber:innen mit Dokumenten in Nachreichung oder zur Prüfung nachgereichten Dokumenten.
+          Bewerber:innen mit Dokumenten in Nachreichung, zur Prüfung nachgereichten Dokumenten oder Antworten auf Informationsanfragen.
         </p>
       </div>
 
