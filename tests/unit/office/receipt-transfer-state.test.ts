@@ -24,7 +24,6 @@ describe("describeReceiptTransferStatus", () => {
 
   test.each([
     ["not_activated", /noch nicht aktiviert/],
-    ["employee_destination_missing", /PE-Ziel nicht eingerichtet/],
     ["unknown_target", /keinem zvoove-Datensatz/],
   ] as const)("blocked: %s", (gate, detail) => {
     for (const exportState of ["not_exported", "failed"] as const) {
@@ -49,28 +48,11 @@ describe("describeReceiptTransferStatus", () => {
   });
 
   test("no text contains an identifier, path, checksum or raw code", () => {
-    for (const gate of ["open", "existing_kontakt_only", "not_activated", "employee_destination_missing", "unknown_target"] as const) {
+    for (const gate of ["open", "not_activated", "unknown_target"] as const) {
       for (const exportState of ["not_exported", "exported", "failed", "reconciliation_required"] as const) {
         const text = JSON.stringify(describeReceiptTransferStatus({ ...base, gate, exportState }));
         expect(text).not.toMatch(/sha256|storage|zvoove_|errorCode|\d{6,}/i);
       }
     }
-  });
-});
-
-describe("existing_kontakt_only: the gate is open but a new PE Kontakt may not be created yet", () => {
-  test("a not-yet-transferred receipt is pending with an actionable explanation, whether or not the applicant was exported", () => {
-    for (const applicantExported of [true, false]) {
-      const status = describeReceiptTransferStatus({ ...base, gate: "existing_kontakt_only", applicantExported });
-      expect(status).toMatchObject({ kind: "pending", label: "Übertragung ausstehend" });
-      expect(status?.detail).toContain("PE-Kontakt");
-    }
-  });
-
-  test("a transferred receipt still shows as exported, and an uncertain one still needs reconciliation", () => {
-    expect(describeReceiptTransferStatus({ ...base, gate: "existing_kontakt_only", exportState: "exported" })).toMatchObject({ kind: "exported" });
-    expect(describeReceiptTransferStatus({ ...base, gate: "existing_kontakt_only", exportState: "reconciliation_required" })).toMatchObject({
-      kind: "reconciliation_required",
-    });
   });
 });

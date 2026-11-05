@@ -5,7 +5,7 @@ import { RECONCILIATION_LABEL } from "@/lib/office/document-export-state";
 // failed, uncertain or blocked - never nothing. Pure and client-safe: the gate verdict is computed
 // on the server (describeReceiptGate) and passed in.
 
-export type ReceiptGateVerdict = "open" | "existing_kontakt_only" | "not_activated" | "employee_destination_missing" | "unknown_target";
+export type ReceiptGateVerdict = "open" | "not_activated" | "unknown_target";
 
 export type ReceiptTransferKind = "exported" | "pending" | "failed" | "reconciliation_required" | "blocked";
 
@@ -46,14 +46,6 @@ export function describeReceiptTransferStatus(input: {
       tone: "warning",
     };
   }
-  if (input.gate === "employee_destination_missing") {
-    return {
-      kind: "blocked",
-      label: "Übertragung blockiert",
-      detail: "Für Mitarbeiter ist in zvoove noch kein Ziel für den Einreichungsnachweis festgelegt (PE-Ziel nicht eingerichtet).",
-      tone: "warning",
-    };
-  }
   if (input.gate === "not_activated") {
     return {
       kind: "blocked",
@@ -64,15 +56,6 @@ export function describeReceiptTransferStatus(input: {
   }
 
   const failed = input.exportState === "failed";
-  if (input.gate === "existing_kontakt_only" && !failed) {
-    return {
-      kind: "pending",
-      label: "Übertragung ausstehend",
-      detail:
-        "Der Nachweis wird mit dem Export gesendet, sobald der Bewerber in zvoove einen PE-Kontakt hat. Das automatische Anlegen eines PE-Kontakts ist noch nicht freigegeben.",
-      tone: "warning",
-    };
-  }
   if (!input.applicantExported) {
     return {
       kind: failed ? "failed" : "pending",

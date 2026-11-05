@@ -13,7 +13,7 @@ import {
   hasPriorReceiptUploadAttempt,
   recordReceiptExportResult,
 } from "@/lib/zvoove/outbound/receipt-export-rpc";
-import { isReceiptExportEnabled, isReceiptKontaktCreationAllowed } from "@/lib/zvoove/outbound/receipt-export-gate";
+import { isReceiptExportEnabled } from "@/lib/zvoove/outbound/receipt-export-gate";
 
 vi.mock("@/lib/receipt/receipt-service", () => ({ loadVerifiedReceiptBytes: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/candidate-document-adapter", () => ({ exportDocumentToCandidate: vi.fn(), listCandidateFileIdentities: vi.fn() }));
@@ -31,18 +31,15 @@ vi.mock("@/lib/zvoove/outbound/receipt-export-rpc", () => ({
 vi.mock("@/lib/zvoove/outbound/receipt-export-gate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zvoove/outbound/receipt-export-gate")>()),
   isReceiptExportEnabled: vi.fn(),
-  isReceiptKontaktCreationAllowed: vi.fn(),
 }));
 
 const mockGate = vi.mocked(isReceiptExportEnabled);
-const mockCreateAllowed = vi.mocked(isReceiptKontaktCreationAllowed);
 const mockGetReceipt = vi.mocked(getFinalizedReceiptForExport);
 const mockBytes = vi.mocked(loadVerifiedReceiptBytes);
 const mockSettled = vi.mocked(findSettledReceiptExport);
 const mockHasPrior = vi.mocked(hasPriorReceiptUploadAttempt);
 const mockRecord = vi.mocked(recordReceiptExportResult);
 const mockCandidate = vi.mocked(exportDocumentToCandidate);
-const mockEmployee = vi.mocked(exportDocumentToEmployee);
 const mockPresence = vi.mocked(verifyRemoteDocumentPresence);
 
 const SHA = "a".repeat(64);
@@ -69,14 +66,12 @@ const ISSUE_RECON = { documentType: "submission_receipt", outcome: "reconciliati
 beforeEach(() => {
   vi.clearAllMocks();
   mockGate.mockReturnValue(true);
-  mockCreateAllowed.mockReturnValue(false);
   mockGetReceipt.mockResolvedValue({ ref: REF, exportState: "not_exported" });
   mockBytes.mockResolvedValue({ ok: true, bytes: BYTES });
   mockSettled.mockResolvedValue(null);
   mockHasPrior.mockResolvedValue(false);
   mockRecord.mockResolvedValue({ recorded: true, id: "row-1" });
   mockCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 7, zvooveContactId: 11, zvooveContactDbId: 0 });
-  mockEmployee.mockResolvedValue({ outcome: "success", zvooveContactId: 12, zvooveContactDbId: 0 });
 });
 
 describe("gate", () => {
@@ -89,9 +84,9 @@ describe("gate", () => {
     expect(mockRecord).not.toHaveBeenCalled();
   });
 
-  test("the gate is asked with the resolved target type", async () => {
-    await runReceiptExportStep({ ...PARAMS, resolvedResourceType: "employee" });
-    expect(mockGate).toHaveBeenCalledWith("employee");
+  test("the gate is asked for the candidate target", async () => {
+    await runReceiptExportStep(PARAMS);
+    expect(mockGate).toHaveBeenCalledWith("candidate");
   });
 });
 
@@ -104,7 +99,6 @@ describe("export of a finalized receipt as PE", () => {
     expect(mockCandidate).toHaveBeenCalledWith({
       candidateResourceId: "300000001",
       kontaktType: "PE",
-      allowKontaktCreate: false,
       fileBuffer: BYTES,
       filename: "Einreichungsnachweis_2026-10-14.pdf",
       mimeType: "application/pdf",
@@ -131,15 +125,6 @@ describe("export of a finalized receipt as PE", () => {
   test("the filename never carries applicant data", async () => {
     await runReceiptExportStep(PARAMS);
     expect(mockCandidate.mock.calls[0][0].filename).toMatch(/^Einreichungsnachweis_\d{4}-\d{2}-\d{2}\.pdf$/);
-  });
-
-  test("employee-resolved target: the employee adapter, still route PE in the evidence", async () => {
-    const result = await runReceiptExportStep({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "emp-1" });
-    expect(result).toEqual({ newlyExportedCount: 1, issue: null });
-    expect(mockCandidate).not.toHaveBeenCalled();
-    expect(mockEmployee).toHaveBeenCalledWith(expect.objectContaining({ employeeResourceId: "emp-1", mimeType: "application/pdf" }));
-    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ documentRoute: "PE", resolvedResourceType: "employee" }));
-    expect(mockRecord.mock.calls[0][0]).not.toHaveProperty("zvooveKontaktId");
   });
 
   test("a legacy applicant without any receipt has nothing to export (none is required)", async () => {
@@ -210,20 +195,17 @@ describe("idempotency and uncertain outcomes", () => {
     ["a network failure", { outcome: "failed", errorCode: "network_error", failureStage: "contact_lookup" }, "upload_failed", "contact_lookup"],
     ["an uncertain upload", { outcome: "reconciliation_required", errorCode: "timeout", failureStage: "file_upload" }, "uncertain", "file_upload"],
   ])("%s is reported with a closed Office-safe reason and stage, never a raw code", async (_name, adapter, reason, stage) => {
-    mockCreateAllowed.mockReturnValue(true);
     mockCandidate.mockResolvedValue(adapter as never);
     const result = await runReceiptExportStep(PARAMS);
     expect(result.issue).toMatchObject({ documentType: "submission_receipt", reason, failureStage: stage });
     expect(JSON.stringify(result)).not.toMatch(/errorCode|errorHttpStatus|422|timeout/);
   });
 
-  test("a candidate without a PE Kontakt while creating one is unverified: nothing written, nothing recorded, no export issue", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
+  test("a failed PE Kontakt create is a recorded, reported receipt issue, never a failure of the documents", async () => {
     mockCandidate.mockResolvedValue({ outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" } as never);
     const result = await runReceiptExportStep(PARAMS);
-    expect(mockCandidate).toHaveBeenCalledWith(expect.objectContaining({ allowKontaktCreate: false }));
-    expect(result).toEqual({ newlyExportedCount: 0, issue: null });
-    expect(mockRecord).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ newlyExportedCount: 0, issue: { documentType: "submission_receipt", outcome: "failed", reason: "destination_not_configured" } });
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", failureStage: "contact_create" }));
   });
 
   test("any other contact_create-stage failure is still a recorded, reported failure", async () => {
@@ -280,5 +262,45 @@ describe("idempotency and uncertain outcomes", () => {
     expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(JSON.stringify(error.mock.calls)).not.toContain("Mustermann");
     expect(mockCandidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("an applicant converted to an employee still gets the candidate's PE Kontakt", () => {
+  const CONVERTED = { ...PARAMS, resolvedResourceType: "employee" as const, resolvedResourceId: "300000001" };
+
+  test("the candidate adapter is used with the same numeric id, never the employee file endpoint", async () => {
+    mockPresence.mockResolvedValue({ outcome: "no_match", filesChecked: 0 } as never);
+    expect(await runReceiptExportStep(CONVERTED)).toEqual({ newlyExportedCount: 1, issue: null });
+    expect(mockCandidate).toHaveBeenCalledTimes(1);
+    expect(mockCandidate).toHaveBeenCalledWith(expect.objectContaining({ candidateResourceId: "300000001", kontaktType: "PE", mimeType: "application/pdf" }));
+    expect(vi.mocked(exportDocumentToEmployee)).not.toHaveBeenCalled();
+  });
+
+  test("the audit row keeps the resolved employee identity and carries no Kontakt id (the database refuses one)", async () => {
+    mockPresence.mockResolvedValue({ outcome: "no_match", filesChecked: 0 } as never);
+    await runReceiptExportStep(CONVERTED);
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ resolvedResourceType: "employee", resolvedResourceId: "300000001", documentRoute: "PE", status: "success" }));
+    expect(mockRecord.mock.calls[0][0]).not.toHaveProperty("zvooveKontaktId");
+  });
+
+  test("the Kontakt's files are always read first: a copy sent while still a candidate is adopted, nothing is uploaded twice", async () => {
+    mockPresence.mockResolvedValue({ outcome: "found", file: { contactId: 55, contactDbId: 0 }, matchingFiles: 1 } as never);
+    expect(await runReceiptExportStep(CONVERTED)).toEqual({ newlyExportedCount: 0, issue: null });
+    expect(mockPresence).toHaveBeenCalledTimes(1);
+    expect(mockCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "success", zvooveContactId: 55, resolvedResourceType: "employee" }));
+  });
+
+  test("an unreadable file listing sends nothing", async () => {
+    mockPresence.mockResolvedValue({ outcome: "unknown", reason: "listing_failed" } as never);
+    expect(await runReceiptExportStep(CONVERTED)).toMatchObject({ newlyExportedCount: 0, issue: { outcome: "failed" } });
+    expect(mockCandidate).not.toHaveBeenCalled();
+  });
+
+  test("an uncertain upload is recorded reconciliation_required without a Kontakt id", async () => {
+    mockPresence.mockResolvedValue({ outcome: "no_match", filesChecked: 0 } as never);
+    mockCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout", failureStage: "file_upload", zvooveKontaktId: 7 } as never);
+    expect(await runReceiptExportStep(CONVERTED)).toMatchObject({ issue: { outcome: "reconciliation_required" } });
+    expect(mockRecord.mock.calls[0][0]).not.toHaveProperty("zvooveKontaktId");
   });
 });

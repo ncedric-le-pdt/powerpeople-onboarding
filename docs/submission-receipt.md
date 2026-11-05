@@ -104,122 +104,64 @@ same time budget, same uncertain-outcome handling (`reconciliation_required`, ne
 (`applicant_zvoove_document_exports` now references **either** a document **or** a receipt - CHECK-enforced - and a receipt row can
 only name route `PE` and only its own stored checksum). Existing AE / IS / GB mappings are untouched.
 
-### PE status: nothing PE-specific is verified, so receipt export is OFF
+### The receipt as a PE Kontakt (candidate, also after conversion)
 
-The receipt is part of the normal document-export phase (full export and documents-only export): no separate export, no extra button. It is held back
-by `lib/zvoove/outbound/receipt-export-gate.ts`, which keeps the facts apart:
+The receipt is part of the normal document-export phase (full export and documents-only export): no separate export, no extra button, no manual step. When
+Office exports an applicant, the step after the documents does this:
 
-| Fact | State |
-| --- | --- |
-| The tenant has Kontakte of type `PE` | Observed (production GET evidence reported by the owner); proves the type code exists, gates nothing |
-| Uploading the receipt into an **existing** PE Kontakt | **Not verified**: `PE_KONTAKT_UPLOAD_VERIFIED = false`. The adapter is type-agnostic and its tests mock Zvoove, so they show our request shape, not how this tenant treats a PE Kontakt. The endpoint is in production for AE / IS / GB, which makes success likely but is not PE evidence |
-| Creating a **new** PE Kontakt (`contactTypeId = subject = "PE"`, operator from `ZVOOVE_CONTACT_OPERATOR_ID`) | **Not verified**: `PE_KONTAKT_CREATE_VERIFIED = false` |
-| Employee destination | **Not verified**: `PE_EMPLOYEE_HANDLING_VERIFIED = false` |
+1. Resolve the applicant's zvoove identity exactly as the export already does (stored resource id verified against the stored Personalnummer).
+2. Read the stored receipt: the PDF generated and stored at submission, fetched from private storage and sent only if its size and SHA-256 equal the values
+   recorded then. Nothing is regenerated at export time.
+3. Look up the candidate's PE Kontakt with the candidate adapter AE / IS / GB already use. A PE Kontakt is reused only when its Thema (`subject`) is exactly
+   `PE` (what this adapter writes). The tenant also holds manually created PE Kontakte with a free descriptive Thema; those are not touched. If there is none
+   with Thema `PE`, exactly one is created (`contactTypeId = subject = "PE"`, `completed`, operator from `ZVOOVE_CONTACT_OPERATOR_ID`) and reused afterwards.
+4. Upload the PDF into that Kontakt (`POST /v2/candidates/{id}/contacts/files`, the established multipart mechanism) and read the file back; the byte-identical
+   check is the adapter's existing one.
+5. Record the result in the audit table (`applicant_zvoove_document_exports` references either a document or a receipt) and show it in Office.
 
-Once upload evidence exists and `ZVOOVE_RECEIPT_EXPORT_ENABLED=true` (operations switch, off by default), a candidate-linked export also sends the finalized
-receipt, **only into a PE Kontakt that already exists**; it never creates one until the create contract is verified. A candidate without a PE Kontakt
-is not an export problem: nothing is written, no audit row is added, the ordinary documents' result is untouched, and Office shows the receipt as
-pending ("sobald der Bewerber in zvoove einen PE-Kontakt hat"). Everything else is as for documents: exact-key idempotency (a settled receipt is never sent
-again), a Zvoove read before any retry of a possibly-landed upload, uncertain outcomes recorded as `reconciliation_required` and never retried blindly, one
-audit row per real attempt, and the same read-back check. A genuine receipt failure (upload failed, uncertain, not generated yet) is reported as an issue
-and makes the run `partial_success`, never `failed`; documents that transferred keep their own exported state.
+**Idempotency.** The key is (receipt, content checksum, target, route `PE`): a settled receipt is never sent again, so a second export neither creates a
+second Kontakt nor uploads the PDF again. A retry after a possibly-landed upload reads the Kontakt's files first and adopts a byte-identical copy; an
+unreadable listing sends nothing. An uncertain create or upload is recorded `reconciliation_required`, never retried blindly, and is recovered through the same
+Office reconciliation as documents (`receipt-reconciliation-service.ts`, which reads the candidate Kontakt's files). One audit row per real attempt.
 
-**Employee-linked applicants** use the endpoint every employee document uses (`POST /v1/employees/{id}/files`), which carries no document type or topic.
-A receipt sent there would be an ordinary, unclassified employee file, distinguishable only by its file name. That is not the PE classification, so it is
-not done silently: employee export stays refused (Office: "PE-Ziel für Mitarbeiter nicht eingerichtet") until the owner approves filing it as an ordinary
-employee file, or names a real destination.
+**Converted applicants.** If the candidate has since become an employee, the receipt still goes to the PE Kontakt of the original candidate (the same
+numeric zvoove id, which the existing identity fallback already relies on); the ordinary employee file endpoint is never used for it. The audit row keeps the
+identity-resolved target (employee) and carries no Kontakt id, because the table refuses one on an employee row. Because a copy may have been sent while the
+applicant was still a candidate, the first export after the conversion always reads the Kontakt's files first and adopts an identical copy instead of uploading.
+If zvoove no longer serves the candidate's Kontakte after a conversion, the lookup fails cleanly and is reported as a receipt issue (see Residual risks).
 
-Verification still required (needs the live tenant):
+**Ordinary documents are independent.** Receipt problems (not generated yet, upload failed, uncertain, claim time budget) are issues of the run, which becomes
+`partial_success` ("incomplete"), never `failed`; documents that transferred keep their own exported state. A legacy applicant without any receipt has none to export.
 
-1. **Candidate upload**: one controlled export of a harmless PDF into the existing PE Kontakt of a named test candidate reads back byte-identical
-   (step 2-4 below). Then set `PE_KONTAKT_UPLOAD_VERIFIED = true`.
-2. **Candidate create**: creating a Kontakt with `contactTypeId = subject = "PE"` on a test candidate without one is accepted (no HTTP 400) and the upload
-   reads back identical. Then set `PE_KONTAKT_CREATE_VERIFIED = true`.
-3. **Employee**: the owner's approval to file the receipt as an ordinary employee file (or a named destination). Then set `PE_EMPLOYEE_HANDLING_VERIFIED = true`.
+**Activation.** One operations switch, off by default: `ZVOOVE_RECEIPT_EXPORT_ENABLED=true`. With it unset the step returns before any database read or zvoove
+call, so deploying sends nothing. Set it, restart the service to switch on; set it to anything else and restart to switch off, without a deploy. Receipts of
+applicants exported earlier follow on their next Office export (the transfer line on their page says so).
 
-### What Office sees while PE export is not (yet) possible
+**Evidence in the repository** (what the code stands on, and what it does not):
+* AE / IS / GB Kontakt creation and PDF upload with exactly this mechanism are in production code and history (v2 create, operator, Thema = type code).
+* A read-only GET of the production tenant (2026-10-14) showed that the PE Kontakt type exists and that an existing, manually created PE Kontakt holds a PDF.
+* The repository contains no recorded API write of a PE Kontakt or a PE upload; that this tenant accepts them is the owner's statement, not something recorded
+  in code or tests. The mocked tests cover our request shape, idempotency, reconciliation and Office states.
 
-The receipt row of the Dokumente table always carries a transfer line (`lib/office/receipt-transfer-state.ts`), so the receipt is never
-silently left out:
+**Residual risks.** (1) For a converted applicant the candidate's Kontakt endpoints must still answer; if not, the receipt is reported as an issue and the
+documents are unaffected. (2) A receipt sent as a candidate whose recording was uncertain, followed by a conversion, is looked up under the new identity, so it
+relies on the Kontakt-file read (not on the earlier uncertain row) to avoid a duplicate. (3) With several `PE`/`PE` Kontakte the first is used.
+
+### What Office sees
+
+The receipt row of the Dokumente table always carries a transfer line (`lib/office/receipt-transfer-state.ts`), so the receipt is never silently left out:
 
 | State | Shown as |
 | --- | --- |
 | transferred | Exportiert |
-| not activated (not verified, or environment switch off) | Übertragung blockiert - PE noch nicht aktiviert |
-| employee-linked, no verified destination | Übertragung blockiert - PE-Ziel für Mitarbeiter nicht eingerichtet |
+| switch off | Übertragung blockiert - PE noch nicht aktiviert |
 | not linked to a zvoove record | Übertragung blockiert - keinem zvoove-Datensatz zugeordnet |
-| candidate has no PE Kontakt yet, creating one not yet allowed | Übertragung ausstehend - sobald der Bewerber in zvoove einen PE-Kontakt hat |
-| open, applicant not exported yet | Übertragung ausstehend - wird mit der Übertragung des Bewerbers gesendet |
-| open, applicant exported | Übertragung ausstehend - "Neue Dokumente an zvoove übertragen" sendet den Nachweis |
+| on, applicant not exported yet | Übertragung ausstehend - wird mit der Übertragung des Bewerbers gesendet |
+| on, applicant exported | Übertragung ausstehend - "Neue Dokumente an zvoove übertragen" sendet den Nachweis |
 | clean failure | Übertragung fehlgeschlagen (retryable) |
 | uncertain | Übertragung unklar - Abgleich erforderlich (never retried automatically) |
 
-With the gate open, an export that finds a receipt that exists but is not generated yet reports it (`receipt_not_ready`) instead of
-reporting a clean success. A legacy applicant without any receipt has none to export. A closed gate returns nothing from the export step
-by design (the blocked state above is the visible signal), so activation work that has not happened cannot turn every export into an issue.
-
-### PE evidence probe (read-only)
-
-`scripts/zvoove/pe-evidence-probe.mjs` makes exactly one GET request (production `https://api.zvoove.cloud`, `Authorization: Bearer`, the same as the
-integration), cannot write, follows no redirects and times out after 10 s. It prints a fixed set of lines only: HTTP status, item count, Kontakt type
-codes with counts, or field names. It never prints a response body, an id, a name, a subject, a file name or the key. It is not run by CI and
-`tests/unit/scripts/pe-evidence-probe.test.ts` covers it with mocked responses.
-
-**Run it without the key entering shell history or the process list** (the key is typed at a hidden prompt, lives only in this shell session's
-environment for one command, and is never written to a file):
-
-```bash
-read -rs ZVOOVE_API_KEY && export ZVOOVE_API_KEY
-node scripts/zvoove/pe-evidence-probe.mjs candidate <candidateId>
-node scripts/zvoove/pe-evidence-probe.mjs employee <employeeId>
-unset ZVOOVE_API_KEY
-```
-
-Do not paste the key into the command line, do not put it in `.env` files for this, and close the terminal afterwards.
-
-**Getting the ids without exposing personal data.** The probe needs only a numeric zvoove id, never a name. Candidate: any historical candidate that
-already has Kontakte (for example one of the candidates already exported by PowerPeople). Ask the zvoove administrator for one id, or read it from
-the applicant's own Office page (it shows the linked zvoove record) or from the PowerPeople database
-(`select zvoove_resource_id from zvoove_links where resource_type = 'candidate' limit 1;`, no join to any name column). Employee: the same
-with `resource_type = 'employee'`. Prefer a staff or test record; the output contains no personal data either way.
-
-**What each result proves, and what it does not.**
-
-| Output | Proves | Does not prove |
-| --- | --- | --- |
-| `http_status: 200` and `result: ok` | The key works and the endpoint answers in the expected shape | That any write would be allowed |
-| `401` / `403` (`authentication_failed`) | The key is wrong, revoked or lacks the permission | Anything about PE |
-| `has_PE_kontakt: true` (candidate) | The tenant already has a Kontakt of type `PE` on a real candidate, so the type code exists | That creating a PE Kontakt with our operator is accepted, or that a PDF upload reads back identical (needs the one controlled write on a test candidate) |
-| `has_PE_kontakt: false` | Nothing: that one candidate simply has none. Try another candidate | That the type does not exist |
-| `document_field_names` (employee) | Which fields the employee document listing carries. If no type, group or topic field appears, "PE / PE" cannot be expressed for employee files through this endpoint | That upload accepts such a field (the listing is not the upload contract), or what the business wants for employee receipts |
-
-Still unverified after a clean probe, and only answerable by the live tenant: that a Kontakt create with `contactTypeId = subject = "PE"` and
-`ZVOOVE_CONTACT_OPERATOR_ID` is accepted, the PDF round trip, and the business decision for employee-linked applicants.
-
-### Activation procedure (candidate-linked applicants)
-
-Evidence helper (read-only, GET only, prints counts and field names, never personal data): `scripts/zvoove/pe-evidence-probe.mjs candidate <id>` tallies the
-Kontakt types of a candidate the owner names (a `PE` entry proves the tenant defines the type); `... employee <id>` lists the field names of the employee
-document listing (shows whether a document type or group exists for employee files). It needs `ZVOOVE_API_KEY` and is not run by CI.
-
-Everything in code is in place; only the tenant evidence and the two switches are left. Do these in order, stopping at the first failure:
-
-1. Read-only: in zvoove, confirm the Kontakt type `PE` exists (Kontakt-type configuration, or a historical candidate that already has a PE Kontakt).
-2. Name one **test candidate** (never a real applicant) and have the project owner approve one controlled write on it.
-3. On the test candidate only: create a Kontakt with type and subject `PE` using the operator in `ZVOOVE_CONTACT_OPERATOR_ID`, upload a harmless
-   PDF to it, and confirm it reads back byte-identical (the adapter does exactly this and refuses anything else).
-4. Record the evidence (type exists, create accepted, read-back identical, where the Kontakt appears in the zvoove UI) in the PR description.
-5. Reviewed PR: set `PE_KONTAKT_UPLOAD_VERIFIED = true` if the test candidate already had a PE Kontakt (it is then reused), and `PE_KONTAKT_CREATE_VERIFIED = true` only if the
-   Kontakt was created by this test. Leave `PE_EMPLOYEE_HANDLING_VERIFIED = false` until the employee destination is decided.
-6. Deploy, then set `ZVOOVE_RECEIPT_EXPORT_ENABLED=true` and `ZVOOVE_CONTACT_OPERATOR_ID` in the environment and restart the service
-   (`ZVOOVE_RECEIPT_EXPORT_ENABLED` can be set back to anything else to stop it again without a deploy).
-7. First production export: one already-exported candidate-linked applicant with a finalized receipt. Click "Neue Dokumente an zvoove übertragen".
-   Expect exactly one `success` row with `submission_receipt_id` set, one PE Kontakt in zvoove, and the receipt row reading "Exportiert".
-   A second click must do nothing.
-8. Backfill the remaining finalized receipts of exported candidate-linked applicants through the same button, a few at a time, stopping at
-   the first `failed` or `reconciliation_required`.
-
-Employee-linked applicants stay blocked ("PE-Ziel nicht eingerichtet") until a tenant-verified destination is decided; no destination is invented.
+With the switch on, an export that finds a receipt that exists but is not generated yet reports it (`receipt_not_ready`) instead of reporting a clean success.
 
 ## Rollout boundary (historical submissions)
 
@@ -287,9 +229,9 @@ Three separate stages. Only A is needed to merge and deploy; B and C are deliber
    `select count(*) from submission_receipts r join applicant_submissions s on s.id = r.submission_id where s.created_at < (select active_since from submission_receipt_rollout);`
    must stay `0`, and a sweep (`systemctl start ...service`) returns `due` only for post-activation submissions.
 
-### C. Enable Zvoove PE export (not part of this rollout)
-Stays disabled: the verification constants in `receipt-export-gate.ts` are `false` and `ZVOOVE_RECEIPT_EXPORT_ENABLED` is unset. It needs the tenant verification above, a
-reviewed code change and a separate deployment.
+### C. Enable Zvoove PE export (separate from this rollout)
+Stays disabled until `ZVOOVE_RECEIPT_EXPORT_ENABLED=true` is set in the environment and the service restarted (see "The receipt as a PE Kontakt"). Deploying the
+code does not switch it on.
 
 ### Recovery and rollback limits
 * The migrations are forward-only. Rolling back the application is safe (the old build ignores the new tables; the receipts bucket and rows stay). Rolling back the

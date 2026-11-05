@@ -16,7 +16,7 @@ import {
 } from "./diagnostic-log";
 import type { DocumentFailureStage } from "./errors";
 import type { ListFailureSink, RemoteFileIdentity } from "./document-presence";
-import type { AnyKontaktType } from "./document-routing";
+import { RECEIPT_KONTAKT_TYPE, type AnyKontaktType } from "./document-routing";
 import {
   candidateContactCreateResponseSchema,
   candidateContactFileListSchema,
@@ -95,6 +95,18 @@ async function downloadAndMatches(
   return result.match === null ? { matches: null, failure: result.failure } : { matches: result.match };
 }
 
+/**
+ * Whether an existing Kontakt is the one PowerPeople files under for this type. AE / IS / GB are
+ * reused by type alone (unchanged, business-confirmed policy). PE is different: the tenant already
+ * has manually created PE Kontakte with a descriptive Thema of their own (observed read-only in
+ * production), so a PE Kontakt is only reused when its Thema is exactly "PE" (the value this adapter
+ * writes); otherwise one PE / PE Kontakt is created once and then reused.
+ */
+function isTargetKontakt(contact: ZvooveCandidateContact, kontaktType: AnyKontaktType): boolean {
+  if (contact.contactTypeId !== kontaktType) return false;
+  return kontaktType !== RECEIPT_KONTAKT_TYPE || contact.subject === kontaktType;
+}
+
 type ResolveKontaktResult =
   | { outcome: "resolved"; kontaktId: number }
   | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
@@ -141,7 +153,6 @@ async function resolveOrCreateKontakt(
   candidateResourceId: string,
   kontaktType: AnyKontaktType,
   correlation?: DocumentLogCorrelation,
-  allowCreate = true,
 ): Promise<ResolveKontaktResult> {
   const beforeResult = await listContacts(candidateResourceId);
   if (!beforeResult.ok) {
@@ -151,15 +162,9 @@ async function resolveOrCreateKontakt(
   }
   const before = beforeResult.data;
 
-  const existing = before.find((contact) => contact.contactTypeId === kontaktType);
+  const existing = before.find((contact) => isTargetKontakt(contact, kontaktType));
   if (existing) {
     return { outcome: "resolved", kontaktId: existing.id };
-  }
-
-  if (!allowCreate) {
-    // The caller may only use an existing Kontakt of this type. Nothing was written: a clean,
-    // retryable failure reported to Office as "destination not configured".
-    return { outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" };
   }
 
   const contactOperatorId = getZvooveContactOperatorId();
@@ -188,7 +193,7 @@ async function resolveOrCreateKontakt(
         if (!current.ok) listFailure = current.failure.fields;
         return current.ok ? current.data : null;
       },
-      verify: (contact) => Promise.resolve(contact.contactTypeId === kontaktType),
+      verify: (contact) => Promise.resolve(isTargetKontakt(contact, kontaktType)),
       identityOf: (contact) => contact.id,
       onSummary: (summary) =>
         logReconciliationSummary({
@@ -263,8 +268,6 @@ type CandidateExportParams = {
   filename: string;
   mimeType: string;
   expectedSha256: string;
-  /** False: upload only to an existing Kontakt of this type, never create one. Default true. */
-  allowKontaktCreate?: boolean;
   /** Log correlation only (export attempt, document type, ordinal); never affects the export. */
   correlation?: DocumentLogCorrelation;
 };
@@ -298,7 +301,7 @@ async function exportDocumentToCandidateUnlogged(params: CandidateExportParams):
   if (exceedsExportLimit(params.fileBuffer.length)) {
     return { outcome: "failed", failureStage: "precheck" };
   }
-  const kontakt = await resolveOrCreateKontakt(params.candidateResourceId, params.kontaktType, params.correlation, params.allowKontaktCreate ?? true);
+  const kontakt = await resolveOrCreateKontakt(params.candidateResourceId, params.kontaktType, params.correlation);
   if (kontakt.outcome !== "resolved") {
     return kontakt;
   }
