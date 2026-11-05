@@ -142,6 +142,44 @@ With the gate open, an export that finds a receipt that exists but is not genera
 reporting a clean success. A legacy applicant without any receipt has none to export. A closed gate returns nothing from the export step
 by design (the blocked state above is the visible signal), so activation work that has not happened cannot turn every export into an issue.
 
+### PE evidence probe (read-only)
+
+`scripts/zvoove/pe-evidence-probe.mjs` makes exactly one GET request (production `https://api.zvoove.cloud`, `Authorization: Bearer`, the same as the
+integration), cannot write, follows no redirects and times out after 10 s. It prints a fixed set of lines only: HTTP status, item count, Kontakt type
+codes with counts, or field names. It never prints a response body, an id, a name, a subject, a file name or the key. It is not run by CI and
+`tests/unit/scripts/pe-evidence-probe.test.ts` covers it with mocked responses.
+
+**Run it without the key entering shell history or the process list** (the key is typed at a hidden prompt, lives only in this shell session's
+environment for one command, and is never written to a file):
+
+```bash
+read -rs ZVOOVE_API_KEY && export ZVOOVE_API_KEY
+node scripts/zvoove/pe-evidence-probe.mjs candidate <candidateId>
+node scripts/zvoove/pe-evidence-probe.mjs employee <employeeId>
+unset ZVOOVE_API_KEY
+```
+
+Do not paste the key into the command line, do not put it in `.env` files for this, and close the terminal afterwards.
+
+**Getting the ids without exposing personal data.** The probe needs only a numeric zvoove id, never a name. Candidate: any historical candidate that
+already has Kontakte (for example one of the candidates already exported by PowerPeople). Ask the zvoove administrator for one id, or read it from
+the applicant's own Office page (it shows the linked zvoove record) or from the PowerPeople database
+(`select zvoove_resource_id from zvoove_links where resource_type = 'candidate' limit 1;`, no join to any name column). Employee: the same
+with `resource_type = 'employee'`. Prefer a staff or test record; the output contains no personal data either way.
+
+**What each result proves, and what it does not.**
+
+| Output | Proves | Does not prove |
+| --- | --- | --- |
+| `http_status: 200` and `result: ok` | The key works and the endpoint answers in the expected shape | That any write would be allowed |
+| `401` / `403` (`authentication_failed`) | The key is wrong, revoked or lacks the permission | Anything about PE |
+| `has_PE_kontakt: true` (candidate) | The tenant already has a Kontakt of type `PE` on a real candidate, so the type code exists | That creating a PE Kontakt with our operator is accepted, or that a PDF upload reads back identical (needs the one controlled write on a test candidate) |
+| `has_PE_kontakt: false` | Nothing: that one candidate simply has none. Try another candidate | That the type does not exist |
+| `document_field_names` (employee) | Which fields the employee document listing carries. If no type, group or topic field appears, "PE / PE" cannot be expressed for employee files through this endpoint | That upload accepts such a field (the listing is not the upload contract), or what the business wants for employee receipts |
+
+Still unverified after a clean probe, and only answerable by the live tenant: that a Kontakt create with `contactTypeId = subject = "PE"` and
+`ZVOOVE_CONTACT_OPERATOR_ID` is accepted, the PDF round trip, and the business decision for employee-linked applicants.
+
 ### Activation procedure (candidate-linked applicants)
 
 Evidence helper (read-only, GET only, prints counts and field names, never personal data): `scripts/zvoove/pe-evidence-probe.mjs candidate <id>` tallies the
