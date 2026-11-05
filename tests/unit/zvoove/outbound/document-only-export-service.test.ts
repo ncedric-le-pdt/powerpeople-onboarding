@@ -94,7 +94,7 @@ describe("exportDocumentsForApplicant — orchestration", () => {
 
     const result = await exportDocumentsForApplicant("app-1", "Mannheim", "office-1");
 
-    expect(mockResolve).toHaveBeenCalledWith("300006125", "candidate", "300006125", "candidate_id");
+    expect(mockResolve).toHaveBeenCalledWith("300006125", "candidate", "300006125", "candidate_id", expect.any(Function));
     expect(mockPhase).toHaveBeenCalledWith({
       claimToken: CLAIM.claimToken,
       applicantId: CLAIM.applicantId,

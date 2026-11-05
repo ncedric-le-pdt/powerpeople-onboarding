@@ -245,6 +245,10 @@ const ZVOOVE_EXPORT_ERROR_EXPLANATIONS: Record<ExportErrorCode, string> = {
   applicant_not_exportable: "Der Bewerber war zu diesem Zeitpunkt nicht exportbereit.",
   personalnummer_mismatch: "Die Personalnummer passte nicht zum zvoove-Datensatz.",
   personalnummer_mismatch_after_fallback: "Die Personalnummer passte auch nach erneuter Suche nicht zum zvoove-Datensatz.",
+  personalnummer_unverified:
+    "Die Personalnummer konnte in zvoove nicht eindeutig bestätigt werden (am Datensatz fehlt sie, und der Name stimmt nicht überein oder ist nicht verfügbar). Bitte Personalnummer und Datensatz in zvoove prüfen und die Verknüpfung korrigieren.",
+  personalnummer_name_match_unconfirmed:
+    "Der zvoove-Datensatz hat keine Personalnummer; der Name stimmt überein, das reicht für die Übertragung aber nicht. Bitte die Personalnummer in zvoove eintragen oder die Zuordnung ausdrücklich prüfen lassen.",
   zvoove_identity_reconciliation_required: "Der zvoove-Datensatz konnte nicht eindeutig zugeordnet werden.",
   zvoove_read_failed: "Die Daten konnten nicht aus zvoove gelesen werden (z. B. zvoove nicht erreichbar).",
   zvoove_response_incompatible: "Das Antwortformat von zvoove war nicht kompatibel; die Identität konnte nicht geprüft werden.",

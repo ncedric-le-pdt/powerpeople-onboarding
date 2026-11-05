@@ -1,6 +1,7 @@
 import "server-only";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt } from "./export-claim-rpc";
 import { resolvePersonalnummerIdentityCore } from "./personalnummer-identity-resolver";
+import { loadApplicantIdentityNames } from "./applicant-identity-names";
 import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { candidateKontaktTypeFor, employeeDocumentRouteFor } from "./document-routing";
 import { buildCombinedPermit, loadSource } from "./document-source";
@@ -134,6 +135,7 @@ async function runRecovery(params: RecoveryParams, mode: "search" | "attest"): P
       claim.resourceType,
       claim.zvooveResourceId ?? "",
       claim.personalnummerSource,
+      () => loadApplicantIdentityNames(claim.applicantId),
     );
     if (!identity.resolved) {
       logIdentityReadFailure(identity, claim.attemptId);

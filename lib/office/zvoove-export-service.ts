@@ -67,6 +67,8 @@ export function stageForErrorCode(errorCode: ExportErrorCode): OfficeExportStage
       return "claim";
     case "personalnummer_mismatch":
     case "personalnummer_mismatch_after_fallback":
+    case "personalnummer_unverified":
+    case "personalnummer_name_match_unconfirmed":
     case "zvoove_identity_reconciliation_required":
     case "zvoove_read_failed":
     case "zvoove_response_incompatible":
@@ -166,6 +168,8 @@ function mapErrorCode(errorCode: ExportErrorCode): { code: OfficeZvooveExportCod
     case "applicant_not_exportable":
       return { code: "not_export_ready", nextAction: "correct_data" };
     case "zvoove_identity_reconciliation_required":
+    case "personalnummer_unverified":
+    case "personalnummer_name_match_unconfirmed":
       return { code: "identity_reconciliation_required", nextAction: "manual_review" };
     case "zvoove_write_failed":
       // The HTTP PUT itself failed/errored — genuinely unknown whether
@@ -336,6 +340,8 @@ function mapDocumentsOnlyErrorCode(errorCode: ExportErrorCode): {
       return { code: "not_exported", nextAction: "correct_data" };
     case "personalnummer_mismatch":
     case "personalnummer_mismatch_after_fallback":
+    case "personalnummer_unverified":
+    case "personalnummer_name_match_unconfirmed":
     case "zvoove_identity_reconciliation_required":
       return { code: "identity_reconciliation_required", nextAction: "manual_review" };
     case "zvoove_read_failed":

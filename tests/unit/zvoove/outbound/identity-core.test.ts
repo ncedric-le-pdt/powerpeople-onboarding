@@ -122,7 +122,7 @@ describe("resolvePersonalnummerIdentityCore", () => {
     const body: Record<string, unknown> = liveEmployee();
     delete body.externalPayrollEmployeeNumber;
     mockGet.mockResolvedValueOnce(ok(body));
-    expect(await resolvePersonalnummerIdentityCore(PERSONALNUMMER, "employee", RESOURCE_ID)).toEqual({ resolved: false, errorCode: "personalnummer_mismatch" });
+    expect(await resolvePersonalnummerIdentityCore(PERSONALNUMMER, "employee", RESOURCE_ID)).toEqual({ resolved: false, errorCode: "personalnummer_unverified" });
   });
 
   test("candidate_id source matches the live id, not externalPayrollEmployeeNumber", async () => {
