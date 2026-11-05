@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-  PE_EMPLOYEE_HANDLING_VERIFIED,
+  EMPLOYEE_ORDINARY_FILE_APPROVED,
   PE_KONTAKT_CREATE_VERIFIED,
   PE_KONTAKT_UPLOAD_VERIFIED,
   RECEIPT_DOCUMENT_ROUTE,
@@ -22,11 +22,14 @@ const UPLOAD_ONLY = { upload: true, create: false, employee: false };
 const UPLOAD_AND_CREATE = { upload: true, create: true, employee: false };
 
 describe("what is verified", () => {
-  test("nothing PE-specific is verified in this tenant yet: upload into an existing PE Kontakt, create, employee", () => {
+  test("no candidate PE operation is verified in this tenant yet: upload into an existing PE Kontakt, create", () => {
     expect(PE_KONTAKT_UPLOAD_VERIFIED).toBe(false);
     expect(PE_KONTAKT_CREATE_VERIFIED).toBe(false);
-    expect(PE_EMPLOYEE_HANDLING_VERIFIED).toBe(false);
     expect(isReceiptKontaktCreationAllowed()).toBe(false);
+  });
+
+  test("the employee side is approved as an ordinary file only, and nothing else about it changed", () => {
+    expect(EMPLOYEE_ORDINARY_FILE_APPROVED).toBe(true);
   });
 });
 
@@ -36,10 +39,21 @@ describe("the two switches", () => {
     expect(isReceiptExportEnabled(type, { upload: true, create: true, employee: true })).toBe(false);
   });
 
-  test.each(["candidate", "employee", null] as const)("the environment switch alone cannot enable it for %s", (type) => {
+  test.each(["candidate", "employee", null] as const)("the environment switch alone cannot enable it for %s without evidence", (type) => {
     vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
-    expect(isReceiptExportEnabled(type)).toBe(false);
     expect(isReceiptExportEnabled(type, NONE)).toBe(false);
+  });
+
+  test("with the environment switch off, nothing opens with the committed evidence either", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
+    for (const type of ["candidate", "employee", null] as const) expect(isReceiptExportEnabled(type)).toBe(false);
+  });
+
+  test("with the committed evidence and the environment switch on, only employees would open; candidates stay closed", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+    expect(isReceiptExportEnabled("candidate")).toBe(false);
+    expect(isReceiptExportEnabled("employee")).toBe(true);
+    expect(isReceiptExportEnabled(null)).toBe(false);
   });
 
   test("candidate: opens with upload evidence plus the environment switch; employee needs its own decision", () => {
@@ -59,11 +73,17 @@ describe("the two switches", () => {
 });
 
 describe("describeReceiptGate — the reason shown to Office", () => {
-  test("today: not activated for candidates, blocked for employees, unknown target", () => {
+  test("committed state, environment switch on: candidates not activated, employees open, unknown target", () => {
     vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
     expect(describeReceiptGate("candidate")).toBe("not_activated");
-    expect(describeReceiptGate("employee")).toBe("employee_destination_missing");
+    expect(describeReceiptGate("employee")).toBe("open");
     expect(describeReceiptGate(null)).toBe("unknown_target");
+  });
+
+  test("committed state, environment switch off: nothing is open", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
+    expect(describeReceiptGate("candidate")).toBe("not_activated");
+    expect(describeReceiptGate("employee")).toBe("not_activated");
   });
 
   test("candidate with upload evidence but no create evidence is existing_kontakt_only; with both it is open", () => {
@@ -74,9 +94,11 @@ describe("describeReceiptGate — the reason shown to Office", () => {
     expect(describeReceiptGate("candidate", UPLOAD_AND_CREATE)).toBe("not_activated");
   });
 
-  test("an employee target stays blocked on its missing destination whatever the environment says", () => {
+  test("an employee target without the approval stays blocked on its missing destination whatever the environment says", () => {
     vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
-    expect(describeReceiptGate("employee")).toBe("employee_destination_missing");
+    expect(describeReceiptGate("employee", NONE)).toBe("employee_destination_missing");
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+    expect(describeReceiptGate("employee", NONE)).toBe("employee_destination_missing");
   });
 
   test("never opens by itself: open only if isReceiptExportEnabled is true", () => {
