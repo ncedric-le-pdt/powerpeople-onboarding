@@ -26,6 +26,7 @@ const ITEM: OfficeDocumentUpdateItem = {
   notificationFailed: false,
   lastActivityAt: "2026-10-01T10:00:00Z",
   manualWorkflowStatus: null,
+  informationResponses: [],
   documents: [
     { requirementId: "req-work", documentType: "work_permit", state: "submitted", notificationFailed: false, since: "2026-10-01T10:00:00Z" },
     { requirementId: "req-school", documentType: "school_certificate", state: "waiting", notificationFailed: true, since: "2026-09-30T10:00:00Z" },
@@ -119,4 +120,58 @@ describe("DocumentUpdatesList", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("keine Nachreichung mehr offen");
     expect(refreshMock).not.toHaveBeenCalled();
   });
+
+  describe("applicant answers to information requests", () => {
+    const REQ_NEW = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const REQ_OLD = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const ANSWER_ONLY: OfficeDocumentUpdateItem = {
+      ...ITEM,
+      documents: [],
+      manualWorkflowStatus: null,
+      lastActivityAt: "2026-11-05T10:00:00Z",
+      informationResponses: [
+        { requestId: REQ_NEW, answeredAt: "2026-11-05T10:00:00Z" },
+        { requestId: REQ_OLD, answeredAt: "2026-11-04T10:00:00Z" },
+      ],
+    };
+
+    test("shows the applicant name, the update type and the submission time in the same list", () => {
+      render(<DocumentUpdatesList items={[ANSWER_ONLY]} />);
+
+      expect(screen.getByText("Anna Muster")).toBeInTheDocument();
+      expect(screen.getAllByText("Antwort auf Informationsanfrage")).toHaveLength(2);
+      const firstAnswer = screen.getAllByRole("link", { name: "Antwort auf Informationsanfrage" })[0].closest("li");
+      expect(firstAnswer).toHaveTextContent("05.11.2026, 11:00");
+      expect(screen.getAllByText("Beantwortet")).toHaveLength(2);
+    });
+
+    test("each answer links to its own request on the applicant's detail page", () => {
+      render(<DocumentUpdatesList items={[ANSWER_ONLY]} page={2} />);
+
+      const links = screen.getAllByRole("link", { name: "Antwort auf Informationsanfrage" });
+      expect(links.map((link) => link.getAttribute("href"))).toEqual([
+        `/office/applicants/${ID}?from=updates&page=2#informationsanfrage-${REQ_NEW}`,
+        `/office/applicants/${ID}?from=updates&page=2#informationsanfrage-${REQ_OLD}`,
+      ]);
+    });
+
+    test("the applicant row itself still opens the normal detail page", () => {
+      render(<DocumentUpdatesList items={[ANSWER_ONLY]} />);
+      expect(screen.getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", `/office/applicants/${ID}?from=updates`);
+    });
+
+    test("documents and answers of one applicant share a row without disturbing each other", () => {
+      render(
+        <DocumentUpdatesList
+          items={[{ ...ITEM, informationResponses: [{ requestId: REQ_NEW, answeredAt: "2026-11-05T10:00:00Z" }] }]}
+        />,
+      );
+      expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
+      expect(screen.getByText("Arbeitserlaubnis")).toBeInTheDocument();
+      expect(screen.getByText("Nachreichung offen")).toBeInTheDocument();
+      expect(screen.getByText("Antwort auf Informationsanfrage")).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: /als erledigt markieren/ })).toHaveLength(1);
+    });
+  });
 });
+

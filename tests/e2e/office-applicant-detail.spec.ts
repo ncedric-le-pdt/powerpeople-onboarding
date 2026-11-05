@@ -123,6 +123,7 @@ test.describe("Office applicant detail", () => {
       "Steuer",
       "Versicherung",
       "Dokumente",
+      "Informationsanfragen",
       "Einreichung",
     ]);
     await expect(page.getByRole("heading", { name: "Bank & Steuer" })).toHaveCount(0);

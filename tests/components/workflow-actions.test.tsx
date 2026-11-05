@@ -3,7 +3,10 @@ import { describe, expect, test, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WorkflowActions } from "@/components/office/workflow-actions";
-import { transitionWorkflowAction } from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
+import {
+  createInformationRequestAction,
+  transitionWorkflowAction,
+} from "@/app/office/(dashboard)/applicants/[applicantId]/actions";
 
 const refreshMock = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -11,9 +14,13 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
   transitionWorkflowAction: vi.fn(),
+  createInformationRequestAction: vi.fn(),
 }));
 
 const mockedTransition = vi.mocked(transitionWorkflowAction);
+const mockedCreateRequest = vi.mocked(createInformationRequestAction);
+
+const REQUEST_ID = "88888888-8888-8888-8888-888888888888";
 
 const APPLICANT_ID = "77777777-7777-7777-7777-777777777777";
 
@@ -21,6 +28,7 @@ describe("WorkflowActions", () => {
   beforeEach(() => {
     refreshMock.mockReset();
     mockedTransition.mockReset();
+    mockedCreateRequest.mockReset();
   });
 
   test("renders nothing when there is no workflow yet (status null)", () => {
@@ -110,72 +118,122 @@ describe("WorkflowActions", () => {
     expect(screen.getByRole("heading", { name: "Als exportbereit markieren" })).toBeInTheDocument();
   });
 
-  test("Informationen anfordern opens the clarification dialog, not the generic confirm dialog", async () => {
+  test("Informationen anfordern opens the information request dialog, not the generic confirm dialog", async () => {
     const user = userEvent.setup();
     render(<WorkflowActions applicantId={APPLICANT_ID} status="new" />);
 
     await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
 
-    expect(screen.getByRole("heading", { name: "Rückfrage stellen" })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Rückfragegrund/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Informationen anfordern" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Nachricht an die Bewerber:in/)).toBeInTheDocument();
   });
 
-  test("submitting the clarification dialog with a reason transitions to missing_info_requested and refreshes", async () => {
+  test("submitting the dialog creates the request (not a bare transition), reports the transition and refreshes", async () => {
     const user = userEvent.setup();
-    mockedTransition.mockImplementation(async (_applicantId, target, reason) => ({
+    const onTransitioned = vi.fn();
+    mockedCreateRequest.mockResolvedValue({
       success: true,
-      workflow: { status: target, newClarificationReason: target === "missing_info_requested" ? (reason ?? "").trim() : null },
-    }));
-    render(<WorkflowActions applicantId={APPLICANT_ID} status="new" />);
+      requestId: REQUEST_ID,
+      snapshot: null,
+      delivery: "sent",
+      workflow: { status: "missing_info_requested", newClarificationReason: "Bitte Steuer-ID nachreichen" },
+    });
+    render(<WorkflowActions applicantId={APPLICANT_ID} status="new" onTransitioned={onTransitioned} />);
 
     await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
-    await user.type(screen.getByLabelText(/Rückfragegrund/), "Bitte Steuer-ID nachreichen");
-    await user.click(screen.getByRole("button", { name: "Rückfrage senden" }));
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "Bitte Steuer-ID nachreichen");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
 
-    expect(mockedTransition).toHaveBeenCalledWith(APPLICANT_ID, "missing_info_requested", "Bitte Steuer-ID nachreichen");
+    expect(mockedCreateRequest).toHaveBeenCalledWith(APPLICANT_ID, "Bitte Steuer-ID nachreichen", expect.any(String));
+    expect(mockedTransition).not.toHaveBeenCalled();
+    expect(onTransitioned).toHaveBeenCalledWith({ status: "missing_info_requested", newClarificationReason: "Bitte Steuer-ID nachreichen" });
     expect(refreshMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("heading", { name: "Rückfrage stellen" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent("per E-Mail versendet");
+    expect(screen.queryByRole("heading", { name: "Informationen anfordern" })).not.toBeInTheDocument();
   });
 
-  test("supplied's Erneut Informationen anfordern also opens the clarification dialog and transitions to missing_info_requested", async () => {
+  test("supplied's Erneut Informationen anfordern opens the same dialog", async () => {
     const user = userEvent.setup();
-    mockedTransition.mockImplementation(async (_applicantId, target, reason) => ({
+    mockedCreateRequest.mockResolvedValue({
       success: true,
-      workflow: { status: target, newClarificationReason: target === "missing_info_requested" ? (reason ?? "").trim() : null },
-    }));
+      requestId: REQUEST_ID,
+      snapshot: null,
+      delivery: "sent",
+      workflow: { status: "missing_info_requested", newClarificationReason: "Es fehlt noch etwas" },
+    });
     render(<WorkflowActions applicantId={APPLICANT_ID} status="supplied" />);
 
     await user.click(screen.getByRole("button", { name: "Erneut Informationen anfordern" }));
-    await user.type(screen.getByLabelText(/Rückfragegrund/), "Es fehlt noch etwas");
-    await user.click(screen.getByRole("button", { name: "Rückfrage senden" }));
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "Es fehlt noch etwas");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
 
-    expect(mockedTransition).toHaveBeenCalledWith(APPLICANT_ID, "missing_info_requested", "Es fehlt noch etwas");
+    expect(mockedCreateRequest).toHaveBeenCalledWith(APPLICANT_ID, "Es fehlt noch etwas", expect.any(String));
     expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 
-  test("the clarification submit button is disabled until a reason is entered", async () => {
+  test("the submit button is disabled until a message is entered", async () => {
     const user = userEvent.setup();
     render(<WorkflowActions applicantId={APPLICANT_ID} status="new" />);
 
     await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
-    expect(screen.getByRole("button", { name: "Rückfrage senden" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Anfrage senden" })).toBeDisabled();
 
-    await user.type(screen.getByLabelText(/Rückfragegrund/), "x");
-    expect(screen.getByRole("button", { name: "Rückfrage senden" })).toBeEnabled();
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "x");
+    expect(screen.getByRole("button", { name: "Anfrage senden" })).toBeEnabled();
   });
 
-  test("a failed clarification submission keeps the dialog open and shows the error inside it", async () => {
+  test("a failed request keeps the dialog open, keeps the message and shows the error inside it", async () => {
     const user = userEvent.setup();
-    mockedTransition.mockResolvedValue({ success: false, error: "Fehler." });
+    const onTransitioned = vi.fn();
+    mockedCreateRequest.mockResolvedValue({ success: false, error: "Fehler." });
+    render(<WorkflowActions applicantId={APPLICANT_ID} status="new" onTransitioned={onTransitioned} />);
+
+    await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "Meine Frage");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Fehler.");
+    expect(screen.getByRole("heading", { name: "Informationen anfordern" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Nachricht an die Bewerber:in/)).toHaveValue("Meine Frage");
+    expect(onTransitioned).not.toHaveBeenCalled();
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
+  test("a retry after a failure reuses the same request key, so it can never create a second request", async () => {
+    const user = userEvent.setup();
+    mockedCreateRequest.mockResolvedValueOnce({ success: false, error: "Fehler." });
+    mockedCreateRequest.mockResolvedValueOnce({ success: true, requestId: REQUEST_ID,
+      snapshot: null, delivery: null, workflow: null });
     render(<WorkflowActions applicantId={APPLICANT_ID} status="new" />);
 
     await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
-    await user.type(screen.getByLabelText(/Rückfragegrund/), "x");
-    await user.click(screen.getByRole("button", { name: "Rückfrage senden" }));
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "Frage");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Fehler.");
-    expect(screen.getByRole("heading", { name: "Rückfrage stellen" })).toBeInTheDocument();
-    expect(refreshMock).not.toHaveBeenCalled();
+    expect(mockedCreateRequest).toHaveBeenCalledTimes(2);
+    expect(mockedCreateRequest.mock.calls[0][2]).toBe(mockedCreateRequest.mock.calls[1][2]);
+  });
+
+  test("a request whose email failed is stored, tells Office so, and still reports the transition", async () => {
+    const user = userEvent.setup();
+    const onTransitioned = vi.fn();
+    mockedCreateRequest.mockResolvedValue({
+      success: true,
+      requestId: REQUEST_ID,
+      snapshot: null,
+      delivery: "failed",
+      workflow: { status: "missing_info_requested", newClarificationReason: "Frage" },
+    });
+    render(<WorkflowActions applicantId={APPLICANT_ID} status="new" onTransitioned={onTransitioned} />);
+
+    await user.click(screen.getByRole("button", { name: "Informationen anfordern" }));
+    await user.type(screen.getByLabelText(/Nachricht an die Bewerber:in/), "Frage");
+    await user.click(screen.getByRole("button", { name: "Anfrage senden" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("E-Mail konnte aber nicht versendet werden");
+    expect(onTransitioned).toHaveBeenCalledTimes(1);
   });
 
   test("missing_info_requested's confirm transitions to supplied", async () => {

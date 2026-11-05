@@ -6,6 +6,7 @@ import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime, OFFICE_WORKFLOW_STATUS_LABELS } from "@/lib/office/applicant-labels";
 import type { OfficeDocumentUpdateItem, OfficeDocumentUpdateState } from "@/lib/office/dashboard-service";
 import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
+import { informationRequestAnchorId } from "@/lib/office/information-request-labels";
 
 type DocumentUpdatesListProps = {
   items: OfficeDocumentUpdateItem[];
@@ -33,8 +34,11 @@ function documentLabel(documentType: string): string {
  * status (an exported applicant appears too). Per document: "Nachreichung
  * offen" (waiting for the applicant) or "Nachgereicht" (replacement
  * uploaded, Office must review); a failed notification email is flagged so
- * Office can retry it on the detail page. Ordering comes from the database
- * (review first, then failed email, then newest).
+ * Office can retry it on the detail page. An applicant's answer to an Office
+ * information request ("Antwort auf Informationsanfrage") is listed in the same
+ * row until Office resolves the request; it links straight to that request on
+ * the detail page. Ordering comes from the database (review first, then failed
+ * email, then newest).
  */
 export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProps) {
   if (items.length === 0) {
@@ -77,6 +81,24 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
                     {OFFICE_WORKFLOW_STATUS_LABELS[item.manualWorkflowStatus]}
                   </span>
                 </span>
+              ) : null}
+              {item.informationResponses.length > 0 ? (
+                <ul className="flex flex-col gap-2">
+                  {item.informationResponses.map((response) => (
+                    <li key={response.requestId} className="flex flex-wrap items-center gap-2 text-sm text-brand-charcoal">
+                      <Link
+                        href={`${buildApplicantDetailHref(item.applicantId, { source: "updates", page })}#${informationRequestAnchorId(response.requestId)}`}
+                        className="relative z-10 hover:underline focus-visible:underline"
+                      >
+                        Antwort auf Informationsanfrage
+                      </Link>
+                      <span className={clsx("inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium", STATE_STYLES.submitted)}>
+                        Beantwortet
+                      </span>
+                      <span className="text-xs text-brand-muted">{formatGermanDateTime(response.answeredAt)}</span>
+                    </li>
+                  ))}
+                </ul>
               ) : null}
               <ul className="flex flex-col gap-2">
                 {item.documents.map((doc) => (

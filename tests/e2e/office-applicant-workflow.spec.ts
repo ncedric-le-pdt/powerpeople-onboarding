@@ -85,11 +85,11 @@ test.describe("Office applicant review workflow", () => {
 
     // 3. Request missing information with a reason.
     await workflowCard.getByRole("button", { name: "Informationen anfordern" }).click();
-    await expect(page.getByRole("heading", { name: "Rückfrage stellen" })).toBeVisible();
-    await page.getByLabel(/Rückfragegrund/).fill("Bitte aktuelle Steuer-ID nachreichen");
-    await page.getByRole("button", { name: "Rückfrage senden" }).click();
+    await expect(page.getByRole("heading", { name: "Informationen anfordern" })).toBeVisible();
+    await page.getByLabel(/Nachricht an die Bewerber:in/).fill("Bitte aktuelle Steuer-ID nachreichen");
+    await page.getByRole("button", { name: "Anfrage senden" }).click();
 
-    await expect(page.getByRole("heading", { name: "Rückfrage stellen" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Informationen anfordern" })).toHaveCount(0);
     await expect(workflowCard.getByText("In Nachreichung", { exact: true })).toBeVisible();
     // The reason-highlight box combines the label and reason in one
     // block ("Rückfragegrund: <reason>") — a regex anchored to that
@@ -112,8 +112,8 @@ test.describe("Office applicant review workflow", () => {
 
     // 5. Loop back: another correction is required.
     await workflowCard.getByRole("button", { name: "Erneut Informationen anfordern" }).click();
-    await page.getByLabel(/Rückfragegrund/).fill("Es fehlt noch etwas anderes");
-    await page.getByRole("button", { name: "Rückfrage senden" }).click();
+    await page.getByLabel(/Nachricht an die Bewerber:in/).fill("Es fehlt noch etwas anderes");
+    await page.getByRole("button", { name: "Anfrage senden" }).click();
     await expect(workflowCard.getByText("In Nachreichung", { exact: true })).toBeVisible();
 
     // 6. Confirm the second correction too.
