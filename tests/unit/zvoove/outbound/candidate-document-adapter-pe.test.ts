@@ -3,7 +3,7 @@ import { beforeEach, afterEach, describe, expect, test, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { createHash } from "node:crypto";
-import { exportDocumentToCandidate } from "@/lib/zvoove/outbound/candidate-document-adapter";
+import { exportDocumentToCandidate, pickKontakt } from "@/lib/zvoove/outbound/candidate-document-adapter";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart } from "@/lib/zvoove/http-client";
 
 vi.mock("@/lib/zvoove/http-client", () => ({
@@ -67,24 +67,26 @@ describe("receipt as Kontakt type PE / subject PE (mocked tenant)", () => {
     expect(result).toEqual({ outcome: "success", zvooveKontaktId: 21, zvooveContactId: 21, zvooveContactDbId: 0 });
   });
 
-  test("does NOT reuse a manually created PE Kontakt with a descriptive Thema: creates one PE / PE Kontakt", async () => {
+  test("reuses an existing PE Kontakt whatever its Thema, never creating a second one because the Thema differs", async () => {
     mockGet
       .mockResolvedValueOnce({ success: true, data: [{ id: 7, contactTypeId: "PE", subject: "Manuell angelegt PE" }] })
       .mockResolvedValueOnce({ success: true, data: [] });
-    mockPostJson.mockResolvedValue({ success: true, data: 22 });
-    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 22, contactDbId: 0 } });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 7, contactDbId: 3 } });
     mockGetBinary.mockResolvedValue({ success: true, data: BYTES });
 
     const result = await exportDocumentToCandidate(RECEIPT);
 
-    expect(mockPostJson).toHaveBeenCalledTimes(1);
-    expect(mockPostMultipart).toHaveBeenCalledWith(
-      expect.anything(),
-      { ContactId: "22", FileType: "File" },
-      expect.anything(),
-      expect.anything(),
-    );
-    expect(result).toMatchObject({ outcome: "success", zvooveKontaktId: 22 });
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(mockPostMultipart).toHaveBeenCalledWith(expect.anything(), { ContactId: "7", FileType: "File" }, expect.anything(), expect.anything());
+    expect(result).toMatchObject({ outcome: "success", zvooveKontaktId: 7 });
+  });
+
+  test("a Kontakt with no Thema at all is reused too", async () => {
+    mockGet.mockResolvedValueOnce({ success: true, data: [{ id: 8, contactTypeId: "PE", subject: null }] }).mockResolvedValueOnce({ success: true, data: [] });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 8, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: BYTES });
+    expect(await exportDocumentToCandidate(RECEIPT)).toMatchObject({ outcome: "success", zvooveKontaktId: 8 });
+    expect(mockPostJson).not.toHaveBeenCalled();
   });
 
   test("AE / IS / GB keep reusing a Kontakt by type alone, whatever its subject", async () => {
@@ -100,13 +102,10 @@ describe("receipt as Kontakt type PE / subject PE (mocked tenant)", () => {
     expect(result).toMatchObject({ outcome: "success", zvooveKontaktId: 4 });
   });
 
-  test("an uncertain PE create is reconciled only against a new Kontakt with Thema PE", async () => {
+  test("an uncertain PE create is reconciled against the Kontakt that appeared, not the old one", async () => {
     mockGet
-      .mockResolvedValueOnce({ success: true, data: [{ id: 7, contactTypeId: "PE", subject: "Manuell angelegt PE" }] })
-      .mockResolvedValueOnce({
-        success: true,
-        data: [{ id: 7, contactTypeId: "PE", subject: "Manuell angelegt PE" }, { id: 30, contactTypeId: "PE", subject: "PE" }],
-      })
+      .mockResolvedValueOnce({ success: true, data: [{ id: 3, contactTypeId: "GB" }] })
+      .mockResolvedValueOnce({ success: true, data: [{ id: 3, contactTypeId: "GB" }, { id: 30, contactTypeId: "PE", subject: "PE" }] })
       .mockResolvedValueOnce({ success: true, data: [] }); // file list before the upload
     mockPostJson.mockResolvedValue({ success: false, error: { code: "timeout" } });
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 30, contactDbId: 0 } });
@@ -155,5 +154,33 @@ describe("receipt as Kontakt type PE / subject PE (mocked tenant)", () => {
 
     expect(result).toMatchObject({ outcome: "reconciliation_required", failureStage: "file_upload" });
     expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("pickKontakt: deterministic choice among several Kontakte of the type", () => {
+  const c = (id: number, contactTypeId: string, subject?: string | null) => ({ id, contactTypeId, subject });
+
+  test("none of the type: null, so exactly one is created", () => {
+    expect(pickKontakt([], "PE")).toBeNull();
+    expect(pickKontakt([c(1, "GB"), c(2, "AE")], "PE")).toBeNull();
+  });
+
+  test("a single PE Kontakt is chosen whatever its Thema", () => {
+    for (const subject of ["PE", "Beschreibung", "", null, undefined]) expect(pickKontakt([c(5, "PE", subject)], "PE")?.id).toBe(5);
+  });
+
+  test("PowerPeople's own PE / PE Kontakt wins over descriptive ones, whatever the order or ids", () => {
+    expect(pickKontakt([c(2, "PE", "Manuell"), c(9, "PE", "PE"), c(1, "PE", "Anderes")], "PE")?.id).toBe(9);
+    expect(pickKontakt([c(9, "PE", "PE"), c(2, "PE", "Manuell")], "PE")?.id).toBe(9);
+  });
+
+  test("among several own Kontakte, or none of them, the lowest id wins; list order never matters", () => {
+    expect(pickKontakt([c(12, "PE", "PE"), c(4, "PE", "PE"), c(8, "PE", "PE")], "PE")?.id).toBe(4);
+    expect(pickKontakt([c(12, "PE", "A"), c(4, "PE", "B"), c(8, "PE", null)], "PE")?.id).toBe(4);
+    expect(pickKontakt([c(8, "PE", "A"), c(12, "PE", "B"), c(4, "PE", "C")], "PE")?.id).toBe(4);
+  });
+
+  test("other types keep the first Kontakt of the type", () => {
+    expect(pickKontakt([c(9, "GB"), c(2, "GB")], "GB")?.id).toBe(9);
   });
 });

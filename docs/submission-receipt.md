@@ -112,22 +112,24 @@ Office exports an applicant, the step after the documents does this:
 1. Resolve the applicant's zvoove identity exactly as the export already does (stored resource id verified against the stored Personalnummer).
 2. Read the stored receipt: the PDF generated and stored at submission, fetched from private storage and sent only if its size and SHA-256 equal the values
    recorded then. Nothing is regenerated at export time.
-3. Look up the candidate's PE Kontakt with the candidate adapter AE / IS / GB already use. A PE Kontakt is reused only when its Thema (`subject`) is exactly
-   `PE` (what this adapter writes). The tenant also holds manually created PE Kontakte with a free descriptive Thema; those are not touched. If there is none
-   with Thema `PE`, exactly one is created (`contactTypeId = subject = "PE"`, `completed`, operator from `ZVOOVE_CONTACT_OPERATOR_ID`) and reused afterwards.
-4. Upload the PDF into that Kontakt (`POST /v2/candidates/{id}/contacts/files`, the established multipart mechanism) and read the file back; the byte-identical
+3. Read the candidate's files first: a byte-identical copy of the receipt that is already there, in whichever PE Kontakt, is adopted and nothing is uploaded.
+4. Otherwise look up the candidate's PE Kontakt with the candidate adapter AE / IS / GB already use. Only the contact **type** decides whether one exists: a PE
+   Kontakt with any Thema, including the descriptive ones the tenant holds from manual entry, is reused, and a differing Thema never causes a second Kontakt.
+   With several PE Kontakte the choice is deterministic: PowerPeople's own (Thema exactly `PE`) first, then the lowest Kontakt id; list order never matters
+   (`pickKontakt`). Only when there is no PE Kontakt at all is exactly one created (`contactTypeId = subject = "PE"`, `completed`, operator from `ZVOOVE_CONTACT_OPERATOR_ID`).
+5. Upload the PDF into that Kontakt (`POST /v2/candidates/{id}/contacts/files`, the established multipart mechanism) and read the file back; the byte-identical
    check is the adapter's existing one.
-5. Record the result in the audit table (`applicant_zvoove_document_exports` references either a document or a receipt) and show it in Office.
+6. Record the result in the audit table (`applicant_zvoove_document_exports` references either a document or a receipt) and show it in Office.
 
 **Idempotency.** The key is (receipt, content checksum, target, route `PE`): a settled receipt is never sent again, so a second export neither creates a
 second Kontakt nor uploads the PDF again. A retry after a possibly-landed upload reads the Kontakt's files first and adopts a byte-identical copy; an
-unreadable listing sends nothing. An uncertain create or upload is recorded `reconciliation_required`, never retried blindly, and is recovered through the same
+unreadable listing sends nothing (for a plain first export the file read is best effort, so a candidate with a very long or unreadable file list still gets its receipt). An uncertain create or upload is recorded `reconciliation_required`, never retried blindly, and is recovered through the same
 Office reconciliation as documents (`receipt-reconciliation-service.ts`, which reads the candidate Kontakt's files). One audit row per real attempt.
 
 **Converted applicants.** If the candidate has since become an employee, the receipt still goes to the PE Kontakt of the original candidate (the same
 numeric zvoove id, which the existing identity fallback already relies on); the ordinary employee file endpoint is never used for it. The audit row keeps the
 identity-resolved target (employee) and carries no Kontakt id, because the table refuses one on an employee row. Because a copy may have been sent while the
-applicant was still a candidate, the first export after the conversion always reads the Kontakt's files first and adopts an identical copy instead of uploading.
+applicant was still a candidate, the file read before the upload is strict for a converted applicant: an identical copy is adopted, and an unreadable listing sends nothing.
 If zvoove no longer serves the candidate's Kontakte after a conversion, the lookup fails cleanly and is reported as a receipt issue (see Residual risks).
 
 **Ordinary documents are independent.** Receipt problems (not generated yet, upload failed, uncertain, claim time budget) are issues of the run, which becomes
@@ -145,7 +147,7 @@ applicants exported earlier follow on their next Office export (the transfer lin
 
 **Residual risks.** (1) For a converted applicant the candidate's Kontakt endpoints must still answer; if not, the receipt is reported as an issue and the
 documents are unaffected. (2) A receipt sent as a candidate whose recording was uncertain, followed by a conversion, is looked up under the new identity, so it
-relies on the Kontakt-file read (not on the earlier uncertain row) to avoid a duplicate. (3) With several `PE`/`PE` Kontakte the first is used.
+relies on the Kontakt-file read (not on the earlier uncertain row) to avoid a duplicate. (3) With several PE Kontakte and no identical copy yet, the receipt goes to the deterministic choice above, which may not be the one a person would pick.
 
 ### What Office sees
 

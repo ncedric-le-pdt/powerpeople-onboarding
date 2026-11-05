@@ -128,45 +128,47 @@ async function runReceiptExportStepUnsafe(params: {
   }
 
   const correlation: DocumentLogCorrelation = { attemptId: params.attemptId, documentType: ISSUE_TYPE };
-  // An employee-resolved target may already have the receipt from before its conversion, recorded under
-  // the candidate identity: always read the Kontakt's files first, and adopt an identical copy.
-  const needsGuard = params.resolvedResourceType === "employee" || (await hasPriorReceiptUploadAttempt(key));
+  // Always read the candidate's files first: a byte-identical receipt that is already there (sent while
+  // the applicant was still a candidate, recorded under another identity, an uncertain earlier attempt, or
+  // attached by hand to one of several PE Kontakte) is adopted instead of uploading a second copy. The
+  // read is strict - an unreadable listing sends nothing - when a copy may well exist (an earlier attempt
+  // that is not a clean success, or an applicant converted since the candidate stage). For a plain first
+  // export it is best effort, so a candidate with a very long or unreadable file list still gets its receipt.
+  const strict = params.resolvedResourceType === "employee" || (await hasPriorReceiptUploadAttempt(key));
   const workAllowance = documentWorkAllowanceMs(bytes.length);
   const timeLeft = params.claimDeadlineMs - Date.now();
-  if (timeLeft < workAllowance + (needsGuard ? MIN_PRESENCE_CHECK_MS : 0)) {
+  if (timeLeft < workAllowance + MIN_PRESENCE_CHECK_MS) {
     console.error("zvoove_document_export_deferred", { documentType: ISSUE_TYPE, reason: "claim_time_budget", ...correlationFields(correlation) });
     return failed("claim_time_budget");
   }
 
-  if (needsGuard) {
-    let presence: Awaited<ReturnType<typeof verifyRemoteDocumentPresence>>;
-    try {
-      presence = await verifyRemoteDocumentPresence({
-        listFiles: (onFailure) => listCandidateFileIdentities(params.resolvedResourceId, onFailure),
-        expectedSha256: key.sha256Checksum,
-        expectedBytes: bytes.length,
-        timeBudgetMs: Math.min(RECOVERY_TIME_BUDGET_MS, timeLeft - workAllowance),
-      });
-    } catch {
-      presence = { outcome: "unknown", reason: "listing_failed" };
-    }
+  let presence: Awaited<ReturnType<typeof verifyRemoteDocumentPresence>>;
+  try {
+    presence = await verifyRemoteDocumentPresence({
+      listFiles: (onFailure) => listCandidateFileIdentities(params.resolvedResourceId, onFailure),
+      expectedSha256: key.sha256Checksum,
+      expectedBytes: bytes.length,
+      timeBudgetMs: Math.min(RECOVERY_TIME_BUDGET_MS, timeLeft - workAllowance),
+    });
+  } catch {
+    presence = { outcome: "unknown", reason: "listing_failed" };
+  }
 
-    if (presence.outcome === "found") {
-      const recorded = await recordReceiptExportResult({
-        ...key,
-        claimToken: params.claimToken,
-        applicantId: params.applicantId,
-        status: "success",
-        zvooveContactId: presence.file.contactId,
-        zvooveContactDbId: presence.file.contactDbId,
-        fileSizeBytes: bytes.length,
-      });
-      return recorded.recorded ? NOTHING : issueResult("reconciliation_required", "uncertain");
-    }
-    if (presence.outcome === "unknown") {
-      logPresenceUnknown({ purpose: "receipt_retry_guard", presence, correlation });
-      return failed("presence_unknown", "file_listing");
-    }
+  if (presence.outcome === "found") {
+    const recorded = await recordReceiptExportResult({
+      ...key,
+      claimToken: params.claimToken,
+      applicantId: params.applicantId,
+      status: "success",
+      zvooveContactId: presence.file.contactId,
+      zvooveContactDbId: presence.file.contactDbId,
+      fileSizeBytes: bytes.length,
+    });
+    return recorded.recorded ? NOTHING : issueResult("reconciliation_required", "uncertain");
+  }
+  if (presence.outcome === "unknown") {
+    logPresenceUnknown({ purpose: "receipt_retry_guard", presence, correlation });
+    if (strict) return failed("presence_unknown", "file_listing");
   }
 
   const filename = receiptFilename(receipt.ref.submittedAt);

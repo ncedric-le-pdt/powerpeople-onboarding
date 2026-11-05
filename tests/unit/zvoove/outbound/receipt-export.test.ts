@@ -70,6 +70,7 @@ beforeEach(() => {
   mockBytes.mockResolvedValue({ ok: true, bytes: BYTES });
   mockSettled.mockResolvedValue(null);
   mockHasPrior.mockResolvedValue(false);
+  mockPresence.mockResolvedValue({ outcome: "no_match", filesChecked: 0 } as never);
   mockRecord.mockResolvedValue({ recorded: true, id: "row-1" });
   mockCandidate.mockResolvedValue({ outcome: "success", zvooveKontaktId: 7, zvooveContactId: 11, zvooveContactDbId: 0 });
 });
@@ -224,6 +225,19 @@ describe("idempotency and uncertain outcomes", () => {
   test("an outcome that cannot be durably recorded is never treated as success", async () => {
     mockRecord.mockResolvedValue({ recorded: false });
     expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_RECON });
+  });
+
+  test("a first export reads the candidate's files too: an identical copy already there (even in another PE Kontakt) is adopted, nothing is uploaded", async () => {
+    mockPresence.mockResolvedValue({ outcome: "found", file: { contactId: 41, contactDbId: 2 }, matchingFiles: 1 } as never);
+    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: null });
+    expect(mockCandidate).not.toHaveBeenCalled();
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "success", zvooveContactId: 41, resolvedResourceType: "candidate" }));
+  });
+
+  test("a first export whose file list cannot be read is best effort: it still uploads (a retry or a converted applicant would not)", async () => {
+    mockPresence.mockResolvedValue({ outcome: "unknown", reason: "too_many_files" } as never);
+    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 1, issue: null });
+    expect(mockCandidate).toHaveBeenCalledTimes(1);
   });
 
   test("a retry after a possibly-landed upload first reads Zvoove: an identical copy is adopted, nothing is sent", async () => {
