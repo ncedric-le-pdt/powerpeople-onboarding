@@ -49,7 +49,7 @@ describe("describeReceiptTransferStatus", () => {
   });
 
   test("no text contains an identifier, path, checksum or raw code", () => {
-    for (const gate of ["open", "existing_kontakt_only", "not_activated", "employee_destination_missing", "test_mode", "unknown_target"] as const) {
+    for (const gate of ["open", "existing_kontakt_only", "not_activated", "employee_destination_missing", "unknown_target"] as const) {
       for (const exportState of ["not_exported", "exported", "failed", "reconciliation_required"] as const) {
         const text = JSON.stringify(describeReceiptTransferStatus({ ...base, gate, exportState }));
         expect(text).not.toMatch(/sha256|storage|zvoove_|errorCode|\d{6,}/i);

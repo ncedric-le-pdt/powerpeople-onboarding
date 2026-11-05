@@ -5,9 +5,6 @@ import {
   PE_KONTAKT_UPLOAD_VERIFIED,
   RECEIPT_DOCUMENT_ROUTE,
   describeReceiptGate,
-  isReceiptTestModeActive,
-  isReceiptWriteAllowed,
-  parseReceiptResourceAllowlist,
   isReceiptExportEnabled,
   isReceiptKontaktCreationAllowed,
 } from "@/lib/zvoove/outbound/receipt-export-gate";
@@ -136,86 +133,5 @@ describe("existing document mappings are untouched", () => {
   test("the intended classification is PE for type and topic", () => {
     expect(RECEIPT_KONTAKT_TYPE).toBe("PE");
     expect(RECEIPT_DOCUMENT_ROUTE).toBe("PE");
-  });
-});
-
-describe("test-mode allowlist", () => {
-  const ON = { upload: true, create: true, employee: true };
-  const setup = (mode: string | undefined, list: string | undefined) => {
-    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
-    if (mode !== undefined) vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_TEST_MODE", mode);
-    if (list !== undefined) vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ONLY_RESOURCE_IDS", list);
-  };
-
-  test.each([
-    [undefined, undefined, false],
-    ["", undefined, false],
-    ["false", undefined, false],
-    ["true", undefined, true],
-    ["TRUE", undefined, true],
-    [" ", undefined, true],
-    ["1", undefined, true],
-    [undefined, "400000009", true],
-  ])("mode %j with list %j: restricted = %s", (mode, list, restricted) => {
-    setup(mode, list);
-    expect(isReceiptTestModeActive()).toBe(restricted);
-  });
-
-  test.each([
-    [undefined, null],
-    ["", null],
-    ["  ", null],
-    ["400000009", ["400000009"]],
-    [" 400000009 , 400000010 ", ["400000009", "400000010"]],
-    ["400000009,", null],
-    [",400000009", null],
-    ["400000009,,400000010", null],
-    ["abc", null],
-    ["400000009;400000010", null],
-    ["-1", null],
-    ["0", null],
-    ["4000.5", null],
-    ["1234567890123456", null],
-    ["400000009,10001234x", null],
-  ])("parses %j", (raw, expected) => {
-    const parsed = parseReceiptResourceAllowlist(raw);
-    expect(parsed === null ? null : [...parsed]).toEqual(expected);
-  });
-
-  test("only an exact listed employee id passes; everything else fails closed", () => {
-    setup("true", "400000009,400000010");
-    expect(isReceiptWriteAllowed("employee", "400000009", ON)).toBe(true);
-    expect(isReceiptWriteAllowed("employee", "400000010", ON)).toBe(true);
-    expect(isReceiptWriteAllowed("employee", "40000000", ON)).toBe(false);
-    expect(isReceiptWriteAllowed("employee", "4000000090", ON)).toBe(false);
-    expect(isReceiptWriteAllowed("employee", "0400000009", ON)).toBe(false);
-    expect(isReceiptWriteAllowed("employee", "", ON)).toBe(false);
-    expect(isReceiptWriteAllowed("candidate", "400000009", ON)).toBe(false);
-  });
-
-  test.each([undefined, "", "abc", "400000009,"])("list %j blocks every receipt in test mode", (list) => {
-    setup("true", list);
-    expect(isReceiptWriteAllowed("employee", "400000009", ON)).toBe(false);
-    expect(isReceiptWriteAllowed("candidate", "400000009", ON)).toBe(false);
-  });
-
-  test("never widens: the global gate and the evidence still decide first", () => {
-    setup("true", "400000009");
-    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
-    expect(isReceiptWriteAllowed("employee", "400000009", ON)).toBe(false);
-    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
-    expect(isReceiptWriteAllowed("employee", "400000009", { ...ON, employee: false })).toBe(false);
-  });
-
-  test("outside test mode the allowlist is not consulted", () => {
-    setup(undefined, undefined);
-    expect(isReceiptWriteAllowed("employee", "400000777", ON)).toBe(true);
-    expect(isReceiptWriteAllowed("candidate", "1", { ...ON })).toBe(true);
-  });
-
-  test("the Office verdict in test mode: employees 'test_mode', candidates stay not activated", () => {
-    setup("true", "400000009");
-    expect(describeReceiptGate("employee")).toBe("test_mode");
-    expect(describeReceiptGate("candidate")).toBe("not_activated");
   });
 });

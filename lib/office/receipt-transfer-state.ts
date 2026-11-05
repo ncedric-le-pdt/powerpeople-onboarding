@@ -5,7 +5,7 @@ import { RECONCILIATION_LABEL } from "@/lib/office/document-export-state";
 // failed, uncertain or blocked - never nothing. Pure and client-safe: the gate verdict is computed
 // on the server (describeReceiptGate) and passed in.
 
-export type ReceiptGateVerdict = "open" | "existing_kontakt_only" | "not_activated" | "employee_destination_missing" | "test_mode" | "unknown_target";
+export type ReceiptGateVerdict = "open" | "existing_kontakt_only" | "not_activated" | "employee_destination_missing" | "unknown_target";
 
 export type ReceiptTransferKind = "exported" | "pending" | "failed" | "reconciliation_required" | "blocked";
 
@@ -64,14 +64,6 @@ export function describeReceiptTransferStatus(input: {
   }
 
   const failed = input.exportState === "failed";
-  if (input.gate === "test_mode") {
-    return {
-      kind: failed ? "failed" : "pending",
-      label: failed ? "Übertragung fehlgeschlagen" : "Übertragung ausstehend",
-      detail: "Testbetrieb: Der Nachweis wird nur für freigegebene Test-Mitarbeiter gesendet.",
-      tone: failed ? "error" : "warning",
-    };
-  }
   if (input.gate === "existing_kontakt_only" && !failed) {
     return {
       kind: "pending",
