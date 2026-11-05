@@ -12,20 +12,16 @@ export function uploadInputFor(page: Page, documentLabel: string): Locator {
   return page.getByLabel(`${documentLabel} auswählen`, { exact: false });
 }
 
+/**
+ * One "replace" control per uploaded file. The Aufenthaltstitel and the
+ * Arbeitserlaubnis take up to two files, so this can match two controls;
+ * scope it to the file's list item (see replaceInputInItem) or take .first().
+ */
 export function replaceInputFor(page: Page, documentLabel: string): Locator {
   return page.getByLabel(`${documentLabel} ersetzen`, { exact: false });
 }
 
-/**
- * The Aufenthaltstitel and the Arbeitserlaubnis are uploaded as two
- * separate files, Vorderseite and Rückseite
- * (components/onboarding/document-upload-row.tsx renders one labeled
- * section per side). Locates one side's "hochladen" control.
- */
-export function uploadSideInputFor(page: Page, documentLabel: string, side: "Vorderseite" | "Rückseite"): Locator {
-  return page.getByRole("region", { name: `${documentLabel} ${side}` }).getByLabel(`${side} hochladen`);
-}
-
-export function replaceSideInputFor(page: Page, documentLabel: string, side: "Vorderseite" | "Rückseite"): Locator {
-  return page.getByRole("region", { name: `${documentLabel} ${side}` }).getByLabel(`${side} ersetzen`);
+/** The replace control of the uploaded file whose list item shows `filename`. */
+export function replaceInputInItem(page: Page, documentLabel: string, filename: string): Locator {
+  return page.getByRole("listitem").filter({ hasText: filename }).getByLabel(`${documentLabel} ersetzen`);
 }

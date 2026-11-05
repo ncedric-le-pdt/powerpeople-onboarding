@@ -150,7 +150,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt export to Zvoove (EIN-02, 
 
     expect(await runReceiptExportStep(a.stepParams())).toEqual({
       newlyExportedCount: 0,
-      issue: { documentType: "submission_receipt", outcome: "reconciliation_required" },
+      issue: { documentType: "submission_receipt", outcome: "reconciliation_required", reason: "uncertain", failureStage: "file_upload" },
     });
     const rows = await receiptRows(a.applicantId);
     expect(rows).toHaveLength(1);
@@ -160,7 +160,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt export to Zvoove (EIN-02, 
     mockCandidate.mockClear();
     expect(await runReceiptExportStep(a.stepParams())).toEqual({
       newlyExportedCount: 0,
-      issue: { documentType: "submission_receipt", outcome: "reconciliation_required" },
+      issue: { documentType: "submission_receipt", outcome: "reconciliation_required", reason: "uncertain" },
     });
     expect(mockCandidate).not.toHaveBeenCalled();
     expect(await receiptRows(a.applicantId)).toHaveLength(1);
@@ -169,7 +169,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt export to Zvoove (EIN-02, 
   test("a clean failure is retryable; a failure after the upload started first checks Zvoove", async () => {
     const a = await exportedApplicantWithReceipt();
     mockCandidate.mockResolvedValueOnce({ outcome: "failed", errorCode: "network_error", failureStage: "contact_lookup" } as never);
-    expect((await runReceiptExportStep(a.stepParams())).issue).toEqual({ documentType: "submission_receipt", outcome: "failed" });
+    expect((await runReceiptExportStep(a.stepParams())).issue).toEqual({
+      documentType: "submission_receipt",
+      outcome: "failed",
+      reason: "upload_failed",
+      failureStage: "contact_lookup",
+    });
     expect(await officeExportState(a.applicantId)).toBe("failed");
     expect(listCandidateFileIdentities).not.toHaveBeenCalled(); // nothing could have landed
 
@@ -192,7 +197,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt export to Zvoove (EIN-02, 
       claimToken: token, applicantId: exported.applicantId, officeBranch: "Mannheim",
       resolvedResourceType: "candidate", resolvedResourceId: "300000001", claimDeadlineMs: Date.now() + 270_000,
     });
-    expect(result).toEqual({ newlyExportedCount: 0, issue: null });
+    // Never a silent skip: a receipt that is not ready is reported, and nothing is sent.
+    expect(result).toEqual({ newlyExportedCount: 0, issue: { documentType: "submission_receipt", outcome: "failed", reason: "receipt_not_ready" } });
     expect(mockCandidate).not.toHaveBeenCalled();
   });
 
@@ -205,7 +211,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt export to Zvoove (EIN-02, 
 
     expect(await runReceiptExportStep(a.stepParams())).toEqual({
       newlyExportedCount: 0,
-      issue: { documentType: "submission_receipt", outcome: "failed" },
+      issue: { documentType: "submission_receipt", outcome: "failed", reason: "source_unreadable", failureStage: "precheck" },
     });
     expect(mockCandidate).not.toHaveBeenCalled();
     expect(await receiptRows(a.applicantId)).toHaveLength(0);
@@ -216,7 +222,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("receipt export to Zvoove (EIN-02, 
     const result = await runReceiptExportStep(a.stepParams({ claimToken: "00000000-0000-4000-8000-000000000000" }));
     // The upload happened (the adapter is a mock) but the evidence could not be recorded: never "success".
     expect(result.newlyExportedCount).toBe(0);
-    expect(result.issue).toEqual({ documentType: "submission_receipt", outcome: "reconciliation_required" });
+    expect(result.issue).toEqual({ documentType: "submission_receipt", outcome: "reconciliation_required", reason: "uncertain" });
     expect(await receiptRows(a.applicantId)).toHaveLength(0);
   });
 

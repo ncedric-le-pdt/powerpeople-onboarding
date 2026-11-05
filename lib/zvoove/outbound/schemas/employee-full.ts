@@ -11,7 +11,11 @@ import { zvooveMaritalStatusSchema } from "./person-enums";
 // employee update contract and are correctly absent from this schema too.
 
 const addressSchema = z.object({
-  addressId: z.number().int().nullable().optional(),
+  // Response-only, never read, preserved or sent. Live employee reads can
+  // return it as a number or (as candidates do) a digit-only string; either
+  // is accepted, since a type difference in an unused field must not block
+  // identity resolution.
+  addressId: z.union([z.number().int(), z.string().regex(/^[0-9]+$/)]).nullable().optional(),
   street: z.string().nullable().optional(),
   streetNumber: z.string().nullable().optional(),
   zipCode: z.string().nullable().optional(),

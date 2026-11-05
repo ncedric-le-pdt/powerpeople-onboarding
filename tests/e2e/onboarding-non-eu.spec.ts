@@ -8,7 +8,7 @@ import {
   fillAdditionalInfoStep,
   clickSaveAndContinue,
 } from "../helpers/e2e/forms";
-import { uploadSideInputFor } from "../helpers/e2e/documents";
+import { uploadInputFor } from "../helpers/e2e/documents";
 import { saveValidPersonalData } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
 import { maskTrailing4 } from "@/lib/utils/masking";
@@ -104,7 +104,7 @@ test.describe("Non-EU applicant journey (Kamerun)", () => {
     // is the first of the two matching buttons. Choose it and upload
     // immediately.
     await page.getByRole("button", { name: "Jetzt hochladen" }).first().click();
-    await uploadSideInputFor(page, "Aufenthaltstitel", "Vorderseite").setInputFiles({
+    await uploadInputFor(page, "Aufenthaltstitel").setInputFiles({
       name: "e2e-residence-permit.png",
       mimeType: "image/png",
       buffer: Buffer.from(

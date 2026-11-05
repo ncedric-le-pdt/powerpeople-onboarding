@@ -5,7 +5,8 @@ import { ReceiptLinks } from "@/components/receipt/receipt-links";
 import { ReceiptRetryButton } from "@/components/office/receipt-retry-button";
 import { ReceiptTransferRecovery } from "@/components/office/receipt-transfer-recovery";
 import { canRetryReceipt, describeReceiptStatus, RECEIPT_TONE_STYLES } from "@/components/receipt/receipt-status";
-import { describeExportStatusOverride } from "@/lib/office/document-export-state";
+import { describeReceiptTransferStatus, type ReceiptGateVerdict } from "@/lib/office/receipt-transfer-state";
+import { useApplicantExportState } from "@/components/office/applicant-export-state";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { SubmissionReceiptView } from "@/lib/receipt/receipt-view";
 
@@ -16,6 +17,10 @@ type ReceiptDocumentRowProps = {
   reconciliationAvailable?: boolean;
   /** Number of table columns, for the full-width explanation row. */
   columnCount?: number;
+  /** Server-computed verdict on whether the PE transfer is possible for this applicant's zvoove target. */
+  receiptGate?: ReceiptGateVerdict;
+  /** The applicant itself is already exported to zvoove. */
+  applicantExported?: boolean;
 };
 
 /**
@@ -30,15 +35,25 @@ export function ReceiptDocumentRow({
   receipt,
   reconciliationAvailable = false,
   columnCount = 5,
+  receiptGate = "not_activated",
+  applicantExported = false,
 }: ReceiptDocumentRowProps) {
+  const { receiptTransferred, applicantExported: applicantJustExported } = useApplicantExportState();
   // The state a just-finished retry committed wins over the server-rendered one (same reasoning as
   // the document rows: do not depend on router.refresh() to show the result of an action).
   const [retried, setRetried] = useState<SubmissionReceiptView["state"] | null>(null);
   const effective: SubmissionReceiptView =
     retried !== null && retried !== receipt.state ? { ...receipt, state: retried, failureCode: null, leaseExpired: false } : receipt;
   const status = describeReceiptStatus(effective);
-  const transfer = describeExportStatusOverride({ reviewStatus: "verified", exportState: receipt.exportState });
-  const uncertainTransfer = effective.state === "finalized" && effective.exportState === "reconciliation_required" && effective.receiptId;
+  // What the last transfer action returned wins over the server-rendered state, like the document rows.
+  const exportState = receiptTransferred ? "exported" : receipt.exportState;
+  const transfer = describeReceiptTransferStatus({
+    receiptFinalized: effective.state === "finalized",
+    exportState,
+    gate: receiptGate,
+    applicantExported: applicantExported || applicantJustExported,
+  });
+  const uncertainTransfer = effective.state === "finalized" && exportState === "reconciliation_required" && effective.receiptId;
 
   return (
     <>
@@ -53,9 +68,10 @@ export function ReceiptDocumentRow({
             {status.label}
           </span>
           {status.detail && <span className="block text-xs">{status.detail}</span>}
-          {effective.state === "finalized" && transfer && (
-            <span className="block text-xs" data-testid="submission-receipt-transfer">
-              zvoove: {transfer.label}
+          {transfer && (
+            <span className="block text-xs" data-testid="submission-receipt-transfer" data-transfer-kind={transfer.kind}>
+              <span className={RECEIPT_TONE_STYLES[transfer.tone]}>zvoove: {transfer.label}</span>
+              {transfer.detail && <span className="block">{transfer.detail}</span>}
             </span>
           )}
         </td>

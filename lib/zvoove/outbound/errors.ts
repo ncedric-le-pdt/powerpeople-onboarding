@@ -11,6 +11,7 @@ export type ExportErrorCode =
   | "personalnummer_mismatch_after_fallback"
   | "zvoove_identity_reconciliation_required"
   | "zvoove_read_failed"
+  | "zvoove_response_incompatible"
   | "zvoove_link_reconciliation_failed"
   | "unsupported_resource_type"
   | "invalid_country_mapping"
@@ -52,7 +53,32 @@ export type ExportFieldName = (typeof EXPORT_FIELD_NAMES)[number];
 export type DocumentExportIssue = {
   documentType: string;
   outcome: "failed" | "reconciliation_required";
+  reason?: DocumentIssueReason;
+  failureStage?: DocumentFailureStage;
 };
+
+// Why one document did not settle, as a closed, Office-safe vocabulary.
+//   source_unreadable  the stored file could not be read
+//   too_large          the file to send exceeds the zvoove size limit
+//   conversion_failed  the file could not be turned into the PDF to send
+//   upload_rejected    zvoove refused the upload as invalid (400/413/415/422)
+//   upload_failed      the upload or a lookup before it failed cleanly
+//   uncertain          the outcome is unknown; reconciliation is required
+//   presence_unknown   a retry's existing-copy check could not read zvoove
+//   claim_time_budget  not started: not enough claim time left
+//   destination_not_configured  the target (e.g. the PE Kontakt) is not set up
+//   receipt_not_ready  the Einreichungsnachweis exists but is not generated yet
+export type DocumentIssueReason =
+  | "source_unreadable"
+  | "too_large"
+  | "conversion_failed"
+  | "upload_rejected"
+  | "upload_failed"
+  | "uncertain"
+  | "presence_unknown"
+  | "claim_time_budget"
+  | "destination_not_configured"
+  | "receipt_not_ready";
 
 // Settled per-document state after an export run — one entry per document
 // the document phase actually looked at (attempted, or skipped because

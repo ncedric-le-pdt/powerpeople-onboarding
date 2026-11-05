@@ -1,12 +1,30 @@
-// The applicant-facing document upload limits, in ONE place. These are
-// PowerPeople's own limits, enforced three times (browser, Server Action,
-// prepare_document_upload + the storage bucket, both 10485760 bytes).
-// They say nothing about what Zvoove accepts: no Zvoove upload-size limit
-// is confirmed, and none is assumed anywhere in the code.
+// The applicant-facing document upload limits, in ONE place. The ceiling is
+// enforced in the browser and the Server Action; prepare_document_upload and
+// the storage bucket stay at their hard cap of 10485760 bytes, so the
+// configurable ceiling can only be lowered from there, never raised.
+// zvoove accepts documents below 10 MB, which is why the default is 9 MB: a
+// single file within the ceiling can be sent to zvoove as it is. The final
+// size of what is sent is checked again at export (zvoove/outbound/
+// export-size-limit.ts); older files above the ceiling stay untouched.
 //
 // Pure — safe to import from client components.
 
-export const MAX_DOCUMENT_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const STORAGE_HARD_CAP_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_DOCUMENT_FILE_SIZE_BYTES = 9 * 1024 * 1024;
+const MIN_MAX_DOCUMENT_FILE_SIZE_BYTES = 1024 * 1024;
+
+/**
+ * NEXT_PUBLIC_DOCUMENT_MAX_UPLOAD_BYTES (a whole number of bytes), clamped to
+ * 1 MiB..10 MiB. Anything missing or unparseable gives the 9 MB default.
+ */
+export function resolveMaxDocumentFileSizeBytes(raw: string | undefined): number {
+  if (raw === undefined || !/^[0-9]{1,10}$/.test(raw.trim())) {
+    return DEFAULT_MAX_DOCUMENT_FILE_SIZE_BYTES;
+  }
+  return Math.min(STORAGE_HARD_CAP_BYTES, Math.max(MIN_MAX_DOCUMENT_FILE_SIZE_BYTES, Number.parseInt(raw.trim(), 10)));
+}
+
+export const MAX_DOCUMENT_FILE_SIZE_BYTES = resolveMaxDocumentFileSizeBytes(process.env.NEXT_PUBLIC_DOCUMENT_MAX_UPLOAD_BYTES);
 
 export const ALLOWED_DOCUMENT_MIME_TYPES = ["application/pdf", "image/jpeg", "image/png"] as const;
 export type AllowedDocumentMimeType = (typeof ALLOWED_DOCUMENT_MIME_TYPES)[number];
@@ -17,7 +35,7 @@ const BYTES_PER_MB = 1024 * 1024;
  * Size as shown to applicants: "MB" here means 1,048,576 bytes — what
  * Windows Explorer, macOS Finder and phone file managers display — so the
  * number an applicant sees for their file is comparable to the limit
- * (MAX_DOCUMENT_FILE_SIZE_BYTES = exactly 10 MB in these units).
+ * (the default MAX_DOCUMENT_FILE_SIZE_BYTES is exactly 9 MB in these units).
  */
 export function formatFileSizeMb(bytes: number): string {
   const mb = bytes / BYTES_PER_MB;
@@ -27,7 +45,7 @@ export function formatFileSizeMb(bytes: number): string {
 
 export const MAX_DOCUMENT_FILE_SIZE_LABEL = formatFileSizeMb(MAX_DOCUMENT_FILE_SIZE_BYTES);
 
-/** "PDF, JPG oder PNG, höchstens 10 MB" — shown before a file is chosen. */
+/** "PDF, JPG oder PNG, höchstens 9 MB" — shown before a file is chosen. */
 export const DOCUMENT_UPLOAD_REQUIREMENTS_TEXT = `Erlaubt: PDF, JPG oder PNG, höchstens ${MAX_DOCUMENT_FILE_SIZE_LABEL}.`;
 
 /** Why a file was refused for its size, in the applicant's terms. */

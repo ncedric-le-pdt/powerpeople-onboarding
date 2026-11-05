@@ -4,7 +4,7 @@ vi.mock("server-only", () => ({}));
 
 import { exportDocumentsForApplicant } from "@/lib/zvoove/outbound/document-only-export-service";
 import { acquireExportClaim, reconcileExportLink, finalizeExportAttempt } from "@/lib/zvoove/outbound/export-claim-rpc";
-import { resolvePersonalnummerIdentity } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
+import { resolvePersonalnummerIdentityCore } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
 import { runDocumentExportPhase } from "@/lib/zvoove/outbound/document-export-service";
 import { fetchPpExportFields } from "@/lib/zvoove/outbound/pp-fields";
 import { getZvooveCandidateFull, getZvooveEmployeeFull } from "@/lib/zvoove/outbound/full-fetch";
@@ -16,7 +16,7 @@ vi.mock("@/lib/zvoove/outbound/export-claim-rpc", () => ({
   reconcileExportLink: vi.fn(),
   finalizeExportAttempt: vi.fn(),
 }));
-vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentity: vi.fn() }));
+vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentityCore: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/document-export-service", () => ({ runDocumentExportPhase: vi.fn() }));
 // Profile-side modules: mocked only so the test can prove they are never used.
 vi.mock("@/lib/zvoove/outbound/pp-fields", () => ({ fetchPpExportFields: vi.fn() }));
@@ -26,7 +26,7 @@ vi.mock("@/lib/zvoove/http-client", () => ({ zvoovePut: vi.fn() }));
 const mockAcquire = vi.mocked(acquireExportClaim);
 const mockReconcile = vi.mocked(reconcileExportLink);
 const mockFinalize = vi.mocked(finalizeExportAttempt);
-const mockResolve = vi.mocked(resolvePersonalnummerIdentity);
+const mockResolve = vi.mocked(resolvePersonalnummerIdentityCore);
 const mockPhase = vi.mocked(runDocumentExportPhase);
 
 const CLAIM = {
@@ -216,6 +216,7 @@ describe("identity read failure diagnostics (caller boundary)", () => {
         timeoutMs: null,
         retryAfterSec: null,
         traceId: null,
+        schemaIssues: [],
         correlationId: attemptId,
       });
       expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(CLAIM.claimToken);

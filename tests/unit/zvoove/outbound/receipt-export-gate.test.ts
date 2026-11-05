@@ -3,6 +3,7 @@ import {
   PE_CANDIDATE_MAPPING_VERIFIED,
   PE_EMPLOYEE_HANDLING_VERIFIED,
   RECEIPT_DOCUMENT_ROUTE,
+  describeReceiptGate,
   isReceiptExportEnabled,
 } from "@/lib/zvoove/outbound/receipt-export-gate";
 import {
@@ -34,6 +35,26 @@ describe("the PE mapping is unverified, so real PE export is blocked", () => {
     for (const value of ["1", "TRUE", "yes", " true"]) {
       vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", value);
       expect(isReceiptExportEnabled("candidate")).toBe(false);
+    }
+  });
+});
+
+describe("describeReceiptGate — the reason shown to Office", () => {
+  test("every target is not activated while the verification constants are false", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+    expect(describeReceiptGate("candidate")).toBe("not_activated");
+    expect(describeReceiptGate("employee")).toBe("employee_destination_missing");
+    expect(describeReceiptGate(null)).toBe("unknown_target");
+  });
+
+  test("an employee target stays blocked on its missing destination whatever the environment says", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
+    expect(describeReceiptGate("employee")).toBe("employee_destination_missing");
+  });
+
+  test("never opens by itself: open only if isReceiptExportEnabled is true", () => {
+    for (const type of ["candidate", "employee"] as const) {
+      expect(describeReceiptGate(type) === "open").toBe(isReceiptExportEnabled(type));
     }
   });
 });

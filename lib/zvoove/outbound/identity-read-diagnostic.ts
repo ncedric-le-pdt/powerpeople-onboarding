@@ -1,5 +1,6 @@
 import type { ZvooveError, ZvooveErrorCode, ZvooveResponseFailure } from "../errors";
 import { failureFields } from "../failure-fields";
+import type { SchemaIssue } from "./schema-issue-diagnostic";
 
 // Diagnostics for a failed zvoove identity read (the GET that precedes every
 // export and recovery). The resolver reduces any such failure to the single
@@ -31,6 +32,8 @@ export type IdentityReadDiagnostic = {
   timeoutMs: number | null;
   retryAfterSec: number | null;
   traceId: string | null;
+  // Field paths / Zod codes / received JSON types of a schema failure; empty otherwise.
+  schemaIssues: SchemaIssue[];
 };
 
 // Exhaustive by construction: a new ZvooveErrorCode fails the type check here.
@@ -48,6 +51,22 @@ const KNOWN_CODES: Record<ZvooveErrorCode, true> = {
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const ISSUE_PATH_PATTERN = /^(\(root\)|[A-Za-z?\[\]][A-Za-z0-9?.\[\]]{0,120})$/;
+const ISSUE_CODE_PATTERN = /^[a-z_]{1,30}$/;
+const RECEIVED_TYPES: ReadonlySet<string> = new Set(["string", "number", "boolean", "null", "missing", "object", "array", "other"]);
+
+// Re-validated here even though the producer already restricts them, so no
+// value can reach the log by any other route.
+function sanitizeSchemaIssues(issues: ZvooveError["schemaIssues"]): SchemaIssue[] {
+  if (!Array.isArray(issues)) {
+    return [];
+  }
+  return issues
+    .filter((issue) => ISSUE_PATH_PATTERN.test(issue.path) && ISSUE_CODE_PATTERN.test(issue.code) && RECEIVED_TYPES.has(issue.received))
+    .slice(0, 8)
+    .map((issue) => ({ path: issue.path, code: issue.code, received: issue.received as SchemaIssue["received"] }));
+}
 
 /**
  * Runs inside the resolver's decision path, so it must never throw: any
@@ -81,6 +100,7 @@ export function buildIdentityReadDiagnostic(
       timeoutMs: extra.timeoutMs ?? null,
       retryAfterSec: extra.retryAfterSec ?? null,
       traceId: extra.traceId ?? null,
+      schemaIssues: sanitizeSchemaIssues(code === "invalid_response" ? error.schemaIssues : undefined),
     };
   } catch {
     return {
@@ -95,6 +115,7 @@ export function buildIdentityReadDiagnostic(
       timeoutMs: null,
       retryAfterSec: null,
       traceId: null,
+      schemaIssues: [],
     };
   }
 }
@@ -131,6 +152,7 @@ export function logIdentityReadFailure(identity: object, attemptId?: string | nu
       timeoutMs: diagnostic.timeoutMs,
       retryAfterSec: diagnostic.retryAfterSec,
       traceId: diagnostic.traceId,
+      schemaIssues: diagnostic.schemaIssues,
       correlationId: typeof attemptId === "string" && UUID_PATTERN.test(attemptId) ? attemptId : null,
     });
   } catch {

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { attestDocumentAbsent, reconcileUncertainDocumentExport } from "@/lib/zvoove/outbound/document-reconciliation-service";
 import { combinedEvidenceChecksum, combinePermitFilesToPdf } from "@/lib/zvoove/outbound/combined-permit-pdf";
 import { acquireExportClaim, finalizeExportAttempt, reconcileExportLink } from "@/lib/zvoove/outbound/export-claim-rpc";
-import { resolvePersonalnummerIdentity } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
+import { resolvePersonalnummerIdentityCore } from "@/lib/zvoove/outbound/personalnummer-identity-resolver";
 import { downloadDocumentBytes, loadStoredDocument } from "@/lib/zvoove/outbound/document-bytes";
 import {
   findSettledDocumentExport,
@@ -14,6 +14,7 @@ import {
   getLohnRejectedDocumentIds,
   resolveDocumentExportByEvidence,
 } from "@/lib/zvoove/outbound/document-export-rpc";
+import { optimizeSingleFileForExport } from "@/lib/zvoove/outbound/export-optimize";
 import { zvooveGet, zvooveGetBinary, zvoovePostJson, zvoovePostMultipart, zvoovePut } from "@/lib/zvoove/http-client";
 import { registerIdentityReadFailure, buildIdentityReadDiagnostic } from "@/lib/zvoove/outbound/identity-read-diagnostic";
 
@@ -26,7 +27,7 @@ vi.mock("@/lib/zvoove/outbound/export-claim-rpc", () => ({
   finalizeExportAttempt: vi.fn(),
   reconcileExportLink: vi.fn(),
 }));
-vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentity: vi.fn() }));
+vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentityCore: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/document-bytes", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zvoove/outbound/document-bytes")>()),
   downloadDocumentBytes: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("@/lib/zvoove/outbound/document-export-rpc", () => ({
   getLohnRejectedDocumentIds: vi.fn(),
   resolveDocumentExportByEvidence: vi.fn(),
 }));
+vi.mock("@/lib/zvoove/outbound/export-optimize", () => ({ optimizeSingleFileForExport: vi.fn() }));
 vi.mock("@/lib/zvoove/http-client", () => ({
   zvooveGet: vi.fn(),
   zvooveGetBinary: vi.fn(),
@@ -49,7 +51,7 @@ vi.mock("@/lib/zvoove/http-client", () => ({
 const mockAcquire = vi.mocked(acquireExportClaim);
 const mockFinalize = vi.mocked(finalizeExportAttempt);
 const mockReconcileLink = vi.mocked(reconcileExportLink);
-const mockIdentity = vi.mocked(resolvePersonalnummerIdentity);
+const mockIdentity = vi.mocked(resolvePersonalnummerIdentityCore);
 const mockLoadStored = vi.mocked(loadStoredDocument);
 const mockDownload = vi.mocked(downloadDocumentBytes);
 const mockFindSettled = vi.mocked(findSettledDocumentExport);
@@ -93,7 +95,7 @@ beforeEach(() => {
   mockAcquire.mockResolvedValue({ outcome: "acquired", claim: CLAIM });
   mockFinalize.mockResolvedValue({ finalized: true });
   mockReconcileLink.mockResolvedValue({ reconciled: true });
-  mockIdentity.mockResolvedValue({ resolved: true, resourceType: "candidate", resourceId: "100007136", changed: false, candidate: {} as never });
+  mockIdentity.mockResolvedValue({ resolved: true, resourceType: "candidate", resourceId: "100007136", changed: false });
   mockDocuments.mockResolvedValue([
     { requirementId: "r1", documentType: "residence_permit", isRequired: true, documentId: "doc-1", status: "verified" },
   ]);
@@ -162,6 +164,37 @@ describe("reconcileUncertainDocumentExport — evidence decides", () => {
   });
 });
 
+describe("reconcileUncertainDocumentExport — a file above the zvoove limit", () => {
+  test("the optimized copy that was sent is the one looked for; the key stays the stored file's hash", async () => {
+    const original = Buffer.alloc(9_900_001, 1);
+    const sent = Buffer.from("optimized-copy");
+    mockLoadStored.mockResolvedValue({ storagePath: "p", mimeType: "application/pdf", originalFilename: "x.pdf", fileSize: original.length });
+    mockDownload.mockResolvedValue(original);
+    vi.mocked(optimizeSingleFileForExport).mockResolvedValue({ bytes: sent, mimeType: "application/pdf" });
+    remoteFiles({ 2: sent });
+    mockResolve.mockResolvedValue({ resolved: true, resolution: "adopted" });
+
+    const result = await reconcileUncertainDocumentExport(ARGS);
+
+    expect(result).toEqual({ status: "adopted_existing", documentId: "doc-1" });
+    expect(mockResolve).toHaveBeenCalledWith(
+      expect.objectContaining({ sha256Checksum: createHash("sha256").update(original).digest("hex"), zvooveContactDbId: 2 }),
+    );
+    neverWritesToZvoove();
+  });
+
+  test("when no copy within the limit can be produced the check is incomplete and nothing changes", async () => {
+    mockLoadStored.mockResolvedValue({ storagePath: "p", mimeType: "application/pdf", originalFilename: "x.pdf", fileSize: 9_900_001 });
+    mockDownload.mockResolvedValue(Buffer.alloc(9_900_001, 1));
+    vi.mocked(optimizeSingleFileForExport).mockResolvedValue(null);
+
+    const result = await reconcileUncertainDocumentExport(ARGS);
+
+    expect(result).toEqual({ status: "unclear", reason: "verification_incomplete" });
+    expect(mockResolve).not.toHaveBeenCalled();
+  });
+});
+
 describe("attestDocumentAbsent — a human attestation, never an inference", () => {
   test("no copy found: the document is released on Office's attestation, recorded as attested_absent with the reason", async () => {
     remoteFiles({ 1: Buffer.from("other") });
@@ -211,7 +244,7 @@ describe("attestDocumentAbsent — a human attestation, never an inference", () 
 
   test("works for employee targets too (the attestation is human evidence, not list-based)", async () => {
     mockAcquire.mockResolvedValue({ outcome: "acquired", claim: { ...CLAIM, resourceType: "employee" } });
-    mockIdentity.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "400000009", changed: false, employee: {} as never });
+    mockIdentity.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "400000009", changed: false });
     mockGet.mockResolvedValue({ success: true, data: { data: [] } });
 
     expect(await attestDocumentAbsent(ARGS)).toEqual({ status: "released", documentId: "doc-1" });
@@ -342,7 +375,7 @@ describe("reconcileUncertainDocumentExport — what is eligible", () => {
 describe("reconcileUncertainDocumentExport — employee targets", () => {
   function employeeTarget() {
     mockAcquire.mockResolvedValue({ outcome: "acquired", claim: { ...CLAIM, resourceType: "employee" } });
-    mockIdentity.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "400000009", changed: false, employee: {} as never });
+    mockIdentity.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "400000009", changed: false });
   }
 
   test("a match on the employee's documents is adopted (route is the PP document type)", async () => {
@@ -521,6 +554,7 @@ describe("identity read failure diagnostics (caller boundary)", () => {
         timeoutMs: null,
         retryAfterSec: null,
         traceId: null,
+        schemaIssues: [],
         correlationId: attemptId,
       });
       expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(CLAIM.claimToken);

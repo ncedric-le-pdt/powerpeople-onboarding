@@ -299,14 +299,60 @@ describe("Neue Dokumente an zvoove übertragen — result handling (never depend
     expect(within(rowFor("Infektionsschutz")).getByText("Exportiert")).toBeInTheDocument();
   });
 
-  test("an action that throws shows the generic error and changes nothing", async () => {
+  test("an identity failure names the step and the next action, without internals", async () => {
+    const user = userEvent.setup();
+    exportDocumentsActionMock.mockResolvedValue({ success: false, code: "response_incompatible", nextAction: "manual_review", failedStage: "identity" });
+    renderSection({ documents: [GB_VERIFIED], exportStates: states({ "doc-gb": "not_exported" }), workflowStatus: "exported" });
+
+    await user.click(screen.getByRole("button", { name: BUTTON }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Antwortformat von zvoove war nicht kompatibel");
+    expect(alert).toHaveTextContent("Betroffener Schritt: Prüfung der zvoove-Identität.");
+    expect(alert).toHaveTextContent("Administrator");
+  });
+
+  test("unreachable zvoove during identity check asks to retry later", async () => {
+    const user = userEvent.setup();
+    exportDocumentsActionMock.mockResolvedValue({ success: false, code: "identity_unverified", nextAction: "retry_later", failedStage: "identity" });
+    renderSection({ documents: [GB_VERIFIED], exportStates: states({ "doc-gb": "not_exported" }), workflowStatus: "exported" });
+
+    await user.click(screen.getByRole("button", { name: BUTTON }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Identität konnte nicht geprüft werden");
+    expect(screen.getByRole("alert")).toHaveTextContent("in einigen Minuten erneut");
+  });
+
+  test("documents needing attention list each document with its safe reason", async () => {
+    const user = userEvent.setup();
+    exportDocumentsActionMock.mockResolvedValue({
+      success: false,
+      code: "documents_need_attention",
+      nextAction: "manual_review",
+      failedStage: "documents",
+      issues: [
+        { documentType: "infection_protection_instruction", outcome: "failed", reason: "too_large", stage: "precheck" },
+        { documentType: "residence_permit", outcome: "reconciliation_required", reason: "uncertain", stage: "file_upload" },
+      ],
+    });
+    renderSection({ documents: [GB_VERIFIED], exportStates: states({ "doc-gb": "not_exported" }), workflowStatus: "exported" });
+
+    await user.click(screen.getByRole("button", { name: BUTTON }));
+
+    const details = await screen.findByTestId("export-issue-details");
+    expect(details).toHaveTextContent("Infektionsschutz");
+    expect(details).toHaveTextContent("10 MB");
+    expect(details).toHaveTextContent("abgeglichen");
+  });
+
+  test("an action that throws does not claim failure or ask for a blind retry", async () => {
     const user = userEvent.setup();
     exportDocumentsActionMock.mockRejectedValue(new Error("network"));
     renderSection({ documents: [GB_VERIFIED], exportStates: states({ "doc-gb": "not_exported" }), workflowStatus: "exported" });
 
     await user.click(screen.getByRole("button", { name: BUTTON }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("unerwarteter Fehler");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ob Dokumente übertragen wurden, ist unklar");
     expect(within(rowFor("Infektionsschutz")).getByText("Geprüft")).toBeInTheDocument();
   });
 

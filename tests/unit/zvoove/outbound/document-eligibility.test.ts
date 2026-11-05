@@ -104,89 +104,99 @@ describe("evaluateDocumentEligibility — Ticket P1 retired document types", () 
   });
 });
 
-describe("evaluateDocumentEligibility — front/back permit documents", () => {
-  const side = (overrides: Partial<ExportableDocument>) =>
+describe("evaluateDocumentEligibility — permit documents (max two files, no side labels)", () => {
+  const permit = (overrides: Partial<ExportableDocument>) =>
     doc({ requirementId: "req-ae", documentType: "residence_permit", isRequired: false, ...overrides });
-  const FRONT = side({ documentId: "front", side: "front" });
-  const BACK = side({ documentId: "back", side: "back" });
 
-  test("front and back both verified -> one pair (front first), neither exported alone", () => {
-    expect(evaluateDocumentEligibility([BACK, FRONT])).toEqual({
-      toExport: [],
-      pairs: [
-        {
-          documentType: "residence_permit",
-          requirementId: "req-ae",
-          front: { documentType: "residence_permit", documentId: "front" },
-          back: { documentType: "residence_permit", documentId: "back" },
-        },
-      ],
-      held: [],
-    });
-  });
-
-  test("the Arbeitserlaubnis pairs the same way, independent of the Aufenthaltstitel", () => {
-    const work = (overrides: Partial<ExportableDocument>) =>
-      doc({ requirementId: "req-work", documentType: "work_permit", isRequired: false, ...overrides });
-    const result = evaluateDocumentEligibility([
-      FRONT,
-      BACK,
-      work({ documentId: "w-front", side: "front" }),
-      work({ documentId: "w-back", side: "back", status: "uploaded" }),
-    ]);
-
-    expect(result.pairs.map((pair) => pair.documentType)).toEqual(["residence_permit"]);
-    expect(result.held).toEqual([
-      { documentType: "work_permit", requirementId: "req-work", front: null, back: "unverified", waitingDocumentIds: ["w-front"] },
-    ]);
+  test("one verified file is exported alone, whatever its label", () => {
+    for (const side of [null, "front", "back"] as const) {
+      expect(evaluateDocumentEligibility([permit({ documentId: "one", side })])).toEqual({
+        toExport: [{ documentType: "residence_permit", documentId: "one" }],
+        pairs: [],
+      });
+    }
   });
 
   test.each([
-    ["back missing", [FRONT], { front: null, back: "missing" }],
-    ["front missing", [BACK], { front: "missing", back: null }],
-    ["back uploaded, not reviewed", [FRONT, { ...BACK, status: "uploaded" as const }], { front: null, back: "unverified" }],
-    ["back rejected", [FRONT, { ...BACK, status: "rejected" as const }], { front: null, back: "unverified" }],
-    ["front pending", [{ ...FRONT, status: "pending_upload" as const }, BACK], { front: "unverified", back: null }],
-  ])("%s -> held, the verified side is not exported alone", (_name, documents, expected) => {
-    const result = evaluateDocumentEligibility(documents);
+    ["uploaded, not reviewed", { status: "uploaded" as const }],
+    ["rejected", { status: "rejected" as const }],
+    ["pending_upload", { status: "pending_upload" as const }],
+  ])("an unverified second file (%s) never blocks the verified first file", (_name, overrides) => {
+    const result = evaluateDocumentEligibility([permit({ documentId: "first" }), permit({ documentId: "second", ...overrides })]);
+    expect(result.toExport).toEqual([{ documentType: "residence_permit", documentId: "first" }]);
+    expect(result.pairs).toEqual([]);
+  });
 
+  test("no verified file exports nothing", () => {
+    const result = evaluateDocumentEligibility([
+      permit({ documentId: "a", status: "uploaded" }),
+      permit({ documentId: "b", status: "rejected" }),
+    ]);
+    expect(result).toEqual({ toExport: [], pairs: [] });
+  });
+
+  test("two verified files form one pair; labelled sides order Vorseite first", () => {
+    const result = evaluateDocumentEligibility([
+      permit({ documentId: "back", side: "back" }),
+      permit({ documentId: "front", side: "front" }),
+    ]);
     expect(result.toExport).toEqual([]);
+    expect(result.pairs).toEqual([
+      {
+        documentType: "residence_permit",
+        requirementId: "req-ae",
+        files: [
+          { documentType: "residence_permit", documentId: "front" },
+          { documentType: "residence_permit", documentId: "back" },
+        ],
+      },
+    ]);
+  });
+
+  test("unlabelled files are ordered by upload time, then id — the same set always gives the same order", () => {
+    const early = permit({ documentId: "z-early", uploadedAt: "2026-10-01T10:00:00Z" });
+    const late = permit({ documentId: "a-late", uploadedAt: "2026-10-02T10:00:00Z" });
+    for (const input of [[early, late], [late, early]]) {
+      expect(evaluateDocumentEligibility(input).pairs[0].files.map((f) => f.documentId)).toEqual(["z-early", "a-late"]);
+    }
+    const tieA = permit({ documentId: "a" });
+    const tieB = permit({ documentId: "b" });
+    for (const input of [[tieA, tieB], [tieB, tieA]]) {
+      expect(evaluateDocumentEligibility(input).pairs[0].files.map((f) => f.documentId)).toEqual(["a", "b"]);
+    }
+  });
+
+  test("a labelled file sorts before an unlabelled one (legacy front + new unlabelled file)", () => {
+    const result = evaluateDocumentEligibility([permit({ documentId: "new", uploadedAt: "2026-01-01T00:00:00Z" }), permit({ documentId: "old-front", side: "front" })]);
+    expect(result.pairs[0].files.map((f) => f.documentId)).toEqual(["old-front", "new"]);
+  });
+
+  test("a rejected file next to two verified ones does not count; the Arbeitserlaubnis is independent", () => {
+    const work = (overrides: Partial<ExportableDocument>) =>
+      doc({ requirementId: "req-work", documentType: "work_permit", isRequired: false, ...overrides });
+    const result = evaluateDocumentEligibility([
+      permit({ documentId: "a" }),
+      permit({ documentId: "b" }),
+      work({ documentId: "w1" }),
+      work({ documentId: "w2", status: "rejected" }),
+    ]);
+    expect(result.pairs.map((p) => p.documentType)).toEqual(["residence_permit"]);
+    expect(result.toExport).toEqual([{ documentType: "work_permit", documentId: "w1" }]);
+  });
+
+  test("more than two verified files (not allowed by the database) each go out alone, never combined", () => {
+    const result = evaluateDocumentEligibility([permit({ documentId: "a" }), permit({ documentId: "b" }), permit({ documentId: "c" })]);
     expect(result.pairs).toEqual([]);
-    expect(result.held).toMatchObject([expected]);
+    expect(result.toExport.map((d) => d.documentId)).toEqual(["a", "b", "c"]);
   });
 
-  test("two verified files for one side are ambiguous: nothing is combined", () => {
-    const result = evaluateDocumentEligibility([FRONT, BACK, { ...BACK, documentId: "back-2" }]);
-
+  test("a side label on a type that is not a permit is ignored; other types keep exporting file by file", () => {
+    const result = evaluateDocumentEligibility([
+      doc({ documentId: "gb", side: "front" }),
+      doc({ requirementId: "req-s", documentType: "school_certificate", documentId: "s1" }),
+      doc({ requirementId: "req-s", documentType: "school_certificate", documentId: "s2" }),
+    ]);
+    expect(result.toExport.map((d) => d.documentId)).toEqual(["gb", "s1", "s2"]);
     expect(result.pairs).toEqual([]);
-    expect(result.held).toMatchObject([{ back: "ambiguous" }]);
-  });
-
-  test("a rejected old file next to a verified replacement of the same side still pairs", () => {
-    const result = evaluateDocumentEligibility([FRONT, { ...BACK, documentId: "old-back", status: "rejected" }, BACK]);
-
-    expect(result.pairs).toHaveLength(1);
-    expect(result.pairs[0].back.documentId).toBe("back");
-  });
-
-  test("a verified permit file WITHOUT a side is not part of a pair: it keeps exporting on its own", () => {
-    const result = evaluateDocumentEligibility([side({ documentId: "old", side: null }), side({ documentId: "also-old" })]);
-
-    expect(result.toExport.map((d) => d.documentId)).toEqual(["old", "also-old"]);
-    expect(result.pairs).toEqual([]);
-    expect(result.held).toEqual([]);
-  });
-
-  test("a side label on a type that has no sides is ignored", () => {
-    const result = evaluateDocumentEligibility([doc({ documentId: "gb", side: "front" })]);
-
-    expect(result.toExport.map((d) => d.documentId)).toEqual(["gb"]);
-  });
-
-  test("single documents next to a pair are unaffected", () => {
-    const result = evaluateDocumentEligibility([FRONT, BACK, doc({ documentId: "gb" })]);
-
-    expect(result.toExport.map((d) => d.documentId)).toEqual(["gb"]);
-    expect(result.pairs).toHaveLength(1);
   });
 });

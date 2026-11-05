@@ -16,7 +16,8 @@ import {
   type ReceiptExportKey,
 } from "./receipt-export-rpc";
 import { MIN_PRESENCE_CHECK_MS, documentWorkAllowanceMs } from "./document-export-budget";
-import type { DocumentExportIssue } from "./errors";
+import { reasonForAdapterOutcome } from "./issue-reasons";
+import type { DocumentExportIssue, DocumentFailureStage, DocumentIssueReason } from "./errors";
 
 /**
  * Receipt step of the document-export phase: after the applicant's documents, the same Office-
@@ -51,6 +52,10 @@ function kontaktIdOf(result: object): { zvooveKontaktId?: number } {
 const NOTHING: ReceiptStepResult = { newlyExportedCount: 0, issue: null };
 const ISSUE_TYPE = "submission_receipt";
 
+function issueResult(outcome: "failed" | "reconciliation_required", reason: DocumentIssueReason, failureStage?: DocumentFailureStage): ReceiptStepResult {
+  return { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome, reason, ...(failureStage ? { failureStage } : {}) } };
+}
+
 export async function runReceiptExportStep(params: {
   claimToken: string;
   applicantId: string;
@@ -65,7 +70,7 @@ export async function runReceiptExportStep(params: {
     return await runReceiptExportStepUnsafe(params);
   } catch (err) {
     console.error("zvoove_receipt_export_unexpected_error", { message: err instanceof Error ? err.name : "UNKNOWN" });
-    return { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome: "failed" } };
+    return issueResult("failed", "upload_failed");
   }
 }
 
@@ -78,18 +83,24 @@ async function runReceiptExportStepUnsafe(params: {
   claimDeadlineMs: number;
   attemptId?: string | null;
 }): Promise<ReceiptStepResult> {
+  // A closed gate is not a silent skip: Office shows the receipt as "blocked / not activated"
+  // (receipt-transfer-state.ts), and this step returns nothing so the activation work, which has
+  // not happened yet, cannot make every export of every applicant report an issue.
   if (!isReceiptExportEnabled(params.resolvedResourceType)) return NOTHING;
 
   const receipt = await getFinalizedReceiptForExport(params.applicantId, params.officeBranch);
-  if (receipt === "error") return { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome: "failed" } };
+  if (receipt === "error") return issueResult("failed", "upload_failed");
+  // The gate is open and a receipt is expected, but it is not generated yet: reported, never skipped.
+  if (receipt === "not_ready") return issueResult("failed", "receipt_not_ready");
+  // No receipt at all: a legacy applicant who submitted before the receipt existed - none is required.
   if (receipt === null) return NOTHING;
 
-  const failed: ReceiptStepResult = { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome: "failed" } };
+  const failed = (reason: DocumentIssueReason, stage?: DocumentFailureStage): ReceiptStepResult => issueResult("failed", reason, stage);
 
   const verified = await loadVerifiedReceiptBytes(receipt.ref);
   if (!verified.ok) {
     console.error("zvoove_receipt_export_precheck_failed", { reason: verified.reason });
-    return failed;
+    return failed("source_unreadable", "precheck");
   }
   const bytes = verified.bytes;
   const key: ReceiptExportKey = {
@@ -101,11 +112,9 @@ async function runReceiptExportStepUnsafe(params: {
   };
 
   const settled = await findSettledReceiptExport(key);
-  if (settled === "error") return failed;
+  if (settled === "error") return failed("upload_failed");
   if (settled) {
-    return settled.status === "reconciliation_required"
-      ? { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome: "reconciliation_required" } }
-      : NOTHING;
+    return settled.status === "reconciliation_required" ? issueResult("reconciliation_required", "uncertain") : NOTHING;
   }
 
   const correlation: DocumentLogCorrelation = { attemptId: params.attemptId, documentType: ISSUE_TYPE };
@@ -114,7 +123,7 @@ async function runReceiptExportStepUnsafe(params: {
   const timeLeft = params.claimDeadlineMs - Date.now();
   if (timeLeft < workAllowance + (needsGuard ? MIN_PRESENCE_CHECK_MS : 0)) {
     console.error("zvoove_document_export_deferred", { documentType: ISSUE_TYPE, reason: "claim_time_budget", ...correlationFields(correlation) });
-    return failed;
+    return failed("claim_time_budget");
   }
 
   if (needsGuard) {
@@ -143,13 +152,11 @@ async function runReceiptExportStepUnsafe(params: {
         zvooveContactDbId: presence.file.contactDbId,
         fileSizeBytes: bytes.length,
       });
-      return recorded.recorded
-        ? NOTHING
-        : { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome: "reconciliation_required" } };
+      return recorded.recorded ? NOTHING : issueResult("reconciliation_required", "uncertain");
     }
     if (presence.outcome === "unknown") {
       logPresenceUnknown({ purpose: "receipt_retry_guard", presence, correlation });
-      return failed;
+      return failed("presence_unknown", "file_listing");
     }
   }
 
@@ -202,8 +209,9 @@ async function runReceiptExportStepUnsafe(params: {
 
   if (!recorded.recorded) {
     // The outcome is known but could not be durably audited: never treated as success.
-    return { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome: "reconciliation_required" } };
+    return issueResult("reconciliation_required", "uncertain");
   }
   if (adapterResult.outcome === "success") return { newlyExportedCount: 1, issue: null };
-  return { newlyExportedCount: 0, issue: { documentType: ISSUE_TYPE, outcome: adapterResult.outcome } };
+  const { reason, failureStage } = reasonForAdapterOutcome(adapterResult);
+  return issueResult(adapterResult.outcome, reason, failureStage);
 }

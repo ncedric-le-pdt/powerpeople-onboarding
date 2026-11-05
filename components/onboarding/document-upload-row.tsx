@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useId, useState } from "react";
+import { useId, useState } from "react";
 import { clsx } from "clsx";
 import type { DocumentRequirementRecord } from "@/lib/applicants/document-service";
 import {
@@ -16,7 +16,6 @@ import {
   confirmDocumentReplacementAction,
   supersedeDocumentAction,
   abandonPendingDocumentUploadAction,
-  setDocumentSideAction,
   createDocumentDownloadUrlAction,
 } from "@/app/onboarding/[resumeTokenId]/documents/actions";
 import type { ClientDocumentRecord } from "@/components/onboarding/documents-form";
@@ -28,7 +27,7 @@ import {
   MAX_DOCUMENT_FILE_SIZE_BYTES,
   oversizedFileMessage,
 } from "@/lib/onboarding/document-limits";
-import { DOCUMENT_SIDE_LABEL, DOCUMENT_SIDES, isSidedDocumentType, type DocumentSide } from "@/lib/onboarding/document-sides";
+import { DOCUMENT_SIDE_LABEL, isSidedDocumentType } from "@/lib/onboarding/document-sides";
 import { Button } from "@/components/ui/button";
 import { DocumentStatusIcon } from "@/components/ui/document-status-icon";
 
@@ -247,7 +246,6 @@ export function DocumentUploadRow({
     file: File,
     mode: "new" | "replace",
     replacedDocumentId?: string,
-    side?: DocumentSide,
   ) {
     setUploadError(null);
     setShowCompressionHelp(false);
@@ -269,9 +267,9 @@ export function DocumentUploadRow({
       mimeType: file.type,
       fileSize: file.size,
       replacedDocumentId: mode === "replace" ? (replacedDocumentId ?? null) : null,
-      // A replacement keeps the side of the file it replaces (the database
-      // enforces that); a new file of a permit document names its side.
-      side: mode === "new" ? (side ?? null) : null,
+      // No side is asked for any more; a replacement keeps the historical
+      // side of the file it replaces (the database enforces that).
+      side: null,
     });
 
     if (!prepared.success) {
@@ -321,13 +319,6 @@ export function DocumentUploadRow({
     void handleFileSelected(file, "new");
   }
 
-  function handleSideFileInputChange(event: React.ChangeEvent<HTMLInputElement>, side: DocumentSide) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    void handleFileSelected(file, "new", undefined, side);
-  }
-
   function handleReplaceInputChange(
     event: React.ChangeEvent<HTMLInputElement>,
     documentId: string,
@@ -374,20 +365,6 @@ export function DocumentUploadRow({
     onDocumentsChanged();
   }
 
-  async function handleSetSide(documentId: string, side: DocumentSide) {
-    setRowErrors((prev) => ({ ...prev, [documentId]: null }));
-    setBusyDocumentId(documentId);
-    const result = await setDocumentSideAction(resumeTokenId, { documentId, side });
-    setBusyDocumentId(null);
-
-    if (!result.success) {
-      setRowErrors((prev) => ({ ...prev, [documentId]: result.error }));
-      return;
-    }
-
-    onDocumentsChanged();
-  }
-
   async function handleDownload(documentId: string) {
     setRowErrors((prev) => ({ ...prev, [documentId]: null }));
     setBusyDocumentId(documentId);
@@ -424,15 +401,7 @@ export function DocumentUploadRow({
   const canUploadNew =
     !readOnly && !isAwaitingLaterUploadChoice && activeDocuments.length < requirement.maxFiles;
 
-  const sided = isSidedDocumentType(requirement.documentType);
-  const sidedDocuments = activeDocuments.filter((document) => document.side === "front" || document.side === "back");
-  const legacyDocuments = sided ? activeDocuments.filter((document) => !document.side) : [];
-  // Only a hint, never a block: one uploaded side still satisfies the
-  // requirement exactly as one file always did.
-  const oneSideMissing = sided && activeDocuments.length > 0 && sidedDocuments.length === 1 && legacyDocuments.length === 0;
-
-  // One uploaded file: status, download, replace, remove. Shared by the
-  // plain list and by the front/back sections of the permit documents.
+  // One uploaded file: status, download, replace, remove.
   function renderDocumentItem(document: ClientDocumentRecord, replaceLabel: string) {
     const replaceInputId = `${replaceInputIdPrefix}-${document.id}`;
     return (
@@ -444,6 +413,7 @@ export function DocumentUploadRow({
           <p className="truncate text-sm font-medium text-brand-charcoal">
             {document.originalFilename}
           </p>
+          {document.side && <p className="text-xs text-brand-muted">{DOCUMENT_SIDE_LABEL[document.side]}</p>}
           <p className="flex items-center gap-1.5 text-xs text-brand-muted">
             <DocumentStatusIcon status={document.status} />
             {statusLabel(document.status)}
@@ -561,10 +531,10 @@ export function DocumentUploadRow({
       )}
 
       <p className="text-xs text-brand-muted">
-        {sided
-          ? "Vorderseite und Rückseite getrennt hochladen (je eine Datei)."
-          : requirement.maxFiles === 1
-            ? "Maximal 1 Datei"
+        {requirement.maxFiles === 1
+          ? "Maximal 1 Datei"
+          : isSidedDocumentType(requirement.documentType)
+            ? `Maximal ${requirement.maxFiles} Dateien (z. B. Vorder- und Rückseite).`
             : `Maximal ${requirement.maxFiles} Dateien`}
       </p>
       <p className="text-xs text-brand-muted">{DOCUMENT_UPLOAD_REQUIREMENTS_TEXT}</p>
@@ -605,100 +575,13 @@ export function DocumentUploadRow({
         </p>
       )}
 
-      {!sided && activeDocuments.length > 0 && (
+      {activeDocuments.length > 0 && (
         <ul className="flex flex-col gap-2">
           {activeDocuments.map((document) => renderDocumentItem(document, `${label} ersetzen`))}
         </ul>
       )}
 
-      {sided && !isAwaitingLaterUploadChoice && (
-        <div className="flex flex-col gap-3">
-          {DOCUMENT_SIDES.map((side) => {
-            const sideDocument = activeDocuments.find((document) => document.side === side);
-            const sideLabel = DOCUMENT_SIDE_LABEL[side];
-            const sideInputId = `${newFileInputId}-${side}`;
-            const canUploadSide = canUploadNew && !sideDocument;
-            return (
-              <section key={side} aria-label={`${label} ${sideLabel}`} className="flex flex-col gap-2 rounded-lg border border-brand-border/70 p-3">
-                <h4 className="text-sm font-semibold text-brand-charcoal">{sideLabel}</h4>
-                {sideDocument ? (
-                  <ul className="flex flex-col gap-2">{renderDocumentItem(sideDocument, `${sideLabel} ersetzen`)}</ul>
-                ) : (
-                  <p className="flex items-center gap-1.5 text-sm text-brand-muted">
-                    <DocumentStatusIcon status={null} />
-                    Noch nicht hochgeladen.
-                  </p>
-                )}
-                {canUploadSide && (
-                  <div>
-                    <label
-                      htmlFor={sideInputId}
-                      className={clsx(
-                        "inline-flex cursor-pointer items-center justify-center rounded-lg bg-brand-pink px-4 py-2 text-sm font-semibold text-white outline-none transition hover:bg-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2",
-                        isRowBusy && "pointer-events-none opacity-60",
-                      )}
-                    >
-                      {`${sideLabel} hochladen`}
-                    </label>
-                    <input
-                      id={sideInputId}
-                      type="file"
-                      accept="application/pdf,image/jpeg,image/png"
-                      className="sr-only"
-                      disabled={isRowBusy}
-                      onChange={(event) => handleSideFileInputChange(event, side)}
-                    />
-                  </div>
-                )}
-              </section>
-            );
-          })}
-          {legacyDocuments.length > 0 && (
-            <section aria-label={`${label} ohne Seitenangabe`} className="flex flex-col gap-2 rounded-lg border border-brand-border/70 p-3">
-              <h4 className="text-sm font-semibold text-brand-charcoal">Frühere Datei ohne Seitenangabe</h4>
-              <p className="text-xs text-brand-muted">
-                Sagen Sie uns, welche Seite diese Datei zeigt. Dadurch wird nur die Beschriftung geändert, die Datei bleibt unverändert.
-              </p>
-              <ul className="flex flex-col gap-2">
-                {legacyDocuments.map((document) => (
-                  <Fragment key={document.id}>
-                    {renderDocumentItem(document, "Datei ersetzen")}
-                    {!readOnly && (document.status === "uploaded" || document.status === "rejected") && (
-                      <li className="flex flex-wrap gap-2">
-                        {DOCUMENT_SIDES.filter((side) => !activeDocuments.some((other) => other.side === side)).map((side) => (
-                          <Button
-                            key={side}
-                            type="button"
-                            variant="secondary"
-                            className="px-3 py-1.5 text-xs"
-                            disabled={isRowBusy}
-                            onClick={() => handleSetSide(document.id, side)}
-                          >
-                            {`Als ${DOCUMENT_SIDE_LABEL[side]} kennzeichnen`}
-                          </Button>
-                        ))}
-                      </li>
-                    )}
-                  </Fragment>
-                ))}
-              </ul>
-            </section>
-          )}
-          {canUploadNew && activeDocuments.length === requirement.maxFiles - 1 && legacyDocuments.length > 0 && (
-            <p className="text-xs text-brand-muted">
-              Für diese Unterlagen ist nur noch Platz für eine weitere Datei. Kennzeichnen Sie die bereits hochgeladene Datei oder entfernen Sie sie,
-              wenn Sie beide Seiten getrennt hochladen möchten.
-            </p>
-          )}
-          {oneSideMissing && (
-            <p className="text-sm text-brand-muted">
-              Bitte laden Sie nach Möglichkeit Vorder- und Rückseite hoch. Das ist keine Pflicht; fehlende Seiten können Sie auch später nachreichen.
-            </p>
-          )}
-        </div>
-      )}
-
-      {!sided && canUploadNew && (
+      {canUploadNew && (
         <div>
           <label
             htmlFor={newFileInputId}

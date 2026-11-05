@@ -36,6 +36,8 @@ export type ZvooveError = {
   status?: number;
   problem?: ZvooveProblemSummary;
   responseFailure?: ZvooveResponseFailure;
+  /** Schema field paths, issue codes and received JSON types of a failed schema check (never values). */
+  schemaIssues?: { path: string; code: string; received: string }[];
   // Diagnostic-only, set by http-client.ts and never read for a decision:
   /** Milliseconds from sending the request until it failed or its response headers arrived. */
   durationMs?: number;

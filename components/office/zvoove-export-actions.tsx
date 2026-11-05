@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  describeExportStage,
+  describeNextAction,
+  IDENTITY_UNVERIFIED_MESSAGE,
+  RESPONSE_INCOMPATIBLE_MESSAGE,
+} from "@/lib/office/export-result-messages";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -84,6 +90,10 @@ export type ResultDisplay = {
  * same one that recorded the finalize result (T9.4 architecture gate) —
  * whatever the refreshed page shows is the true, authoritative state.
  */
+function withContext(message: string, result: OfficeZvooveExportResult): string {
+  return [message, describeExportStage(result.failedStage), describeNextAction(result.nextAction)].filter(Boolean).join(" ");
+}
+
 export function describeResult(result: OfficeZvooveExportResult): ResultDisplay {
   if (result.warning === "finalization_uncertain") {
     return { message: FINALIZATION_UNCERTAIN_MESSAGE, severity: "warning", shouldRefresh: true };
@@ -110,6 +120,10 @@ export function describeResult(result: OfficeZvooveExportResult): ResultDisplay 
       return { message: DATA_INVALID_MESSAGE, severity: "error", shouldRefresh: false };
     case "identity_reconciliation_required":
       return { message: IDENTITY_RECONCILIATION_MESSAGE, severity: "error", shouldRefresh: false };
+    case "identity_unverified":
+      return { message: withContext(IDENTITY_UNVERIFIED_MESSAGE, result), severity: "error", shouldRefresh: false };
+    case "response_incompatible":
+      return { message: withContext(RESPONSE_INCOMPATIBLE_MESSAGE, result), severity: "error", shouldRefresh: false };
     case "write_uncertain":
       return { message: WRITE_UNCERTAIN_MESSAGE, severity: "error", shouldRefresh: false };
     case "write_unconfirmed":

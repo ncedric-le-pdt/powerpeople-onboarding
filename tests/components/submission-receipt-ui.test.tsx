@@ -191,8 +191,45 @@ describe("Office: Einreichungsnachweis in Dokumente", () => {
     expect(screen.getByTestId("submission-receipt-transfer")).toHaveTextContent("Abgleich erforderlich");
   });
 
-  test("a not yet transferred receipt shows no transfer line", () => {
+  test("a not yet transferred receipt is never silent: the transfer line says what stops it", () => {
     renderOffice({ receipt: FINALIZED });
+    const line = screen.getByTestId("submission-receipt-transfer");
+    expect(line).toHaveAttribute("data-transfer-kind", "blocked");
+    expect(line).toHaveTextContent("noch nicht aktiviert");
+  });
+
+  test.each([
+    ["not_activated", "blocked", "noch nicht aktiviert"],
+    ["employee_destination_missing", "blocked", "PE-Ziel nicht eingerichtet"],
+    ["unknown_target", "blocked", "keinem zvoove-Datensatz zugeordnet"],
+  ] as const)("gate %s -> %s", (receiptGate, kind, text) => {
+    renderOffice({ receipt: FINALIZED, receiptGate });
+    const line = screen.getByTestId("submission-receipt-transfer");
+    expect(line).toHaveAttribute("data-transfer-kind", kind);
+    expect(line).toHaveTextContent(text);
+  });
+
+  test("open gate, applicant not exported yet: pending, sent with the applicant's export", () => {
+    renderOffice({ receipt: FINALIZED, receiptGate: "open", workflowStatus: "export_ready" });
+    const line = screen.getByTestId("submission-receipt-transfer");
+    expect(line).toHaveAttribute("data-transfer-kind", "pending");
+    expect(line).toHaveTextContent("mit der Übertragung des Bewerbers");
+  });
+
+  test("open gate, applicant exported: pending, the transfer action sends it", () => {
+    renderOffice({ receipt: FINALIZED, receiptGate: "open", workflowStatus: "exported", exportStates: { resourceType: "candidate", states: {} } });
+    expect(screen.getByTestId("submission-receipt-transfer")).toHaveTextContent("Neue Dokumente an zvoove übertragen");
+  });
+
+  test("a failed transfer is shown as failed and retryable", () => {
+    renderOffice({ receipt: { ...FINALIZED, exportState: "failed" }, receiptGate: "open", workflowStatus: "exported" });
+    const line = screen.getByTestId("submission-receipt-transfer");
+    expect(line).toHaveAttribute("data-transfer-kind", "failed");
+    expect(line).toHaveTextContent("fehlgeschlagen");
+  });
+
+  test("a receipt that is not generated yet shows no transfer line (its own status explains it)", () => {
+    renderOffice({ receipt: view({ state: "pending" }) });
     expect(screen.queryByTestId("submission-receipt-transfer")).toBeNull();
   });
 });
@@ -219,6 +256,22 @@ describe("Office: the existing document export also offers the receipt, only whe
   test("never for an applicant that is not exported yet", () => {
     renderOffice({ receipt: FINALIZED, receiptTransferable: true, documents: [], workflowStatus: "new", exportStates: { resourceType: "candidate", states: {} } });
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+  });
+
+  test("the receipt row turns to Exportiert right after a successful transfer, without a refresh", async () => {
+    exportMock.mockResolvedValue({ success: true, code: "documents_exported", nextAction: "none", documentStates: [] });
+    renderOffice({
+      receipt: FINALIZED,
+      receiptTransferable: true,
+      receiptGate: "open",
+      documents: [],
+      workflowStatus: "exported",
+      exportStates: { resourceType: "candidate", states: {} },
+    });
+    expect(screen.getByTestId("submission-receipt-transfer")).toHaveAttribute("data-transfer-kind", "pending");
+    await userEvent.click(screen.getByRole("button", { name: BUTTON }));
+    await screen.findByText("Die Dokumente wurden an zvoove übertragen.");
+    expect(screen.getByTestId("submission-receipt-transfer")).toHaveAttribute("data-transfer-kind", "exported");
   });
 
   test("the button goes away after a successful transfer", async () => {
