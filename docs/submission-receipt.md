@@ -144,6 +144,10 @@ by design (the blocked state above is the visible signal), so activation work th
 
 ### Activation procedure (candidate-linked applicants)
 
+Evidence helper (read-only, GET only, prints counts and field names, never personal data): `scripts/zvoove/pe-evidence-probe.mjs candidate <id>` tallies the
+Kontakt types of a candidate the owner names (a `PE` entry proves the tenant defines the type); `... employee <id>` lists the field names of the employee
+document listing (shows whether a document type or group exists for employee files). It needs `ZVOOVE_API_KEY` and is not run by CI.
+
 Everything in code is in place; only the tenant evidence and the two switches are left. Do these in order, stopping at the first failure:
 
 1. Read-only: in zvoove, confirm the Kontakt type `PE` exists (Kontakt-type configuration, or a historical candidate that already has a PE Kontakt).
