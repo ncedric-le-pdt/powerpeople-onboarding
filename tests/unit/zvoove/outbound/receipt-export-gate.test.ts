@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   PE_EMPLOYEE_HANDLING_VERIFIED,
   PE_KONTAKT_CREATE_VERIFIED,
-  PE_KONTAKT_TYPE_OBSERVED,
+  PE_KONTAKT_UPLOAD_VERIFIED,
   RECEIPT_DOCUMENT_ROUTE,
   describeReceiptGate,
   isReceiptExportEnabled,
@@ -17,50 +17,61 @@ import {
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe("what is observed versus verified", () => {
-  test("the PE Kontakt type is observed in the tenant; creating one and the employee destination are not verified", () => {
-    expect(PE_KONTAKT_TYPE_OBSERVED).toBe(true);
+const NONE = { upload: false, create: false, employee: false };
+const UPLOAD_ONLY = { upload: true, create: false, employee: false };
+const UPLOAD_AND_CREATE = { upload: true, create: true, employee: false };
+
+describe("what is verified", () => {
+  test("nothing PE-specific is verified in this tenant yet: upload into an existing PE Kontakt, create, employee", () => {
+    expect(PE_KONTAKT_UPLOAD_VERIFIED).toBe(false);
     expect(PE_KONTAKT_CREATE_VERIFIED).toBe(false);
     expect(PE_EMPLOYEE_HANDLING_VERIFIED).toBe(false);
-  });
-
-  test("creating a new PE Kontakt is not allowed until it is verified", () => {
     expect(isReceiptKontaktCreationAllowed()).toBe(false);
   });
 });
 
 describe("the two switches", () => {
-  test.each(["candidate", "employee", null] as const)("disabled for %s without the environment switch", (type) => {
+  test.each(["candidate", "employee", null] as const)("disabled for %s without the environment switch, whatever the evidence", (type) => {
     vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
-    expect(isReceiptExportEnabled(type)).toBe(false);
+    expect(isReceiptExportEnabled(type, { upload: true, create: true, employee: true })).toBe(false);
   });
 
-  test("candidate: opens only with the environment switch on top of the observed type", () => {
-    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
-    expect(isReceiptExportEnabled("candidate")).toBe(true);
-  });
-
-  test.each(["employee", null] as const)("the environment switch alone cannot enable it for %s", (type) => {
+  test.each(["candidate", "employee", null] as const)("the environment switch alone cannot enable it for %s", (type) => {
     vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
     expect(isReceiptExportEnabled(type)).toBe(false);
+    expect(isReceiptExportEnabled(type, NONE)).toBe(false);
+  });
+
+  test("candidate: opens with upload evidence plus the environment switch; employee needs its own decision", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+    expect(isReceiptExportEnabled("candidate", UPLOAD_ONLY)).toBe(true);
+    expect(isReceiptExportEnabled("employee", UPLOAD_AND_CREATE)).toBe(false);
+    expect(isReceiptExportEnabled("employee", { ...UPLOAD_AND_CREATE, employee: true })).toBe(true);
+    expect(isReceiptExportEnabled(null, { upload: true, create: true, employee: true })).toBe(false);
   });
 
   test("only the exact value 'true' counts", () => {
     for (const value of ["1", "TRUE", "yes", " true"]) {
       vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", value);
-      expect(isReceiptExportEnabled("candidate")).toBe(false);
+      expect(isReceiptExportEnabled("candidate", UPLOAD_AND_CREATE)).toBe(false);
     }
   });
 });
 
 describe("describeReceiptGate — the reason shown to Office", () => {
-  test("candidate: not activated without the switch, open with it; employee stays blocked; unknown target", () => {
-    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
-    expect(describeReceiptGate("candidate")).toBe("not_activated");
+  test("today: not activated for candidates, blocked for employees, unknown target", () => {
     vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
-    expect(describeReceiptGate("candidate")).toBe("open");
+    expect(describeReceiptGate("candidate")).toBe("not_activated");
     expect(describeReceiptGate("employee")).toBe("employee_destination_missing");
     expect(describeReceiptGate(null)).toBe("unknown_target");
+  });
+
+  test("candidate with upload evidence but no create evidence is existing_kontakt_only; with both it is open", () => {
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+    expect(describeReceiptGate("candidate", UPLOAD_ONLY)).toBe("existing_kontakt_only");
+    expect(describeReceiptGate("candidate", UPLOAD_AND_CREATE)).toBe("open");
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "");
+    expect(describeReceiptGate("candidate", UPLOAD_AND_CREATE)).toBe("not_activated");
   });
 
   test("an employee target stays blocked on its missing destination whatever the environment says", () => {
@@ -69,8 +80,12 @@ describe("describeReceiptGate — the reason shown to Office", () => {
   });
 
   test("never opens by itself: open only if isReceiptExportEnabled is true", () => {
-    for (const type of ["candidate", "employee"] as const) {
-      expect(describeReceiptGate(type) === "open").toBe(isReceiptExportEnabled(type));
+    vi.stubEnv("ZVOOVE_RECEIPT_EXPORT_ENABLED", "true");
+    for (const evidence of [NONE, UPLOAD_ONLY, UPLOAD_AND_CREATE]) {
+      for (const type of ["candidate", "employee"] as const) {
+        const verdict = describeReceiptGate(type, evidence);
+        expect(verdict === "open" || verdict === "existing_kontakt_only").toBe(isReceiptExportEnabled(type, evidence));
+      }
     }
   });
 });

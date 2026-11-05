@@ -13,7 +13,7 @@ import {
   hasPriorReceiptUploadAttempt,
   recordReceiptExportResult,
 } from "@/lib/zvoove/outbound/receipt-export-rpc";
-import { isReceiptExportEnabled } from "@/lib/zvoove/outbound/receipt-export-gate";
+import { isReceiptExportEnabled, isReceiptKontaktCreationAllowed } from "@/lib/zvoove/outbound/receipt-export-gate";
 
 vi.mock("@/lib/receipt/receipt-service", () => ({ loadVerifiedReceiptBytes: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/candidate-document-adapter", () => ({ exportDocumentToCandidate: vi.fn(), listCandidateFileIdentities: vi.fn() }));
@@ -31,9 +31,11 @@ vi.mock("@/lib/zvoove/outbound/receipt-export-rpc", () => ({
 vi.mock("@/lib/zvoove/outbound/receipt-export-gate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zvoove/outbound/receipt-export-gate")>()),
   isReceiptExportEnabled: vi.fn(),
+  isReceiptKontaktCreationAllowed: vi.fn(),
 }));
 
 const mockGate = vi.mocked(isReceiptExportEnabled);
+const mockCreateAllowed = vi.mocked(isReceiptKontaktCreationAllowed);
 const mockGetReceipt = vi.mocked(getFinalizedReceiptForExport);
 const mockBytes = vi.mocked(loadVerifiedReceiptBytes);
 const mockSettled = vi.mocked(findSettledReceiptExport);
@@ -67,6 +69,7 @@ const ISSUE_RECON = { documentType: "submission_receipt", outcome: "reconciliati
 beforeEach(() => {
   vi.clearAllMocks();
   mockGate.mockReturnValue(true);
+  mockCreateAllowed.mockReturnValue(false);
   mockGetReceipt.mockResolvedValue({ ref: REF, exportState: "not_exported" });
   mockBytes.mockResolvedValue({ ok: true, bytes: BYTES });
   mockSettled.mockResolvedValue(null);
@@ -207,20 +210,26 @@ describe("idempotency and uncertain outcomes", () => {
     ["a network failure", { outcome: "failed", errorCode: "network_error", failureStage: "contact_lookup" }, "upload_failed", "contact_lookup"],
     ["an uncertain upload", { outcome: "reconciliation_required", errorCode: "timeout", failureStage: "file_upload" }, "uncertain", "file_upload"],
   ])("%s is reported with a closed Office-safe reason and stage, never a raw code", async (_name, adapter, reason, stage) => {
+    mockCreateAllowed.mockReturnValue(true);
     mockCandidate.mockResolvedValue(adapter as never);
     const result = await runReceiptExportStep(PARAMS);
     expect(result.issue).toMatchObject({ documentType: "submission_receipt", reason, failureStage: stage });
     expect(JSON.stringify(result)).not.toMatch(/errorCode|errorHttpStatus|422|timeout/);
   });
 
-  test("a candidate without a PE Kontakt while creating one is unverified: recorded failed, Office reason 'destination not configured', no duplicate", async () => {
+  test("a candidate without a PE Kontakt while creating one is unverified: nothing written, nothing recorded, no export issue", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     mockCandidate.mockResolvedValue({ outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" } as never);
     const result = await runReceiptExportStep(PARAMS);
     expect(mockCandidate).toHaveBeenCalledWith(expect.objectContaining({ allowKontaktCreate: false }));
-    expect(result).toMatchObject({ newlyExportedCount: 0, issue: { outcome: "failed", reason: "destination_not_configured", failureStage: "contact_create" } });
-    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", failureStage: "contact_create" }));
-    // a second run after the failure is a normal retry of the same key (not settled), never a second Kontakt
-    expect(mockSettled).toHaveBeenCalled();
+    expect(result).toEqual({ newlyExportedCount: 0, issue: null });
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  test("any other contact_create-stage failure is still a recorded, reported failure", async () => {
+    mockCandidate.mockResolvedValue({ outcome: "failed", errorCode: "network_error", failureStage: "contact_lookup" } as never);
+    expect(await runReceiptExportStep(PARAMS)).toMatchObject({ issue: ISSUE_FAILED });
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
   });
 
   test("a clean failure is recorded failed (retryable) and reported", async () => {

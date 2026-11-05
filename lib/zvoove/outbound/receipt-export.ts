@@ -182,6 +182,20 @@ async function runReceiptExportStepUnsafe(params: {
           correlation,
         });
 
+  // Reuse-only mode and no PE Kontakt to reuse: nothing was written, so there is nothing to audit
+  // and nothing to report as an export issue. The ordinary documents already transferred are not
+  // turned into an incomplete export by a destination that does not exist yet; Office sees the
+  // receipt's own status (receipt-transfer-state.ts: "existing_kontakt_only").
+  if (
+    params.resolvedResourceType === "candidate" &&
+    !isReceiptKontaktCreationAllowed() &&
+    adapterResult.outcome === "failed" &&
+    adapterResult.failureStage === "contact_create"
+  ) {
+    console.warn("zvoove_receipt_export_no_pe_kontakt", { creationVerified: false });
+    return NOTHING;
+  }
+
   const recorded = await recordReceiptExportResult({
     ...key,
     claimToken: params.claimToken,
