@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 import { runReceiptExportStep } from "@/lib/zvoove/outbound/receipt-export";
 import { loadVerifiedReceiptBytes } from "@/lib/receipt/receipt-service";
 import { exportDocumentToCandidate } from "@/lib/zvoove/outbound/candidate-document-adapter";
-import { exportDocumentToEmployee, listEmployeeDocuments } from "@/lib/zvoove/outbound/employee-document-adapter";
+import { exportDocumentToEmployee } from "@/lib/zvoove/outbound/employee-document-adapter";
 import { verifyRemoteDocumentPresence } from "@/lib/zvoove/outbound/document-presence";
 import {
   findSettledReceiptExport,
@@ -44,7 +44,6 @@ const mockRecord = vi.mocked(recordReceiptExportResult);
 const mockCandidate = vi.mocked(exportDocumentToCandidate);
 const mockEmployee = vi.mocked(exportDocumentToEmployee);
 const mockPresence = vi.mocked(verifyRemoteDocumentPresence);
-const mockListEmployee = vi.mocked(listEmployeeDocuments);
 
 const SHA = "a".repeat(64);
 const REF = {
@@ -281,74 +280,5 @@ describe("idempotency and uncertain outcomes", () => {
     expect(await runReceiptExportStep(PARAMS)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
     expect(JSON.stringify(error.mock.calls)).not.toContain("Mustermann");
     expect(mockCandidate).not.toHaveBeenCalled();
-  });
-});
-
-describe("employee-linked receipt: an ordinary PDF employee file through the same step", () => {
-  const EMPLOYEE = { ...PARAMS, resolvedResourceType: "employee" as const, resolvedResourceId: "emp-1" };
-
-  test("sends the verified bytes with the controlled filename, no Kontakt, no PE classification field", async () => {
-    expect(await runReceiptExportStep(EMPLOYEE)).toEqual({ newlyExportedCount: 1, issue: null });
-    expect(mockCandidate).not.toHaveBeenCalled();
-    const sent = mockEmployee.mock.calls[0][0];
-    expect(sent).toMatchObject({ employeeResourceId: "emp-1", fileBuffer: BYTES, mimeType: "application/pdf", expectedSha256: SHA });
-    expect(sent.filename).toMatch(/^Einreichungsnachweis_\d{4}-\d{2}-\d{2}\.pdf$/);
-    expect(Object.keys(sent).sort()).toEqual(["correlation", "employeeResourceId", "expectedSha256", "fileBuffer", "filename", "mimeType"]);
-  });
-
-  test("an exact settled success is never re-sent (a second Office click does nothing)", async () => {
-    mockSettled.mockResolvedValue({ status: "success", zvooveContactId: 12, zvooveContactDbId: 0 });
-    expect(await runReceiptExportStep(EMPLOYEE)).toEqual({ newlyExportedCount: 0, issue: null });
-    expect(mockEmployee).not.toHaveBeenCalled();
-    expect(mockRecord).not.toHaveBeenCalled();
-  });
-
-  test("a settled reconciliation_required is blocked from automatic retry and reported", async () => {
-    mockSettled.mockResolvedValue({ status: "reconciliation_required", zvooveContactId: null, zvooveContactDbId: null });
-    expect(await runReceiptExportStep(EMPLOYEE)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_RECON });
-    expect(mockEmployee).not.toHaveBeenCalled();
-  });
-
-  test("an uncertain upload is recorded reconciliation_required without a Kontakt id, reported, attempted once", async () => {
-    mockEmployee.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout", failureStage: "file_upload" } as never);
-    const result = await runReceiptExportStep(EMPLOYEE);
-    expect(result).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_RECON });
-    expect(mockEmployee).toHaveBeenCalledTimes(1);
-    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", resolvedResourceType: "employee" }));
-    expect(mockRecord.mock.calls[0][0]).not.toHaveProperty("zvooveKontaktId");
-  });
-
-  test("a clean failure is recorded failed, reported as an issue, and is never swallowed like the missing-PE-Kontakt case", async () => {
-    mockEmployee.mockResolvedValue({ outcome: "failed", errorCode: "configuration_error", failureStage: "contact_create" } as never);
-    const result = await runReceiptExportStep(EMPLOYEE);
-    expect(result).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
-    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
-  });
-
-  test("a retry after a possibly-landed upload reads the employee's document list, and an identical copy is adopted", async () => {
-    mockHasPrior.mockResolvedValue(true);
-    mockListEmployee.mockResolvedValue([]);
-    mockPresence.mockImplementation(async (args) => {
-      await args.listFiles(() => {});
-      return { outcome: "found", file: { contactId: 77, contactDbId: 0 }, matchingFiles: 1 } as never;
-    });
-    expect(await runReceiptExportStep(EMPLOYEE)).toEqual({ newlyExportedCount: 0, issue: null });
-    expect(mockListEmployee).toHaveBeenCalledWith("emp-1", expect.any(Function));
-    expect(mockEmployee).not.toHaveBeenCalled();
-    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "success", zvooveContactId: 77, resolvedResourceType: "employee" }));
-  });
-
-  test("a retry whose employee listing cannot be read sends nothing", async () => {
-    mockHasPrior.mockResolvedValue(true);
-    mockPresence.mockResolvedValue({ outcome: "unknown", reason: "listing_failed" } as never);
-    expect(await runReceiptExportStep(EMPLOYEE)).toMatchObject({ newlyExportedCount: 0, issue: ISSUE_FAILED });
-    expect(mockEmployee).not.toHaveBeenCalled();
-  });
-
-  test("a closed gate sends nothing for an employee either", async () => {
-    mockGate.mockReturnValue(false);
-    expect(await runReceiptExportStep(EMPLOYEE)).toEqual({ newlyExportedCount: 0, issue: null });
-    expect(mockEmployee).not.toHaveBeenCalled();
-    expect(mockGetReceipt).not.toHaveBeenCalled();
   });
 });

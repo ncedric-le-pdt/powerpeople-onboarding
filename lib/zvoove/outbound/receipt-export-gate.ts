@@ -19,22 +19,18 @@ import { RECEIPT_KONTAKT_TYPE } from "./document-routing";
 //              flipped, the receipt is only uploaded into a PE Kontakt that already exists and never
 //              creates one.
 //   EMPLOYEE   The employee file endpoint carries no document type or topic, so "PE / PE" cannot be
-//              expressed. The business has approved filing the receipt there as an ordinary PDF
-//              employee file, distinguishable only by its controlled file name (no PE classification
-//              is claimed or sent). The route "PE" in the audit row is only our internal idempotency
-//              label. The endpoint is the one every employee document uses; it has not yet been
-//              exercised live, which is why the environment switch below stays off until a first
-//              controlled employee transfer has been checked.
+//              expressed. Filing a receipt there would make it an ordinary, unclassified employee
+//              file; that is a business decision and stays refused until it is made.
 //
 // Two independent switches must both be on, so neither an environment typo nor a half-finished
 // verification can start sending applicant data into Zvoove:
 //
-//   1. the evidence / approval constants in this file (code, reviewed), and
+//   1. the evidence constants in this file (code, reviewed), and
 //   2. ZVOOVE_RECEIPT_EXPORT_ENABLED=true in the environment (operations, can switch it off again
 //      without a deploy).
 export const PE_KONTAKT_UPLOAD_VERIFIED: boolean = false;
 export const PE_KONTAKT_CREATE_VERIFIED: boolean = false;
-export const EMPLOYEE_ORDINARY_FILE_APPROVED: boolean = true;
+export const PE_EMPLOYEE_HANDLING_VERIFIED: boolean = false;
 
 export const RECEIPT_DOCUMENT_ROUTE = RECEIPT_KONTAKT_TYPE;
 
@@ -42,7 +38,7 @@ export type PeEvidence = { upload: boolean; create: boolean; employee: boolean }
 const CURRENT_EVIDENCE: PeEvidence = {
   upload: PE_KONTAKT_UPLOAD_VERIFIED,
   create: PE_KONTAKT_CREATE_VERIFIED,
-  employee: EMPLOYEE_ORDINARY_FILE_APPROVED,
+  employee: PE_EMPLOYEE_HANDLING_VERIFIED,
 };
 
 // Whether the receipt step may create a PE Kontakt that does not exist yet (candidate path).

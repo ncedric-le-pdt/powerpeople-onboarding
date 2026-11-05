@@ -50,7 +50,7 @@ export function describeReceiptTransferStatus(input: {
     return {
       kind: "blocked",
       label: "Übertragung blockiert",
-      detail: "Die Ablage des Einreichungsnachweises als gewöhnliche Mitarbeiterdatei ist noch nicht freigegeben (PE-Ziel nicht eingerichtet).",
+      detail: "Für Mitarbeiter ist in zvoove noch kein Ziel für den Einreichungsnachweis festgelegt (PE-Ziel nicht eingerichtet).",
       tone: "warning",
     };
   }
