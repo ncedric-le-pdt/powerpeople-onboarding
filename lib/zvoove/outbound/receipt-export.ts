@@ -7,7 +7,7 @@ import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./documen
 import { correlationFields, type DocumentLogCorrelation } from "../failure-fields";
 import { logPresenceUnknown } from "./diagnostic-log";
 import { RECEIPT_KONTAKT_TYPE } from "./document-routing";
-import { isReceiptExportEnabled, isReceiptKontaktCreationAllowed, RECEIPT_DOCUMENT_ROUTE } from "./receipt-export-gate";
+import { isReceiptKontaktCreationAllowed, isReceiptWriteAllowed, RECEIPT_DOCUMENT_ROUTE } from "./receipt-export-gate";
 import {
   findSettledReceiptExport,
   getFinalizedReceiptForExport,
@@ -86,7 +86,7 @@ async function runReceiptExportStepUnsafe(params: {
   // A closed gate is not a silent skip: Office shows the receipt as "blocked / not activated"
   // (receipt-transfer-state.ts), and this step returns nothing so the activation work, which has
   // not happened yet, cannot make every export of every applicant report an issue.
-  if (!isReceiptExportEnabled(params.resolvedResourceType)) return NOTHING;
+  if (!isReceiptWriteAllowed(params.resolvedResourceType, params.resolvedResourceId)) return NOTHING;
 
   const receipt = await getFinalizedReceiptForExport(params.applicantId, params.officeBranch);
   if (receipt === "error") return issueResult("failed", "upload_failed");
@@ -159,6 +159,10 @@ async function runReceiptExportStepUnsafe(params: {
       return failed("presence_unknown", "file_listing");
     }
   }
+
+  // Re-checked immediately before the write (the checks above include a Zvoove read and can take
+  // time): the retry path after a possibly-landed upload ends here too, so no new write bypasses it.
+  if (!isReceiptWriteAllowed(params.resolvedResourceType, params.resolvedResourceId)) return NOTHING;
 
   const filename = receiptFilename(receipt.ref.submittedAt);
   const adapterResult =

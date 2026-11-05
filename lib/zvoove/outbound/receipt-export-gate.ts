@@ -57,13 +57,56 @@ export function isReceiptExportEnabled(resourceType: "candidate" | "employee" | 
   return false;
 }
 
+// Test-mode guard: a controlled first transfer without opening receipts for everyone.
+//
+//   ZVOOVE_RECEIPT_EXPORT_TEST_MODE        restricts receipts to an allowlist. Anything except an unset /
+//                                          empty value or exactly "false" counts as ON (whitespace included), so a typo
+//                                          ("TRUE", "1", " true") restricts instead of widening.
+//   ZVOOVE_RECEIPT_EXPORT_ONLY_RESOURCE_IDS  comma-separated zvoove EMPLOYEE resource ids, digits only
+//                                          (e.g. "400000009,400000010"). A non-empty value also turns the
+//                                          restriction on by itself, so setting the list without the mode
+//                                          cannot open anything wider.
+//
+// While restricted, a receipt may be written only when ALL hold: the global gate is open, the target is an
+// employee, the allowlist parses (any empty or malformed entry, or no list at all, blocks every receipt) and
+// contains the exact resource id the identity resolution produced for this export claim. Candidates are never
+// allowed in test mode; Personalnummer values and candidate ids are never compared. The check is an extra
+// restriction only: it runs inside the export step, after the claim and identity verification, and cannot
+// make anything pass that those did not.
+const RESOURCE_ID = /^[1-9][0-9]{0,14}$/;
+
+export function isReceiptTestModeActive(): boolean {
+  const mode = process.env.ZVOOVE_RECEIPT_EXPORT_TEST_MODE ?? "";
+  const listSet = (process.env.ZVOOVE_RECEIPT_EXPORT_ONLY_RESOURCE_IDS ?? "").length > 0;
+  return (mode !== "" && mode !== "false") || listSet;
+}
+
+// null = fail closed (missing, empty or malformed).
+export function parseReceiptResourceAllowlist(raw: string | undefined): ReadonlySet<string> | null {
+  if (raw === undefined || raw.trim() === "") return null;
+  const entries = raw.split(",").map((entry) => entry.trim());
+  if (!entries.every((entry) => RESOURCE_ID.test(entry))) return null;
+  return new Set(entries);
+}
+
+// Whether a receipt may be written to this exact target now. Call immediately before any write.
+export function isReceiptWriteAllowed(resourceType: "candidate" | "employee", resourceId: string, evidence: PeEvidence = CURRENT_EVIDENCE): boolean {
+  if (!isReceiptExportEnabled(resourceType, evidence)) return false;
+  if (!isReceiptTestModeActive()) return true;
+  if (resourceType !== "employee") return false;
+  const allowed = parseReceiptResourceAllowlist(process.env.ZVOOVE_RECEIPT_EXPORT_ONLY_RESOURCE_IDS);
+  return allowed !== null && RESOURCE_ID.test(resourceId) && allowed.has(resourceId);
+}
+
 // Why the receipt export is (not) possible for a target, for the Office display. Same inputs as
 // isReceiptExportEnabled; returns a reason instead of a boolean. Never opens anything.
-export type ReceiptGateStatus = "open" | "existing_kontakt_only" | "not_activated" | "employee_destination_missing" | "unknown_target";
+export type ReceiptGateStatus = "open" | "existing_kontakt_only" | "not_activated" | "employee_destination_missing" | "test_mode" | "unknown_target";
 
 export function describeReceiptGate(resourceType: "candidate" | "employee" | null, evidence: PeEvidence = CURRENT_EVIDENCE): ReceiptGateStatus {
   if (resourceType === null) return "unknown_target";
   if (resourceType === "employee" && !evidence.employee) return "employee_destination_missing";
   if (!isReceiptExportEnabled(resourceType, evidence)) return "not_activated";
+  // The Office page does not know the zvoove id, so it cannot evaluate the allowlist; the export step does.
+  if (isReceiptTestModeActive()) return resourceType === "employee" ? "test_mode" : "not_activated";
   return resourceType === "candidate" && !evidence.create ? "existing_kontakt_only" : "open";
 }

@@ -131,8 +131,39 @@ same code as documents: the employee adapter, exact-key idempotency, a read of t
 `reconciliation_required` for uncertain outcomes, and read-back of the uploaded bytes. The employee adapter has not been exercised live, so
 `ZVOOVE_RECEIPT_EXPORT_ENABLED` must stay off until one controlled employee transfer has been checked (see step 3 below).
 
-**The environment switch is shared.** With the committed approvals, setting `ZVOOVE_RECEIPT_EXPORT_ENABLED=true` opens employee-linked receipts at once, while
-candidate-linked receipts stay closed until their own evidence constants are set. Do not set it before the employee check below.
+**The environment switch is shared, so the first transfer runs in test mode.** Setting `ZVOOVE_RECEIPT_EXPORT_ENABLED=true` on its own opens employee-linked
+receipts for every employee. Do not do that for the first transfer. Use the test-mode guard (`lib/zvoove/outbound/receipt-export-gate.ts`):
+
+| Variable | Meaning |
+| --- | --- |
+| `ZVOOVE_RECEIPT_EXPORT_ENABLED` | Global switch. Off by default. Nothing is sent without exactly `true` |
+| `ZVOOVE_RECEIPT_EXPORT_TEST_MODE` | Restricts receipts to the allowlist. Unset, empty or exactly `false` is off; **any other value is on** (a typo such as `TRUE` restricts, never widens) |
+| `ZVOOVE_RECEIPT_EXPORT_ONLY_RESOURCE_IDS` | Comma-separated zvoove **employee resource ids**, digits only, e.g. `400000009,400000010`. A non-empty value also turns the restriction on by itself |
+
+While restricted a receipt is written only if the global switch is on, the target is an employee, the list parses, and it contains the exact resource id that
+identity verification resolved for this export claim. A missing, empty or malformed list (an empty entry, a trailing comma, letters, a leading zero) blocks every
+receipt. Candidates are always blocked in test mode. Candidate ids and Personalnummer values are never compared. The guard is checked at the start of the receipt
+step and again immediately before the write (the retry path after a possibly-landed upload ends there too). It only adds a restriction: it runs after the export
+claim and identity verification, never replaces idempotency, and ordinary document exports are unaffected by it (a blocked receipt returns nothing, so the run
+is not marked incomplete). Office shows such a receipt as "Testbetrieb: ... nur für freigegebene Test-Mitarbeiter".
+
+#### Establishing a valid employee-linked test record (no production writes by us)
+
+At the time of writing production had 81 candidate links and no employee link, so a test record has to be created through the normal flow, not by editing
+`zvoove_links`:
+
+- A link is created by the regular zvoove invitation import. At export time the stored resource id is verified against the stored Personalnummer. When zvoove
+  now holds that id as an **employee** (the candidate was hired), the existing identity fallback (same numeric id, other resource type, only trusted when its own
+  `externalPayrollEmployeeNumber` confirms the Personalnummer) re-links the applicant to `employee`.
+- So the safe route is a **staff test person**: invite them through the normal flow as an applicant, have them submit (a finalized receipt exists), and let your
+  zvoove administrator hire/convert that person to an employee in zvoove with the matching payroll number. Then run the ordinary document export once; the link
+  becomes `employee` through the existing reconcile step. Confirm with a read-only query (`select resource_type, zvoove_resource_id from zvoove_links where
+  applicant_id = '<the test applicant>'`) that the type is `employee`, and take that resource id for the allowlist.
+- Never use a real applicant, and never insert or update `zvoove_links` by hand. If no staff person can be converted, the transfer cannot be verified in this
+  tenant; the mocked tests then remain the only evidence and the switch stays off.
+
+Rollback is instant and needs no deploy: unset `ZVOOVE_RECEIPT_EXPORT_ENABLED` (or set it to anything but `true`) and restart. Leaving `TEST_MODE` on
+keeps the restriction if the switch is ever turned on again.
 
 Verification still required (needs the live tenant):
 
@@ -140,8 +171,14 @@ Verification still required (needs the live tenant):
    (step 2-4 below). Then set `PE_KONTAKT_UPLOAD_VERIFIED = true`.
 2. **Candidate create**: creating a Kontakt with `contactTypeId = subject = "PE"` on a test candidate without one is accepted (no HTTP 400) and the upload
    reads back identical. Then set `PE_KONTAKT_CREATE_VERIFIED = true`.
-3. **Employee** (approval given; live check outstanding): with the switch on, one controlled export of a staff or test employee with a finalized receipt must create exactly one
-   ordinary PDF file on that employee, read back byte-identical, and a second click must do nothing. Only then leave the switch on in production.
+3. **Employee** (approval given; live check outstanding), in test mode only:
+   1. Prepare the staff test applicant as described above and note the zvoove employee id (read-only).
+   2. Before: `node scripts/zvoove/pe-evidence-probe.mjs employee <id>` and record the document count.
+   3. Set `ZVOOVE_RECEIPT_EXPORT_TEST_MODE=true`, `ZVOOVE_RECEIPT_EXPORT_ONLY_RESOURCE_IDS=<id>`, `ZVOOVE_RECEIPT_EXPORT_ENABLED=true`; restart.
+   4. In Office click "Neue Dokumente an zvoove übertragen" once for that applicant. Expect one `success` row with `submission_receipt_id` set, exactly one new
+      PDF on that employee in zvoove, and the receipt row reading "Exportiert".
+   5. Click again: nothing new. Run the probe again: the count is up by exactly one.
+   6. Roll back: unset `ZVOOVE_RECEIPT_EXPORT_ENABLED`, restart. Widening beyond the test employee is a separate decision.
 
 ### What Office sees while PE export is not (yet) possible
 
@@ -153,6 +190,7 @@ silently left out:
 | transferred | Exportiert |
 | not activated (not verified, or environment switch off) | Übertragung blockiert - PE noch nicht aktiviert |
 | employee-linked without the approval constant (not the case today) | Übertragung blockiert - PE-Ziel für Mitarbeiter nicht eingerichtet |
+| test mode on, employee-linked | Übertragung ausstehend - Testbetrieb, nur für freigegebene Test-Mitarbeiter |
 | not linked to a zvoove record | Übertragung blockiert - keinem zvoove-Datensatz zugeordnet |
 | candidate has no PE Kontakt yet, creating one not yet allowed | Übertragung ausstehend - sobald der Bewerber in zvoove einen PE-Kontakt hat |
 | open, applicant not exported yet | Übertragung ausstehend - wird mit der Übertragung des Bewerbers gesendet |

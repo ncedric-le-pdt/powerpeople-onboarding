@@ -13,7 +13,7 @@ import {
   hasPriorReceiptUploadAttempt,
   recordReceiptExportResult,
 } from "@/lib/zvoove/outbound/receipt-export-rpc";
-import { isReceiptExportEnabled, isReceiptKontaktCreationAllowed } from "@/lib/zvoove/outbound/receipt-export-gate";
+import { isReceiptWriteAllowed, isReceiptKontaktCreationAllowed } from "@/lib/zvoove/outbound/receipt-export-gate";
 
 vi.mock("@/lib/receipt/receipt-service", () => ({ loadVerifiedReceiptBytes: vi.fn() }));
 vi.mock("@/lib/zvoove/outbound/candidate-document-adapter", () => ({ exportDocumentToCandidate: vi.fn(), listCandidateFileIdentities: vi.fn() }));
@@ -30,11 +30,11 @@ vi.mock("@/lib/zvoove/outbound/receipt-export-rpc", () => ({
 }));
 vi.mock("@/lib/zvoove/outbound/receipt-export-gate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zvoove/outbound/receipt-export-gate")>()),
-  isReceiptExportEnabled: vi.fn(),
+  isReceiptWriteAllowed: vi.fn(),
   isReceiptKontaktCreationAllowed: vi.fn(),
 }));
 
-const mockGate = vi.mocked(isReceiptExportEnabled);
+const mockGate = vi.mocked(isReceiptWriteAllowed);
 const mockCreateAllowed = vi.mocked(isReceiptKontaktCreationAllowed);
 const mockGetReceipt = vi.mocked(getFinalizedReceiptForExport);
 const mockBytes = vi.mocked(loadVerifiedReceiptBytes);
@@ -90,9 +90,26 @@ describe("gate", () => {
     expect(mockRecord).not.toHaveBeenCalled();
   });
 
-  test("the gate is asked with the resolved target type", async () => {
-    await runReceiptExportStep({ ...PARAMS, resolvedResourceType: "employee" });
-    expect(mockGate).toHaveBeenCalledWith("employee");
+  test("the gate is asked with the resolved target type and the exact resolved resource id", async () => {
+    await runReceiptExportStep({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+    expect(mockGate).toHaveBeenCalledWith("employee", "400000009");
+  });
+
+  test("the gate is asked again immediately before the write; if it closed meanwhile nothing is written or recorded", async () => {
+    mockGate.mockReturnValueOnce(true).mockReturnValue(false);
+    expect(await runReceiptExportStep(PARAMS)).toEqual({ newlyExportedCount: 0, issue: null });
+    expect(mockCandidate).not.toHaveBeenCalled();
+    expect(mockEmployee).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  test("a retry after a possibly-landed upload is checked again before its new write", async () => {
+    mockHasPrior.mockResolvedValue(true);
+    mockPresence.mockResolvedValue({ outcome: "no_match", filesChecked: 1 } as never);
+    mockGate.mockReturnValueOnce(true).mockReturnValue(false);
+    await runReceiptExportStep({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+    expect(mockEmployee).not.toHaveBeenCalled();
+    expect(mockGate).toHaveBeenCalledTimes(2);
   });
 });
 
