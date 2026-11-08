@@ -55,6 +55,33 @@ describe("buildStreetAddress", () => {
   test("trims street and house number", () => {
     expect(buildStreetAddress("  Baker Street  ", " 10 ", null)).toBe("Baker Street 10");
   });
+
+  test("does not repeat a house number the street already ends with", () => {
+    expect(buildStreetAddress("Meersburger Straße 93", "93", null)).toBe("Meersburger Straße 93");
+    expect(buildStreetAddress("Hauptstraße 12a", "12A", null)).toBe("Hauptstraße 12a");
+  });
+
+  test("keeps a different house number appended to the street", () => {
+    expect(buildStreetAddress("Straße 9", "93", null)).toBe("Straße 9 93");
+    expect(buildStreetAddress("Hauptstraße 193", "93", null)).toBe("Hauptstraße 193 93");
+  });
+
+  test("drops an address addition that duplicates the full street address", () => {
+    expect(buildStreetAddress("Meersburger Straße", "93", "Meersburger Straße 93")).toBe("Meersburger Straße 93");
+    expect(buildStreetAddress("Meersburger Straße 93", "93", " meersburger  straße 93 ")).toBe("Meersburger Straße 93");
+  });
+
+  test("preserves genuine additions", () => {
+    expect(buildStreetAddress("Meersburger Straße", "93", "Whg. 4")).toBe("Meersburger Straße 93, Whg. 4");
+    expect(buildStreetAddress("Meersburger Straße 93", "93", "c/o Müller")).toBe("Meersburger Straße 93, c/o Müller");
+    expect(buildStreetAddress("Meersburger Straße", "93", "Haus B, 2. OG")).toBe("Meersburger Straße 93, Haus B, 2. OG");
+  });
+
+  test("never truncates a genuinely oversized address", () => {
+    const result = buildStreetAddress("Sehr lange Musterstraße am Bodensee", "93", "Hinterhaus, 3. Obergeschoss");
+    expect(result).toBe("Sehr lange Musterstraße am Bodensee 93, Hinterhaus, 3. Obergeschoss");
+    expect(result.length).toBeGreaterThan(42);
+  });
 });
 
 describe("buildCanonicalTargets", () => {
@@ -118,6 +145,13 @@ describe("buildCanonicalTargets", () => {
     if (result.success) {
       expect(result.targets.address?.streetAddress).toBeUndefined();
     }
+  });
+
+  test("duplicated street/house number/addition from source data yields a schema-sized streetAddress target", () => {
+    const result = buildCanonicalTargets(
+      pp({ street: "Meersburger Straße 93", houseNumber: "93", addressAddition: "Meersburger Straße 93" }),
+    );
+    expect(result).toMatchObject({ success: true, targets: { address: { streetAddress: "Meersburger Straße 93" } } });
   });
 
   test("street and house number together produce a streetAddress target", () => {
