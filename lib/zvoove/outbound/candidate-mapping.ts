@@ -2,7 +2,9 @@ import "server-only";
 import type { ZvooveCandidateFull } from "./schemas/candidate-full";
 import { updateCandidateV5RequestSchema, type UpdateCandidateV5Request } from "./schemas/candidate-update-request";
 import { buildAddressRequest, candidateCurrentValues, type CanonicalCurrentValues, type CanonicalTargets } from "./canonicalize";
+import { logCandidateMappingValidationFailed } from "./diagnostic-log";
 import type { ExportErrorCode } from "./errors";
+import { describeSchemaIssues } from "./schema-issue-diagnostic";
 
 export type MapCandidateResult =
   | { success: true; request: UpdateCandidateV5Request; current: CanonicalCurrentValues }
@@ -145,6 +147,7 @@ export function mapCandidateToUpdateRequest(fresh: ZvooveCandidateFull, targets:
 
   const parsed = updateCandidateV5RequestSchema.safeParse(request);
   if (!parsed.success) {
+    logCandidateMappingValidationFailed(describeSchemaIssues(parsed.error, request));
     return { success: false, errorCode: "zvoove_validation_failed" };
   }
 
