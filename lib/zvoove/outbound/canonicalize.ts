@@ -149,9 +149,29 @@ function nonEmpty(value: string | null | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+// Case/whitespace/punctuation-insensitive form used only to detect
+// duplicated address parts — never for the emitted value.
+function addressKey(value: string): string {
+  return value.toLowerCase().replace(/[\s,.;]+/g, " ").trim();
+}
+
+/**
+ * Street + house number (+ addition). Source data sometimes already
+ * carries the house number in the street field or repeats the full
+ * address in the addition; those duplicates are dropped so the result
+ * isn't inflated past the 42-char Zvoove limit. Genuine additions
+ * (floor, apartment, c/o, …) are always kept.
+ */
 export function buildStreetAddress(street: string, houseNumber: string, addressAddition: string | null): string {
-  const base = `${street.trim()} ${houseNumber.trim()}`.trim();
-  return addressAddition?.trim() ? `${base}, ${addressAddition.trim()}` : base;
+  const streetTrimmed = street.trim();
+  const numberTrimmed = houseNumber.trim();
+  const streetKey = addressKey(streetTrimmed);
+  const numberKey = addressKey(numberTrimmed);
+  const streetHasNumber = numberKey !== "" && (streetKey === numberKey || streetKey.endsWith(` ${numberKey}`));
+  const base = (streetHasNumber ? streetTrimmed : `${streetTrimmed} ${numberTrimmed}`).trim();
+  const addition = addressAddition?.trim();
+  if (!addition || addressKey(addition) === addressKey(base)) return base;
+  return `${base}, ${addition}`;
 }
 
 /**
