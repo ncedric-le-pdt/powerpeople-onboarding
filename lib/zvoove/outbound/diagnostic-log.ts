@@ -1,6 +1,7 @@
 import { correlationFields, type DocumentLogCorrelation, type ZvooveFailureFields } from "../failure-fields";
 import type { ReconciliationSummary } from "./ambiguous-write";
 import type { PresenceResult } from "./document-presence";
+import type { SchemaIssue } from "./schema-issue-diagnostic";
 
 // Structured diagnostics for the document-export path. Every event is built
 // field by field from closed vocabularies and validated primitives
@@ -145,4 +146,13 @@ export function logPresenceUnknown(input: {
     ...(input.presence.failure ? { failure: input.presence.failure } : {}),
     ...correlationFields(input.correlation),
   });
+}
+
+/**
+ * The constructed Candidate V5 update request failed our own request schema.
+ * Only schema field paths, Zod issue codes and received JSON types
+ * (schema-issue-diagnostic.ts) — never a value, request body or identifier.
+ */
+export function logCandidateMappingValidationFailed(issues: SchemaIssue[]): void {
+  emit("zvoove_candidate_mapping_validation_failed", { issues });
 }

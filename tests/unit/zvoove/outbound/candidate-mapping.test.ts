@@ -394,3 +394,54 @@ describe("mapCandidateToUpdateRequest — salutation (Anrede, Ticket #79)", () =
     if (result.success) expect(result.current).toMatchObject({ salutation: "Mr" });
   });
 });
+
+describe("mapCandidateToUpdateRequest — request validation diagnostics", () => {
+  const SECRET_STREET = "Maria Heckner Strasse 100007276 mit einem viel zu langen Zusatz";
+
+  function failingCandidate(): ZvooveCandidateFull {
+    const base = candidate();
+    return candidate({
+      firstName: "Maria",
+      lastName: "Heckner",
+      address: { ...base.address!, streetAddress: SECRET_STREET },
+    });
+  }
+
+  test("logs only path, issue code and received type under a fixed event name, and still fails closed", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = mapCandidateToUpdateRequest(failingCandidate(), noTargets);
+      expect(result).toEqual({ success: false, errorCode: "zvoove_validation_failed" });
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      const [event, fields] = spy.mock.calls[0];
+      expect(event).toBe("zvoove_candidate_mapping_validation_failed");
+      expect(fields).toEqual({ issues: [{ path: "address.streetAddress", code: "too_big", received: "string" }] });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("never logs values, names, Personalnummer or identifiers", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mapCandidateToUpdateRequest(failingCandidate(), noTargets);
+      const logged = JSON.stringify(spy.mock.calls);
+      for (const forbidden of ["Maria", "Heckner", "100007276", "Strasse", "300006125", "existing@example.invalid", "DE12500105170648489890", "f106dfbb"]) {
+        expect(logged).not.toContain(forbidden);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("a valid request logs nothing", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(mapCandidateToUpdateRequest(candidate(), noTargets).success).toBe(true);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
