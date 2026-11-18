@@ -11,13 +11,15 @@ import {
   CONFIRMATION_CHECKBOX_LABEL,
   CONFIRMATION_DECLARATION,
   CONFIRMATION_TEXT_VERSION,
-  optionFeedbackState,
   type ActionResult,
   type GradeResult,
   type PortalFailureReason,
+  isQuestionFormat,
+  type PortalQuestion,
   type PortalStage,
   type PortalState,
   type PortalStageContent,
+  type StageQuestions,
 } from "@/lib/belehrungen/portal-types";
 
 // Every call passes the SHA-256 of the session cookie, never the cookie
@@ -51,6 +53,7 @@ const OUTCOME_REASONS: Record<string, PortalFailureReason> = {
   not_available: "unavailable",
   submitted: "submitted",
   video_required: "video_required",
+  playback_incomplete: "playback_incomplete",
   invalid_input: "invalid",
   invalid_transition: "invalid",
   incomplete: "incomplete",
@@ -119,6 +122,19 @@ export async function getPortalState(sessionHash: string): Promise<PortalState |
   };
 }
 
+function parseQuestions(raw: unknown): PortalQuestion[] {
+  return (raw as Json[]).map((q) => ({
+    id: q.id as string,
+    position: Number(q.position),
+    prompt: q.prompt as string,
+    options: (q.options as Json[]).map((o) => ({
+      id: o.id as string,
+      position: Number(o.position),
+      label: o.label as string,
+    })),
+  }));
+}
+
 export type OpenStageResult = { ok: true; content: PortalStageContent } | { ok: false; reason: PortalFailureReason };
 
 export async function openPortalStage(sessionHash: string, stage: PortalStage): Promise<OpenStageResult> {
@@ -139,16 +155,30 @@ export async function openPortalStage(sessionHash: string, stage: PortalStage): 
       passed: r.passed === true,
       lastPositionSeconds: Number(r.last_position_seconds ?? 0),
       attemptCount: Number(r.attempt_count ?? 0),
-      questions: (r.questions as Json[]).map((q) => ({
-        id: q.id as string,
-        position: Number(q.position),
-        prompt: q.prompt as string,
-        options: (q.options as Json[]).map((o) => ({
-          id: o.id as string,
-          position: Number(o.position),
-          label: o.label as string,
-        })),
-      })),
+      questionFormat: isQuestionFormat(r.question_format) ? r.question_format : "legacy_five_multi",
+      questions: parseQuestions(r.questions),
+    },
+  };
+}
+
+/**
+ * The questions of a stage, available only after the database has recorded
+ * the end of playback ('video_required' before that).
+ */
+export async function getPortalStageQuestions(
+  sessionHash: string,
+  stage: PortalStage,
+): Promise<ActionResult<StageQuestions>> {
+  const r = await callRpc("Failed to load Belehrungen questions", "belehrung_portal_get_questions", {
+    p_session_hash: sessionHash,
+    p_stage: stage,
+  });
+  if (r.outcome !== "ok") return failure(r.outcome);
+  return {
+    ok: true,
+    data: {
+      questionFormat: isQuestionFormat(r.question_format) ? r.question_format : "legacy_five_multi",
+      questions: parseQuestions(r.questions),
     },
   };
 }
@@ -225,15 +255,11 @@ export async function gradePortalStage(
     ok: true,
     data: {
       passed: r.passed === true,
+      // Whitelisted field by field: nothing else the database might return reaches the browser.
       questions: (r.questions as Json[]).map((q) => ({
         questionId: q.question_id as string,
         correct: q.correct === true,
-        options: (q.options as Json[]).map((o) => ({
-          optionId: o.option_id as string,
-          isCorrect: o.is_correct === true,
-          selected: o.selected === true,
-          state: optionFeedbackState(o.is_correct === true, o.selected === true),
-        })),
+        selected: (q.selected as unknown[]).filter((id): id is string => typeof id === "string"),
       })),
     },
   };

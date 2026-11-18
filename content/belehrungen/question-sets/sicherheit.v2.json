@@ -1,0 +1,58 @@
+{
+  "training": "sicherheit",
+  "version": 2,
+  "format": "single_choice_3",
+  "questions": [
+    {
+      "prompt": "Was tust du im Notfall?",
+      "options": [
+        {
+          "label": "Erst die Arbeit fertig machen und den Unfall danach melden",
+          "correct": false
+        },
+        {
+          "label": "Ruhe bewahren, den Notruf 112 wählen, den Ersthelfer holen und Verletzte nicht allein lassen",
+          "correct": true
+        },
+        {
+          "label": "Verletzte sofort allein ins Krankenhaus schicken, ohne den Unfall zu melden",
+          "correct": false
+        }
+      ]
+    },
+    {
+      "prompt": "Wen informierst du sofort nach einem Arbeitsunfall oder Beinaheunfall?",
+      "options": [
+        {
+          "label": "Nur deine Kolleginnen und Kollegen vor Ort",
+          "correct": false
+        },
+        {
+          "label": "Niemanden, solange du nicht verletzt bist",
+          "correct": false
+        },
+        {
+          "label": "Deinen Ansprechpartner bei power people und deine Vorgesetzten im Einsatzbetrieb",
+          "correct": true
+        }
+      ]
+    },
+    {
+      "prompt": "Du beginnst einen neuen Einsatz beim Kunden. Was ist richtig?",
+      "options": [
+        {
+          "label": "Du meldest dich vor Arbeitsbeginn und lässt dir Arbeitsplatz, Gefahren und Fluchtwege zeigen. Eine gefährliche Tätigkeit darfst du ablehnen und informierst dann deinen Ansprechpartner.",
+          "correct": true
+        },
+        {
+          "label": "Du fängst sofort an. Eine Einweisung brauchst du nur, wenn du selbst danach fragst.",
+          "correct": false
+        },
+        {
+          "label": "Jede Tätigkeit, die dir aufgetragen wird, musst du ausführen. Fragen zur Sicherheit stellst du erst nach dem Einsatz.",
+          "correct": false
+        }
+      ]
+    }
+  ]
+}
