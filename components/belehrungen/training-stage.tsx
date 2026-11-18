@@ -45,6 +45,7 @@ export function TrainingStage({ content, nextHref, nextLabel }: TrainingStagePro
   const [questions, setQuestions] = useState<PortalQuestion[]>(content.questions);
   const [format, setFormat] = useState<QuestionFormat>(content.questionFormat);
   const [questionsFailed, setQuestionsFailed] = useState(false);
+  const [playbackIncomplete, setPlaybackIncomplete] = useState(false);
   const startedRef = useRef(content.videoStarted);
 
   const sessionLost = useCallback(() => router.push(`${PORTAL_PATHS.invalid}?grund=sitzung`), [router]);
@@ -67,6 +68,7 @@ export function TrainingStage({ content, nextHref, nextLabel }: TrainingStagePro
     async (event: "started" | "position" | "ended", position?: number) => {
       const result = await recordVideoEventAction(stage, event, position);
       if (!result.ok && result.reason === "session") sessionLost();
+      if (event === "ended") setPlaybackIncomplete(!result.ok && result.reason === "playback_incomplete");
       return result.ok;
     },
     [stage, sessionLost],
@@ -81,21 +83,22 @@ export function TrainingStage({ content, nextHref, nextLabel }: TrainingStagePro
           lastPositionSeconds={content.lastPositionSeconds}
           loadUrls={loadUrls}
           onSessionLost={sessionLost}
-          onStarted={() => {
+          onStarted={(positionSeconds) => {
             if (!startedRef.current) {
               startedRef.current = true;
-              void report("started");
+              void report("started", positionSeconds);
             }
           }}
           onPosition={(seconds) => void report("position", seconds)}
-          onEnded={() => {
-            // The server needs a recorded start before it accepts the end.
+          onEnded={(positionSeconds) => {
+            // The server needs a recorded start before it accepts the end, and
+            // accepts the end only after substantially complete playback.
             void (async () => {
               if (!startedRef.current) {
                 startedRef.current = true;
-                await report("started");
+                await report("started", 0);
               }
-              if (await report("ended")) {
+              if (await report("ended", positionSeconds)) {
                 setVideoEnded(true);
                 await loadQuestions();
               }
@@ -113,9 +116,15 @@ export function TrainingStage({ content, nextHref, nextLabel }: TrainingStagePro
               Das Video wurde bis zum Ende abgespielt.
             </>
           ) : (
-            "Die Fragen erscheinen, sobald das Video einmal bis zum Ende abgespielt wurde."
+            "Die Fragen erscheinen, sobald das Video einmal vollständig angesehen wurde."
           )}
         </p>
+        {playbackIncomplete && !videoEnded && (
+          <p role="alert" className="text-sm font-semibold text-red-800">
+            Das Video wurde noch nicht vollständig angesehen. Vorspulen zählt nicht. Bitte sieh das Video bis zum Ende an;
+            du kannst zurückspulen und jederzeit pausieren.
+          </p>
+        )}
       </Card>
 
       {videoEnded && !content.passed && (

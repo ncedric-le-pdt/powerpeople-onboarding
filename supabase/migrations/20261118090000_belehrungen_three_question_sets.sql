@@ -20,8 +20,9 @@
 --      video has not ended are returned by NO RPC:
 --        belehrung_portal_open_stage       questions only after the end
 --        belehrung_portal_get_questions    new; 'video_required' before it
---      The answer key itself is still revealed only by belehrung_portal_grade,
---      after an attempt.
+--      The answer key is never revealed: belehrung_portal_grade returns only
+--      the correctness of the submitted selection of each question and the
+--      overall result.
 --   3. belehrung_portal_grade: a single_choice_3 stage needs exactly one
 --      selected option per question; a missing question is 'incomplete'.
 --   4. belehrung_release_question_set: the operator RPC that releases a new
@@ -287,7 +288,11 @@ grant execute on function public.belehrung_portal_get_questions(text, text) to s
 --   * a question that is missing from p_answers (fewer entries than the
 --     pinned set has questions) is 'incomplete', more entries are
 --     'invalid_input';
---   * for a single_choice_3 set every question needs exactly one option.
+--   * for a single_choice_3 set every question needs exactly one option;
+--   * the response no longer reveals the answer key: per question it carries
+--     only whether the submitted selection was correct and the selection
+--     itself, plus the overall result. The right option of a wrongly answered
+--     question is never disclosed.
 -- Selections still exist only inside the call; only the attempt counter and,
 -- on a pass, passed_at / renewal_due_on are written.
 create or replace function public.belehrung_portal_grade(
@@ -396,17 +401,13 @@ begin
     );
     v_all_correct := v_all_correct and v_q_correct;
 
+    -- Only the correctness of what the employee selected is returned (and
+    -- the selection itself, which the caller already knows). Which option is
+    -- the right one is never part of the response.
     v_result := v_result || jsonb_build_array(jsonb_build_object(
       'question_id', q.id,
       'correct', v_q_correct,
-      'options', (
-        select jsonb_agg(jsonb_build_object(
-                 'option_id', o.id,
-                 'is_correct', o.is_correct,
-                 'selected', o.id = any (v_selected)
-               ) order by o.position)
-        from public.belehrung_options o where o.question_id = q.id
-      )
+      'selected', to_jsonb(v_selected)
     ));
   end loop;
 

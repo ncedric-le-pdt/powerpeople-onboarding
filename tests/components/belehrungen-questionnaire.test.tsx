@@ -14,43 +14,17 @@ const QUESTIONS: PortalQuestion[] = [
   { id: "q3", position: 3, prompt: "Dritte Frage?", options: opts("z") },
 ];
 
-const fb = (questionId: string, correct: boolean, selectedId: string, correctId: string, ids: string[]) => ({
-  questionId,
-  correct,
-  options: ids.map((optionId) => {
-    const isCorrect = optionId === correctId;
-    const selected = optionId === selectedId;
-    return {
-      optionId,
-      isCorrect,
-      selected,
-      state: isCorrect ? (selected ? "correct_selected" : "correct_missed") : selected ? "incorrect_selected" : "neutral",
-    } as const;
-  }),
-});
+// The feedback carries only what the employee selected and whether it was right: never the answer key.
+const fb = (questionId: string, correct: boolean, selected: string[]) => ({ questionId, correct, selected });
 
-// Q1 wrong (picked A, B is right), Q2 and Q3 right.
+// Q1 wrong (picked A; B would have been right), Q2 and Q3 right.
 const FAILED: ActionResult<GradeResult> = {
   ok: true,
-  data: {
-    passed: false,
-    questions: [
-      fb("q1", false, "xa", "xb", ["xa", "xb", "xc"]),
-      fb("q2", true, "yc", "yc", ["ya", "yb", "yc"]),
-      fb("q3", true, "za", "za", ["za", "zb", "zc"]),
-    ],
-  },
+  data: { passed: false, questions: [fb("q1", false, ["xa"]), fb("q2", true, ["yc"]), fb("q3", true, ["za"])] },
 };
 const PASSED: ActionResult<GradeResult> = {
   ok: true,
-  data: {
-    passed: true,
-    questions: [
-      fb("q1", true, "xb", "xb", ["xa", "xb", "xc"]),
-      fb("q2", true, "yc", "yc", ["ya", "yb", "yc"]),
-      fb("q3", true, "za", "za", ["za", "zb", "zc"]),
-    ],
-  },
+  data: { passed: true, questions: [fb("q1", true, ["xb"]), fb("q2", true, ["yc"]), fb("q3", true, ["za"])] },
 };
 
 const row = (label: string) => screen.getByText(label).closest("label")!;
@@ -101,26 +75,64 @@ describe("Questionnaire (single choice, A/B/C)", () => {
     expect(submitButton()).toBeEnabled();
   });
 
-  test("sends one option id per question; wrong picks turn red and the right answer green, whole row, with text", async () => {
+  test("nothing is graded or coloured while the employee chooses and changes answers", async () => {
+    const grade = renderForm();
+    answerAll();
+    pick("Antwort XB");
+    pick("Antwort XC");
+    pick("Antwort YA");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(grade).not.toHaveBeenCalled();
+    expect(document.querySelectorAll("[data-feedback]")).toHaveLength(0);
+    expect(document.body.innerHTML).not.toMatch(/bg-green|bg-red|Richtig|Falsch/);
+    expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+  });
+
+  test("after the attempt only the SELECTED answers are coloured: the wrong pick red, the right picks green, whole row with text", async () => {
     const grade = renderForm();
     answerAll();
     fireEvent.click(submitButton());
 
     await waitFor(() => expect(grade).toHaveBeenCalledWith({ q1: ["xa"], q2: ["yc"], q3: ["za"] }));
-    await waitFor(() => expect(row("Antwort XA")).toHaveAttribute("data-feedback", "incorrect_selected"));
+    await waitFor(() => expect(row("Antwort XA")).toHaveAttribute("data-feedback", "incorrect"));
 
-    expect(row("Antwort XA").className).toMatch(/bg-red-100/); // chosen, wrong → red background
-    expect(row("Antwort XA").className).toMatch(/text-red-950/); // …and red text
-    expect(row("Antwort XB").className).toMatch(/bg-green-100/); // the right answer → green although not chosen
-    expect(row("Antwort XB").className).toMatch(/text-green-950/);
-    expect(row("Antwort XC").className).not.toMatch(/green|red/); // neutral
-    expect(row("Antwort YC").className).toMatch(/bg-green-100/); // chosen and right
-    expect(row("Antwort ZA").className).toMatch(/bg-green-100/);
+    expect(row("Antwort XA").className).toMatch(/bg-red-100/);
+    expect(row("Antwort XA").className).toMatch(/text-red-950/);
+    expect(row("Antwort YC")).toHaveAttribute("data-feedback", "correct");
+    expect(row("Antwort YC").className).toMatch(/bg-green-100/);
+    expect(row("Antwort YC").className).toMatch(/text-green-950/);
+    expect(row("Antwort ZA")).toHaveAttribute("data-feedback", "correct");
 
     expect(row("Antwort XA")).toHaveTextContent("Falsch – diese Antwort hast du ausgewählt.");
-    expect(row("Antwort XB")).toHaveTextContent("Richtig – diese Antwort hast du nicht ausgewählt.");
     expect(row("Antwort YC")).toHaveTextContent("Richtig – diese Antwort hast du ausgewählt.");
     expect(screen.getByRole("status")).toHaveTextContent("Nicht bestanden. Nicht richtig beantwortet: Frage 1.");
+    expect(document.querySelectorAll('[data-feedback="correct"]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-feedback="incorrect"]')).toHaveLength(1);
+  });
+
+  test("the unselected correct answer of a failed question is NEVER highlighted or disclosed", async () => {
+    renderForm();
+    answerAll();
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(row("Antwort XA")).toHaveAttribute("data-feedback", "incorrect"));
+
+    // Q1's right answer is B; the employee picked A.
+    const rightButUnselected = row("Antwort XB");
+    expect(rightButUnselected).not.toHaveAttribute("data-feedback");
+    expect(rightButUnselected.className).not.toMatch(/green|red/);
+    expect(rightButUnselected.className).toContain("bg-white");
+    expect(rightButUnselected).toHaveTextContent(/^B\)\s*Antwort XB$/);
+    expect(rightButUnselected.querySelector("svg")).toBeNull();
+    expect(rightButUnselected.getAttribute("aria-label")).toBeNull();
+    expect(rightButUnselected.getAttribute("title")).toBeNull();
+    // Every unselected option of every question stays neutral and silent.
+    for (const label of ["Antwort XB", "Antwort XC", "Antwort YA", "Antwort YB", "Antwort ZB", "Antwort ZC"]) {
+      expect(row(label)).not.toHaveAttribute("data-feedback");
+      expect(row(label).className).not.toMatch(/green|red/);
+    }
+    // Nothing on the page talks about a correct answer that was not chosen.
+    expect(document.body.textContent).not.toMatch(/nicht ausgewählt|richtige Antwort ist|Lösung|korrekt/i);
+    expect(document.body.innerHTML).not.toMatch(/aria-label="[^"]*(richtig|correct)/i);
   });
 
   test("a failed attempt shows „Erneut versuchen“, locks the answers and hides the check button", async () => {
@@ -150,7 +162,7 @@ describe("Questionnaire (single choice, A/B/C)", () => {
     }
   });
 
-  test("3/3 passes: all green, no retry button, the pass is reported", async () => {
+  test("3/3 passes: the three selected answers are green, no retry button, the pass is reported", async () => {
     const onResult = vi.fn();
     const grade = vi.fn().mockResolvedValue(PASSED);
     render(<Questionnaire questions={QUESTIONS} format="single_choice_3" grade={grade} onResult={onResult} />);
@@ -161,8 +173,8 @@ describe("Questionnaire (single choice, A/B/C)", () => {
     expect(await screen.findByText(/Alle 3 Fragen sind richtig beantwortet/)).toBeInTheDocument();
     expect(onResult).toHaveBeenCalledWith(PASSED.ok && PASSED.data);
     expect(screen.queryByRole("button", { name: "Erneut versuchen" })).not.toBeInTheDocument();
-    expect(document.querySelectorAll('[data-feedback="correct_selected"]')).toHaveLength(3);
-    expect(document.querySelectorAll('[data-feedback="incorrect_selected"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-feedback="correct"]')).toHaveLength(3);
+    expect(document.querySelectorAll('[data-feedback="incorrect"]')).toHaveLength(0);
   });
 
   test("server refusals are shown as text and keep the answers; a lost session is reported", async () => {

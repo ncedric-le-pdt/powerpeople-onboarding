@@ -41,11 +41,16 @@ submission -> confirmation. No employee login.
   (the answer key) and the sessions table are readable by no API role. A pass
   needs the correct answer to every question: for the current content
   (`single_choice_3`) exactly one of the options A/B/C per question, 3 of 3,
-  with unlimited retries. After an attempt the response marks the correct
-  option of every question (also when it was not chosen) and every wrongly
-  chosen option. Selections exist only inside the call: only `attempt_count`,
-  `last_attempt_at` and, on a pass, `passed_at` are written. Do not enable
-  `log_statement = all` on the database, it would log RPC parameters.
+  with unlimited retries. Nothing is graded or coloured while the employee
+  chooses. After an attempt the response carries, per question, only whether
+  the submitted selection was correct (plus that selection) and the overall
+  result; the UI colours the whole row of each SELECTED answer green or red.
+  Unselected options stay neutral, including the right answer of a wrongly
+  answered question: the answer key is never part of a response, a payload,
+  a label or the page. Selections exist only inside the call: only
+  `attempt_count`, `last_attempt_at` and, on a pass, `passed_at` are written.
+  Do not enable `log_statement = all` on the database, it would log RPC
+  parameters.
 - **Questions wait for verified playback.** The questions of a stage are not
   part of any response until the database has recorded the end of playback
   (`belehrung_cycle_stages.video_ended_at`): `belehrung_portal_open_stage`
@@ -53,10 +58,28 @@ submission -> confirmation. No employee login.
   `video_required`, and `belehrung_portal_grade` answers `video_required`. The
   page requests the questions only after the server accepted the `ended`
   event. The UI hiding the questionnaire is the friendly side of this.
-- **Playback.** `video_ended_at` means "the player reported that the end was
-  reached after playback had been started". It is not proof of attention and
-  is worded that way everywhere ("Video bis zum Ende abgespielt"). Pausing,
-  fast-forwarding, rewinding and replaying are allowed.
+- **Playback (server-validated, migration `20261119090000`).** `video_ended_at`
+  is set only when the database has verified substantially complete playback;
+  a client-reported `ended` alone unlocks nothing. Pausing, rewinding and
+  replaying are allowed; seeking forward is allowed but earns no credit. It is
+  still not proof of attention. How it works:
+  - The player reports its position about every 5 s, after a seek, on pause,
+    and with the end event. The server ignores reports less than 4 s after the
+    last accepted one and measures the time between reports with its own clock.
+  - It keeps a verified *frontier* per stage (`verified_position_seconds`). The
+    frontier advances only if the new position is ahead of the previous
+    reported one, the previous reported position was at or within 3 s behind
+    the frontier (playback continued from the verified point), and the advance
+    is at most 2x the elapsed time (elapsed capped at 60 s, so idle time cannot
+    be banked) plus 1 s.
+  - `ended` applies one last progress step with the final position and is
+    accepted only if the frontier is at least 90 % of the video duration
+    (otherwise `playback_incomplete`, nothing is revealed). Because credit is
+    bounded by 2x the real time, completing costs at least about 45 % of the
+    video length in real time.
+  - The resume point never lies beyond the frontier; progress survives new
+    browser sessions of the same link. Stages that had already ended before
+    this migration keep `video_ended_at`.
 
 ## Versioning
 

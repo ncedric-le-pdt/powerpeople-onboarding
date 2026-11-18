@@ -108,3 +108,34 @@ describe("BEL-P1 migration keeps the safety locks closed", () => {
     expect(b3).toContain("<> 5");
   });
 });
+
+describe("BEL-P1 playback-verification migration", () => {
+  const PLAYBACK = readFileSync("supabase/migrations/20261119090000_belehrungen_verified_playback.sql", "utf8");
+  const code = PLAYBACK.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+
+  test("it only adds columns and replaces the event function: no grants, settings, invitations or deletes", () => {
+    expect(code).not.toMatch(/\bgrant\b/i);
+    expect(code).not.toMatch(/(update|insert\s+into|delete\s+from)\s+public\.belehrung_(settings|invitation)/i);
+    expect(code).not.toMatch(/\bdrop\b|\btruncate\b/i);
+    expect(code).toMatch(/alter table public\.belehrung_cycle_stages\s+add column verified_position_seconds/);
+    expect(code).toMatch(/create or replace function public\.belehrung_portal_record_video_event/);
+  });
+
+  test("the ended event is only accepted from the verified frontier, never from the client claim alone", () => {
+    expect(code).toContain("playback_incomplete");
+    expect(code).toMatch(/ceil\(v_duration \* 0\.9\)/);
+    expect(code).toMatch(/v_frontier < v_required/);
+  });
+});
+
+describe("the grading response never carries the answer key", () => {
+  const MIGRATION_CODE = MIGRATION.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+  test("per question only the correctness of the submission and the selection are returned", () => {
+    const grade = MIGRATION_CODE.slice(MIGRATION_CODE.indexOf("create or replace function public.belehrung_portal_grade"));
+    const start = grade.indexOf("v_result := v_result");
+    const result = grade.slice(start, grade.indexOf("end loop;", start));
+    expect(result).toContain("'correct', v_q_correct");
+    expect(result).toContain("'selected', to_jsonb(v_selected)");
+    expect(result).not.toMatch(/is_correct|'options'|option_id/);
+  });
+});

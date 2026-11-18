@@ -93,31 +93,33 @@ export type PortalStageContent = {
 /** The questions of a stage whose playback has been recorded as ended. */
 export type StageQuestions = { questionFormat: QuestionFormat; questions: PortalQuestion[] };
 
-/** Per-option feedback after an attempt. */
-export type OptionFeedbackState =
-  | "correct_selected" // green: right answer, chosen
-  | "correct_missed" // green: right answer the employee did not choose
-  | "incorrect_selected" // red: wrong answer, chosen
-  | "neutral"; // wrong answer, not chosen
-
+/**
+ * Feedback after an attempt. It describes only what the employee selected:
+ * whether the selection of a question was correct, and the overall result.
+ * The right answer of a wrongly answered question is never part of it.
+ */
 export type QuestionFeedback = {
   questionId: string;
+  /** The submitted selection of this question was correct. */
   correct: boolean;
-  options: { optionId: string; isCorrect: boolean; selected: boolean; state: OptionFeedbackState }[];
+  /** The option ids the employee submitted for this question. */
+  selected: string[];
 };
 
 export type GradeResult = { passed: boolean; questions: QuestionFeedback[] };
 
-export function optionFeedbackState(isCorrect: boolean, selected: boolean): OptionFeedbackState {
-  if (isCorrect) return selected ? "correct_selected" : "correct_missed";
-  return selected ? "incorrect_selected" : "neutral";
+/** Row state of an option after an attempt: only a selected option is ever coloured. */
+export type OptionFeedbackState = "correct" | "incorrect" | "neutral";
+
+export function optionFeedbackState(questionCorrect: boolean, selected: boolean): OptionFeedbackState {
+  if (!selected) return "neutral";
+  return questionCorrect ? "correct" : "incorrect";
 }
 
-/** Text that accompanies the colour so feedback never relies on colour alone. */
+/** Text that accompanies the colour so feedback never relies on colour alone (selected rows only). */
 export const OPTION_FEEDBACK_TEXT: Record<OptionFeedbackState, string | null> = {
-  correct_selected: "Richtig – diese Antwort hast du ausgewählt.",
-  correct_missed: "Richtig – diese Antwort hast du nicht ausgewählt.",
-  incorrect_selected: "Falsch – diese Antwort hast du ausgewählt.",
+  correct: "Richtig – diese Antwort hast du ausgewählt.",
+  incorrect: "Falsch – diese Antwort hast du ausgewählt.",
   neutral: null,
 };
 
@@ -125,6 +127,7 @@ export type PortalFailureReason =
   | "session"
   | "locked"
   | "video_required"
+  | "playback_incomplete"
   | "incomplete"
   | "not_confirmed"
   | "invalid"

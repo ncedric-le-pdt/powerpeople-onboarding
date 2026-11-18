@@ -18,10 +18,10 @@ vi.mock("@/app/belehrungen/actions", () => ({
 }));
 // The real player needs a decodable video; the stage only cares about the facts it reports.
 vi.mock("@/components/belehrungen/video-player", () => ({
-  VideoPlayer: (props: { onStarted: () => void; onEnded: () => void }) => (
+  VideoPlayer: (props: { onStarted: (position: number) => void; onEnded: (position: number) => void }) => (
     <div>
-      <button onClick={props.onStarted}>sim-start</button>
-      <button onClick={props.onEnded}>sim-end</button>
+      <button onClick={() => props.onStarted(0)}>sim-start</button>
+      <button onClick={() => props.onEnded(540)}>sim-end</button>
     </div>
   ),
 }));
@@ -84,6 +84,29 @@ describe("TrainingStage: the questions wait for verified playback", () => {
     const video = screen.getByText("1. Video ansehen");
     const questions = screen.getByText("2. Fragen beantworten");
     expect(video.compareDocumentPosition(questions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("the end is reported together with the player's position, for the server's progress check", async () => {
+    questionsMock.mockResolvedValue({ ok: true, data: { questionFormat: "single_choice_3", questions: QUESTIONS } });
+    show(content());
+    fireEvent.click(screen.getByText("sim-end"));
+    await screen.findByText("2. Fragen beantworten");
+    expect(eventMock).toHaveBeenCalledWith("sicherheit", "started", 0);
+    expect(eventMock).toHaveBeenCalledWith("sicherheit", "ended", 540);
+  });
+
+  test("an end the server rejects as incomplete playback (e.g. after seeking to the end) reveals nothing and explains why", async () => {
+    eventMock.mockImplementation(async (_stage: string, event: string) =>
+      event === "ended" ? { ok: false, reason: "playback_incomplete" } : { ok: true, data: null },
+    );
+    show(content());
+    fireEvent.click(screen.getByText("sim-end"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("noch nicht vollständig angesehen");
+    expect(screen.getByRole("alert")).toHaveTextContent("Vorspulen zählt nicht");
+    expect(questionsMock).not.toHaveBeenCalled();
+    expect(screen.queryByText("2. Fragen beantworten")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Frage-Text/)).not.toBeInTheDocument();
   });
 
   test("if the server does not accept the end, nothing is revealed and the questions are never requested", async () => {

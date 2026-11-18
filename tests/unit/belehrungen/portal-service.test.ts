@@ -13,6 +13,7 @@ import {
   gradePortalStage,
   openPortalSession,
   openPortalStage,
+  recordPortalVideoEvent,
   submitPortal,
 } from "@/lib/belehrungen/portal-service";
 import { CONFIRMATION_TEXT_VERSION } from "@/lib/belehrungen/portal-types";
@@ -62,28 +63,41 @@ describe("gradePortalStage", () => {
     outcome: "graded",
     passed: false,
     questions: [
-      {
-        question_id: "q1",
-        correct: false,
-        options: [
-          { option_id: "a", is_correct: true, selected: true },
-          { option_id: "b", is_correct: true, selected: false },
-          { option_id: "c", is_correct: false, selected: true },
-          { option_id: "d", is_correct: false, selected: false },
-        ],
-      },
+      { question_id: "q1", correct: false, selected: ["c"] },
+      { question_id: "q2", correct: true, selected: ["x"] },
     ],
   };
 
-  test("maps every option to its feedback state", async () => {
+  test("returns only the correctness of each submitted selection and the overall result", async () => {
     rpcMock.mockResolvedValue({ data: graded, error: null });
-    const result = await gradePortalStage("h", "sicherheit", { q1: ["a", "c"] });
-    expect(result.ok && result.data.questions[0].options.map((o) => o.state)).toEqual([
-      "correct_selected",
-      "correct_missed",
-      "incorrect_selected",
-      "neutral",
-    ]);
+    const result = await gradePortalStage("h", "sicherheit", { q1: ["c"], q2: ["x"] });
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        passed: false,
+        questions: [
+          { questionId: "q1", correct: false, selected: ["c"] },
+          { questionId: "q2", correct: true, selected: ["x"] },
+        ],
+      },
+    });
+  });
+
+  test("anything beyond that whitelist is dropped before it can reach the browser", async () => {
+    rpcMock.mockResolvedValue({
+      data: {
+        outcome: "graded",
+        passed: false,
+        answer_key: ["b"],
+        questions: [{ question_id: "q1", correct: false, selected: ["c"], correct_option_id: "b", is_correct: true,
+          options: [{ option_id: "b", is_correct: true }] }],
+      },
+      error: null,
+    });
+    const result = await gradePortalStage("h", "sicherheit", { q1: ["c"] });
+    const text = JSON.stringify(result);
+    expect(text).not.toMatch(/answer_key|correct_option_id|is_correct|options|"b"/);
+    expect(result.ok && Object.keys(result.data.questions[0]).sort()).toEqual(["correct", "questionId", "selected"]);
   });
 
   test("closed failure reasons, and the selections are never logged", async () => {
@@ -163,5 +177,22 @@ describe("questions are requested only through the database", () => {
     await expect(getPortalStageQuestions("h", "sicherheit")).resolves.toEqual({ ok: false, reason: "video_required" });
     rpcMock.mockResolvedValue({ data: { outcome: "locked" }, error: null });
     await expect(getPortalStageQuestions("h", "folgebelehrung")).resolves.toEqual({ ok: false, reason: "locked" });
+  });
+});
+
+describe("recordPortalVideoEvent", () => {
+  test("passes the position of the player along and floors it to whole seconds", async () => {
+    rpcMock.mockResolvedValue({ data: { outcome: "ok" }, error: null });
+    await expect(recordPortalVideoEvent("h", "sicherheit", "ended", 539.9)).resolves.toEqual({ ok: true, data: null });
+    expect(rpcMock).toHaveBeenCalledWith("belehrung_portal_record_video_event", {
+      p_session_hash: "h", p_stage: "sicherheit", p_event: "ended", p_position_seconds: 539,
+    });
+  });
+
+  test("an end refused for incomplete playback is its own closed reason", async () => {
+    rpcMock.mockResolvedValue({ data: { outcome: "playback_incomplete" }, error: null });
+    await expect(recordPortalVideoEvent("h", "sicherheit", "ended", 540)).resolves.toEqual({
+      ok: false, reason: "playback_incomplete",
+    });
   });
 });

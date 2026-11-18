@@ -11,7 +11,6 @@ import {
   CONFIRMATION_CHECKBOX_LABEL,
   CONFIRMATION_DECLARATION,
   CONFIRMATION_TEXT_VERSION,
-  optionFeedbackState,
   type ActionResult,
   type GradeResult,
   type PortalFailureReason,
@@ -54,6 +53,7 @@ const OUTCOME_REASONS: Record<string, PortalFailureReason> = {
   not_available: "unavailable",
   submitted: "submitted",
   video_required: "video_required",
+  playback_incomplete: "playback_incomplete",
   invalid_input: "invalid",
   invalid_transition: "invalid",
   incomplete: "incomplete",
@@ -255,15 +255,11 @@ export async function gradePortalStage(
     ok: true,
     data: {
       passed: r.passed === true,
+      // Whitelisted field by field: nothing else the database might return reaches the browser.
       questions: (r.questions as Json[]).map((q) => ({
         questionId: q.question_id as string,
         correct: q.correct === true,
-        options: (q.options as Json[]).map((o) => ({
-          optionId: o.option_id as string,
-          isCorrect: o.is_correct === true,
-          selected: o.selected === true,
-          state: optionFeedbackState(o.is_correct === true, o.selected === true),
-        })),
+        selected: (q.selected as unknown[]).filter((id): id is string => typeof id === "string"),
       })),
     },
   };

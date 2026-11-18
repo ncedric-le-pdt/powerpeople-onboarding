@@ -6,6 +6,7 @@ import { clsx } from "clsx";
 import { Button } from "@/components/ui/button";
 import {
   OPTION_FEEDBACK_TEXT,
+  optionFeedbackState,
   optionLetter,
   type ActionResult,
   type GradeResult,
@@ -25,9 +26,8 @@ type QuestionnaireProps = {
 };
 
 const ROW_STYLE: Record<OptionFeedbackState, string> = {
-  correct_selected: "border-green-600 bg-green-100 text-green-950",
-  correct_missed: "border-green-600 bg-green-100 text-green-950",
-  incorrect_selected: "border-red-600 bg-red-100 text-red-950",
+  correct: "border-green-600 bg-green-100 text-green-950",
+  incorrect: "border-red-600 bg-red-100 text-red-950",
   neutral: "border-brand-border bg-white",
 };
 
@@ -45,12 +45,14 @@ const FAILURE_TEXT: Record<string, string> = {
  * sent. Selections live only in this component's memory: they are sent to
  * the server for grading and never stored.
  *
- * After an attempt the inputs are locked and the whole answer rows turn
- * green (every correct answer, also one that was not chosen) or red (a wrong
- * answer that was chosen); every coloured row also carries a text label, so
- * colour is never the only signal. A failed attempt offers "Erneut
- * versuchen", which clears all selections and all feedback; retries are
- * unlimited and never require replaying the video.
+ * Nothing is coloured while the employee chooses: selecting an option sends
+ * nothing and shows nothing. After an attempt the inputs are locked and the
+ * whole row of each SELECTED answer turns green (that question was right) or
+ * red (it was wrong), with a text label so colour is never the only signal.
+ * Unselected options always stay neutral, including the right answer of a
+ * wrongly answered question: the browser never receives the answer key. A
+ * failed attempt offers "Erneut versuchen", which clears all selections and
+ * all feedback; retries are unlimited and never require replaying the video.
  */
 export function Questionnaire({ questions, format, grade, onResult, onSessionLost }: QuestionnaireProps) {
   const single = format === "single_choice_3";
@@ -128,14 +130,16 @@ export function Questionnaire({ questions, format, grade, onResult, onSessionLos
                 : "Wähle alle richtigen Antworten aus. Es können mehrere richtig sein."}
             </p>
             {question.options.map((option) => {
-              const state = questionFeedback?.options.find((o) => o.optionId === option.id)?.state;
+              const state = questionFeedback
+                ? optionFeedbackState(questionFeedback.correct, questionFeedback.selected.includes(option.id))
+                : undefined;
               const statusText = state ? OPTION_FEEDBACK_TEXT[state] : null;
               const inputId = `${question.id}-${option.id}`;
               return (
                 <label
                   key={option.id}
                   htmlFor={inputId}
-                  data-feedback={state ?? undefined}
+                  data-feedback={state === "correct" || state === "incorrect" ? state : undefined}
                   className={clsx(
                     "flex items-start gap-3 rounded-lg border-2 p-3 text-sm sm:text-base",
                     graded ? "cursor-default" : "cursor-pointer",
@@ -157,7 +161,7 @@ export function Questionnaire({ questions, format, grade, onResult, onSessionLos
                     </span>
                     {statusText && (
                       <span className="flex items-center gap-1 text-sm font-semibold">
-                        {state === "incorrect_selected" ? (
+                        {state === "incorrect" ? (
                           <X aria-hidden="true" className="h-4 w-4" />
                         ) : (
                           <Check aria-hidden="true" className="h-4 w-4" />
