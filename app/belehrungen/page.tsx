@@ -53,7 +53,7 @@ export default async function BelehrungenLandingPage() {
                     ? "Bestanden"
                     : !stage.unlocked
                       ? "Wird freigeschaltet, sobald die Sicherheitsbelehrung bestanden ist."
-                      : "Video ansehen und fünf Fragen beantworten."}
+                      : "Video ansehen, danach drei Fragen beantworten."}
                 </span>
               </span>
             </li>
