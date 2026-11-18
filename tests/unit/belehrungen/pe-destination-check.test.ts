@@ -18,11 +18,18 @@ describe("zvoove PE destination check: read-only by construction", () => {
     expect(code).not.toMatch(/method:\s*["'](?!GET)/);
     expect(code).not.toMatch(/\b(POST|PUT|DELETE|PATCH)\b/);
     expect(code).not.toMatch(/FormData|\.upload|body:\s*JSON/);
-    expect(code.match(/\/temp-staffing-de\/[^`"'\s?]+/g)).toEqual([
+    expect([...new Set(code.match(/\/temp-staffing-de\/[^`"'\s?]+/g))]).toEqual([
       "/temp-staffing-de/v1/employees/${id}/contacts",
       "/temp-staffing-de/v1/candidates/${id}/contacts/overview",
       "/temp-staffing-de/v5/employees/${id}/documents",
     ]);
+  });
+
+  test("the document list is read page by page from the ZERO-based first page, with a cap", () => {
+    expect(SCRIPT).toContain("PageNumber=0&PageSize=40");
+    expect(SCRIPT).toContain("totalPages");
+    expect(SCRIPT).toContain("MAX_PAGES");
+    expect(SCRIPT).not.toContain("PageNumber=1&PageSize=50");
   });
 
   test("the key is read from the environment and never printed", () => {

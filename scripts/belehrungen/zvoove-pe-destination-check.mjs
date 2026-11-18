@@ -6,7 +6,8 @@
 //
 //   1. GET /temp-staffing-de/v1/employees/{id}/contacts
 //   2. GET /temp-staffing-de/v1/candidates/{id}/contacts/overview
-//   3. GET /temp-staffing-de/v5/employees/{id}/documents?PageNumber=1&PageSize=50
+//   3. GET /temp-staffing-de/v5/employees/{id}/documents?PageNumber=<0..>&PageSize=40   (PageNumber is ZERO-BASED:
+//      the default is page 0, and every page up to metadata.totalPages is read)
 //
 // The key is read from ZVOOVE_API_KEY (the same variable the application uses) and is never printed. The report
 // contains HTTP statuses, field names and types, counts, years, short codes and document-group names: no names,
@@ -65,7 +66,22 @@ const report = {};
   report["2 GET candidates/{id}/contacts/overview"] = r.failure ? { failure: r.failure } : summarizeCandidateOverview(r.status, r.body, id);
 }
 {
-  const r = await get(`/temp-staffing-de/v5/employees/${id}/documents?PageNumber=1&PageSize=50`);
-  report["3 GET v5/employees/{id}/documents"] = r.failure ? { failure: r.failure } : summarizeEmployeeDocuments(r.status, r.body, id);
+  // PageNumber is zero-based (documented default 0). Read page 0, then every further page the metadata announces.
+  const MAX_PAGES = 10;
+  const first = await get(`/temp-staffing-de/v5/employees/${id}/documents?PageNumber=0&PageSize=40`);
+  if (first.failure) {
+    report["3 GET v5/employees/{id}/documents"] = { failure: first.failure };
+  } else {
+    let combined = first.body;
+    let status = first.status;
+    const pages = Number(first.body?.metadata?.totalPages ?? 1);
+    for (let page = 1; status === 200 && page < Math.min(pages, MAX_PAGES); page += 1) {
+      const next = await get(`/temp-staffing-de/v5/employees/${id}/documents?PageNumber=${page}&PageSize=40`);
+      status = next.status;
+      if (next.status === 200 && Array.isArray(next.body?.data)) combined = { ...combined, data: [...combined.data, ...next.body.data] };
+    }
+    const summary = summarizeEmployeeDocuments(status, combined, id);
+    report["3 GET v5/employees/{id}/documents"] = { ...summary, pagesRead: Math.min(pages, MAX_PAGES), zeroBasedPaging: true };
+  }
 }
 console.log(JSON.stringify(report, null, 2));
