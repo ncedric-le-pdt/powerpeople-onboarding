@@ -55,6 +55,24 @@ export type PortalState = {
   stages: PortalStageProgress[];
 };
 
+/**
+ * How a released question set is answered. `single_choice_3` is the current
+ * format (three questions, options A/B/C, exactly one correct answer each).
+ * `legacy_five_multi` is the version-1 history: five questions where several
+ * options can be correct. A stage keeps the format of the set it pinned.
+ */
+export const QUESTION_FORMATS = ["single_choice_3", "legacy_five_multi"] as const;
+export type QuestionFormat = (typeof QUESTION_FORMATS)[number];
+
+export function isQuestionFormat(value: unknown): value is QuestionFormat {
+  return typeof value === "string" && (QUESTION_FORMATS as readonly string[]).includes(value);
+}
+
+/** Answer letter of a single-choice option by its 1-based position (A, B, C). */
+export function optionLetter(position: number): string {
+  return String.fromCharCode(64 + position);
+}
+
 export type PortalOption = { id: string; position: number; label: string };
 export type PortalQuestion = { id: string; position: number; prompt: string; options: PortalOption[] };
 
@@ -67,8 +85,13 @@ export type PortalStageContent = {
   passed: boolean;
   lastPositionSeconds: number;
   attemptCount: number;
+  questionFormat: QuestionFormat;
+  /** Empty until the database has recorded the end of playback. */
   questions: PortalQuestion[];
 };
+
+/** The questions of a stage whose playback has been recorded as ended. */
+export type StageQuestions = { questionFormat: QuestionFormat; questions: PortalQuestion[] };
 
 /** Per-option feedback after an attempt. */
 export type OptionFeedbackState =

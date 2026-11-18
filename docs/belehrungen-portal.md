@@ -5,15 +5,15 @@ Migration: `supabase/migrations/20261104090000_belehrungen_employee_portal.sql`
 
 ## What it does
 
-Invitation link -> session -> Sicherheitsbelehrung (video + 5 questions) ->
-Folgebelehrung Infektionsschutz (video + 5 questions) -> review -> final
+Invitation link -> session -> Sicherheitsbelehrung (video, then 3 questions) ->
+Folgebelehrung Infektionsschutz (video, then 3 questions) -> review -> final
 submission -> confirmation. No employee login.
 
 | Route | Purpose |
 |---|---|
 | `/belehrungen/start/<token>` | Interstitial. Same page for every token, no lookup. The button runs the Server Action that exchanges the token for a session. |
 | `/belehrungen` | Welcome, progress, Starten / Fortsetzen |
-| `/belehrungen/sicherheit`, `/belehrungen/folgebelehrung` | Video + questionnaire on one page |
+| `/belehrungen/sicherheit`, `/belehrungen/folgebelehrung` | Video first; the questionnaire appears below it once playback has ended |
 | `/belehrungen/pruefen` | Review, declaration + mandatory checkbox, "Verbindlich abschließen und absenden" |
 | `/belehrungen/abgeschlossen` | Confirmation (viewable until the session / link expires) |
 | `/belehrungen/ungueltig` | Neutral message for missing, expired, revoked or replaced access |
@@ -39,12 +39,20 @@ submission -> confirmation. No employee login.
   events, questionnaire) is locked until the first questionnaire is passed.
 - **Answers.** Questions are sent without correctness flags. `belehrung_options`
   (the answer key) and the sessions table are readable by no API role. A pass
-  needs exactly the complete set of correct options for all five questions.
-  After an attempt the response marks every correct option (including missed
-  ones) and every wrongly chosen option. Selections exist only inside the
-  call: only `attempt_count`, `last_attempt_at` and, on a pass, `passed_at`
-  are written. Do not enable `log_statement = all` on the database, it would
-  log RPC parameters.
+  needs the correct answer to every question: for the current content
+  (`single_choice_3`) exactly one of the options A/B/C per question, 3 of 3,
+  with unlimited retries. After an attempt the response marks the correct
+  option of every question (also when it was not chosen) and every wrongly
+  chosen option. Selections exist only inside the call: only `attempt_count`,
+  `last_attempt_at` and, on a pass, `passed_at` are written. Do not enable
+  `log_statement = all` on the database, it would log RPC parameters.
+- **Questions wait for verified playback.** The questions of a stage are not
+  part of any response until the database has recorded the end of playback
+  (`belehrung_cycle_stages.video_ended_at`): `belehrung_portal_open_stage`
+  returns an empty list before that, `belehrung_portal_get_questions` answers
+  `video_required`, and `belehrung_portal_grade` answers `video_required`. The
+  page requests the questions only after the server accepted the `ended`
+  event. The UI hiding the questionnaire is the friendly side of this.
 - **Playback.** `video_ended_at` means "the player reported that the end was
   reached after playback had been started". It is not proof of attention and
   is worded that way everywhere ("Video bis zum Ende abgespielt"). Pausing,
@@ -55,12 +63,54 @@ submission -> confirmation. No employee login.
 - `belehrung_videos`: one current (`released`) video per training; new
   versions retire the previous one. Content-addressed storage path.
 - `belehrung_question_sets` (+ questions, options): released sets are
-  immutable (triggers). A correction is a new version.
+  immutable (triggers). A correction is a new version. Each set has a
+  `format`: `single_choice_3` (current: three questions, options A/B/C, exactly
+  one correct) or `legacy_five_multi` (version 1 history: five questions, several
+  options can be correct). The release trigger checks the rules of the set's own
+  format; format and content hash cannot change after release.
 - A stage **pins** the video and question set when first opened; later
   releases never change what an in-progress employee is graded on.
 - `belehrung_submissions` (unique per cycle, immutable) stores both stages'
   video and question-set ids, playback-end and pass times, per-training renewal
   dates, and the exact confirmation text with its version.
+
+## Questionnaire content and release (BEL-P1)
+
+Migration: `supabase/migrations/20261118090000_belehrungen_three_question_sets.sql`.
+
+Reviewed content lives in `content/belehrungen/question-sets/<training>.v<version>.json`
+(three questions, three options each, exactly one `"correct": true`; the option
+order is the A/B/C order). Version 2 of both trainings is released by the
+migration through `belehrung_release_question_set`, which retires version 1.
+Version 1 (five questions, multi-select) stays in the database as retired
+history: stages that pinned it keep being graded against it, and submissions
+keep the ids of the exact sets they were graded on.
+
+Releasing a new version (a correction or new wording) is a new file plus either
+a migration that calls the RPC or the operator script, against the server's
+loopback gateway:
+
+```bash
+# dry run: validates the file, prints a summary, sends nothing
+node scripts/belehrungen/release-question-set.mjs --file content/belehrungen/question-sets/sicherheit.v3.json
+# after review and approval:
+node scripts/belehrungen/release-question-set.mjs --file content/belehrungen/question-sets/sicherheit.v3.json --execute
+```
+
+The RPC validates again, then retires the current set, inserts and releases the
+new one in one transaction. It is idempotent: the same version with the same
+content answers `unchanged` and writes nothing, so re-running a release is
+safe. The same version with other content, the same content under another
+version (`P0007`) and a version that is not newer than every existing one
+(`P0008`) are refused. An in-progress employee stays on the set their stage
+pinned; only stages opened afterwards pick up the new version.
+
+The answer key in the content files is the same key the database holds; the
+tests compare file, migration and database so they cannot drift apart.
+
+The training videos are **not** part of this change: registering and uploading
+them (`register-video.mjs`) still needs its own approval, and until both videos
+are registered the stages answer "not available".
 
 ## Final confirmation (PROVISIONAL)
 

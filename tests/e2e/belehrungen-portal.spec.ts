@@ -53,16 +53,29 @@ async function seedEmployee(serviceClient: SupabaseClient, dbPool: Pool, tracker
   return { token, applicantId, tokenId };
 }
 
-/** label -> isCorrect for one training, straight from the database. */
-async function answerKey(dbPool: Pool, training: string) {
+type Option = { label: string; is_correct: boolean; question: number; position: number };
+
+/** Every option of the current set of one training with its answer flag, straight from the database. */
+async function answerKey(dbPool: Pool, training: string): Promise<Option[]> {
   const { rows } = await dbPool.query(
-    `select o.label, o.is_correct from public.belehrung_question_sets s
+    `select o.label, o.is_correct, q.position as question, o.position
+     from public.belehrung_question_sets s
      join public.belehrung_questions q on q.set_id = s.id join public.belehrung_options o on o.question_id = q.id
      where s.training = $1 and s.status = 'released' order by q.position, o.position`,
     [training],
   );
-  return rows as { label: string; is_correct: boolean }[];
+  return rows as Option[];
 }
+
+const rightOnes = (key: Option[]) => key.filter((o) => o.is_correct);
+const wrongOne = (key: Option[], question: number) => key.find((o) => o.question === question && !o.is_correct)!;
+const rowOf = (page: Page, option: Option) =>
+  page.locator("label", { hasText: option.label.replace(/\s+/g, " ") }).first();
+const colors = (row: ReturnType<typeof rowOf>) =>
+  row.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { background: style.backgroundColor, color: style.color };
+  });
 
 async function playToTheEnd(page: Page) {
   await expect(page.locator("video")).toHaveCount(1);
@@ -73,14 +86,15 @@ async function playToTheEnd(page: Page) {
   await expect(page.getByText("Das Video wurde bis zum Ende abgespielt.")).toBeVisible();
 }
 
-async function answer(page: Page, key: { label: string; is_correct: boolean }[], pick: (o: { label: string; is_correct: boolean }) => boolean) {
-  for (const option of key) {
-    // After an attempt a row's label also carries its feedback text, so match the option text as a prefix.
-    const box = page
-      .locator("label", { hasText: new RegExp(`^${option.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) })
-      .getByRole("checkbox");
-    if (pick(option) !== (await box.isChecked())) await box.click();
-  }
+/** Chooses the given options (one per question); a radio group allows exactly one choice per question. */
+async function choose(page: Page, options: Option[]) {
+  for (const option of options) await rowOf(page, option).getByRole("radio").check();
+}
+
+/** The session hash the database sees for the portal cookie (SHA-256 of the cookie value). */
+async function sessionHash(page: Page) {
+  const cookie = (await page.context().cookies()).find((c) => c.name === "pp_belehrungen_session")!;
+  return sha(cookie.value);
 }
 
 test.describe("Employee Belehrungen portal", () => {
@@ -156,39 +170,118 @@ test.describe("Employee Belehrungen portal", () => {
     await page.goto("/belehrungen/folgebelehrung");
     await expect(page).toHaveURL(/\/belehrungen\/sicherheit$/);
 
-    // 3) Sicherheitsbelehrung: the questionnaire waits for the video, wrong answers turn red, correct ones green.
+    // 3) Sicherheitsbelehrung: video first, the questions do not exist before playback has ended.
     const key1 = await answerKey(dbPool, "sicherheit");
-    const submit = page.getByRole("button", { name: "Antworten prüfen" });
-    await answer(page, key1, (o) => o.is_correct);
-    await expect(submit).toBeDisabled();
-    await playToTheEnd(page);
-    await expect(submit).toBeEnabled();
+    expect(key1).toHaveLength(9);
+    await expect(page.getByText("1. Video ansehen")).toBeVisible();
+    await expect(page.getByText("2. Fragen beantworten")).toHaveCount(0);
+    await expect(page.getByRole("radio")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Antworten prüfen" })).toHaveCount(0);
+    expect(await page.content()).not.toContain("Was tust du im Notfall?");
 
-    await answer(page, key1, (o) => !o.is_correct); // everything wrong
+    // The database refuses the same thing when asked directly (no UI involved).
+    const hash = await sessionHash(page);
+    const early = await serviceClient.rpc("belehrung_portal_get_questions", { p_session_hash: hash, p_stage: "sicherheit" });
+    expect(early.data).toEqual({ outcome: "video_required" });
+    const earlyGrade = await serviceClient.rpc("belehrung_portal_grade", {
+      p_session_hash: hash,
+      p_stage: "sicherheit",
+      p_answers: {},
+    });
+    expect(earlyGrade.data).toEqual({ outcome: "video_required" });
+
+    await playToTheEnd(page);
+
+    // Exactly three questions with A/B/C options appear below the video.
+    await expect(page.getByText("2. Fragen beantworten")).toBeVisible();
+    await expect(page.getByRole("group")).toHaveCount(3);
+    await expect(page.getByRole("radio")).toHaveCount(9);
+    await expect(page.getByText("Frage 1 von 3: Was tust du im Notfall?")).toBeVisible();
+    for (const letter of ["A)", "B)", "C)"]) await expect(page.getByText(letter, { exact: true })).toHaveCount(3);
+    const videoBox = (await page.locator("video").boundingBox())!;
+    const firstQuestionBox = (await page.getByText("Frage 1 von 3").boundingBox())!;
+    expect(firstQuestionBox.y).toBeGreaterThan(videoBox.y + videoBox.height);
+
+    // A reload keeps them (the database now delivers them with the stage).
+    await page.reload();
+    await expect(page.getByRole("radio")).toHaveCount(9);
+
+    // Every question must be answered: one answer is not enough.
+    const submit = page.getByRole("button", { name: "Antworten prüfen" });
+    await expect(submit).toBeDisabled();
+    await choose(page, rightOnes(key1).slice(0, 1));
+    await expect(submit).toBeDisabled();
+    await choose(page, rightOnes(key1).slice(1, 2));
+    await expect(submit).toBeDisabled();
+
+    // 2/3: question 3 wrong. Full row red for the wrong pick, full row green for the right answer.
+    await choose(page, [wrongOne(key1, 3)]);
     await submit.click();
-    const wrong = key1.find((o) => !o.is_correct)!;
-    const wrongRow = page.locator("label", { hasText: wrong.label }).first();
+    const wrong3 = wrongOne(key1, 3);
+    const right3 = rightOnes(key1)[2];
+    const wrongRow = rowOf(page, wrong3);
+    const rightRow = rowOf(page, right3);
     await expect(wrongRow).toHaveAttribute("data-feedback", "incorrect_selected");
     await expect(wrongRow).toContainText("Falsch – diese Antwort hast du ausgewählt.");
-    const missed = key1.find((o) => o.is_correct)!;
-    const missedRow = page.locator("label", { hasText: missed.label }).first();
-    await expect(missedRow).toHaveAttribute("data-feedback", "correct_missed");
-    await expect(missedRow).toContainText("Richtig – diese Antwort hast du nicht ausgewählt.");
-    await expect(page.getByRole("status").filter({ hasText: "Nicht bestanden" })).toBeVisible();
-    const bg = await wrongRow.evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(bg).not.toBe("rgb(255, 255, 255)");
+    await expect(rightRow).toHaveAttribute("data-feedback", "correct_missed");
+    await expect(rightRow).toContainText("Richtig – diese Antwort hast du nicht ausgewählt.");
+    const red = await colors(wrongRow);
+    const green = await colors(rightRow);
+    expect(red.background).not.toBe(green.background);
+    expect(red.background).not.toBe("rgb(255, 255, 255)");
+    expect(green.background).not.toBe("rgb(255, 255, 255)");
+    expect(red.color).not.toBe(green.color); // the text colour changes with the background
+    // The first two questions were right and are green too.
+    await expect(rowOf(page, rightOnes(key1)[0])).toHaveAttribute("data-feedback", "correct_selected");
+    await expect(rowOf(page, rightOnes(key1)[1])).toHaveAttribute("data-feedback", "correct_selected");
+    await expect(page.getByRole("status").filter({ hasText: "Nicht bestanden" })).toContainText("Frage 3");
+    await expect(page.getByText("bestanden. Dein Fortschritt")).toHaveCount(0);
 
-    // Retry without replaying the video.
-    await answer(page, key1, (o) => o.is_correct);
-    await submit.click();
+    // „Erneut versuchen“: selections and feedback are reset, the video is not needed again.
+    await expect(submit).toHaveCount(0);
+    await page.getByRole("button", { name: "Erneut versuchen" }).click();
+    await expect(page.locator("[data-feedback]")).toHaveCount(0);
+    for (const radio of await page.getByRole("radio").all()) await expect(radio).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "Antworten prüfen" })).toBeDisabled();
+
+    // Retries are unlimited: everything wrong, then everything right.
+    await choose(page, [1, 2, 3].map((n) => wrongOne(key1, n)));
+    await page.getByRole("button", { name: "Antworten prüfen" }).click();
+    await expect(page.locator('[data-feedback="incorrect_selected"]')).toHaveCount(3);
+    await expect(page.getByRole("status").filter({ hasText: "Nicht bestanden" })).toContainText("Frage 1, 2, 3");
+    await page.getByRole("button", { name: "Erneut versuchen" }).click();
+
+    await choose(page, rightOnes(key1));
+    await page.getByRole("button", { name: "Antworten prüfen" }).click();
+    await expect(page.locator('[data-feedback="correct_selected"]')).toHaveCount(3);
+    await expect(page.getByRole("button", { name: "Erneut versuchen" })).toHaveCount(0);
     await expect(page.getByText("Sicherheitsbelehrung bestanden")).toBeVisible();
+    const attempts = await dbPool.query(
+      `select attempt_count from public.belehrung_cycle_stages where cycle_id = (select id from public.belehrung_cycles where applicant_id = $1) and stage = 'sicherheit'`,
+      [seed.applicantId],
+    );
+    expect(attempts.rows[0].attempt_count).toBe(3);
+
+    // The final confirmation is still locked while the Folgebelehrung is open.
+    await page.goto("/belehrungen/pruefen");
+    await expect(page.getByRole("button", { name: "Verbindlich abschließen und absenden" })).toBeDisabled();
+    const tooEarly = await serviceClient.rpc("belehrung_portal_submit", {
+      p_session_hash: hash,
+      p_confirmed: true,
+      p_confirmation_text_version: "e2e",
+      p_confirmation_text: "x",
+    });
+    expect(tooEarly.data).toEqual({ outcome: "incomplete" });
+    await page.goto("/belehrungen/sicherheit");
     await page.getByRole("link", { name: "Weiter zur Folgebelehrung" }).click();
 
-    // 4) Folgebelehrung.
+    // 4) Folgebelehrung: same rules, 3/3 passes at once.
     await expect(page).toHaveURL(/\/belehrungen\/folgebelehrung$/);
     const key2 = await answerKey(dbPool, "folgebelehrung");
+    await expect(page.getByRole("radio")).toHaveCount(0);
     await playToTheEnd(page);
-    await answer(page, key2, (o) => o.is_correct);
+    await expect(page.getByRole("radio")).toHaveCount(9);
+    await choose(page, rightOnes(key2));
     await page.getByRole("button", { name: "Antworten prüfen" }).click();
     await expect(page.getByText("Folgebelehrung Infektionsschutz bestanden")).toBeVisible();
     await page.getByRole("link", { name: "Weiter zur Prüfung" }).click();
@@ -215,13 +308,34 @@ test.describe("Employee Belehrungen portal", () => {
     await expect(page).toHaveURL(/\/belehrungen\/abgeschlossen$/);
   });
 
+  test("a stage that pinned the historical five-question set still works with checkboxes", async ({ page, serviceClient, dbPool, tracker }) => {
+    const seed = await seedEmployee(serviceClient, dbPool, tracker);
+    await dbPool.query(
+      `insert into public.belehrung_cycle_stages (cycle_id, stage, video_id, question_set_id)
+       select c.id, 'sicherheit', v.id, (select id from public.belehrung_question_sets where training = 'sicherheit' and version = 1)
+       from public.belehrung_cycles c, public.belehrung_videos v
+       where c.applicant_id = $1 and v.training = 'sicherheit' and v.status = 'released'`,
+      [seed.applicantId],
+    );
+    await page.goto(`/belehrungen/start/${seed.token}`);
+    await page.getByRole("button", { name: "Belehrungen öffnen" }).click();
+    await expect(page).toHaveURL(/\/belehrungen$/); // the session cookie is set once the landing page shows
+    await page.goto("/belehrungen/sicherheit");
+    await expect(page.getByRole("checkbox")).toHaveCount(0); // still hidden before playback
+    await playToTheEnd(page);
+    await expect(page.getByRole("group")).toHaveCount(5);
+    await expect(page.getByRole("checkbox")).toHaveCount(15);
+    await expect(page.getByText("Es können mehrere richtig sein.").first()).toBeVisible();
+    await expect(page.getByRole("radio")).toHaveCount(0);
+  });
+
   test("progress is saved server-side and resumes from the last incomplete stage in a new browser session", async ({ page, browser, serviceClient, dbPool, tracker }) => {
     const seed = await seedEmployee(serviceClient, dbPool, tracker);
     await page.goto(`/belehrungen/start/${seed.token}`);
     await page.getByRole("button", { name: "Belehrungen öffnen" }).click();
     await page.getByRole("link", { name: "Starten" }).click();
     await playToTheEnd(page);
-    await answer(page, await answerKey(dbPool, "sicherheit"), (o) => o.is_correct);
+    await choose(page, rightOnes(await answerKey(dbPool, "sicherheit")));
     await page.getByRole("button", { name: "Antworten prüfen" }).click();
     await expect(page.getByText("Sicherheitsbelehrung bestanden")).toBeVisible();
 

@@ -9,8 +9,10 @@ vi.mock("@/lib/supabase/admin", () => ({
 import {
   createPortalVideoUrls,
   getPortalState,
+  getPortalStageQuestions,
   gradePortalStage,
   openPortalSession,
+  openPortalStage,
   submitPortal,
 } from "@/lib/belehrungen/portal-service";
 import { CONFIRMATION_TEXT_VERSION } from "@/lib/belehrungen/portal-types";
@@ -121,5 +123,45 @@ describe("submitPortal", () => {
     const args = rpcMock.mock.calls[0][1];
     expect(args).toMatchObject({ p_confirmed: true, p_confirmation_text_version: CONFIRMATION_TEXT_VERSION });
     expect(args.p_confirmation_text).toContain("Ich bestätige die oben genannten Angaben.");
+  });
+});
+
+describe("questions are requested only through the database", () => {
+  const question = {
+    id: "q1", position: 1, prompt: "Frage?",
+    options: [{ id: "o1", position: 1, label: "A" }, { id: "o2", position: 2, label: "B" }, { id: "o3", position: 3, label: "C" }],
+  };
+
+  test("openPortalStage returns the format and an empty list before the end of playback", async () => {
+    rpcMock.mockResolvedValue({
+      data: { outcome: "ok", duration_seconds: 540, has_subtitles: false, video_started: true, video_ended: false, passed: false,
+        last_position_seconds: 3, attempt_count: 0, question_format: "single_choice_3", questions: [] },
+      error: null,
+    });
+    const result = await openPortalStage("h", "sicherheit");
+    expect(result.ok && result.content).toMatchObject({ videoEnded: false, questionFormat: "single_choice_3", questions: [] });
+  });
+
+  test("an unknown or missing format falls back to the legacy multi-select behaviour", async () => {
+    rpcMock.mockResolvedValue({
+      data: { outcome: "ok", duration_seconds: 1, video_ended: true, question_format: "weird", questions: [question] },
+      error: null,
+    });
+    const result = await openPortalStage("h", "sicherheit");
+    expect(result.ok && result.content.questionFormat).toBe("legacy_five_multi");
+  });
+
+  test("getPortalStageQuestions maps the questions and passes only the session hash and the stage", async () => {
+    rpcMock.mockResolvedValue({ data: { outcome: "ok", question_format: "single_choice_3", questions: [question] }, error: null });
+    const result = await getPortalStageQuestions("h", "folgebelehrung");
+    expect(rpcMock).toHaveBeenCalledWith("belehrung_portal_get_questions", { p_session_hash: "h", p_stage: "folgebelehrung" });
+    expect(result).toEqual({ ok: true, data: { questionFormat: "single_choice_3", questions: [question] } });
+  });
+
+  test("before the end of playback the database refusal becomes video_required", async () => {
+    rpcMock.mockResolvedValue({ data: { outcome: "video_required" }, error: null });
+    await expect(getPortalStageQuestions("h", "sicherheit")).resolves.toEqual({ ok: false, reason: "video_required" });
+    rpcMock.mockResolvedValue({ data: { outcome: "locked" }, error: null });
+    await expect(getPortalStageQuestions("h", "folgebelehrung")).resolves.toEqual({ ok: false, reason: "locked" });
   });
 });

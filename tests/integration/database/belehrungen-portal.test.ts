@@ -190,8 +190,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
       p_confirmation_text: "Erklärung\nBestätigung",
     });
 
-  /** Answer key straight from the database: [questionId, correct option ids, all option ids]. */
-  async function answerKey(stage: string) {
+  /**
+   * Answer key straight from the database: [questionId, correct option ids, all option ids].
+   * Without a set id: the currently released set of the training.
+   */
+  async function answerKey(stage: string, setId?: string) {
     const { rows } = await dbPool.query(
       `select q.id as qid, q.position,
               array_agg(o.id order by o.position) filter (where o.is_correct) as correct,
@@ -199,9 +202,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
        from public.belehrung_question_sets s
        join public.belehrung_questions q on q.set_id = s.id
        join public.belehrung_options o on o.question_id = q.id
-       where s.training = $1 and s.status = 'released'
+       where ${setId ? "s.id = $2" : "s.status = 'released'"} and s.training = $1
        group by q.id, q.position order by q.position`,
-      [stage],
+      setId ? [stage, setId] : [stage],
     );
     return rows.map((r) => ({
       qid: r.qid as string,
@@ -210,9 +213,30 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
     }));
   }
 
-  async function correctAnswers(stage: string) {
-    return Object.fromEntries((await answerKey(stage)).map((q) => [q.qid, q.correct]));
+  async function correctAnswers(stage: string, setId?: string) {
+    return Object.fromEntries((await answerKey(stage, setId)).map((q) => [q.qid, q.correct]));
   }
+
+  /** The version-1 (five questions, multi-select) set of a training: retired history since BEL-P1. */
+  async function legacySetId(stage: string) {
+    const { rows } = await dbPool.query(
+      `select id from public.belehrung_question_sets where training = $1 and format = 'legacy_five_multi' and version = 1`,
+      [stage],
+    );
+    return rows[0].id as string;
+  }
+
+  /** Pins a stage to the legacy set, exactly as a stage opened before BEL-P1 looks. */
+  async function pinLegacy(cycle: string, stage: string) {
+    await dbPool.query(
+      `insert into public.belehrung_cycle_stages (cycle_id, stage, video_id, question_set_id)
+       select $1, $2, v.id, $3 from public.belehrung_videos v where v.training = $2 and v.status = 'released'`,
+      [cycle, stage, await legacySetId(stage)],
+    );
+  }
+
+  const questionsOf = (session: string, stage: string) =>
+    rpc("belehrung_portal_get_questions", { p_session_hash: session, p_stage: stage });
 
   async function watch(session: string, stage: string) {
     await openStage(session, stage);
@@ -230,6 +254,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
     test("anon cannot call any portal RPC; no API role can read the answer key, questions or sessions", async () => {
       for (const [fn, args] of [
         ["belehrung_portal_get_state", { p_session_hash: "x" }],
+        ["belehrung_portal_get_questions", { p_session_hash: "x", p_stage: "sicherheit" }],
+        ["belehrung_release_question_set", { p_training: "sicherheit", p_version: 9, p_format: "single_choice_3", p_questions: [] }],
         ["belehrung_portal_grade", { p_session_hash: "x", p_stage: "sicherheit", p_answers: {} }],
         ["belehrung_register_video", { p_training: "sicherheit", p_storage_path: "x", p_sha256: "x", p_byte_size: 1, p_duration_seconds: 1 }],
       ] as const) {
@@ -249,6 +275,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
     test("internal helpers are not callable", async () => {
       const { error } = await client.rpc("internal_belehrung_resolve_session", { p_session_hash: "x" });
       expect(error?.code).toBe("42501");
+      const questions = await client.rpc("internal_belehrung_stage_questions", { p_set_id: randomUUID() });
+      expect(questions.error?.code).toBe("42501");
     });
   });
 
@@ -324,6 +352,18 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
       expect((await openStage(e.session, "folgebelehrung")).outcome).toBe("ok");
     });
 
+    test("stage 2 stays locked while stage 1 is merely attempted: video watched and a failed attempt are not a pass", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+      const key = await answerKey("sicherheit");
+      const right = await correctAnswers("sicherheit");
+      await grade(e.session, "sicherheit", { ...right, [key[0].qid]: [key[0].all.find((id) => !key[0].correct.includes(id))!] });
+      expect((await openStage(e.session, "folgebelehrung")).outcome).toBe("locked");
+      expect((await questionsOf(e.session, "folgebelehrung")).outcome).toBe("locked");
+      expect((await rpc("belehrung_portal_video_access", { p_session_hash: e.session, p_stage: "folgebelehrung" })).outcome).toBe("locked");
+      expect((await state(e.session)).stages[1].unlocked).toBe(false);
+    });
+
     test("progress events are validated: no end without a start, the first start moves the cycle to Noch offen", async () => {
       const e = await invitedEmployee();
       await openStage(e.session, "sicherheit");
@@ -380,14 +420,248 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
     });
   });
 
-  describe("server-side grading", () => {
-    test("the questions never carry a correctness flag", async () => {
+  describe("questions are revealed only after verified playback", () => {
+    test("before the end of playback no RPC returns a question, an option or an answer key", async () => {
       const e = await invitedEmployee();
-      const opened = await openStage(e.session, "sicherheit");
-      expect(opened.questions).toHaveLength(5);
-      const text = JSON.stringify(opened);
-      expect(text).not.toMatch(/is_correct|correct/i);
-      for (const q of opened.questions) expect(Object.keys(q).sort()).toEqual(["id", "options", "position", "prompt"]);
+
+      // Stage opened, video not started.
+      let opened = await openStage(e.session, "sicherheit");
+      expect(opened).toMatchObject({ outcome: "ok", video_started: false, video_ended: false, question_format: "single_choice_3", questions: [] });
+      expect(await questionsOf(e.session, "sicherheit")).toEqual({ outcome: "video_required" });
+
+      // Started but not ended.
+      await event(e.session, "sicherheit", "started");
+      await event(e.session, "sicherheit", "position", 120);
+      opened = await openStage(e.session, "sicherheit");
+      expect(opened).toMatchObject({ video_started: true, video_ended: false, questions: [] });
+      expect(await questionsOf(e.session, "sicherheit")).toEqual({ outcome: "video_required" });
+
+      // Nothing that was returned so far mentions any question or option text or id.
+      const key = await answerKey("sicherheit");
+      const everything = JSON.stringify([opened, await state(e.session), await questionsOf(e.session, "sicherheit")]);
+      for (const q of key) {
+        expect(everything).not.toContain(q.qid);
+        for (const id of q.all) expect(everything).not.toContain(id);
+      }
+      expect(everything).not.toMatch(/Notfall|is_correct/);
+    });
+
+    test("a stage that was never opened has nothing to reveal", async () => {
+      const e = await invitedEmployee();
+      expect((await questionsOf(e.session, "sicherheit")).outcome).toBe("not_available");
+    });
+
+    test("bypass attempts are refused: no ended without a start, no grading, no questions, no skipping the order", async () => {
+      const e = await invitedEmployee();
+      await openStage(e.session, "sicherheit");
+      expect((await event(e.session, "sicherheit", "ended")).outcome).toBe("invalid_transition");
+      expect((await questionsOf(e.session, "sicherheit")).outcome).toBe("video_required");
+      expect((await grade(e.session, "sicherheit", await correctAnswers("sicherheit"))).outcome).toBe("video_required");
+
+      await event(e.session, "sicherheit", "started");
+      expect((await questionsOf(e.session, "sicherheit")).outcome).toBe("video_required");
+      expect((await grade(e.session, "sicherheit", await correctAnswers("sicherheit"))).outcome).toBe("video_required");
+      expect((await state(e.session)).stages[0].passed).toBe(false);
+
+      // The second stage cannot be used as a side door either.
+      expect((await questionsOf(e.session, "folgebelehrung")).outcome).toBe("locked");
+      expect((await event(e.session, "folgebelehrung", "ended")).outcome).toBe("locked");
+      expect((await grade(e.session, "folgebelehrung", await correctAnswers("folgebelehrung"))).outcome).toBe("locked");
+      expect((await questionsOf("0".repeat(64), "sicherheit")).outcome).toBe("invalid_session");
+      expect((await questionsOf(e.session, "bogus")).outcome).toBe("invalid_session");
+    });
+
+    test("another employee's recorded playback never reveals the questions to this session", async () => {
+      const a = await invitedEmployee();
+      const b = await invitedEmployee();
+      await watch(a.session, "sicherheit");
+      expect((await questionsOf(a.session, "sicherheit")).outcome).toBe("ok");
+      await openStage(b.session, "sicherheit");
+      expect((await questionsOf(b.session, "sicherheit")).outcome).toBe("video_required");
+    });
+
+    test("after the end: exactly three questions with three options each, no correctness information", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+
+      const revealed = await questionsOf(e.session, "sicherheit");
+      expect(revealed.outcome).toBe("ok");
+      expect(revealed.question_format).toBe("single_choice_3");
+      expect(revealed.questions).toHaveLength(3);
+      expect(revealed.questions.map((q: Json) => q.position)).toEqual([1, 2, 3]);
+      for (const q of revealed.questions) {
+        expect(Object.keys(q).sort()).toEqual(["id", "options", "position", "prompt"]);
+        expect(q.options).toHaveLength(3);
+        expect(q.options.map((o: Json) => o.position)).toEqual([1, 2, 3]);
+        for (const o of q.options) expect(Object.keys(o).sort()).toEqual(["id", "label", "position"]);
+      }
+      expect(JSON.stringify(revealed)).not.toMatch(/is_correct|correct/i);
+
+      // The stage payload delivers the same questions once the end is recorded (page reload).
+      const reopened = await openStage(e.session, "sicherheit");
+      expect(reopened.video_ended).toBe(true);
+      expect(reopened.questions).toEqual(revealed.questions);
+      expect(JSON.stringify(reopened)).not.toMatch(/is_correct|correct/i);
+    });
+
+    test("the approved texts and answer letters are what the database serves", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+      const questions = (await questionsOf(e.session, "sicherheit")).questions as Json[];
+      expect(questions.map((q) => q.prompt)).toEqual([
+        "Was tust du im Notfall?",
+        "Wen informierst du sofort nach einem Arbeitsunfall oder Beinaheunfall?",
+        "Du beginnst einen neuen Einsatz beim Kunden. Was ist richtig?",
+      ]);
+      const key = await answerKey("sicherheit");
+      const letters = key.map((q) => "ABC"[q.all.indexOf(q.correct[0])]);
+      expect(letters).toEqual(["B", "C", "A"]);
+
+      const f = await invitedEmployee();
+      await pass(f.session, "sicherheit");
+      await watch(f.session, "folgebelehrung");
+      const folge = (await questionsOf(f.session, "folgebelehrung")).questions as Json[];
+      expect(folge.map((q) => q.prompt)).toEqual([
+        "Für wen gilt diese Belehrung?",
+        "Welche Hygieneregel gilt bei der Arbeit mit Lebensmitteln?",
+        "Du bemerkst eine gerötete, nässende Wunde an der Hand. Was tust du?",
+      ]);
+      expect((await answerKey("folgebelehrung")).map((q) => "ABC"[q.all.indexOf(q.correct[0])])).toEqual(["B", "A", "C"]);
+    });
+
+    test("the questions are no longer available once the cycle is submitted", async () => {
+      const e = await invitedEmployee();
+      await pass(e.session, "sicherheit");
+      await pass(e.session, "folgebelehrung");
+      expect((await submit(e.session)).outcome).toBe("submitted");
+      expect((await questionsOf(e.session, "sicherheit")).outcome).toBe("submitted");
+    });
+  });
+
+  describe("server-side grading", () => {
+    test("every answer is one of three options and exactly one is right: 3/3 passes, 2/3 and 0/3 fail", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+      const key = await answerKey("sicherheit");
+      const right = await correctAnswers("sicherheit");
+      expect(key.every((q) => q.all.length === 3 && q.correct.length === 1)).toBe(true);
+      const wrongFor = (i: number) => [key[i].all.find((id) => !key[i].correct.includes(id))!];
+
+      for (const [name, answers, wrongQuestions] of [
+        ["one wrong (2/3)", { ...right, [key[0].qid]: wrongFor(0) }, [1]],
+        ["last one wrong (2/3)", { ...right, [key[2].qid]: wrongFor(2) }, [3]],
+        ["two wrong (1/3)", { ...right, [key[0].qid]: wrongFor(0), [key[1].qid]: wrongFor(1) }, [1, 2]],
+        ["all wrong (0/3)", Object.fromEntries(key.map((q, i) => [q.qid, wrongFor(i)])), [1, 2, 3]],
+      ] as const) {
+        const result = await grade(e.session, "sicherheit", answers as Record<string, string[]>);
+        expect(result.outcome, name).toBe("graded");
+        expect(result.passed, name).toBe(false);
+        expect(
+          result.questions.map((q: Json, i: number) => (q.correct ? 0 : i + 1)).filter(Boolean),
+          name,
+        ).toEqual(wrongQuestions);
+        expect((await state(e.session)).stages[0].passed, name).toBe(false);
+        expect(await dbPool.query(`select passed_at from public.belehrung_cycle_stages where cycle_id = $1 and stage = 'sicherheit'`, [e.cycle]).then((r) => r.rows[0].passed_at), name).toBeNull();
+      }
+
+      const ok = await grade(e.session, "sicherheit", right);
+      expect(ok.passed).toBe(true);
+      expect(ok.questions.every((q: Json) => q.correct)).toBe(true);
+      expect((await state(e.session)).stages[0].passed).toBe(true);
+    });
+
+    test("retries are unlimited and need no new playback: five failures, then a pass", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+      const key = await answerKey("sicherheit");
+      const right = await correctAnswers("sicherheit");
+      const wrong = { ...right, [key[1].qid]: [key[1].all.find((id) => !key[1].correct.includes(id))!] };
+
+      for (let i = 1; i <= 5; i++) {
+        expect((await grade(e.session, "sicherheit", wrong)).passed).toBe(false);
+        const stage = (await dbPool.query(`select attempt_count, video_ended_at, passed_at from public.belehrung_cycle_stages where cycle_id = $1 and stage = 'sicherheit'`, [e.cycle])).rows[0];
+        expect(stage.attempt_count).toBe(i);
+        expect(stage.video_ended_at).not.toBeNull();
+        expect(stage.passed_at).toBeNull();
+        // The questions stay available between attempts.
+        expect((await questionsOf(e.session, "sicherheit")).questions).toHaveLength(3);
+      }
+      expect((await grade(e.session, "sicherheit", right)).passed).toBe(true);
+      expect((await dbPool.query(`select attempt_count from public.belehrung_cycle_stages where cycle_id = $1 and stage = 'sicherheit'`, [e.cycle])).rows[0].attempt_count).toBe(6);
+    });
+
+    test("an answer set that is not complete is rejected and never counted as an attempt", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+      const key = await answerKey("sicherheit");
+      const right = await correctAnswers("sicherheit");
+      const rest = (omit: number) => Object.fromEntries(Object.entries(right).filter((_, i) => i !== omit));
+
+      expect((await grade(e.session, "sicherheit", rest(0))).outcome).toBe("incomplete"); // question 1 missing
+      expect((await grade(e.session, "sicherheit", rest(2))).outcome).toBe("incomplete"); // question 3 missing
+      expect((await grade(e.session, "sicherheit", { [key[0].qid]: right[key[0].qid] })).outcome).toBe("incomplete"); // only one answered
+      expect((await grade(e.session, "sicherheit", {})).outcome).toBe("incomplete");
+      expect((await grade(e.session, "sicherheit", { ...right, [key[1].qid]: [] })).outcome).toBe("incomplete"); // empty selection
+      const { rows } = await dbPool.query(`select attempt_count from public.belehrung_cycle_stages where cycle_id = $1`, [e.cycle]);
+      expect(rows[0].attempt_count).toBe(0);
+    });
+
+    test("a single-choice question takes exactly one option: two options, a foreign option or an unknown question are invalid", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+      const key = await answerKey("sicherheit");
+      const right = await correctAnswers("sicherheit");
+      const other = await answerKey("folgebelehrung");
+
+      const bad: Array<[string, unknown]> = [
+        ["two options", { ...right, [key[0].qid]: [key[0].all[0], key[0].all[1]] }],
+        ["all three options", { ...right, [key[0].qid]: key[0].all }],
+        ["extra question", { ...right, [randomUUID()]: [key[0].all[0]] }],
+        ["unknown question instead of a known one", { ...Object.fromEntries(Object.entries(right).slice(1)), [randomUUID()]: [key[0].all[0]], }],
+        ["foreign option", { ...right, [key[0].qid]: [other[0].all[0]] }],
+        ["not a uuid", { ...right, [key[0].qid]: ["nope"] }],
+        ["not an array", { ...right, [key[0].qid]: "x" }],
+        ["array root", [1, 2]],
+      ];
+      for (const [name, answers] of bad) {
+        expect((await grade(e.session, "sicherheit", answers as never)).outcome, name).toBe("invalid_input");
+      }
+      const { rows } = await dbPool.query(`select attempt_count from public.belehrung_cycle_stages where cycle_id = $1`, [e.cycle]);
+      expect(rows[0].attempt_count).toBe(0);
+    });
+
+    test("feedback marks the correct option of every question (also when not chosen) and every wrongly chosen option", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+      const key = await answerKey("sicherheit");
+      const right = await correctAnswers("sicherheit");
+      const wrong = key[0].all.find((id) => !key[0].correct.includes(id))!;
+      const result = await grade(e.session, "sicherheit", { ...right, [key[0].qid]: [wrong] });
+
+      const q0 = result.questions.find((q: Json) => q.question_id === key[0].qid);
+      expect(q0.correct).toBe(false);
+      const by = (q: Json, id: string) => q.options.find((o: Json) => o.option_id === id);
+      expect(by(q0, key[0].correct[0])).toMatchObject({ is_correct: true, selected: false }); // right answer → green
+      expect(by(q0, wrong)).toMatchObject({ is_correct: false, selected: true }); // chosen wrong → red
+      const neutral = q0.options.filter((o: Json) => !o.is_correct && !o.selected);
+      expect(neutral).toHaveLength(1);
+
+      // The other two questions were right: their chosen option is the correct one.
+      for (const q of [key[1], key[2]]) {
+        const fb = result.questions.find((r: Json) => r.question_id === q.qid);
+        expect(fb.correct).toBe(true);
+        expect(by(fb, q.correct[0])).toMatchObject({ is_correct: true, selected: true });
+      }
+    });
+
+    test("malformed input is rejected without counting an attempt", async () => {
+      const e = await invitedEmployee();
+      await watch(e.session, "sicherheit");
+      const right = await correctAnswers("sicherheit");
+      expect((await grade(e.session, "sicherheit", { ...right, [Object.keys(right)[0]]: "x" } as never)).outcome).toBe("invalid_input");
+      expect((await grade(e.session, "sicherheit", [1, 2] as never)).outcome).toBe("invalid_input");
+      const { rows } = await dbPool.query(`select attempt_count from public.belehrung_cycle_stages where cycle_id = $1`, [e.cycle]);
+      expect(rows[0].attempt_count).toBe(0);
     });
 
     test("a questionnaire cannot be graded before the video has reached the end once", async () => {
@@ -396,73 +670,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
       expect((await grade(e.session, "sicherheit", await correctAnswers("sicherheit"))).outcome).toBe("video_required");
       await event(e.session, "sicherheit", "started");
       expect((await grade(e.session, "sicherheit", await correctAnswers("sicherheit"))).outcome).toBe("video_required");
-    });
-
-    test("only the exact complete set per question passes: subset, superset and a wrong pick all fail", async () => {
-      const e = await invitedEmployee();
-      await watch(e.session, "sicherheit");
-      const key = await answerKey("sicherheit");
-      const right = await correctAnswers("sicherheit");
-
-      const multi = key.find((q) => q.correct.length > 1)!; // Q1: two correct answers
-      const wrong = key[0].all.find((id) => !key[0].correct.includes(id))!;
-
-      const variants: Record<string, Record<string, string[]>> = {
-        subset: { ...right, [multi.qid]: [multi.correct[0]] },
-        superset: { ...right, [multi.qid]: [...multi.correct, multi.all.find((id) => !multi.correct.includes(id))!] },
-        wrong: { ...right, [key[1].qid]: [key[1].all.find((id) => !key[1].correct.includes(id))!] },
-        wrongOnly: { ...right, [key[0].qid]: [wrong] },
-      };
-      for (const [name, answers] of Object.entries(variants)) {
-        const result = await grade(e.session, "sicherheit", answers);
-        expect(result.outcome, name).toBe("graded");
-        expect(result.passed, name).toBe(false);
-      }
-      expect((await state(e.session)).stages[0].passed).toBe(false);
-
-      const ok = await grade(e.session, "sicherheit", right);
-      expect(ok.passed).toBe(true);
-      expect(ok.questions.every((q: Json) => q.correct)).toBe(true);
-    });
-
-    test("feedback marks every correct option (also missed ones) and every wrongly chosen option", async () => {
-      const e = await invitedEmployee();
-      await watch(e.session, "sicherheit");
-      const key = await answerKey("sicherheit");
-      const right = await correctAnswers("sicherheit");
-      const wrong = key[0].all.find((id) => !key[0].correct.includes(id))!;
-      const result = await grade(e.session, "sicherheit", { ...right, [key[0].qid]: [key[0].correct[0], wrong] });
-
-      const q0 = result.questions.find((q: Json) => q.question_id === key[0].qid);
-      expect(q0.correct).toBe(false);
-      const by = (id: string) => q0.options.find((o: Json) => o.option_id === id);
-      expect(by(key[0].correct[0])).toMatchObject({ is_correct: true, selected: true });
-      expect(by(key[0].correct[1])).toMatchObject({ is_correct: true, selected: false }); // missed → green
-      expect(by(wrong)).toMatchObject({ is_correct: false, selected: true }); // red
-    });
-
-    test("malformed input is rejected without counting an attempt", async () => {
-      const e = await invitedEmployee();
-      await watch(e.session, "sicherheit");
-      const key = await answerKey("sicherheit");
-      const right = await correctAnswers("sicherheit");
-      const other = await answerKey("folgebelehrung");
-
-      const bad: Array<[string, unknown]> = [
-        ["missing question", Object.fromEntries(Object.entries(right).slice(1))],
-        ["extra question", { ...right, [randomUUID()]: [key[0].all[0]] }],
-        ["foreign option", { ...right, [key[0].qid]: [other[0].all[0]] }],
-        ["not a uuid", { ...right, [key[0].qid]: ["nope"] }],
-        ["not an array", { ...right, [key[0].qid]: "x" }],
-        ["array root", [1, 2]],
-      ];
-      for (const [name, answers] of bad) {
-        const result = await grade(e.session, "sicherheit", answers as never);
-        expect(result.outcome, name).toBe("invalid_input");
-      }
-      expect((await grade(e.session, "sicherheit", { ...right, [key[0].qid]: [] })).outcome).toBe("incomplete");
-      const { rows } = await dbPool.query(`select attempt_count from public.belehrung_cycle_stages where cycle_id = $1`, [e.cycle]);
-      expect(rows[0].attempt_count).toBe(0);
     });
 
     test("an attempt stores a counter only — never the selections", async () => {
@@ -535,12 +742,110 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
       expect(set.code).toBe("P0006");
     });
 
-    test("the seeded questionnaires have five questions each and the expected number of correct answers", async () => {
-      const sicherheit = await answerKey("sicherheit");
-      const folge = await answerKey("folgebelehrung");
-      expect(sicherheit.map((q) => q.correct.length)).toEqual([2, 1, 2, 2, 1]);
-      expect(folge.map((q) => q.correct.length)).toEqual([2, 2, 1, 1, 2]);
-      expect([...sicherheit, ...folge].every((q) => q.all.length === 3)).toBe(true);
+    test("the released questionnaires are version 2: three questions, three options, one correct answer each", async () => {
+      for (const training of ["sicherheit", "folgebelehrung"]) {
+        const { rows } = await dbPool.query(
+          `select version, format, status from public.belehrung_question_sets where training = $1 and status = 'released'`,
+          [training],
+        );
+        expect(rows).toEqual([{ version: 2, format: "single_choice_3", status: "released" }]);
+        const key = await answerKey(training);
+        expect(key).toHaveLength(3);
+        expect(key.every((q) => q.all.length === 3 && q.correct.length === 1)).toBe(true);
+      }
+    });
+
+    test("version 1 stays as history: retired, five questions, multi-select, untouched", async () => {
+      for (const [training, correctCounts] of [
+        ["sicherheit", [2, 1, 2, 2, 1]],
+        ["folgebelehrung", [2, 2, 1, 1, 2]],
+      ] as const) {
+        const { rows } = await dbPool.query(
+          `select status, format, content_sha256, retired_at is not null as retired from public.belehrung_question_sets where training = $1 and version = 1`,
+          [training],
+        );
+        expect(rows[0]).toMatchObject({ status: "retired", format: "legacy_five_multi", content_sha256: null, retired: true });
+        const key = await answerKey(training, await legacySetId(training));
+        expect(key.map((q) => q.correct.length)).toEqual(correctCounts);
+        expect(key.every((q) => q.all.length === 3)).toBe(true);
+      }
+    });
+
+    test("a stage that pinned version 1 keeps being graded against version 1 although version 2 is current", async () => {
+      const e = await invitedEmployee();
+      await pinLegacy(e.cycle, "sicherheit");
+
+      const opened = await openStage(e.session, "sicherheit"); // finds the pinned stage, pins nothing new
+      expect(opened).toMatchObject({ outcome: "ok", question_format: "legacy_five_multi", questions: [] });
+      await event(e.session, "sicherheit", "started");
+      await event(e.session, "sicherheit", "ended");
+
+      const legacy = await questionsOf(e.session, "sicherheit");
+      expect(legacy.question_format).toBe("legacy_five_multi");
+      expect(legacy.questions).toHaveLength(5);
+      expect(JSON.stringify(legacy)).not.toMatch(/is_correct|correct/i);
+
+      const setId = await legacySetId("sicherheit");
+      const key = await answerKey("sicherheit", setId);
+      const right = await correctAnswers("sicherheit", setId);
+      const multi = key.find((q) => q.correct.length > 1)!;
+
+      // Multi-select rules of the history: subset, superset and a wrong pick all fail.
+      const variants: Record<string, Record<string, string[]>> = {
+        subset: { ...right, [multi.qid]: [multi.correct[0]] },
+        superset: { ...right, [multi.qid]: [...multi.correct, multi.all.find((id) => !multi.correct.includes(id))!] },
+        wrongOnly: { ...right, [key[1].qid]: [key[1].all.find((id) => !key[1].correct.includes(id))!] },
+      };
+      for (const [name, answers] of Object.entries(variants)) {
+        const result = await grade(e.session, "sicherheit", answers);
+        expect(result.outcome, name).toBe("graded");
+        expect(result.passed, name).toBe(false);
+      }
+      // A missing question is a gap, not a pass.
+      expect((await grade(e.session, "sicherheit", Object.fromEntries(Object.entries(right).slice(1)))).outcome).toBe("incomplete");
+      expect((await grade(e.session, "sicherheit", right)).passed).toBe(true);
+
+      // The current (version 2) answers do not grade the pinned legacy stage.
+      const fresh = await invitedEmployee();
+      await pinLegacy(fresh.cycle, "sicherheit");
+      await event(fresh.session, "sicherheit", "started");
+      await event(fresh.session, "sicherheit", "ended");
+      expect((await grade(fresh.session, "sicherheit", await correctAnswers("sicherheit"))).outcome).toBe("incomplete");
+    });
+
+    test("legacy feedback marks every correct option (also missed ones) and every wrongly chosen option", async () => {
+      const e = await invitedEmployee();
+      await pinLegacy(e.cycle, "sicherheit");
+      await event(e.session, "sicherheit", "started");
+      await event(e.session, "sicherheit", "ended");
+      const setId = await legacySetId("sicherheit");
+      const key = await answerKey("sicherheit", setId);
+      const right = await correctAnswers("sicherheit", setId);
+      const wrong = key[0].all.find((id) => !key[0].correct.includes(id))!;
+      const result = await grade(e.session, "sicherheit", { ...right, [key[0].qid]: [key[0].correct[0], wrong] });
+
+      const q0 = result.questions.find((q: Json) => q.question_id === key[0].qid);
+      expect(q0.correct).toBe(false);
+      const by = (id: string) => q0.options.find((o: Json) => o.option_id === id);
+      expect(by(key[0].correct[0])).toMatchObject({ is_correct: true, selected: true });
+      expect(by(key[0].correct[1])).toMatchObject({ is_correct: true, selected: false });
+      expect(by(wrong)).toMatchObject({ is_correct: false, selected: true });
+    });
+
+    test("a cycle can mix a legacy stage and a version-2 stage and still submit; the submission records both set ids", async () => {
+      const e = await invitedEmployee();
+      await pinLegacy(e.cycle, "sicherheit");
+      await event(e.session, "sicherheit", "started");
+      await event(e.session, "sicherheit", "ended");
+      expect((await grade(e.session, "sicherheit", await correctAnswers("sicherheit", await legacySetId("sicherheit")))).passed).toBe(true);
+      await pass(e.session, "folgebelehrung");
+      expect((await submit(e.session)).outcome).toBe("submitted");
+
+      const sub = (await dbPool.query(`select sicherheit_question_set_id, folgebelehrung_question_set_id from public.belehrung_submissions where cycle_id = $1`, [e.cycle])).rows[0];
+      expect(sub.sicherheit_question_set_id).toBe(await legacySetId("sicherheit"));
+      expect(sub.folgebelehrung_question_set_id).not.toBe(await legacySetId("folgebelehrung"));
+      const progress = await rpc("office_get_belehrung_progress", { p_applicant_id: e.applicantId, p_office_branch: BRANCH });
+      expect(progress.stages).toHaveLength(2);
     });
   });
 
@@ -550,7 +855,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
       expect((await submit(e.session)).outcome).toBe("incomplete");
       await pass(e.session, "sicherheit");
       expect((await submit(e.session)).outcome).toBe("incomplete");
-      await pass(e.session, "folgebelehrung");
+      // Stage 2 watched and failed (2/3) is still not enough.
+      await watch(e.session, "folgebelehrung");
+      const keyF = await answerKey("folgebelehrung");
+      const rightF = await correctAnswers("folgebelehrung");
+      await grade(e.session, "folgebelehrung", { ...rightF, [keyF[2].qid]: [keyF[2].all.find((id) => !keyF[2].correct.includes(id))!] });
+      expect((await submit(e.session)).outcome).toBe("incomplete");
+      expect((await state(e.session)).can_submit).toBe(false);
+      await grade(e.session, "folgebelehrung", rightF);
       expect((await submit(e.session, false)).outcome).toBe("not_confirmed");
       expect((await state(e.session)).can_submit).toBe(true);
       const { rows } = await dbPool.query(`select status from public.belehrung_cycles where id = $1`, [e.cycle]);

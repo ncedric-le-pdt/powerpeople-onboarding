@@ -5,6 +5,8 @@ import {
   OPTION_FEEDBACK_TEXT,
   SUBMIT_BUTTON_LABEL,
   isPortalStage,
+  isQuestionFormat,
+  optionLetter,
   nextPortalPath,
   optionFeedbackState,
   type PortalState,
@@ -55,5 +57,18 @@ describe("resume target", () => {
     expect(isPortalStage("sicherheit")).toBe(true);
     expect(isPortalStage("folgebelehrung")).toBe(true);
     expect(["review", "", null, 1, "__proto__"].some(isPortalStage)).toBe(false);
+  });
+});
+
+describe("question formats and option letters", () => {
+  test("single-choice options are lettered A, B, C by position", () => {
+    expect([1, 2, 3].map(optionLetter)).toEqual(["A", "B", "C"]);
+  });
+
+  test("only the two known formats are accepted", () => {
+    expect(isQuestionFormat("single_choice_3")).toBe(true);
+    expect(isQuestionFormat("legacy_five_multi")).toBe(true);
+    expect(isQuestionFormat("multi_5")).toBe(false);
+    expect(isQuestionFormat(undefined)).toBe(false);
   });
 });

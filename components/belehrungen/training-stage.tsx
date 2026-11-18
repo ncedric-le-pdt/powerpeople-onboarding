@@ -8,11 +8,18 @@ import { Card } from "@/components/ui/card";
 import { Questionnaire } from "@/components/belehrungen/questionnaire";
 import { VideoPlayer } from "@/components/belehrungen/video-player";
 import {
+  getStageQuestionsAction,
   getVideoUrlsAction,
   gradeStageAction,
   recordVideoEventAction,
 } from "@/app/belehrungen/actions";
-import { PORTAL_PATHS, PORTAL_STAGE_LABELS, type PortalStageContent } from "@/lib/belehrungen/portal-types";
+import {
+  PORTAL_PATHS,
+  PORTAL_STAGE_LABELS,
+  type PortalQuestion,
+  type PortalStageContent,
+  type QuestionFormat,
+} from "@/lib/belehrungen/portal-types";
 
 type TrainingStageProps = {
   content: PortalStageContent;
@@ -22,21 +29,39 @@ type TrainingStageProps = {
 };
 
 /**
- * One training stage: the video and its five-question questionnaire on the
- * same page, so the employee can revisit the video while answering. The
- * questionnaire can only be submitted after playback has reached the end
- * once (the server enforces this). Wrong answers never require replaying.
+ * One training stage: the video first, and directly below it the
+ * questionnaire. The questions are not in the page until the database has
+ * recorded the end of playback: the stage payload carries none before that,
+ * and the questions are then requested separately, which the database
+ * refuses ('video_required') until the end is recorded. The server also
+ * refuses a grading request before that point. The employee can revisit the
+ * video while answering; wrong answers never require replaying.
  */
 export function TrainingStage({ content, nextHref, nextLabel }: TrainingStageProps) {
   const router = useRouter();
   const { stage } = content;
   const [videoEnded, setVideoEnded] = useState(content.videoEnded);
   const [passed, setPassed] = useState(content.passed);
+  const [questions, setQuestions] = useState<PortalQuestion[]>(content.questions);
+  const [format, setFormat] = useState<QuestionFormat>(content.questionFormat);
+  const [questionsFailed, setQuestionsFailed] = useState(false);
   const startedRef = useRef(content.videoStarted);
 
   const sessionLost = useCallback(() => router.push(`${PORTAL_PATHS.invalid}?grund=sitzung`), [router]);
 
   const loadUrls = useCallback(() => getVideoUrlsAction(stage), [stage]);
+
+  const loadQuestions = useCallback(async () => {
+    setQuestionsFailed(false);
+    const result = await getStageQuestionsAction(stage);
+    if (!result.ok) {
+      if (result.reason === "session") sessionLost();
+      setQuestionsFailed(true);
+      return;
+    }
+    setQuestions(result.data.questions);
+    setFormat(result.data.questionFormat);
+  }, [stage, sessionLost]);
 
   const report = useCallback(
     async (event: "started" | "position" | "ended", position?: number) => {
@@ -70,7 +95,10 @@ export function TrainingStage({ content, nextHref, nextLabel }: TrainingStagePro
                 startedRef.current = true;
                 await report("started");
               }
-              if (await report("ended")) setVideoEnded(true);
+              if (await report("ended")) {
+                setVideoEnded(true);
+                await loadQuestions();
+              }
             })();
           }}
         />
@@ -85,37 +113,56 @@ export function TrainingStage({ content, nextHref, nextLabel }: TrainingStagePro
               Das Video wurde bis zum Ende abgespielt.
             </>
           ) : (
-            "Das Video muss einmal bis zum Ende abgespielt werden, bevor du die Fragen absendest."
+            "Die Fragen erscheinen, sobald das Video einmal bis zum Ende abgespielt wurde."
           )}
         </p>
       </Card>
 
-      <Card className="flex flex-col gap-4">
-        <h2 className="text-lg font-bold text-brand-charcoal">2. Fragen beantworten</h2>
-        <Questionnaire
-          questions={content.questions}
-          videoRequired={!videoEnded}
-          grade={(answers) => gradeStageAction(stage, answers)}
-          onResult={(result) => {
-            if (result.passed) setPassed(true);
-          }}
-          onSessionLost={sessionLost}
-        />
-        {passed && (
-          <div className="flex flex-col gap-3 rounded-lg border-2 border-green-600 bg-green-50 p-4">
-            <p className="font-semibold text-green-900">
-              {PORTAL_STAGE_LABELS[stage]} bestanden. Dein Fortschritt ist gespeichert.
-            </p>
-            <Link
-              href={nextHref}
-              prefetch={false}
-              className="inline-flex w-full items-center justify-center rounded-lg bg-brand-pink px-6 py-3 font-semibold text-white outline-none transition hover:bg-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2 sm:w-auto sm:self-start"
-            >
-              {nextLabel}
-            </Link>
-          </div>
-        )}
-      </Card>
+      {videoEnded && !content.passed && (
+        <Card className="flex flex-col gap-4">
+          <h2 className="text-lg font-bold text-brand-charcoal">2. Fragen beantworten</h2>
+          {questions.length > 0 ? (
+            <Questionnaire
+              questions={questions}
+              format={format}
+              grade={(answers) => gradeStageAction(stage, answers)}
+              onResult={(result) => {
+                if (result.passed) setPassed(true);
+              }}
+              onSessionLost={sessionLost}
+            />
+          ) : questionsFailed ? (
+            <div className="flex flex-col gap-3">
+              <p role="alert" className="text-sm font-semibold text-red-800">
+                Die Fragen konnten nicht geladen werden.
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadQuestions()}
+                className="inline-flex w-full items-center justify-center rounded-lg border-2 border-brand-pink px-6 py-3 font-semibold text-brand-pink sm:w-auto sm:self-start"
+              >
+                Fragen erneut laden
+              </button>
+            </div>
+          ) : (
+            <p className="text-sm text-brand-muted">Die Fragen werden geladen …</p>
+          )}
+        </Card>
+      )}
+      {passed && (
+        <Card className="flex flex-col gap-3 border-2 border-green-600 bg-green-50">
+          <p className="font-semibold text-green-900">
+            {PORTAL_STAGE_LABELS[stage]} bestanden. Dein Fortschritt ist gespeichert.
+          </p>
+          <Link
+            href={nextHref}
+            prefetch={false}
+            className="inline-flex w-full items-center justify-center rounded-lg bg-brand-pink px-6 py-3 font-semibold text-white outline-none transition hover:bg-brand-pink-hover focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2 sm:w-auto sm:self-start"
+          >
+            {nextLabel}
+          </Link>
+        </Card>
+      )}
     </div>
   );
 }
