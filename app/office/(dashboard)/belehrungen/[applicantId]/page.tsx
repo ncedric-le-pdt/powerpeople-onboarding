@@ -5,6 +5,8 @@ import { Card } from "@/components/ui/card";
 import { BelehrungenInvitationPanel } from "@/components/office/belehrungen-invitation-panel";
 import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
 import { getBelehrungInvitationState } from "@/lib/office/belehrung-invitation-service";
+import { BelehrungenOshStatus } from "@/components/office/belehrungen-osh-status";
+import { getOfficeBelehrungOshStatus } from "@/lib/office/belehrung-osh-status";
 import { BelehrungenProgressCard } from "@/components/office/belehrungen-progress-card";
 import { getOfficeBelehrungEmployee, getOfficeBelehrungProgress } from "@/lib/office/belehrungen-service";
 import { formatApplicantName } from "@/lib/office/applicant-labels";
@@ -47,6 +49,8 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
 
   const progress = await getOfficeBelehrungProgress(applicantId, session.branch);
 
+  const oshStatus = await getOfficeBelehrungOshStatus(applicantId);
+
   const rows: { label: string; value: string | null }[] = [
     { label: "Name", value: formatApplicantName(employee.firstName, employee.lastName) },
     { label: "Personalnummer", value: employee.personalnummer },
@@ -83,6 +87,12 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
       {progress && progress.stages.length > 0 && (
         <Card>
           <BelehrungenProgressCard progress={progress} />
+        </Card>
+      )}
+
+      {oshStatus.length > 0 && (
+        <Card>
+          <BelehrungenOshStatus items={oshStatus} />
         </Card>
       )}
 
