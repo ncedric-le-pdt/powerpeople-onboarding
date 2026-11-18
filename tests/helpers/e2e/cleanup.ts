@@ -14,6 +14,7 @@ export type LeakReport = {
   recoveryTokens: number;
   storageObjects: number;
   receiptStorageObjects: number;
+  completionStorageObjects: number;
 };
 
 export async function countSyntheticLeaks(dbPool: Pool): Promise<LeakReport> {
@@ -25,6 +26,7 @@ export async function countSyntheticLeaks(dbPool: Pool): Promise<LeakReport> {
     recoveryTokens,
     storageObjects,
     receiptStorageObjects,
+    completionStorageObjects,
   ] = await Promise.all([
       dbPool.query(
         `select count(*)::int as count from public.applicants where email like '%example.invalid%'`,
@@ -55,6 +57,10 @@ export async function countSyntheticLeaks(dbPool: Pool): Promise<LeakReport> {
       dbPool.query(
         `select count(*)::int as count from storage.objects where bucket_id = 'submission-receipts'`,
       ),
+      // Belehrungen completion PDFs (BEL-P3), same reasoning.
+      dbPool.query(
+        `select count(*)::int as count from storage.objects where bucket_id = 'belehrung-completion-documents'`,
+      ),
     ]);
 
   return {
@@ -65,6 +71,7 @@ export async function countSyntheticLeaks(dbPool: Pool): Promise<LeakReport> {
     recoveryTokens: recoveryTokens.rows[0].count,
     storageObjects: storageObjects.rows[0].count,
     receiptStorageObjects: receiptStorageObjects.rows[0].count,
+    completionStorageObjects: completionStorageObjects.rows[0].count,
   };
 }
 
