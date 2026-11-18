@@ -1,0 +1,17 @@
+# Schedules powerpeople-belehrung-completion-documents.service (see that file).
+#
+# Every 5 minutes on a fixed wall-clock grid. A document is normally generated right after the
+# submission; this is the safety net for a restart in between or a failed attempt, so a few minutes
+# of latency is fine. The database enforces retry backoff and a bound of 5 automatic attempts per
+# document, so a short interval cannot cause a retry storm.
+#
+# Persistent=true: after downtime, one run happens shortly after the timer is next started.
+[Unit]
+Description=Run the PowerPeople Belehrungen completion document recovery job every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+
+[Install]
+WantedBy=timers.target

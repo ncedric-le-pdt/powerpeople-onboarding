@@ -1,5 +1,7 @@
 "use server";
 
+import { after } from "next/server";
+import { runCompletionRecovery } from "@/lib/belehrungen/completion/service";
 import { readPortalSessionHash } from "@/lib/belehrungen/portal-session";
 import {
   createPortalVideoUrls,
@@ -76,5 +78,20 @@ export async function gradeStageAction(stage: string, answers: unknown): Promise
 /** `confirmed` must be exactly `true`; the database checks it again. */
 export async function submitBelehrungenAction(confirmed: boolean): Promise<ActionResult<SubmitResult>> {
   if (confirmed !== true) return { ok: false, reason: "not_confirmed" };
-  return guarded((hash) => submitPortal(hash, true));
+  const result = await guarded((hash) => submitPortal(hash, true));
+
+  // BEL-P3: the immutable submission now exists. Generate its completion PDF after the response so
+  // the employee never waits for it and its outcome can never change theirs. The sweep is
+  // idempotent and lease-fenced; anything that goes wrong (failure, a restart before it runs,
+  // `after` unavailable) is picked up by the durable recovery timer and the Office retry.
+  if (result.ok && !result.data.alreadySubmitted) {
+    try {
+      after(async () => {
+        await runCompletionRecovery({ limit: 5 });
+      });
+    } catch {
+      console.error("belehrung_completion_not_scheduled");
+    }
+  }
+  return result;
 }
