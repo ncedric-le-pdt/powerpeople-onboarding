@@ -58,6 +58,7 @@ beforeEach(() => {
     emailChangedAt: null,
     emailChangedByName: null,
     sendInFlight: false,
+    unknownSends: [],
     events: [],
   });
 });
