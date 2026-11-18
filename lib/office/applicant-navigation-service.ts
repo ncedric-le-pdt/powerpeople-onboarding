@@ -54,6 +54,7 @@ async function resolveListNavigation(
         status: list.status,
         currentStatus: list.currentStatus,
         workflowStatus: list.workflowStatus,
+        operationalView: list.view ?? "active",
         sortBy: list.sortBy,
         sortDir: list.sortDir,
         page,
