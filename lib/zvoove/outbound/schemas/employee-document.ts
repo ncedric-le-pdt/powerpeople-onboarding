@@ -37,6 +37,8 @@ const pagedMetadataSchema = z.object({
 
 export const employeeDocumentsPagedResponseSchema = z.object({
   metadata: pagedMetadataSchema,
-  data: z.array(employeeDocumentEntrySchema),
+  // `data` is nullable in the OpenAPI contract (EmployeeDocumentsV5ResponsePagedResponse). A null page is read as an
+  // empty page; the reader's count check accepts that only where the metadata promises no record on that page.
+  data: z.array(employeeDocumentEntrySchema).nullable(),
 });
 export type EmployeeDocumentEntry = z.infer<typeof employeeDocumentEntrySchema>;

@@ -90,6 +90,17 @@ describe("readAllEmployeeDocuments: complete, zero-based paging", () => {
     expect(await readAllEmployeeDocuments(EMPLOYEE)).toEqual({ ok: true, data: [] });
   });
 
+  test("a null data array (nullable in the contract) is an empty page only where the metadata promises nothing", async () => {
+    // A new employee without documents: null data, zero records, zero or one announced page.
+    mockGet.mockResolvedValueOnce({ success: true as const, data: { metadata: { pageNumber: 0, pageSize: SIZE, totalPages: 0, totalRecords: 0 }, data: null } });
+    expect(await readAllEmployeeDocuments(EMPLOYEE)).toEqual({ ok: true, data: [] });
+    mockGet.mockResolvedValueOnce({ success: true as const, data: { metadata: { pageNumber: 0, pageSize: SIZE, totalPages: 1, totalRecords: 0 }, data: null } });
+    expect(await readAllEmployeeDocuments(EMPLOYEE)).toEqual({ ok: true, data: [] });
+    // Null data where the metadata promises records is a missing page, never an empty list.
+    mockGet.mockResolvedValueOnce({ success: true as const, data: { metadata: { pageNumber: 0, pageSize: SIZE, totalPages: 1, totalRecords: 3 }, data: null } });
+    expect(await readAllEmployeeDocuments(EMPLOYEE)).toEqual({ ok: false, failure: expect.objectContaining({ listIssue: "count_mismatch", listPage: 0 }) });
+  });
+
   test("records without a contact identity are counted but never matched", async () => {
     const all: Rec[] = [rec(1), { contactId: null, contactDbId: null }, rec(2)];
     serve(all);

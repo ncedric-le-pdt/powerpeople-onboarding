@@ -270,4 +270,50 @@ describe("exportDocumentToEmployee — paged employee list (issue #151)", () => 
     expect(presence).toMatchObject({ outcome: "unknown", reason: "listing_failed" });
     expect(mockGetBinary).not.toHaveBeenCalled();
   });
+
+  test("an employee with no documents at all (null data, zero records) is exported normally", async () => {
+    mockGet.mockResolvedValueOnce({ success: true as const, data: { metadata: { pageNumber: 0, pageSize: 40, totalPages: 0, totalRecords: 0 }, data: null } });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 11, contactDbId: 2 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+    expect(await exportDocumentToEmployee(FILE)).toEqual({ outcome: "success", zvooveContactId: 11, zvooveContactDbId: 2 });
+  });
+
+  test("the upload request contract is unchanged: one multipart POST to /v1/employees/{id}/files, field 'File', no extra fields", async () => {
+    servePages({ list: many(47) });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 9001, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+    await exportDocumentToEmployee(FILE);
+    expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+    expect(mockPostMultipart).toHaveBeenCalledWith(
+      `/temp-staffing-de/v1/employees/${EMPLOYEE_ID}/files`,
+      {},
+      { buffer: FILE_BYTES, filename: "id.pdf", mimeType: "application/pdf" },
+      "File",
+    );
+  });
+
+  test("a record WITHOUT contact identifiers can never produce a false-positive reconciliation: it is not a candidate and is never downloaded", async () => {
+    // After the uncertain upload the list shows one extra record, but it carries no contact identity.
+    const state = { list: many(47) };
+    let withAnonymous = false;
+    mockGet.mockImplementation(async (path: string) => {
+      const page = Number(new URL(`http://x${path}`).searchParams.get("PageNumber") ?? 0);
+      const records: { contactId: number | null; contactDbId: number | null }[] = [...state.list];
+      if (withAnonymous) records.push({ contactId: null, contactDbId: null });
+      return {
+        success: true as const,
+        data: { metadata: { pageNumber: page, pageSize: 40, totalPages: Math.ceil(records.length / 40), totalRecords: records.length }, data: records.slice(page * 40, page * 40 + 40) },
+      };
+    });
+    mockPostMultipart.mockImplementation(async () => {
+      withAnonymous = true;
+      return { success: false, error: { code: "timeout" } };
+    });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+
+    const result = await exportDocumentToEmployee(FILE);
+    expect(result.outcome).toBe("reconciliation_required"); // unresolved, never "success"
+    expect(mockGetBinary).not.toHaveBeenCalled(); // nothing to verify: it has no identity to download
+    expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+  });
 });

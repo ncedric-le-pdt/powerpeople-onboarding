@@ -23,6 +23,11 @@ describe("employee-document schemas — Ticket T11", () => {
     expect(result.success).toBe(true);
   });
 
+  test("data is nullable in the contract: a null page parses (the reader treats it as empty where the metadata allows)", () => {
+    expect(employeeDocumentsPagedResponseSchema.safeParse({ metadata: { pageNumber: 0, pageSize: 40, totalPages: 0, totalRecords: 0 }, data: null }).success).toBe(true);
+    expect(employeeDocumentsPagedResponseSchema.safeParse({ metadata: { pageNumber: 0, pageSize: 40, totalPages: 0, totalRecords: 0 } }).success).toBe(false);
+  });
+
   test("a response without pagination metadata no longer parses: it cannot be proven complete", () => {
     expect(employeeDocumentsPagedResponseSchema.safeParse({ data: [{ contactId: 1, contactDbId: 2 }] }).success).toBe(false);
     expect(employeeDocumentsPagedResponseSchema.safeParse({ metadata: { pageNumber: 0, pageSize: 40, totalPages: 1 }, data: [] }).success).toBe(false);

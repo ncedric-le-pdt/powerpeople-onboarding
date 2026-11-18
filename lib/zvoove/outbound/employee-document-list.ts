@@ -57,7 +57,8 @@ export async function readAllEmployeeDocuments(employeeResourceId: string): Prom
     }
     const parsed = employeeDocumentsPagedResponseSchema.safeParse(response.data);
     if (!parsed.success) return incomplete("invalid_page", page, page === 0 ? undefined : totalPages);
-    const { metadata, data } = parsed.data;
+    const { metadata } = parsed.data;
+    const data = parsed.data.data ?? [];
 
     // The page must be the one asked for, with the size asked for.
     if (metadata.pageNumber !== page || metadata.pageSize !== EMPLOYEE_DOCUMENT_PAGE_SIZE) {
