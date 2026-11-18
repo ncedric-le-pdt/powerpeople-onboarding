@@ -3,6 +3,7 @@
 import { readPortalSessionHash } from "@/lib/belehrungen/portal-session";
 import {
   createPortalVideoUrls,
+  getPortalStageQuestions,
   gradePortalStage,
   recordPortalVideoEvent,
   submitPortal,
@@ -10,7 +11,12 @@ import {
   type VideoEvent,
   type VideoUrls,
 } from "@/lib/belehrungen/portal-service";
-import { isPortalStage, type ActionResult, type GradeResult } from "@/lib/belehrungen/portal-types";
+import {
+  isPortalStage,
+  type ActionResult,
+  type GradeResult,
+  type StageQuestions,
+} from "@/lib/belehrungen/portal-types";
 
 // Server Actions of the employee portal. Every action re-reads the session
 // cookie, validates its input shape and delegates to a database function
@@ -36,6 +42,12 @@ async function guarded<T>(run: (sessionHash: string) => Promise<ActionResult<T>>
 export async function getVideoUrlsAction(stage: string): Promise<ActionResult<VideoUrls>> {
   if (!isPortalStage(stage)) return { ok: false, reason: "invalid" };
   return guarded((hash) => createPortalVideoUrls(hash, stage));
+}
+
+/** Refused by the database ('video_required') until the end of playback is recorded. */
+export async function getStageQuestionsAction(stage: string): Promise<ActionResult<StageQuestions>> {
+  if (!isPortalStage(stage)) return { ok: false, reason: "invalid" };
+  return guarded((hash) => getPortalStageQuestions(hash, stage));
 }
 
 export async function recordVideoEventAction(
