@@ -380,7 +380,7 @@ describe("reconcileUncertainDocumentExport — employee targets", () => {
 
   test("a match on the employee's documents is adopted (route is the PP document type)", async () => {
     employeeTarget();
-    mockGet.mockResolvedValue({ success: true, data: { data: [{ contactId: 7, contactDbId: 2 }] } });
+    mockGet.mockResolvedValue({ success: true, data: { metadata: { pageNumber: 0, pageSize: 40, totalPages: 1, totalRecords: 1 }, data: [{ contactId: 7, contactDbId: 2 }] } });
     mockGetBinary.mockResolvedValue({ success: true, data: DOC });
     mockResolve.mockResolvedValue({ resolved: true, resolution: "adopted" });
 
@@ -390,7 +390,7 @@ describe("reconcileUncertainDocumentExport — employee targets", () => {
 
   test("no match on the (paged) employee list changes nothing", async () => {
     employeeTarget();
-    mockGet.mockResolvedValue({ success: true, data: { data: [{ contactId: 7, contactDbId: 2 }] } });
+    mockGet.mockResolvedValue({ success: true, data: { metadata: { pageNumber: 0, pageSize: 40, totalPages: 1, totalRecords: 1 }, data: [{ contactId: 7, contactDbId: 2 }] } });
     mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("other") });
 
     expect(await reconcileUncertainDocumentExport(ARGS)).toEqual({ status: "no_match_found" });

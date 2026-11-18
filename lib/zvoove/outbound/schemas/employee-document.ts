@@ -30,3 +30,17 @@ export const employeeDocumentsPagedResponseSchema = z.object({
   data: z.array(employeeDocumentEntrySchema),
 });
 export type EmployeeDocumentEntry = z.infer<typeof employeeDocumentEntrySchema>;
+
+// One page of GET /v5/employees/{id}/documents with its pagination metadata (PagedMetadata). The metadata is
+// REQUIRED: without it a list cannot be proven complete, so a response lacking it is rejected, never read as
+// "the whole list". PageNumber is ZERO-based (omitted = 0); `data` is nullable in the contract.
+export const employeeDocumentsPageSchema = z.object({
+  metadata: z.object({
+    pageNumber: z.number().int().min(0),
+    pageSize: z.number().int().min(1),
+    totalPages: z.number().int().min(0),
+    totalRecords: z.number().int().min(0),
+  }),
+  data: z.array(employeeDocumentEntrySchema).nullable(),
+});
+export type EmployeeDocumentsPage = z.infer<typeof employeeDocumentsPageSchema>;
