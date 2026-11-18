@@ -20,7 +20,10 @@ describe("discovery is the only Zvoove scheduler (retired legacy onboarding cycl
       .filter((name) => name.endsWith(".timer"))
       .sort();
     // The submission-receipt recovery timer (EIN-02) is not a Zvoove scheduler: it generates PDFs.
+    // The Belehrungen OSH export timer is a gated zvoove WRITER, not a reader: it never discovers or imports
+    // anything, so discovery stays the only timer that reads zvoove changes.
     expect(timers).toEqual([
+      "powerpeople-belehrung-osh-export.timer",
       "powerpeople-document-reminders.timer",
       "powerpeople-submission-receipts.timer",
       "powerpeople-zvoove-discovery.timer",
