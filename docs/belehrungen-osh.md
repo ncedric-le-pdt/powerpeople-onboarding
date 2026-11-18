@@ -97,17 +97,14 @@ people who maintain the employee records which key their Folgebelehrung actually
    or once (updated in place)? Until then the export only POSTs, never replaces, and never touches an older record.
 2. **`reminder` on the new record.** The export sends none. Whether zvoove should remind HR about the new record
    is a business decision.
-3. **Renewal interval per training (statute checked 2026-11-18).** § 43 Abs. 4 IfSG
-   (https://www.gesetze-im-internet.de/ifsg/__43.html): the employer instructs the persons doing the activities of
-   § 42 Abs. 1 Satz 1 or 2 after they start and then **every two years**, and must document participation. So the
-   Folgebelehrung (zvoove Health / 2.1) renews after **24 months**, not 12. The Sicherheitsbelehrung is "jährlich"
-   according to the zvoove catalog name (Safety / 4): 12 months; the business owner confirms that and its
-   legal basis. The code still uses ONE 12-month interval for both (`belehrung_settings.renewal_interval_months`,
-   unreviewed), computed when a stage is passed. Writing dates before this is split would give Health / 2.1 a
-   `validTo` one year too early (and make the reminders and the renewal job fire a year early), so date
-   synchronization must stay off until the interval is per training. Needed: two settings (or a per-training
-   column), set by a reviewed migration, used by the grading function, with the existing per-stage
-   `renewal_due_on` and the immutable submission carrying the right dates.
+3. **Renewal interval: decided, not open (owner, 2026-11-18).** PowerPeople renews BOTH trainings every
+   **12 months**, deliberately stricter than the statutory minimum for the Folgebelehrung (§ 43 Abs. 4 IfSG: after
+   starting the activity and then every two years, https://www.gesetze-im-internet.de/ifsg/__43.html). One setting
+   (`belehrung_settings.renewal_interval_months`, 12) is the single server-side source: the grading function stores
+   `renewal_due_on` per stage, the submission copies it, and the export's `validTo`, the renewal job, the proof PDF
+   and the Office views all read those stored dates, so they agree. Tests assert 12 months for both trainings.
+   Remaining step: the interval's *review* is still not recorded (`renewal_interval_reviewed_at` is empty), which
+   the renewal automation requires; recording it is a data change, separate from the interval itself.
 4. **POST has never run.** Whether zvoove accepts the exact body, persists `notes` on POST, or refuses a duplicate
    is unknown. The first write needs an explicit approval and a dedicated test employee, with a backup and a
    read-back like the earlier PUT test.

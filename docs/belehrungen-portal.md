@@ -144,11 +144,13 @@ means a new version id; old submissions keep the text they confirmed.
 
 ## Renewal
 
-`belehrung_settings.renewal_interval_months` (default 12, provisional;
-`renewal_interval_reviewed_at` stays NULL until someone reviews it). The
-renewal date is computed **per training** from its own pass date
+`belehrung_settings.renewal_interval_months` is **12 for both trainings**: PowerPeople deliberately renews the
+Sicherheitsbelehrung and the Folgebelehrung annually (owner decision 2026-11-18), stricter than the two-year
+minimum of § 43 Abs. 4 IfSG for the Folgebelehrung. There is one setting and no per-training interval.
+`renewal_interval_reviewed_at` stays NULL until the review is recorded (a data change; the renewal automation
+requires it). The renewal date is computed **per training** from its own pass date
 (`belehrung_cycle_stages.renewal_due_on`). B1's single
-`belehrung_cycles.next_renewal_due_on` holds the earlier of the two. Nothing
+`belehrung_cycles.next_renewal_due_on` holds the earlier of the two. Without the jobs of BEL-P5/P6 nothing
 reads these dates: **renewal automation does not exist and stays off.**
 Change the interval with a reviewed migration/SQL change, not from the app.
 

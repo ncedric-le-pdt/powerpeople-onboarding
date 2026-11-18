@@ -983,6 +983,55 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
       }
     });
 
+    test("annual renewal for BOTH trainings: 12 months everywhere the date is stored (stages, submission, cycle)", async () => {
+      // PowerPeople deliberately renews both trainings every 12 months, stricter than the two-year minimum of
+      // § 43 Abs. 4 IfSG for the Folgebelehrung. There is one setting and no per-training interval.
+      const settings = (await dbPool.query(`select * from public.belehrung_settings`)).rows[0];
+      expect(settings.renewal_interval_months).toBe(12);
+      expect(Object.keys(settings).filter((k) => /interval/.test(k)).sort()).toEqual(["renewal_interval_months", "renewal_interval_reviewed_at"]);
+
+      const e = await invitedEmployee();
+      await pass(e.session, "sicherheit");
+      await pass(e.session, "folgebelehrung");
+      expect((await submit(e.session)).outcome).toBe("submitted");
+
+      const stages = (
+        await dbPool.query(
+          `select stage, to_char(renewal_due_on, 'YYYY-MM-DD') as due,
+                  to_char(((passed_at at time zone 'Europe/Berlin')::date + interval '12 months')::date, 'YYYY-MM-DD') as expected
+           from public.belehrung_cycle_stages where cycle_id = $1 order by stage`,
+          [e.cycle],
+        )
+      ).rows;
+      expect(stages.map((s) => s.stage)).toEqual(["folgebelehrung", "sicherheit"]);
+      for (const s of stages) expect(s.due, s.stage).toBe(s.expected);
+
+      const sub = (
+        await dbPool.query(
+          `select to_char(sicherheit_renewal_due_on, 'YYYY-MM-DD') as sich, to_char(folgebelehrung_renewal_due_on, 'YYYY-MM-DD') as folge,
+                  to_char(((sicherheit_passed_at at time zone 'Europe/Berlin')::date + interval '12 months')::date, 'YYYY-MM-DD') as sich_expected,
+                  to_char(((folgebelehrung_passed_at at time zone 'Europe/Berlin')::date + interval '12 months')::date, 'YYYY-MM-DD') as folge_expected
+           from public.belehrung_submissions where cycle_id = $1`,
+          [e.cycle],
+        )
+      ).rows[0];
+      expect(sub.sich).toBe(sub.sich_expected);
+      expect(sub.folge).toBe(sub.folge_expected);
+      expect(sub.sich).toBe(stages.find((s) => s.stage === "sicherheit")!.due);
+      expect(sub.folge).toBe(stages.find((s) => s.stage === "folgebelehrung")!.due);
+
+      const cycle = (await dbPool.query(`select to_char(next_renewal_due_on, 'YYYY-MM-DD') as next from public.belehrung_cycles where id = $1`, [e.cycle])).rows[0];
+      expect(cycle.next).toBe([sub.sich, sub.folge].sort()[0]);
+    });
+
+    test("the 12-month renewal date clamps to the last day of a shorter month, for both trainings", async () => {
+      const clamp = (await dbPool.query(
+        `select to_char(('2028-02-29'::date + make_interval(months => 12))::date, 'YYYY-MM-DD') as leap,
+                to_char(('2026-01-31'::date + make_interval(months => 12))::date, 'YYYY-MM-DD') as plain`,
+      )).rows[0];
+      expect(clamp).toEqual({ leap: "2029-02-28", plain: "2027-01-31" });
+    });
+
     test("passing records passed_at and a renewal date per training from the configured interval", async () => {
       const e = await invitedEmployee();
       await pass(e.session, "sicherheit");
