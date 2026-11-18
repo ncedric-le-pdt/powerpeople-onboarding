@@ -27,7 +27,7 @@ describe("automatic applicant archive units", () => {
     const readme = read("README-applicant-archive.md");
     expect(readme).toContain("OFF by default");
     expect(readme).toContain("auto_archive_enabled");
-    expect(readme).toContain("20261110090000_applicant_auto_archive.sql");
+    expect(readme).toContain("20261120110000_applicant_auto_archive.sql");
     expect(readme).toContain("enable --now powerpeople-applicant-archive.timer");
   });
 });

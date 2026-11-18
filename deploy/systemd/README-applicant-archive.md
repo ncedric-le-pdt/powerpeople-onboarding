@@ -8,7 +8,7 @@ until 10 calendar days after the restore.
 The job never archives an applicant with a pending or uncertain export, and every archive and
 restore is recorded in `applicant_archive_events`.
 
-Prerequisite: migration `20261110090000_applicant_auto_archive.sql` (and the archive migration it
+Prerequisite: migration `20261120110000_applicant_auto_archive.sql` (and the archive migration it
 builds on) applied to the production database, and the application deployed and restarted.
 
 ## The job is OFF by default
