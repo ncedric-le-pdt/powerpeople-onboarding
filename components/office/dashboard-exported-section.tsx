@@ -9,16 +9,17 @@ type DashboardExportedSectionProps = {
 };
 
 /**
- * "Exportiert" — every applicant currently at workflow status
- * 'exported', most recently exported first. Mirrors
- * DashboardExportReadySection exactly (same shell, same row shape),
- * one status down the export flow: Exportbereit -> Export -> Exportiert.
+ * "Zuletzt exportiert" — the (at most) six applicants with the most
+ * recent successful direct zvoove export, newest first. Filtering and the
+ * limit of six are applied by office_get_dashboard_summary; older exports
+ * stay available through the applicant list and the export history.
+ * Same shell and row shape as DashboardExportReadySection.
  */
 export function DashboardExportedSection({ items }: DashboardExportedSectionProps) {
   return (
     <DashboardSection
-      title="Exportiert"
-      emptyMessage="Noch keine exportierten Bewerber:innen."
+      title="Zuletzt exportiert"
+      emptyMessage="Noch keine erfolgreichen Exporte."
       isEmpty={items.length === 0}
     >
       {items.map((item, index) => (

@@ -277,38 +277,98 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
     });
   });
 
-  describe("Exportiert — exported_applicants", () => {
-    test("an exported applicant appears with the correct fields", async () => {
-      const { applicantId } = await exportedApplicant();
+  describe("Zuletzt exportiert — exported_applicants (six latest successful direct zvoove exports)", () => {
+    async function addAttempt(applicantId: string, status: string, resolvedAt: string | null) {
+      await dbPool.query(
+        "insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, resolved_at) values ($1, 'p-1', $2, $3)",
+        [applicantId, status, resolvedAt],
+      );
+    }
 
-      const summary = await dashboardSummary();
-      const item = summary.exported_applicants.find((i) => i.applicant_id === applicantId);
-      expect(item).toBeDefined();
-      expect(item!.exported_at).not.toBeNull();
-    });
+    async function exportedAt(applicantId: string, resolvedAt: string) {
+      const { applicantId: id } = { applicantId };
+      await addAttempt(id, "success", resolvedAt);
+    }
 
-    test("an export_ready (not yet exported) applicant does not appear", async () => {
+    test("a successful direct export appears with the attempt's completion timestamp", async () => {
       const { applicantId } = await submittedApplicant(true);
-      expectRpcSuccess(await transition(applicantId, "export_ready"));
+      await addAttempt(applicantId, "success", "2026-11-18T10:00:00Z");
 
-      const summary = await dashboardSummary();
-      expect(summary.exported_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
+      const item = (await dashboardSummary()).exported_applicants.find((i) => i.applicant_id === applicantId);
+      expect(item).toBeDefined();
+      expect(new Date(item!.exported_at).toISOString()).toBe("2026-11-18T10:00:00.000Z");
     });
 
-    test("re-exporting an already-exported applicant keeps it in exported_applicants exactly once", async () => {
+    test("pending, failed, uncertain and unresolved attempts are not successful exports", async () => {
+      const { applicantId } = await submittedApplicant(true);
+      await addAttempt(applicantId, "pending", null);
+      await addAttempt(applicantId, "failed", "2026-11-18T10:00:00Z");
+      await addAttempt(applicantId, "verification_failed", "2026-11-18T10:00:00Z");
+      expect((await dashboardSummary()).exported_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
+    });
+
+    test("XLSX export history / workflow status alone does not list an applicant", async () => {
       const { applicantId } = await exportedApplicant();
+      expect((await dashboardSummary()).exported_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
+    });
+
+    test("at most six, newest completion first; a seventh success pushes the oldest out; older applicants stay in the applicant list", async () => {
+      const ids: string[] = [];
+      for (let n = 0; n < 7; n += 1) {
+        const { applicantId } = await submittedApplicant(true);
+        ids.push(applicantId);
+      }
+      // Far-future timestamps so these seven are the newest in the shared database.
+      for (let n = 0; n < 6; n += 1) {
+        await exportedAt(ids[n], `2099-01-0${n + 1}T10:00:00Z`);
+      }
+      let list = (await dashboardSummary()).exported_applicants;
+      expect(list).toHaveLength(6);
+      expect(list.map((i) => i.applicant_id)).toEqual([...ids.slice(0, 6)].reverse());
+
+      await exportedAt(ids[6], "2099-01-07T10:00:00Z");
+      list = (await dashboardSummary()).exported_applicants;
+      expect(list).toHaveLength(6);
+      expect(list.map((i) => i.applicant_id)).toEqual([...ids.slice(1)].reverse());
+      expect(list.some((i) => i.applicant_id === ids[0])).toBe(false);
+
+      // The pushed-out applicant is not archived or deleted: still in the applicant list.
+      const { rows } = await dbPool.query("select status from public.applicants where id = $1", [ids[0]]);
+      expect(rows[0].status).toBe("submitted");
+    });
+
+    test("a re-export lists the applicant exactly once, at its latest completion", async () => {
+      const { applicantId } = await submittedApplicant(true);
+      await addAttempt(applicantId, "success", "2098-01-01T10:00:00Z");
+      await addAttempt(applicantId, "already_current", "2098-01-02T10:00:00Z");
+      const matches = (await dashboardSummary()).exported_applicants.filter((i) => i.applicant_id === applicantId);
+      expect(matches).toHaveLength(1);
+      expect(new Date(matches[0].exported_at).toISOString()).toBe("2098-01-02T10:00:00.000Z");
+    });
+
+    test("an applicant with an operational outcome is not listed", async () => {
+      const { applicantId } = await submittedApplicant(true);
+      await addAttempt(applicantId, "success", "2099-06-01T10:00:00Z");
+      expect((await dashboardSummary()).exported_applicants.some((i) => i.applicant_id === applicantId)).toBe(true);
       expectRpcSuccess(
-        await client.rpc("office_record_applicant_export", {
+        await client.rpc("office_set_applicant_operational_outcome", {
           p_applicant_id: applicantId,
+          p_outcome: "nicht_angetreten",
+          p_reason: null,
           p_office_user_id: officeUserId,
-          p_generated_filename: "x-2.zip",
           p_office_branch: "Mannheim",
         }),
       );
+      expect((await dashboardSummary()).exported_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
+    });
 
-      const summary = await dashboardSummary();
-      const matches = summary.exported_applicants.filter((i) => i.applicant_id === applicantId);
-      expect(matches).toHaveLength(1);
+    test("branch scoped: another branch never sees the applicant", async () => {
+      const { applicantId } = await submittedApplicant(true);
+      await addAttempt(applicantId, "success", "2099-06-02T10:00:00Z");
+      const rows = expectRpcSuccess(
+        await client.rpc("office_get_dashboard_summary", { p_office_branch: "Hannover" }),
+      ) as DashboardRow[];
+      expect(rows[0].exported_applicants.some((i) => i.applicant_id === applicantId)).toBe(false);
     });
   });
 
