@@ -19,6 +19,15 @@ import { listOfficeApplicants } from "@/lib/office/applicants-list-service";
 const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/office/operational-outcome-service", () => ({
+  loadOperationalStates: async () => new Map(),
+  operationalStateOrDefault: () => ({
+    outcome: "active",
+    decidedAt: null,
+    canMarkNichtAngetreten: false,
+    canMarkManuellErledigt: false,
+  }),
+}));
 vi.mock("@/lib/office/not-attended-service", () => ({
   loadNotAttendedStates: async (statuses: Map<string, string>) =>
     new Map([...statuses.keys()].map((id) => [id, { notAttended: false, canMarkNotAttended: false }])),
@@ -85,6 +94,9 @@ describe("listOfficeApplicants", () => {
           createdAt: "2026-07-01T00:00:00Z",
           notAttended: false,
           canMarkNotAttended: false,
+          operationalOutcome: "active",
+          canMarkNichtAngetreten: false,
+          canMarkManuellErledigt: false,
         },
       ],
       totalCount: 1,

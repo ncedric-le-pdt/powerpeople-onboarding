@@ -262,7 +262,12 @@ use isolated local Supabase stacks only.
    videos.
 4. Install the nginx log redaction.
 5. PowerPeople approves the final wording and the renewal interval.
-6. Separate explicit approval: a first live invitation to an internal test
+6. Run the read-only preflight (changes nothing, prints a go/no-go table):
+   `sudo deploy/nginx/verify-belehrungen-log-redaction.sh https://<app-host> > nginx-verify.txt`,
+   then `node --env-file=<production env file> scripts/belehrungen/preflight.mjs --nginx-result nginx-verify.txt`.
+   It checks env vars, both lock states (reported, never changed), schema,
+   released question sets, registered videos and the nginx result.
+7. Separate explicit approval: a first live invitation to an internal test
    address, then the decision to unlock live sending.
 
 ## Verification not possible in CI

@@ -49,6 +49,8 @@ export type ApplicantListParams = {
   page: number;
   sortBy: OfficeApplicantSortBy;
   sortDir: OfficeApplicantSortDir;
+  /** "history" lists applicants with an operational outcome (Nicht angetreten / Manuell erledigt); default "active". */
+  view?: "active" | "history";
 };
 
 export type RawApplicantListSearchParams = Record<string, string | string[] | undefined>;
@@ -114,7 +116,9 @@ export function parseApplicantListParams(raw: RawApplicantListSearchParams): App
   const rawSortDir = firstValue(raw.dir);
   const sortDir = isOneOf(rawSortDir, VALID_SORT_DIR) ? rawSortDir : DEFAULT_SORT_DIR;
 
-  return { search, status, currentStatus, workflowStatus, page, sortBy, sortDir };
+  const history = firstValue(raw.ansicht) === "verlauf";
+
+  return { search, status, currentStatus, workflowStatus, page, sortBy, sortDir, ...(history ? { view: "history" as const } : {}) };
 }
 
 /**
@@ -143,6 +147,7 @@ export function buildApplicantListHref(
   if (next.page > 1) params.set("page", String(next.page));
   if (next.sortBy !== DEFAULT_SORT_BY) params.set("sort", next.sortBy);
   if (next.sortDir !== DEFAULT_SORT_DIR) params.set("dir", next.sortDir);
+  if (next.view === "history") params.set("ansicht", "verlauf");
 
   const queryString = params.toString();
   return queryString ? `/office/applicants?${queryString}` : "/office/applicants";

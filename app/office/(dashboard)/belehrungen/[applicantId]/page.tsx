@@ -8,6 +8,8 @@ import { getBelehrungInvitationState } from "@/lib/office/belehrung-invitation-s
 import { CompletionDocumentCard } from "@/components/belehrungen/completion-document-card";
 import { CompletionRetryButton } from "@/components/belehrungen/completion-retry-button";
 import { getOfficeCompletionDocument } from "@/lib/belehrungen/completion/service";
+import { BelehrungenOshStatus } from "@/components/office/belehrungen-osh-status";
+import { getOfficeBelehrungOshStatus } from "@/lib/office/belehrung-osh-status";
 import { BelehrungenProgressCard } from "@/components/office/belehrungen-progress-card";
 import { getOfficeBelehrungEmployee, getOfficeBelehrungProgress } from "@/lib/office/belehrungen-service";
 import { formatApplicantName } from "@/lib/office/applicant-labels";
@@ -50,6 +52,8 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
 
   const progress = await getOfficeBelehrungProgress(applicantId, session.branch);
   const completion = await getOfficeCompletionDocument(applicantId, session.branch);
+
+  const oshStatus = await getOfficeBelehrungOshStatus(applicantId);
 
   const rows: { label: string; value: string | null }[] = [
     { label: "Name", value: formatApplicantName(employee.firstName, employee.lastName) },
@@ -97,6 +101,12 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
             href={`/office/belehrungen/${applicantId}/completion`}
             retry={<CompletionRetryButton applicantId={applicantId} />}
           />
+        </Card>
+      )}
+
+      {oshStatus.length > 0 && (
+        <Card>
+          <BelehrungenOshStatus items={oshStatus} />
         </Card>
       )}
 
