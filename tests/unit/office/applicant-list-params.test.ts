@@ -159,3 +159,14 @@ describe("buildApplicantListHref", () => {
     expect(buildApplicantListHref(current, { status: null })).toBe("/office/applicants");
   });
 });
+
+describe("TASK3 Verlauf view param", () => {
+  test("ansicht=verlauf selects the history view and round-trips; default stays out of the URL", async () => {
+    const { parseApplicantListParams, buildApplicantListHref } = await import("@/lib/office/applicant-list-params");
+    const history = parseApplicantListParams({ ansicht: "verlauf" });
+    expect(history.view).toBe("history");
+    expect(buildApplicantListHref(history, {})).toBe("/office/applicants?ansicht=verlauf");
+    expect(parseApplicantListParams({ ansicht: "bogus" }).view).toBeUndefined();
+    expect(buildApplicantListHref(parseApplicantListParams({}), {})).toBe("/office/applicants");
+  });
+});

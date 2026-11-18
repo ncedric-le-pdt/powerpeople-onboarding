@@ -1,0 +1,270 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  buildOshBody,
+  isExactOshMatch,
+  oshRequestFingerprint,
+  runBelehrungOshExport,
+} from "@/lib/zvoove/outbound/osh-export-service";
+
+vi.mock("server-only", () => ({}));
+
+const rpc = {
+  enqueueOshExports: vi.fn(),
+  sweepStaleOshExports: vi.fn(),
+  listClaimableOshExports: vi.fn(),
+  listReconciliationOshExports: vi.fn(),
+  getApplicantZvooveLink: vi.fn(),
+  claimOshExport: vi.fn(),
+  finalizeOshExport: vi.fn(),
+  failOshExport: vi.fn(),
+};
+vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({
+  enqueueOshExports: (...a: unknown[]) => rpc.enqueueOshExports(...a),
+  sweepStaleOshExports: (...a: unknown[]) => rpc.sweepStaleOshExports(...a),
+  listClaimableOshExports: (...a: unknown[]) => rpc.listClaimableOshExports(...a),
+  listReconciliationOshExports: (...a: unknown[]) => rpc.listReconciliationOshExports(...a),
+  getApplicantZvooveLink: (...a: unknown[]) => rpc.getApplicantZvooveLink(...a),
+  claimOshExport: (...a: unknown[]) => rpc.claimOshExport(...a),
+  finalizeOshExport: (...a: unknown[]) => rpc.finalizeOshExport(...a),
+  failOshExport: (...a: unknown[]) => rpc.failOshExport(...a),
+}));
+
+const getMapping = vi.fn();
+vi.mock("@/lib/zvoove/outbound/osh-mapping", () => ({ getValidatedOshMapping: (...a: unknown[]) => getMapping(...a) }));
+
+const getOsh = vi.fn();
+vi.mock("@/lib/zvoove/osh-service", () => ({ getZvooveEmployeeOsh: (...a: unknown[]) => getOsh(...a) }));
+
+const resolveResource = vi.fn();
+vi.mock("@/lib/zvoove/resource-resolver", () => ({ resolveZvooveResource: (...a: unknown[]) => resolveResource(...a) }));
+
+const post = vi.fn();
+vi.mock("@/lib/zvoove/http-client", () => ({ zvoovePostJson: (...a: unknown[]) => post(...a) }));
+
+vi.mock("@/lib/zvoove/outbound/ambiguous-write", () => ({
+  reconcileAmbiguousWrite: (input: { before: { id: number }[]; listCurrent: () => Promise<unknown>; verify: (i: unknown) => Promise<boolean>; identityOf: (i: { id: number }) => number }) =>
+    reconcileMock(input),
+}));
+const reconcileMock = vi.fn();
+
+const ROW = {
+  id: "exp-1",
+  applicantId: "app-1",
+  training: "sicherheit",
+  validFrom: "2026-11-18",
+  validTo: "2027-11-18",
+  status: "pending",
+  oshType: null,
+  oshKey: null,
+  zvooveEmployeeId: null,
+  zvooveOshId: null,
+  attempts: 0,
+};
+const MAPPING = { training: "sicherheit", oshType: "safety", key: "4", catalogName: "N", validatedAt: "t", validatedBy: "u" };
+const EXACT = { oshType: "Safety", id: 99, key: "4", validFrom: "2026-11-18", validTo: "2027-11-18" };
+
+beforeEach(() => {
+  vi.stubEnv("BELEHRUNGEN_OSH_EXPORT_ENABLED", "true");
+  Object.values(rpc).forEach((m) => m.mockReset());
+  [getMapping, getOsh, resolveResource, post, reconcileMock].forEach((m) => m.mockReset());
+  rpc.enqueueOshExports.mockResolvedValue(1);
+  rpc.sweepStaleOshExports.mockResolvedValue(0);
+  rpc.listClaimableOshExports.mockResolvedValue([ROW]);
+  rpc.listReconciliationOshExports.mockResolvedValue([]);
+  rpc.getApplicantZvooveLink.mockResolvedValue({ resourceType: "employee", resourceId: "100006887" });
+  rpc.claimOshExport.mockResolvedValue({ claimToken: "tok" });
+  rpc.finalizeOshExport.mockResolvedValue(true);
+  rpc.failOshExport.mockResolvedValue(true);
+  getMapping.mockResolvedValue(MAPPING);
+  getOsh.mockResolvedValue({ success: true, records: [] });
+});
+
+describe("gate", () => {
+  test("OFF by default: nothing is read, claimed or sent", async () => {
+    vi.stubEnv("BELEHRUNGEN_OSH_EXPORT_ENABLED", "");
+    expect(await runBelehrungOshExport()).toEqual({ enabled: false });
+    expect(rpc.enqueueOshExports).not.toHaveBeenCalled();
+    expect(getOsh).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+  test("only the literal value true opens it", async () => {
+    vi.stubEnv("BELEHRUNGEN_OSH_EXPORT_ENABLED", "1");
+    expect(await runBelehrungOshExport()).toEqual({ enabled: false });
+  });
+});
+
+describe("refusals before any claim or write", () => {
+  test("no validated mapping -> skipped, no claim, no zvoove call", async () => {
+    getMapping.mockResolvedValue(null);
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ enabled: true, skippedNoMapping: 1, exported: 0 });
+    expect(rpc.claimOshExport).not.toHaveBeenCalled();
+    expect(getOsh).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  test("still a candidate in zvoove -> deferred, no claim, no write", async () => {
+    rpc.getApplicantZvooveLink.mockResolvedValue({ resourceType: "candidate", resourceId: "55" });
+    resolveResource.mockResolvedValue({ success: true, resource: { found: true, resourceType: "candidate", resourceId: "55" } });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ deferredCandidate: 1 });
+    expect(rpc.claimOshExport).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  test("a cached candidate that has since become an employee is exported to the resolved id", async () => {
+    rpc.getApplicantZvooveLink.mockResolvedValue({ resourceType: "candidate", resourceId: "55" });
+    resolveResource.mockResolvedValue({ success: true, resource: { found: true, resourceType: "employee", resourceId: "55" } });
+    post.mockResolvedValue({ success: true, data: [7] });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ exported: 1 });
+    expect(post.mock.calls[0][0]).toBe("/temp-staffing-de/v1/employees/55/osh");
+  });
+});
+
+describe("export", () => {
+  test("POSTs exactly {oshType,key,validFrom,validTo} (no notes, no files, no reminder) and records the id", async () => {
+    post.mockResolvedValue({ success: true, data: [42] });
+    const s = await runBelehrungOshExport();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith("/temp-staffing-de/v1/employees/100006887/osh", [
+      { oshType: "Safety", key: "4", validFrom: "2026-11-18", validTo: "2027-11-18" },
+    ]);
+    expect(rpc.finalizeOshExport).toHaveBeenCalledWith({ exportId: "exp-1", claimToken: "tok", zvooveOshId: 42 });
+    expect(s).toMatchObject({ exported: 1 });
+    // The pre-POST read evaluates the period's own date, not "today".
+    expect(getOsh).toHaveBeenCalledWith("100006887", "2026-11-18");
+  });
+
+  test("the claim carries the mapping and a stable fingerprint", async () => {
+    post.mockResolvedValue({ success: true, data: [42] });
+    await runBelehrungOshExport();
+    const body = buildOshBody("safety", "4", "2026-11-18", "2027-11-18");
+    expect(rpc.claimOshExport).toHaveBeenCalledWith(
+      expect.objectContaining({ oshType: "safety", oshKey: "4", zvooveEmployeeId: "100006887", requestFingerprint: oshRequestFingerprint("100006887", body) }),
+    );
+  });
+
+  test("an identical record already in zvoove is adopted: no POST", async () => {
+    getOsh.mockResolvedValue({ success: true, records: [EXACT] });
+    const s = await runBelehrungOshExport();
+    expect(post).not.toHaveBeenCalled();
+    expect(rpc.finalizeOshExport).toHaveBeenCalledWith({ exportId: "exp-1", claimToken: "tok", zvooveOshId: 99 });
+    expect(s).toMatchObject({ adopted: 1, exported: 0 });
+  });
+
+  test("same slot with another validTo is a conflict: reconciliation_required, no POST", async () => {
+    getOsh.mockResolvedValue({ success: true, records: [{ ...EXACT, validTo: "2026-12-31" }] });
+    await runBelehrungOshExport();
+    expect(post).not.toHaveBeenCalled();
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", errorCode: "conflicting_remote_record" }));
+  });
+
+  test("two identical remote records -> reconciliation_required, no POST", async () => {
+    getOsh.mockResolvedValue({ success: true, records: [EXACT, { ...EXACT, id: 100 }] });
+    await runBelehrungOshExport();
+    expect(post).not.toHaveBeenCalled();
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ errorCode: "duplicate_remote_records" }));
+  });
+
+  test("a failed pre-POST read is a retryable failure and writes nothing", async () => {
+    getOsh.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    const s = await runBelehrungOshExport();
+    expect(post).not.toHaveBeenCalled();
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "preread_timeout" }));
+    expect(s).toMatchObject({ failed: 1 });
+  });
+
+  test("a definitive rejection (400) is a retryable failure", async () => {
+    post.mockResolvedValue({ success: false, error: { code: "unexpected_status", status: 400 } });
+    await runBelehrungOshExport();
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "post_unexpected_status_400" }));
+  });
+
+  test("a 2xx without exactly one integer id is never retried", async () => {
+    post.mockResolvedValue({ success: true, data: null });
+    await runBelehrungOshExport();
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", errorCode: "unexpected_post_response" }));
+  });
+
+  test("a claim that is not granted (concurrent worker) writes nothing", async () => {
+    rpc.claimOshExport.mockResolvedValue(null);
+    await runBelehrungOshExport();
+    expect(getOsh).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("ambiguous write", () => {
+  test("timeout reconciled by an exact new record -> exported with that id, no second POST", async () => {
+    post.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    reconcileMock.mockResolvedValue({ outcome: "success", identity: 77 });
+    const s = await runBelehrungOshExport();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(rpc.finalizeOshExport).toHaveBeenCalledWith({ exportId: "exp-1", claimToken: "tok", zvooveOshId: 77 });
+    expect(s).toMatchObject({ exported: 1 });
+  });
+
+  test("timeout not confirmed -> reconciliation_required, never failed, never re-sent", async () => {
+    post.mockResolvedValue({ success: false, error: { code: "server_error", status: 500 } });
+    reconcileMock.mockResolvedValue({ outcome: "reconciliation_required" });
+    const s = await runBelehrungOshExport();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", errorCode: "ambiguous_write" }));
+    expect(s).toMatchObject({ reconciliationRequired: 1, failed: 0 });
+  });
+
+  test("the reconciliation verifier accepts only an exact match", async () => {
+    post.mockResolvedValue({ success: false, error: { code: "network_error" } });
+    reconcileMock.mockImplementation(async (input) => {
+      expect(await input.verify({ ...EXACT, validTo: "2030-01-01" })).toBe(false);
+      expect(await input.verify({ ...EXACT, key: "5" })).toBe(false);
+      expect(await input.verify(EXACT)).toBe(true);
+      return { outcome: "reconciliation_required" };
+    });
+    await runBelehrungOshExport();
+    expect(reconcileMock).toHaveBeenCalled();
+  });
+});
+
+describe("reconciliation sweep", () => {
+  const RECON = { ...ROW, status: "reconciliation_required", oshType: "safety", oshKey: "4", zvooveEmployeeId: "100006887" };
+  beforeEach(() => rpc.listClaimableOshExports.mockResolvedValue([]));
+
+  test("exactly one exact remote match resolves to exported (token null)", async () => {
+    rpc.listReconciliationOshExports.mockResolvedValue([RECON]);
+    getOsh.mockResolvedValue({ success: true, records: [EXACT] });
+    const s = await runBelehrungOshExport();
+    expect(rpc.finalizeOshExport).toHaveBeenCalledWith({ exportId: "exp-1", claimToken: null, zvooveOshId: 99 });
+    expect(s).toMatchObject({ reconciled: 1 });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["no match", []],
+    ["two matches", [EXACT, { ...EXACT, id: 100 }]],
+    ["near match (other validTo)", [{ ...EXACT, validTo: "2027-11-19" }]],
+  ])("%s leaves it unresolved", async (_n, records) => {
+    rpc.listReconciliationOshExports.mockResolvedValue([RECON]);
+    getOsh.mockResolvedValue({ success: true, records });
+    await runBelehrungOshExport();
+    expect(rpc.finalizeOshExport).not.toHaveBeenCalled();
+  });
+
+  test("an unreadable remote leaves it unresolved", async () => {
+    rpc.listReconciliationOshExports.mockResolvedValue([RECON]);
+    getOsh.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    await runBelehrungOshExport();
+    expect(rpc.finalizeOshExport).not.toHaveBeenCalled();
+  });
+});
+
+describe("isExactOshMatch", () => {
+  const body = buildOshBody("safety", "4", "2026-11-18", "2027-11-18");
+  test("compares calendar days and ignores a time suffix", () => {
+    expect(isExactOshMatch({ ...EXACT, validFrom: "2026-11-18T00:00:00", validTo: "2027-11-18T00:00:00" } as never, body)).toBe(true);
+  });
+  test("type must match", () => {
+    expect(isExactOshMatch({ ...EXACT, oshType: "Health" } as never, body)).toBe(false);
+  });
+});

@@ -5,15 +5,15 @@ Migration: `supabase/migrations/20261104090000_belehrungen_employee_portal.sql`
 
 ## What it does
 
-Invitation link -> session -> Sicherheitsbelehrung (video + 5 questions) ->
-Folgebelehrung Infektionsschutz (video + 5 questions) -> review -> final
+Invitation link -> session -> Sicherheitsbelehrung (video, then 3 questions) ->
+Folgebelehrung Infektionsschutz (video, then 3 questions) -> review -> final
 submission -> confirmation. No employee login.
 
 | Route | Purpose |
 |---|---|
 | `/belehrungen/start/<token>` | Interstitial. Same page for every token, no lookup. The button runs the Server Action that exchanges the token for a session. |
 | `/belehrungen` | Welcome, progress, Starten / Fortsetzen |
-| `/belehrungen/sicherheit`, `/belehrungen/folgebelehrung` | Video + questionnaire on one page |
+| `/belehrungen/sicherheit`, `/belehrungen/folgebelehrung` | Video first; the questionnaire appears below it once playback has ended |
 | `/belehrungen/pruefen` | Review, declaration + mandatory checkbox, "Verbindlich abschließen und absenden" |
 | `/belehrungen/abgeschlossen` | Confirmation (viewable until the session / link expires) |
 | `/belehrungen/ungueltig` | Neutral message for missing, expired, revoked or replaced access |
@@ -39,28 +39,101 @@ submission -> confirmation. No employee login.
   events, questionnaire) is locked until the first questionnaire is passed.
 - **Answers.** Questions are sent without correctness flags. `belehrung_options`
   (the answer key) and the sessions table are readable by no API role. A pass
-  needs exactly the complete set of correct options for all five questions.
-  After an attempt the response marks every correct option (including missed
-  ones) and every wrongly chosen option. Selections exist only inside the
-  call: only `attempt_count`, `last_attempt_at` and, on a pass, `passed_at`
-  are written. Do not enable `log_statement = all` on the database, it would
-  log RPC parameters.
-- **Playback.** `video_ended_at` means "the player reported that the end was
-  reached after playback had been started". It is not proof of attention and
-  is worded that way everywhere ("Video bis zum Ende abgespielt"). Pausing,
-  fast-forwarding, rewinding and replaying are allowed.
+  needs the correct answer to every question: for the current content
+  (`single_choice_3`) exactly one of the options A/B/C per question, 3 of 3,
+  with unlimited retries. Nothing is graded or coloured while the employee
+  chooses. After an attempt the response carries, per question, only whether
+  the submitted selection was correct (plus that selection) and the overall
+  result; the UI colours the whole row of each SELECTED answer green or red.
+  Unselected options stay neutral, including the right answer of a wrongly
+  answered question: the answer key is never part of a response, a payload,
+  a label or the page. Selections exist only inside the call: only
+  `attempt_count`, `last_attempt_at` and, on a pass, `passed_at` are written.
+  Do not enable `log_statement = all` on the database, it would log RPC
+  parameters.
+- **Questions wait for verified playback.** The questions of a stage are not
+  part of any response until the database has recorded the end of playback
+  (`belehrung_cycle_stages.video_ended_at`): `belehrung_portal_open_stage`
+  returns an empty list before that, `belehrung_portal_get_questions` answers
+  `video_required`, and `belehrung_portal_grade` answers `video_required`. The
+  page requests the questions only after the server accepted the `ended`
+  event. The UI hiding the questionnaire is the friendly side of this.
+- **Playback (server-validated, migration `20261119090000`).** `video_ended_at`
+  is set only when the database has verified substantially complete playback;
+  a client-reported `ended` alone unlocks nothing. Pausing, rewinding and
+  replaying are allowed; seeking forward is allowed but earns no credit. It is
+  still not proof of attention. How it works:
+  - The player reports its position about every 5 s, after a seek, on pause,
+    and with the end event. The server ignores reports less than 4 s after the
+    last accepted one and measures the time between reports with its own clock.
+  - It keeps a verified *frontier* per stage (`verified_position_seconds`). The
+    frontier advances only if the new position is ahead of the previous
+    reported one, the previous reported position was at or within 3 s behind
+    the frontier (playback continued from the verified point), and the advance
+    is at most 2x the elapsed time (elapsed capped at 60 s, so idle time cannot
+    be banked) plus 1 s.
+  - `ended` applies one last progress step with the final position and is
+    accepted only if the frontier is at least 90 % of the video duration
+    (otherwise `playback_incomplete`, nothing is revealed). Because credit is
+    bounded by 2x the real time, completing costs at least about 45 % of the
+    video length in real time.
+  - The resume point never lies beyond the frontier; progress survives new
+    browser sessions of the same link. Stages that had already ended before
+    this migration keep `video_ended_at`.
 
 ## Versioning
 
 - `belehrung_videos`: one current (`released`) video per training; new
   versions retire the previous one. Content-addressed storage path.
 - `belehrung_question_sets` (+ questions, options): released sets are
-  immutable (triggers). A correction is a new version.
+  immutable (triggers). A correction is a new version. Each set has a
+  `format`: `single_choice_3` (current: three questions, options A/B/C, exactly
+  one correct) or `legacy_five_multi` (version 1 history: five questions, several
+  options can be correct). The release trigger checks the rules of the set's own
+  format; format and content hash cannot change after release.
 - A stage **pins** the video and question set when first opened; later
   releases never change what an in-progress employee is graded on.
 - `belehrung_submissions` (unique per cycle, immutable) stores both stages'
   video and question-set ids, playback-end and pass times, per-training renewal
   dates, and the exact confirmation text with its version.
+
+## Questionnaire content and release (BEL-P1)
+
+Migration: `supabase/migrations/20261118090000_belehrungen_three_question_sets.sql`.
+
+Reviewed content lives in `content/belehrungen/question-sets/<training>.v<version>.json`
+(three questions, three options each, exactly one `"correct": true`; the option
+order is the A/B/C order). Version 2 of both trainings is released by the
+migration through `belehrung_release_question_set`, which retires version 1.
+Version 1 (five questions, multi-select) stays in the database as retired
+history: stages that pinned it keep being graded against it, and submissions
+keep the ids of the exact sets they were graded on.
+
+Releasing a new version (a correction or new wording) is a new file plus either
+a migration that calls the RPC or the operator script, against the server's
+loopback gateway:
+
+```bash
+# dry run: validates the file, prints a summary, sends nothing
+node scripts/belehrungen/release-question-set.mjs --file content/belehrungen/question-sets/sicherheit.v3.json
+# after review and approval:
+node scripts/belehrungen/release-question-set.mjs --file content/belehrungen/question-sets/sicherheit.v3.json --execute
+```
+
+The RPC validates again, then retires the current set, inserts and releases the
+new one in one transaction. It is idempotent: the same version with the same
+content answers `unchanged` and writes nothing, so re-running a release is
+safe. The same version with other content, the same content under another
+version (`P0007`) and a version that is not newer than every existing one
+(`P0008`) are refused. An in-progress employee stays on the set their stage
+pinned; only stages opened afterwards pick up the new version.
+
+The answer key in the content files is the same key the database holds; the
+tests compare file, migration and database so they cannot drift apart.
+
+The training videos are **not** part of this change: registering and uploading
+them (`register-video.mjs`) still needs its own approval, and until both videos
+are registered the stages answer "not available".
 
 ## Final confirmation (PROVISIONAL)
 
@@ -189,7 +262,12 @@ use isolated local Supabase stacks only.
    videos.
 4. Install the nginx log redaction.
 5. PowerPeople approves the final wording and the renewal interval.
-6. Separate explicit approval: a first live invitation to an internal test
+6. Run the read-only preflight (changes nothing, prints a go/no-go table):
+   `sudo deploy/nginx/verify-belehrungen-log-redaction.sh https://<app-host> > nginx-verify.txt`,
+   then `node --env-file=<production env file> scripts/belehrungen/preflight.mjs --nginx-result nginx-verify.txt`.
+   It checks env vars, both lock states (reported, never changed), schema,
+   released question sets, registered videos and the nginx result.
+7. Separate explicit approval: a first live invitation to an internal test
    address, then the decision to unlock live sending.
 
 ## Verification not possible in CI

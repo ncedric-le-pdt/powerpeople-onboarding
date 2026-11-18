@@ -39,8 +39,40 @@ describe("VideoPlayer", () => {
     fireEvent.pause(el);
     fireEvent.ended(el);
     expect(props.onStarted).toHaveBeenCalledTimes(1);
+    expect(props.onStarted).toHaveBeenCalledWith(42);
     expect(props.onPosition).toHaveBeenCalledWith(42);
     expect(props.onEnded).toHaveBeenCalledTimes(1);
+    expect(props.onEnded).toHaveBeenCalledWith(42); // the position the end was reached at, for the server's check
+  });
+
+  test("a seek is reported at once with the new position (the server decides whether it earns credit)", async () => {
+    const { props } = setup();
+    const el = await video();
+    Object.defineProperty(el, "currentTime", { value: 500, writable: true });
+    fireEvent.seeked(el);
+    expect(props.onPosition).toHaveBeenCalledWith(500);
+    expect(props.onEnded).not.toHaveBeenCalled();
+  });
+
+  test("while playing, the position is reported about every five seconds, not more often", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { props } = setup();
+      const el = await video();
+      Object.defineProperty(el, "currentTime", { value: 10, writable: true });
+      vi.setSystemTime(new Date("2026-11-19T10:00:00Z"));
+      fireEvent.timeUpdate(el);
+      fireEvent.timeUpdate(el);
+      expect(props.onPosition).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(new Date("2026-11-19T10:00:03Z"));
+      fireEvent.timeUpdate(el);
+      expect(props.onPosition).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(new Date("2026-11-19T10:00:06Z"));
+      fireEvent.timeUpdate(el);
+      expect(props.onPosition).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("adds the German subtitle track only when the version has one", async () => {

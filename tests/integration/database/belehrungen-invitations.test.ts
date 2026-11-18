@@ -606,7 +606,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen manual invitations (B2
       await enableLive();
       const { applicantId } = await exportedApplicant();
       const c = await sentInitial(applicantId);
-      await dbPool.query(`update public.belehrung_invitation_tokens set expires_at = now() - interval '1 minute'`);
+      // Scoped to this link: files run in parallel against one database and an unscoped update ended every other file's sessions.
+      await dbPool.query(`update public.belehrung_invitation_tokens set expires_at = now() - interval '1 minute' where token_hash = $1`, [c.token.hash]);
       expect(await validate(c.token.hash)).toBe("expired");
       expect(await validate("f".repeat(64))).toBe("invalid");
       expect(await validate("not-a-hash")).toBe("invalid");

@@ -11,6 +11,15 @@ import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service"
 const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/office/operational-outcome-service", () => ({
+  loadOperationalStates: async () => new Map(),
+  operationalStateOrDefault: () => ({
+    outcome: "active",
+    decidedAt: null,
+    canMarkNichtAngetreten: false,
+    canMarkManuellErledigt: false,
+  }),
+}));
 vi.mock("@/lib/office/not-attended-service", () => ({
   loadNotAttendedStates: async (statuses: Map<string, string>) =>
     new Map([...statuses.keys()].map((id) => [id, { notAttended: false, canMarkNotAttended: false }])),

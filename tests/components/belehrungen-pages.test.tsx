@@ -3,9 +3,10 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock } = vi.hoisted(() => ({
+const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock } = vi.hoisted(() => ({
   stateMock: vi.fn(),
   progressMock: vi.fn(),
+  oshMock: vi.fn(),
   countsMock: vi.fn(),
   listMock: vi.fn(),
   employeeMock: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("@/lib/office/belehrungen-service", () => ({
   getOfficeBelehrungEmployee: employeeMock,
   getOfficeBelehrungProgress: progressMock,
 }));
+vi.mock("@/lib/office/belehrung-osh-status", () => ({ getOfficeBelehrungOshStatus: oshMock }));
 vi.mock("@/lib/office/belehrung-invitation-service", () => ({ getBelehrungInvitationState: stateMock }));
 vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
   getInvitationTargetsAction: vi.fn(),
@@ -44,8 +46,9 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock].forEach((mock) => mock.mockClear());
   progressMock.mockResolvedValue(null);
+  oshMock.mockResolvedValue([]);
   resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim" });
   countsMock.mockResolvedValue(COUNTS);
   stateMock.mockResolvedValue({
@@ -161,6 +164,21 @@ describe("Belehrungen employee page", () => {
     expect(screen.getByText("100234")).toBeInTheDocument();
     expect(screen.getByText("erika@example.invalid")).toBeInTheDocument();
     expect(screen.getByText("+49 170 1234567")).toBeInTheDocument();
+  });
+
+  test("shows the zvoove OSH state per training, waiting while still a candidate", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null });
+    oshMock.mockResolvedValue([
+      { training: "sicherheit", status: "waiting_for_employee", validFrom: "2026-11-18", validTo: "2027-11-18" },
+    ]);
+    await renderEmployee(APPLICANT_ID);
+    expect(screen.getByTestId("osh-status-sicherheit")).toHaveTextContent("Wartet auf Mitarbeiter-Anlage in zvoove");
+  });
+
+  test("shows no OSH section before any submission", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null });
+    await renderEmployee(APPLICANT_ID);
+    expect(screen.queryByTestId("belehrungen-osh-status")).not.toBeInTheDocument();
   });
 
   test("lays the four fields out vertically in ONE column at every breakpoint and wraps long values", async () => {
