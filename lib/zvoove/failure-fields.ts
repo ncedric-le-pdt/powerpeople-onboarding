@@ -6,8 +6,22 @@ import type { ZvooveError, ZvooveErrorCode } from "./errors";
 // the error object itself, a message, URL, header, response body or any
 // applicant-derived value.
 
+/** Why a paged list could not be proven complete. Closed vocabulary, safe to log. */
+export type ListIssue =
+  | "page_failed"
+  | "invalid_page"
+  | "metadata_inconsistent"
+  | "count_mismatch"
+  | "duplicate_records"
+  | "too_many_pages";
+
 export type ZvooveFailureFields = {
   errorCode: ZvooveErrorCode | "unknown";
+  /** Present when a paged read failed closed because the pages did not add up (never a message or content). */
+  listIssue?: ListIssue;
+  /** 0-based page at which the issue was found, and the page count announced by the first page. */
+  listPage?: number;
+  listTotalPages?: number;
   httpStatus?: number;
   durationMs?: number;
   timeoutMs?: number;

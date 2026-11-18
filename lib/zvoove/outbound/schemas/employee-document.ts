@@ -26,7 +26,17 @@ const employeeDocumentEntrySchema = z.object({
   contactDbId: z.number().int().nullable().optional(),
 });
 
+// PagedMetadata of the paged response. Required: a response without it cannot be proven complete, and the list
+// reader (employee-document-list.ts) fails closed on it. PageNumber is ZERO-based (omitted = 0).
+const pagedMetadataSchema = z.object({
+  pageNumber: z.number().int().min(0),
+  pageSize: z.number().int().min(1),
+  totalPages: z.number().int().min(0),
+  totalRecords: z.number().int().min(0),
+});
+
 export const employeeDocumentsPagedResponseSchema = z.object({
+  metadata: pagedMetadataSchema,
   data: z.array(employeeDocumentEntrySchema),
 });
 export type EmployeeDocumentEntry = z.infer<typeof employeeDocumentEntrySchema>;

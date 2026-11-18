@@ -12,10 +12,11 @@ import { readbackMatches } from "./document-readback";
 //   found     A byte-identical copy was read from Zvoove. Positive
 //             evidence; safe to act on.
 //   no_match  Every file the list returned was read and none matched.
-//             This is ADVISORY ONLY and is never proof of absence: the
-//             Zvoove file list is not proven to be complete (its paging
-//             behaviour is undocumented in this codebase), and Zvoove may
-//             store a file with different bytes than were sent. Callers
+//             This is ADVISORY ONLY and is never proof of absence: Zvoove
+//             may store a file with different bytes than were sent, and the
+//             candidate-side file list has no documented paging contract.
+//             (The employee document list IS paged, zero-based, and is read
+//             completely or not at all: employee-document-list.ts.) Callers
 //             must never release a document for re-sending on this alone.
 //   unknown   The list or a file could not be read, the list was too
 //             large, or the time budget ran out.

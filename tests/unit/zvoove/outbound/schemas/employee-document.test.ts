@@ -9,14 +9,23 @@ describe("employee-document schemas — Ticket T11", () => {
 
   test("employeeDocumentsPagedResponseSchema parses the real paged GET /v5/employees/{id}/documents shape", () => {
     const result = employeeDocumentsPagedResponseSchema.safeParse({
-      metadata: { pageNumber: 1, pageSize: 50, totalPages: 1, totalRecords: 1 },
+      metadata: { pageNumber: 0, pageSize: 40, totalPages: 1, totalRecords: 1 },
       data: [{ contactId: 11, contactDbId: 2, fileName: "invoice.pdf" }],
     });
     expect(result.success).toBe(true);
   });
 
   test("a data entry with null contactId/contactDbId still parses (nullable per the OpenAPI contract)", () => {
-    const result = employeeDocumentsPagedResponseSchema.safeParse({ data: [{ contactId: null, contactDbId: null }] });
+    const result = employeeDocumentsPagedResponseSchema.safeParse({
+      metadata: { pageNumber: 0, pageSize: 40, totalPages: 1, totalRecords: 1 },
+      data: [{ contactId: null, contactDbId: null }],
+    });
     expect(result.success).toBe(true);
+  });
+
+  test("a response without pagination metadata no longer parses: it cannot be proven complete", () => {
+    expect(employeeDocumentsPagedResponseSchema.safeParse({ data: [{ contactId: 1, contactDbId: 2 }] }).success).toBe(false);
+    expect(employeeDocumentsPagedResponseSchema.safeParse({ metadata: { pageNumber: 0, pageSize: 40, totalPages: 1 }, data: [] }).success).toBe(false);
+    expect(employeeDocumentsPagedResponseSchema.safeParse({ metadata: { pageNumber: -1, pageSize: 40, totalPages: 1, totalRecords: 0 }, data: [] }).success).toBe(false);
   });
 });
