@@ -6,7 +6,7 @@ const SCRIPT = join(__dirname, "../../../scripts/belehrungen/osh-mapping.mjs");
 
 function run(args: string[], env: Record<string, string | undefined> = {}) {
   const result = spawnSync(process.execPath, [SCRIPT, ...args], {
-    env: { PATH: process.env.PATH, ...env } as NodeJS.ProcessEnv,
+    env: { PATH: process.env.PATH, ...env } as unknown as NodeJS.ProcessEnv,
     encoding: "utf8",
     timeout: 10_000,
   });
