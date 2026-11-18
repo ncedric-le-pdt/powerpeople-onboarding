@@ -97,11 +97,17 @@ people who maintain the employee records which key their Folgebelehrung actually
    or once (updated in place)? Until then the export only POSTs, never replaces, and never touches an older record.
 2. **`reminder` on the new record.** The export sends none. Whether zvoove should remind HR about the new record
    is a business decision.
-3. **Renewal interval per training.** One interval (12 months, unreviewed) is used for both. The catalog calls the
-   Sicherheitsbelehrung "jährlich"; § 43 Abs. 4 IfSG prescribes the employer's Folgebelehrung **every two years**
-   (confirm the wording at https://www.gesetze-im-internet.de/ifsg/__43.html). A single 12-month interval would
-   write a `validTo` for Health / 2.1 that disagrees with the law; this needs per-training intervals (a schema
-   change in the Belehrungen settings) and a decision before any `validTo` is written.
+3. **Renewal interval per training (statute checked 2026-11-18).** § 43 Abs. 4 IfSG
+   (https://www.gesetze-im-internet.de/ifsg/__43.html): the employer instructs the persons doing the activities of
+   § 42 Abs. 1 Satz 1 or 2 after they start and then **every two years**, and must document participation. So the
+   Folgebelehrung (zvoove Health / 2.1) renews after **24 months**, not 12. The Sicherheitsbelehrung is "jährlich"
+   according to the zvoove catalog name (Safety / 4): 12 months; the business owner confirms that and its
+   legal basis. The code still uses ONE 12-month interval for both (`belehrung_settings.renewal_interval_months`,
+   unreviewed), computed when a stage is passed. Writing dates before this is split would give Health / 2.1 a
+   `validTo` one year too early (and make the reminders and the renewal job fire a year early), so date
+   synchronization must stay off until the interval is per training. Needed: two settings (or a per-training
+   column), set by a reviewed migration, used by the grading function, with the existing per-stage
+   `renewal_due_on` and the immutable submission carrying the right dates.
 4. **POST has never run.** Whether zvoove accepts the exact body, persists `notes` on POST, or refuses a duplicate
    is unknown. The first write needs an explicit approval and a dedicated test employee, with a backup and a
    read-back like the earlier PUT test.
