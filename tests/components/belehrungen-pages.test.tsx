@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock } = vi.hoisted(() => ({
+const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, completionMock } = vi.hoisted(() => ({
+  completionMock: vi.fn(),
   stateMock: vi.fn(),
   progressMock: vi.fn(),
   countsMock: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("@/lib/office/belehrungen-service", () => ({
   getOfficeBelehrungEmployee: employeeMock,
   getOfficeBelehrungProgress: progressMock,
 }));
+vi.mock("@/lib/belehrungen/completion/service", () => ({ getOfficeCompletionDocument: completionMock }));
 vi.mock("@/lib/office/belehrung-invitation-service", () => ({ getBelehrungInvitationState: stateMock }));
 vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
   getInvitationTargetsAction: vi.fn(),
@@ -44,8 +46,9 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, completionMock].forEach((mock) => mock.mockClear());
   progressMock.mockResolvedValue(null);
+  completionMock.mockResolvedValue(null);
   resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim" });
   countsMock.mockResolvedValue(COUNTS);
   stateMock.mockResolvedValue({
@@ -160,6 +163,14 @@ describe("Belehrungen employee page", () => {
     expect(screen.getByText("100234")).toBeInTheDocument();
     expect(screen.getByText("erika@example.invalid")).toBeInTheDocument();
     expect(screen.getByText("+49 170 1234567")).toBeInTheDocument();
+  });
+
+  test("shows the completion PDF links once it is finalized, and nothing when none exists", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "1", email: null, phone: null });
+    completionMock.mockResolvedValue({ state: "finalized", submittedAt: "2026-11-10T14:30:00Z", generatedAt: "2026-11-10T14:31:00Z", byteSize: 10, attemptCount: 1, errorCode: null, leaseExpired: false });
+    await renderEmployee(APPLICANT_ID);
+    expect(completionMock).toHaveBeenCalledWith(APPLICANT_ID, "Mannheim");
+    expect(screen.getByRole("link", { name: "Öffnen" })).toHaveAttribute("href", `/office/belehrungen/${APPLICANT_ID}/completion`);
   });
 
   test("lays the four fields out vertically in ONE column at every breakpoint and wraps long values", async () => {
