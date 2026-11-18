@@ -8,20 +8,27 @@ type VideoPlayerProps = {
   title: string;
   lastPositionSeconds: number;
   loadUrls: () => Promise<ActionResult<VideoUrls>>;
-  onStarted: () => void;
+  /** Playback started or resumed at this position. */
+  onStarted: (positionSeconds: number) => void;
   onPosition: (seconds: number) => void;
-  onEnded: () => void;
+  /** The player's position when the end was reached, for the server's progress check. */
+  onEnded: (positionSeconds: number) => void;
   onSessionLost?: () => void;
 };
 
-const POSITION_INTERVAL_MS = 15_000;
+// The server credits progress from these reports and ignores any that come
+// less than 4 s after the previous one, so the cadence stays just above that.
+const POSITION_INTERVAL_MS = 5_000;
 
 /**
  * Plain HTML5 player. Pausing, seeking in both directions, replaying and
- * revisiting are all allowed. The component only reports three facts to
- * the server: playback started, the current position (for resuming), and
- * that the end was reached. Reaching the end is a playback event, not
- * proof that anyone watched.
+ * revisiting are all allowed. The component only reports facts to the
+ * server: playback started, the current position (every few seconds, after a
+ * seek and on pause) and the position at which the end was reached. The
+ * server decides what counts: it credits only continuous playback from the
+ * verified point at a plausible speed, so seeking forward earns nothing, and
+ * it accepts the end only after substantially complete playback. Even then
+ * this is not proof that anyone watched.
  *
  * The signed URL is requested on mount and again if the browser reports a
  * media error (e.g. the 1-hour URL expired during a long session).
@@ -82,7 +89,7 @@ export function VideoPlayer({
               video.currentTime = resumeAtRef.current;
             }
           }}
-          onPlay={() => onStarted()}
+          onPlay={(event) => onStarted(event.currentTarget.currentTime)}
           onTimeUpdate={(event) => {
             const now = Date.now();
             if (now - lastReportRef.current >= POSITION_INTERVAL_MS) {
@@ -91,15 +98,20 @@ export function VideoPlayer({
               onPosition(event.currentTarget.currentTime);
             }
           }}
+          onSeeked={(event) => {
+            resumeAtRef.current = event.currentTarget.currentTime;
+            lastReportRef.current = Date.now();
+            onPosition(event.currentTarget.currentTime);
+          }}
           onPause={(event) => {
             if (!event.currentTarget.ended) {
               resumeAtRef.current = event.currentTarget.currentTime;
               onPosition(event.currentTarget.currentTime);
             }
           }}
-          onEnded={() => {
+          onEnded={(event) => {
             resumeAtRef.current = 0;
-            onEnded();
+            onEnded(event.currentTarget.currentTime);
           }}
           onError={() => {
             // One refresh covers an expired signed URL; beyond that, stop retrying.

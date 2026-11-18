@@ -15,7 +15,7 @@ vi.mock("@/lib/belehrungen/portal-page", () => ({ requirePortalState: requireMoc
 vi.mock("@/lib/belehrungen/portal-service", () => ({ openPortalStage: openStageMock }));
 vi.mock("next/navigation", () => ({ redirect: redirectMock, useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/app/belehrungen/actions", () => ({
-  getVideoUrlsAction: async () => ({ ok: false, reason: "error" }), gradeStageAction: vi.fn(), recordVideoEventAction: vi.fn(), submitBelehrungenAction: vi.fn(),
+  getVideoUrlsAction: async () => ({ ok: false, reason: "error" }), getStageQuestionsAction: vi.fn(), gradeStageAction: vi.fn(), recordVideoEventAction: vi.fn(), submitBelehrungenAction: vi.fn(),
 }));
 vi.mock("@/app/belehrungen/start/[token]/actions", () => ({ startPortalAction: vi.fn() }));
 // eslint-disable-next-line @next/next/no-img-element
@@ -86,7 +86,7 @@ describe("landing page", () => {
 });
 
 describe("stage pages", () => {
-  const content = { stage: "sicherheit" as const, durationSeconds: 540, hasSubtitles: false, videoStarted: false, videoEnded: false, passed: false, lastPositionSeconds: 0, attemptCount: 0, questions: [] };
+  const content = { stage: "sicherheit" as const, durationSeconds: 540, hasSubtitles: false, videoStarted: false, videoEnded: false, passed: false, lastPositionSeconds: 0, attemptCount: 0, questionFormat: "single_choice_3" as const, questions: [] };
 
   test("a locked stage redirects to the first training (the database is the real gate)", async () => {
     requireMock.mockResolvedValue({ sessionHash: "h", state: state() });
@@ -101,14 +101,14 @@ describe("stage pages", () => {
     expect(screen.getByText(/gerade noch nicht verfügbar/)).toBeInTheDocument();
   });
 
-  test("an open stage shows the video block and the questionnaire block", async () => {
+  test("an open stage shows the video first and no questionnaire until playback has ended", async () => {
     requireMock.mockResolvedValue({ sessionHash: "h", state: state() });
     openStageMock.mockResolvedValue({ ok: true, content });
     await show(StagePage({ stage: "sicherheit" }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Sicherheitsbelehrung");
     expect(screen.getByText("1. Video ansehen")).toBeInTheDocument();
-    expect(screen.getByText("2. Fragen beantworten")).toBeInTheDocument();
-    expect(screen.getByText(/einmal bis zum Ende abgespielt werden/)).toBeInTheDocument();
+    expect(screen.queryByText("2. Fragen beantworten")).not.toBeInTheDocument();
+    expect(screen.getByText(/Die Fragen erscheinen, sobald das Video/)).toBeInTheDocument();
   });
 
   test("a submitted cycle cannot reopen a stage", async () => {

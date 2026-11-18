@@ -5,6 +5,8 @@ import {
   OPTION_FEEDBACK_TEXT,
   SUBMIT_BUTTON_LABEL,
   isPortalStage,
+  isQuestionFormat,
+  optionLetter,
   nextPortalPath,
   optionFeedbackState,
   type PortalState,
@@ -28,18 +30,21 @@ describe("provisional wording", () => {
 });
 
 describe("option feedback", () => {
-  test("correct options are green whether chosen or missed, wrong chosen options are red", () => {
-    expect(optionFeedbackState(true, true)).toBe("correct_selected");
-    expect(optionFeedbackState(true, false)).toBe("correct_missed");
-    expect(optionFeedbackState(false, true)).toBe("incorrect_selected");
-    expect(optionFeedbackState(false, false)).toBe("neutral");
+  test("only a selected option is ever coloured: green when its question was right, red when it was wrong", () => {
+    expect(optionFeedbackState(true, true)).toBe("correct");
+    expect(optionFeedbackState(false, true)).toBe("incorrect");
   });
 
-  test("every coloured state has a text alternative", () => {
-    expect(OPTION_FEEDBACK_TEXT.correct_selected).toMatch(/Richtig/);
-    expect(OPTION_FEEDBACK_TEXT.correct_missed).toMatch(/Richtig/);
-    expect(OPTION_FEEDBACK_TEXT.incorrect_selected).toMatch(/Falsch/);
+  test("an option that was not selected is neutral whatever the result of its question, so the right answer is never marked", () => {
+    expect(optionFeedbackState(false, false)).toBe("neutral");
+    expect(optionFeedbackState(true, false)).toBe("neutral");
+  });
+
+  test("the coloured states have a text alternative that talks about the selection only", () => {
+    expect(OPTION_FEEDBACK_TEXT.correct).toBe("Richtig – diese Antwort hast du ausgewählt.");
+    expect(OPTION_FEEDBACK_TEXT.incorrect).toBe("Falsch – diese Antwort hast du ausgewählt.");
     expect(OPTION_FEEDBACK_TEXT.neutral).toBeNull();
+    expect(Object.keys(OPTION_FEEDBACK_TEXT).sort()).toEqual(["correct", "incorrect", "neutral"]);
   });
 });
 
@@ -55,5 +60,18 @@ describe("resume target", () => {
     expect(isPortalStage("sicherheit")).toBe(true);
     expect(isPortalStage("folgebelehrung")).toBe(true);
     expect(["review", "", null, 1, "__proto__"].some(isPortalStage)).toBe(false);
+  });
+});
+
+describe("question formats and option letters", () => {
+  test("single-choice options are lettered A, B, C by position", () => {
+    expect([1, 2, 3].map(optionLetter)).toEqual(["A", "B", "C"]);
+  });
+
+  test("only the two known formats are accepted", () => {
+    expect(isQuestionFormat("single_choice_3")).toBe(true);
+    expect(isQuestionFormat("legacy_five_multi")).toBe(true);
+    expect(isQuestionFormat("multi_5")).toBe(false);
+    expect(isQuestionFormat(undefined)).toBe(false);
   });
 });
