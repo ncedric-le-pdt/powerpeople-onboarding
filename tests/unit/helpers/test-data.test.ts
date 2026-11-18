@@ -22,7 +22,10 @@ function fakePool(outcomes: Array<"ok" | { code: string }>): { pool: Pool; query
   const query = vi.fn((sql: string, params?: unknown[]) =>
     sql.includes("delete from public.applicants") ? deletes(sql, params) : Promise.resolve({ rows: [] }),
   );
-  return { pool: { query } as unknown as Pool, query: deletes };
+  // The completion-document delete (BEL-P3) runs on a pooled connection with triggers off.
+  const connection = { query: vi.fn(() => Promise.resolve({ rows: [] })), release: vi.fn() };
+  const pool = { query, connect: vi.fn(() => Promise.resolve(connection)) } as unknown as Pool;
+  return { pool, query: deletes };
 }
 
 describe("TestApplicantTracker.cleanup — applicant delete", () => {
