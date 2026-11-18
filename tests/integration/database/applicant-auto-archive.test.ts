@@ -59,8 +59,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     );
   }
 
-  async function run(now: string, batch = 100): Promise<RunRow> {
-    return (expectRpcSuccess(await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: batch, p_now: now })) as RunRow[])[0];
+  // Every run is restricted to this file's own applicants (or the given ones):
+  // the job is global by design, and with a far-future clock it would otherwise
+  // act on other test files' applicants when files run in parallel.
+  async function run(now: string, batch = 100, only: string[] = applicantIds): Promise<RunRow> {
+    return (
+      expectRpcSuccess(
+        await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: batch, p_now: now, p_applicant_ids: only }),
+      ) as RunRow[]
+    )[0];
   }
 
   const isArchived = async (id: string) =>
@@ -232,12 +239,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     expectRpcError(await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 0 }), "P0004");
     expectRpcError(await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 501 }), "P0004");
     const { rows } = await dbPool.query(
-      `select has_function_privilege('service_role', 'public.internal_run_applicant_auto_archive(integer,timestamptz)', 'execute') as a,
-              has_function_privilege('authenticated', 'public.internal_run_applicant_auto_archive(integer,timestamptz)', 'execute') as b,
-              has_function_privilege('anon', 'public.internal_run_applicant_auto_archive(integer,timestamptz)', 'execute') as c,
+      `select has_function_privilege('service_role', 'public.internal_run_applicant_auto_archive(integer,timestamptz,uuid[])', 'execute') as a,
+              has_function_privilege('authenticated', 'public.internal_run_applicant_auto_archive(integer,timestamptz,uuid[])', 'execute') as b,
+              has_function_privilege('anon', 'public.internal_run_applicant_auto_archive(integer,timestamptz,uuid[])', 'execute') as c,
               has_table_privilege('service_role', 'public.applicant_lifecycle_settings', 'update') as d,
               has_table_privilege('authenticated', 'public.applicant_lifecycle_settings', 'update') as e,
-              has_function_privilege('service_role', 'public.internal_applicants_due_for_auto_archive(timestamptz,integer,uuid)', 'execute') as f`,
+              has_function_privilege('service_role', 'public.internal_applicants_due_for_auto_archive(timestamptz,integer,uuid[])', 'execute') as f`,
     );
     expect(rows[0]).toEqual({ a: true, b: false, c: false, d: false, e: false, f: false });
     void randomUUID;
