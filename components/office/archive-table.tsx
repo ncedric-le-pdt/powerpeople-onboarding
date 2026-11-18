@@ -1,0 +1,65 @@
+import Link from "next/link";
+import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
+import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
+import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
+
+const OUTCOME_LABELS: Record<ArchivedApplicantItem["operationalOutcome"], string> = {
+  active: "Aktiv",
+  nicht_angetreten: "Nicht angetreten",
+  manuell_erledigt: "Manuell erledigt",
+};
+
+/** Archive list: name and identifier on the left, Wiederherstellen at the opposite (right) end. */
+export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
+  return (
+    <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
+      <table className="w-full min-w-[960px] text-left text-sm">
+        <thead className="bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
+          <tr>
+            <th scope="col" className="px-4 py-3">Name</th>
+            <th scope="col" className="px-4 py-3">Personalnummer</th>
+            <th scope="col" className="px-4 py-3">Standort</th>
+            <th scope="col" className="px-4 py-3">Ergebnis</th>
+            <th scope="col" className="px-4 py-3">Export</th>
+            <th scope="col" className="px-4 py-3">Archiviert am</th>
+            <th scope="col" className="px-4 py-3">Aufbewahrung</th>
+            <th scope="col" className="px-4 py-3"><span className="sr-only">Aktion</span></th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-brand-border">
+          {items.map((item) => {
+            const name = formatApplicantName(item.firstName, item.lastName);
+            return (
+              <tr key={item.applicantId}>
+                <td className="px-4 py-3 font-medium text-brand-charcoal">
+                  <Link
+                    href={`/office/applicants/${item.applicantId}?from=archive`}
+                    className="hover:underline focus-visible:underline"
+                  >
+                    {name}
+                  </Link>
+                </td>
+                <td className="px-4 py-3 text-brand-muted">{item.personalnummer ?? "–"}</td>
+                <td className="px-4 py-3 text-brand-muted">{item.branch}</td>
+                <td className="px-4 py-3 text-brand-muted">{OUTCOME_LABELS[item.operationalOutcome]}</td>
+                <td className="px-4 py-3 text-brand-muted">
+                  {item.exported ? `Exportiert · ${formatGermanDateTime(item.exportedAt)}` : "Nicht exportiert"}
+                </td>
+                <td className="px-4 py-3 text-brand-muted">
+                  {formatGermanDateTime(item.archivedAt)}
+                  <span className="block text-xs">{item.archiveSource === "auto_export" ? "automatisch" : "manuell"}</span>
+                </td>
+                <td className="px-4 py-3 text-brand-muted">
+                  Archiviert – Prüfung ab {formatGermanDate(item.retentionReviewDueAt)}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

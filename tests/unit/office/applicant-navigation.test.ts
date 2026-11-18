@@ -93,7 +93,7 @@ describe("parseApplicantNavigationContext", () => {
 });
 
 describe("back-link-only contexts", () => {
-  test.each(["updates", "export-history", "invitations", "communication-history"] as const)(
+  test.each(["updates", "export-history", "invitations", "communication-history", "archive"] as const)(
     "%s round-trips with its page",
     (source) => {
       expect(buildApplicantDetailHref(ID, { source, page: 1 })).toBe(`/office/applicants/${ID}?from=${source}`);
