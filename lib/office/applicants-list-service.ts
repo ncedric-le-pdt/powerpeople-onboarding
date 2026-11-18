@@ -1,5 +1,6 @@
 import "server-only";
 import { loadNotAttendedStates } from "@/lib/office/not-attended-service";
+import { loadOperationalStates, operationalStateOrDefault, type OperationalState } from "@/lib/office/operational-outcome-service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 import type { Branch } from "@/lib/data/branches";
@@ -35,6 +36,10 @@ export type OfficeApplicantListItem = {
   notAttended?: boolean;
   /** Started onboarding, not submitted, not yet marked: Office may mark "Nicht angetreten". */
   canMarkNotAttended?: boolean;
+  /** Post-submission operational outcome ("active" when none). */
+  operationalOutcome?: OperationalState["outcome"];
+  canMarkNichtAngetreten?: boolean;
+  canMarkManuellErledigt?: boolean;
 };
 
 export type OfficeApplicantListFilters = {
@@ -43,6 +48,8 @@ export type OfficeApplicantListFilters = {
   currentStatus?: OfficeApplicantCurrentStatus | null;
   /** Multiple values are OR'd together server-side (office_list_applicants' p_workflow_status is a text[]). */
   workflowStatus?: OfficeWorkflowStatus[] | null;
+  /** "active" (default) hides applicants with an operational outcome; "history" shows only those. */
+  operationalView?: "active" | "history";
   page?: number;
   pageSize?: number;
   sortBy?: OfficeApplicantSortBy;
@@ -125,6 +132,7 @@ export async function listOfficeApplicants(
     p_sort_dir: filters.sortDir ?? DEFAULT_SORT_DIR,
     p_workflow_status: filters.workflowStatus ?? null,
     p_office_branch: officeBranch,
+    p_operational_view: filters.operationalView ?? "active",
   });
 
   if (error) {
@@ -148,6 +156,11 @@ export async function listOfficeApplicants(
 
   const notAttendedStates = await loadNotAttendedStates(new Map(row.items.map((item) => [item.applicant_id, item.status])));
 
+  const operationalStates = await loadOperationalStates(
+    row.items.map((item) => item.applicant_id),
+    officeBranch,
+  );
+
   return {
     items: row.items.map((item) => ({
       applicantId: item.applicant_id,
@@ -162,6 +175,9 @@ export async function listOfficeApplicants(
       workflowStatus: item.workflow_status,
       notAttended: notAttendedStates.get(item.applicant_id)?.notAttended ?? false,
       canMarkNotAttended: notAttendedStates.get(item.applicant_id)?.canMarkNotAttended ?? false,
+      operationalOutcome: operationalStateOrDefault(operationalStates, item.applicant_id).outcome,
+      canMarkNichtAngetreten: operationalStateOrDefault(operationalStates, item.applicant_id).canMarkNichtAngetreten,
+      canMarkManuellErledigt: operationalStateOrDefault(operationalStates, item.applicant_id).canMarkManuellErledigt,
     })),
     totalCount: Number(row.total_count),
     page,
