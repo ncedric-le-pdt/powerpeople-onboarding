@@ -198,6 +198,52 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard Aktualisierung qu
     expect(await entry(applicantId)).toBeUndefined();
   });
 
+  function setOutcome(applicantId: string, outcome = "nicht_angetreten") {
+    return client.rpc("office_set_applicant_operational_outcome", {
+      p_applicant_id: applicantId,
+      p_outcome: outcome,
+      p_reason: null,
+      p_office_user_id: officeUserId,
+      p_office_branch: "Mannheim",
+    });
+  }
+
+  test("TASK3: an applicant with an operational outcome leaves the queue (waiting document and re-uploaded document), history stays intact", async () => {
+    // Pending (waiting) document.
+    const waiting = await submittedWithUploadedDocument();
+    await rejectOk(waiting.applicantId, waiting.documentId);
+    expect(await entry(waiting.applicantId)).toMatchObject({ needs_review: false });
+    const remindersBefore = await dbPool.query("select count(*)::int as n from public.applicant_document_reminders where applicant_id = $1", [waiting.applicantId]);
+
+    expect((expectRpcSuccess(await setOutcome(waiting.applicantId)) as { outcome: string }[])[0].outcome).toBe("set");
+
+    expect(await entry(waiting.applicantId)).toBeUndefined();
+    const remindersAfter = await dbPool.query("select count(*)::int as n from public.applicant_document_reminders where applicant_id = $1", [waiting.applicantId]);
+    expect(remindersAfter.rows[0].n).toBe(remindersBefore.rows[0].n);
+
+    // Re-uploaded document awaiting review.
+    const resubmitted = await submittedWithUploadedDocument();
+    await rejectOk(resubmitted.applicantId, resubmitted.documentId);
+    await replaceDocument(resubmitted.applicantId, resubmitted.requirementId, resubmitted.documentId);
+    expect(await entry(resubmitted.applicantId)).toMatchObject({ needs_review: true });
+    expectRpcSuccess(await setOutcome(resubmitted.applicantId));
+    expect(await entry(resubmitted.applicantId)).toBeUndefined();
+
+    // Another applicant without an outcome is unaffected.
+    const other = await submittedWithUploadedDocument();
+    await rejectOk(other.applicantId, other.documentId);
+    expect(await entry(other.applicantId)).toBeDefined();
+  });
+
+  test("TASK3: deliberate manual Office rejection/communication stays available for an applicant with an outcome", async () => {
+    const { applicantId, documentId } = await submittedWithUploadedDocument();
+    expectRpcSuccess(await setOutcome(applicantId));
+    const row = await rejectOk(applicantId, documentId);
+    expect(row.document_type).toBe(DOC_TYPE);
+    // Not queued, because the applicant is out of the active lists.
+    expect(await entry(applicantId)).toBeUndefined();
+  });
+
   test("rejected document → Nachreichung offen; replacement → Nachgereicht; verified → gone", async () => {
     const { applicantId, requirementId, documentId } = await submittedWithUploadedDocument();
     await rejectOk(applicantId, documentId);

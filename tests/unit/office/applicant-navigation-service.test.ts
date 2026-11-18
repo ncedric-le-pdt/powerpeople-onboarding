@@ -10,6 +10,15 @@ import { parseApplicantListParams, type ApplicantListParams } from "@/lib/office
 const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/office/operational-outcome-service", () => ({
+  loadOperationalStates: async () => new Map(),
+  operationalStateOrDefault: () => ({
+    outcome: "active",
+    decidedAt: null,
+    canMarkNichtAngetreten: false,
+    canMarkManuellErledigt: false,
+  }),
+}));
 vi.mock("@/lib/office/not-attended-service", () => ({
   loadNotAttendedStates: async (statuses: Map<string, string>) =>
     new Map([...statuses.keys()].map((id) => [id, { notAttended: false, canMarkNotAttended: false }])),
@@ -200,6 +209,14 @@ describe("getOfficeApplicantNavigation — filtered/status list (Neu)", () => {
       "office_list_applicants",
       expect.objectContaining({ p_workflow_status: ["new"], p_sort_by: "name", p_sort_dir: "asc", p_page_size: 25 }),
     );
+  });
+  test("TASK3: from the Verlauf (history) view the RPC is queried with the history view; otherwise active", async () => {
+    applicants = [{ id: id(1), branch: "Mannheim", workflowStatus: "new" }];
+    await getOfficeApplicantNavigation(id(1), "Mannheim", listContext(parseApplicantListParams({ ansicht: "verlauf" }), 0));
+    expect(rpcMock).toHaveBeenCalledWith("office_list_applicants", expect.objectContaining({ p_operational_view: "history" }));
+    rpcMock.mockClear();
+    await getOfficeApplicantNavigation(id(1), "Mannheim", listContext(DEFAULT_LIST, 0));
+    expect(rpcMock).toHaveBeenCalledWith("office_list_applicants", expect.objectContaining({ p_operational_view: "active" }));
   });
 });
 
