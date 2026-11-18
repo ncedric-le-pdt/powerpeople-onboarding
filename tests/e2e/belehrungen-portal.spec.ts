@@ -360,7 +360,7 @@ test.describe("Employee Belehrungen portal", () => {
       .toBe("finalized");
     const completion = await dbPool.query(
       `select d.storage_path, d.byte_size, (select count(*) from storage.objects o where o.bucket_id = 'belehrung-completion-documents' and o.name like $1 || '/%')::int as objects
-         from public.belehrung_completion_documents d where d.applicant_id = $1`,
+         from public.belehrung_completion_documents d where d.applicant_id = $1::uuid`,
       [seed.applicantId],
     );
     expect(completion.rows).toHaveLength(1);

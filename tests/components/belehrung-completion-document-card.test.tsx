@@ -25,6 +25,7 @@ describe("CompletionDocumentCard", () => {
 
   test.each([
     [{ state: "failed", errorCode: "storage_failed" }, true],
+    [{ state: "failed", errorCode: "identity_unavailable" }, true],
     [{ state: "pending" }, true],
     [{ state: "generating", leaseExpired: true }, true],
     [{ state: "generating", leaseExpired: false }, false],
@@ -32,6 +33,19 @@ describe("CompletionDocumentCard", () => {
     render(<CompletionDocumentCard view={{ ...base, ...patch, generatedAt: null }} href="/x" retry={retry} />);
     expect(!!screen.queryByText("Erneut")).toBe(visible);
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  test("a missing Personalnummer is explained, not shown as a generic failure, and stays recoverable", () => {
+    render(
+      <CompletionDocumentCard
+        view={{ ...base, state: "failed", errorCode: "identity_unavailable", generatedAt: null }}
+        href="/x"
+        retry={retry}
+      />,
+    );
+    expect(screen.getByText(/wartet auf die Zuordnung einer Personalnummer/)).toBeInTheDocument();
+    expect(screen.queryByText("Die Erstellung ist fehlgeschlagen.")).toBeNull();
+    expect(screen.getByText("Erneut")).toBeInTheDocument();
   });
 
   test("not_available renders nothing", () => {

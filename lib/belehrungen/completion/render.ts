@@ -23,12 +23,18 @@ export type CompletionStage = {
   renewalDueOn: string;
 };
 
+/** Which zvoove convention a Personalnummer comes from (zvoove_links.personalnummer_source). */
+export type PersonalnummerSource = "external_payroll_employee_number" | "candidate_id";
+
+export const PERSONALNUMMER_SOURCES: readonly PersonalnummerSource[] = ["external_payroll_employee_number", "candidate_id"];
+
 export type CompletionSource = {
   submissionId: string;
   applicantId: string;
   firstName: string | null;
   lastName: string | null;
   personalnummer: string | null;
+  personalnummerSource: PersonalnummerSource | null;
   submittedAt: string;
   confirmationTextVersion: string;
   confirmationText: string;
@@ -46,9 +52,44 @@ export function formatIsoDate(value: string): string {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : value;
 }
 
+/** Name of the Office / Lohn download. Unchanged since BEL-P3; NOT unique per document. */
 export function completionFilename(submittedAt: string): string {
   const [day, month, year] = formatBerlinDate(submittedAt).split(".");
   return `Belehrungsnachweis_${year}-${month}-${day}.pdf`;
+}
+
+/**
+ * File name for sending the PDF to another system (the zvoove export, a separate step). Derived only from
+ * immutable facts of the stored document: the Berlin submission date and the first 8 hex characters of the
+ * PDF's SHA-256. Two documents of the same day have different bytes (the submission id is printed in them) and
+ * therefore different names; the same document always has the same name. It contains no personal data.
+ * It is a label for people, never an identity: the full SHA-256 stays the key everywhere.
+ */
+export function completionExportFilename(submittedAt: string, pdfSha256: string): string {
+  if (!/^[0-9a-f]{64}$/.test(pdfSha256)) throw new Error("completionExportFilename: invalid sha256");
+  return completionFilename(submittedAt).replace(/\.pdf$/, `_${pdfSha256.slice(0, 8)}.pdf`);
+}
+
+/** Raised instead of printing a document without a Personalnummer: no such document is ever produced. */
+export class CompletionIdentityUnavailableError extends Error {
+  constructor() {
+    super("completion identity unavailable");
+    this.name = "CompletionIdentityUnavailableError";
+  }
+}
+
+/**
+ * The identity exactly as it is printed into the PDF AND recorded with the stored document - one value, one
+ * function, so the two can never differ. Null when there is nothing valid to print.
+ */
+export function renderedIdentity(
+  source: Pick<CompletionSource, "personalnummer" | "personalnummerSource">,
+): { personalnummer: string; source: PersonalnummerSource } | null {
+  const personalnummer = source.personalnummer?.trim();
+  if (!personalnummer || !source.personalnummerSource || !PERSONALNUMMER_SOURCES.includes(source.personalnummerSource)) {
+    return null;
+  }
+  return { personalnummer, source: source.personalnummerSource };
 }
 
 let cachedFonts: Promise<{ regular: Uint8Array; bold: Uint8Array }> | null = null;
@@ -71,13 +112,16 @@ export async function renderCompletionDocument(source: CompletionSource): Promis
   const bold = await doc.embedFont(fontBytes.bold, { subset: false, customName: "PPBOLD+NotoSans-Bold" });
   const writer = new PdfWriter(doc, { regular, bold });
 
+  const identity = renderedIdentity(source);
+  if (!identity) throw new CompletionIdentityUnavailableError();
+
   const name = [source.firstName, source.lastName].filter((part) => part && part.trim()).join(" ");
 
   writer.title("Belehrungsnachweis", "Nachweis über den Abschluss der Pflichtbelehrungen");
 
   writer.heading("Mitarbeiter:in");
   writer.row("Name", name || "Keine Angabe");
-  writer.row("Personalnummer", source.personalnummer?.trim() || "Keine Angabe");
+  writer.row("Personalnummer", identity.personalnummer);
 
   writer.heading("Belehrungen");
   for (const stage of source.stages) {

@@ -19,7 +19,9 @@ export function CompletionDocumentCard({ view, href, retry }: CompletionDocument
   const interrupted = view.state === "generating" && view.leaseExpired;
   const status = finalized
     ? `Erstellt am ${formatGermanDateTime(view.generatedAt)}`
-    : view.state === "failed"
+    : view.state === "failed" && view.errorCode === "identity_unavailable"
+      ? "Der Belehrungsnachweis wartet auf die Zuordnung einer Personalnummer aus zvoove. Er wird automatisch erstellt, sobald die Zuordnung vorliegt."
+      : view.state === "failed"
       ? "Die Erstellung ist fehlgeschlagen."
       : interrupted
         ? "Die Erstellung wurde unterbrochen."

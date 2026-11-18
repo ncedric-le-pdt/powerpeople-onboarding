@@ -4,16 +4,20 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { Branch } from "@/lib/data/branches";
 import {
   COMPLETION_GENERATOR_VERSION,
+  CompletionIdentityUnavailableError,
+  PERSONALNUMMER_SOURCES,
   completionFilename,
   renderCompletionDocument,
+  renderedIdentity,
   type CompletionSource,
+  type PersonalnummerSource,
   type CompletionStage,
 } from "./render";
 
 // Generation, verified retrieval and recovery of the stored Belehrungen completion document.
 // Lifecycle (database-enforced, 20261119100000_belehrung_completion_documents.sql):
-//   claim (lease) -> read source -> render -> upload (private, never overwrites)
-//   -> read back + verify SHA-256 -> finalize
+//   claim (lease) -> read source -> identity (Personalnummer + source, else identity_unavailable) -> render
+//   -> upload (private, never overwrites) -> read back + verify SHA-256 -> finalize_v2 (records the identity)
 // Any failure marks the attempt failed with a closed code and leaves the submission untouched. A
 // finalized document is never regenerated. Logs carry codes only - never names, bytes or paths.
 
@@ -27,6 +31,7 @@ export type CompletionErrorCode =
   | "render_failed"
   | "storage_failed"
   | "finalize_failed"
+  | "identity_unavailable"
   | "unexpected";
 
 export type GenerateCompletionResult =
@@ -46,6 +51,7 @@ type SourceRow = {
   first_name: string | null;
   last_name: string | null;
   personalnummer: string | null;
+  personalnummer_source: string | null;
   submitted_at: string;
   confirmation_text_version: string;
   confirmation_text: string;
@@ -75,6 +81,9 @@ async function readSource(submissionId: string): Promise<CompletionSource | null
     firstName: row.first_name,
     lastName: row.last_name,
     personalnummer: row.personalnummer,
+    personalnummerSource: PERSONALNUMMER_SOURCES.includes(row.personalnummer_source as PersonalnummerSource)
+      ? (row.personalnummer_source as PersonalnummerSource)
+      : null,
     submittedAt: row.submitted_at,
     confirmationTextVersion: row.confirmation_text_version,
     confirmationText: row.confirmation_text,
@@ -160,10 +169,22 @@ export async function generateCompletionDocument(
       return { status: "failed", errorCode: "source_unavailable" };
     }
 
+    // The identity printed into the PDF is the identity recorded with it. Without a Personalnummer there is
+    // nothing valid to print and no document is produced (closed code; the sweep waits for a zvoove link).
+    const identity = renderedIdentity(source);
+    if (!identity) {
+      await failAttempt(documentId, claimToken, "identity_unavailable");
+      return { status: "failed", errorCode: "identity_unavailable" };
+    }
+
     let bytes: Uint8Array;
     try {
       bytes = await renderCompletionDocument(source);
-    } catch {
+    } catch (error) {
+      if (error instanceof CompletionIdentityUnavailableError) {
+        await failAttempt(documentId, claimToken, "identity_unavailable");
+        return { status: "failed", errorCode: "identity_unavailable" };
+      }
       console.error("belehrung_completion_render_failed");
       await failAttempt(documentId, claimToken, "render_failed");
       return { status: "failed", errorCode: "render_failed" };
@@ -196,13 +217,17 @@ export async function generateCompletionDocument(
       return { status: "failed", errorCode: "storage_failed" };
     }
 
-    const { error: finalizeError } = await supabase.rpc("finalize_belehrung_completion_document", {
+    // Versioned finalize: records the exact identity that was rendered. The six-argument function no longer
+    // finalizes anything, so no path can store a document without its identity.
+    const { error: finalizeError } = await supabase.rpc("finalize_belehrung_completion_document_v2", {
       p_document_id: documentId,
       p_claim_token: claimToken,
       p_storage_path: storagePath,
       p_pdf_sha256: pdfSha256,
       p_byte_size: bytes.length,
       p_generator_version: COMPLETION_GENERATOR_VERSION,
+      p_rendered_personalnummer: identity.personalnummer,
+      p_rendered_personalnummer_source: identity.source,
     });
     if (finalizeError) {
       console.error("belehrung_completion_finalize_failed", { code: finalizeError.code ?? "UNKNOWN" });
@@ -394,6 +419,8 @@ const RETRY_MESSAGES = {
   in_progress: "Der Belehrungsnachweis wird gerade erstellt. Bitte laden Sie die Seite in einem Moment neu.",
   not_retryable: "Für diese:n Mitarbeiter:in kann kein Belehrungsnachweis erstellt werden.",
   failed: "Der Belehrungsnachweis konnte nicht erstellt werden. Bitte versuchen Sie es später erneut.",
+  identity_unavailable:
+    "Der Belehrungsnachweis kann erst erstellt werden, wenn der Mitarbeiter:in eine Personalnummer aus zvoove zugeordnet ist.",
 } as const;
 
 /**
@@ -422,6 +449,11 @@ export async function retryOfficeCompletionGeneration(
       return { success: false, error: RETRY_MESSAGES.in_progress };
     case "no_submission":
       return { success: false, error: RETRY_MESSAGES.not_retryable };
+    case "failed":
+      return {
+        success: false,
+        error: result.errorCode === "identity_unavailable" ? RETRY_MESSAGES.identity_unavailable : RETRY_MESSAGES.failed,
+      };
     default:
       return { success: false, error: RETRY_MESSAGES.failed };
   }
