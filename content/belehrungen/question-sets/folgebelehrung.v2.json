@@ -1,0 +1,58 @@
+{
+  "training": "folgebelehrung",
+  "version": 2,
+  "format": "single_choice_3",
+  "questions": [
+    {
+      "prompt": "Für wen gilt diese Belehrung?",
+      "options": [
+        {
+          "label": "Nur für Köchinnen und Köche mit abgeschlossener Ausbildung",
+          "correct": false
+        },
+        {
+          "label": "Für alle, die mit Lebensmitteln wie Fleisch, Milchprodukten, Fisch, Speiseeis oder Salaten arbeiten oder in Küchen von Restaurants, Kantinen oder Cafés tätig sind",
+          "correct": true
+        },
+        {
+          "label": "Nur für Personen, die Lebensmittel verkaufen, aber nicht zubereiten",
+          "correct": false
+        }
+      ]
+    },
+    {
+      "prompt": "Welche Hygieneregel gilt bei der Arbeit mit Lebensmitteln?",
+      "options": [
+        {
+          "label": "Ringe und Armbanduhr legst du vor Arbeitsbeginn ab, und kleine, saubere Wunden deckst du mit einem wasserdichten Pflaster ab.",
+          "correct": true
+        },
+        {
+          "label": "Hände waschen reicht einmal zu Arbeitsbeginn.",
+          "correct": false
+        },
+        {
+          "label": "Schutzkleidung brauchst du nur, wenn du Fleisch verarbeitest.",
+          "correct": false
+        }
+      ]
+    },
+    {
+      "prompt": "Du bemerkst eine gerötete, nässende Wunde an der Hand. Was tust du?",
+      "options": [
+        {
+          "label": "Du klebst ein Pflaster darauf und arbeitest ganz normal weiter.",
+          "correct": false
+        },
+        {
+          "label": "Du wartest ab, ob es in ein paar Tagen besser wird.",
+          "correct": false
+        },
+        {
+          "label": "Du gehst zum Arzt, sagst, dass du im Lebensmittelbereich arbeitest, informierst sofort deinen Vorgesetzten und arbeitest nicht weiter mit Lebensmitteln.",
+          "correct": true
+        }
+      ]
+    }
+  ]
+}

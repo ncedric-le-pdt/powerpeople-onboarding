@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const { hashMock, gradeMock, eventMock, submitMock, urlsMock } = vi.hoisted(() => ({
-  hashMock: vi.fn(), gradeMock: vi.fn(), eventMock: vi.fn(), submitMock: vi.fn(), urlsMock: vi.fn(),
+const { hashMock, gradeMock, eventMock, submitMock, urlsMock, questionsMock } = vi.hoisted(() => ({
+  hashMock: vi.fn(), gradeMock: vi.fn(), eventMock: vi.fn(), submitMock: vi.fn(), urlsMock: vi.fn(), questionsMock: vi.fn(),
 }));
 vi.mock("@/lib/belehrungen/portal-session", () => ({ readPortalSessionHash: hashMock }));
 vi.mock("@/lib/belehrungen/portal-service", () => ({
-  gradePortalStage: gradeMock, recordPortalVideoEvent: eventMock, submitPortal: submitMock, createPortalVideoUrls: urlsMock,
+  gradePortalStage: gradeMock, recordPortalVideoEvent: eventMock, submitPortal: submitMock, createPortalVideoUrls: urlsMock, getPortalStageQuestions: questionsMock,
 }));
 
 import {
+  getStageQuestionsAction,
   getVideoUrlsAction,
   gradeStageAction,
   recordVideoEventAction,
@@ -20,7 +21,7 @@ const Q = "11111111-1111-1111-1111-111111111111";
 const O = "22222222-2222-2222-2222-222222222222";
 
 beforeEach(() => {
-  [hashMock, gradeMock, eventMock, submitMock, urlsMock].forEach((m) => m.mockReset());
+  [hashMock, gradeMock, eventMock, submitMock, urlsMock, questionsMock].forEach((m) => m.mockReset());
   hashMock.mockResolvedValue("a".repeat(64));
 });
 
@@ -79,5 +80,23 @@ describe("final confirmation", () => {
     submitMock.mockResolvedValue({ ok: true, data: { submittedAt: "t", alreadySubmitted: false } });
     expect((await submitBelehrungenAction(true)).ok).toBe(true);
     expect(submitMock).toHaveBeenCalledWith("a".repeat(64), true);
+  });
+});
+
+describe("getStageQuestionsAction", () => {
+  test("needs a session and a known stage before anything is requested", async () => {
+    hashMock.mockResolvedValue(null);
+    expect(await getStageQuestionsAction("sicherheit")).toEqual({ ok: false, reason: "session" });
+    hashMock.mockResolvedValue("a".repeat(64));
+    expect(await getStageQuestionsAction("admin")).toEqual({ ok: false, reason: "invalid" });
+    expect(questionsMock).not.toHaveBeenCalled();
+  });
+
+  test("passes the database decision through, including video_required", async () => {
+    questionsMock.mockResolvedValue({ ok: false, reason: "video_required" });
+    expect(await getStageQuestionsAction("sicherheit")).toEqual({ ok: false, reason: "video_required" });
+    expect(questionsMock).toHaveBeenCalledWith("a".repeat(64), "sicherheit");
+    questionsMock.mockRejectedValue(new Error("boom"));
+    expect(await getStageQuestionsAction("sicherheit")).toEqual({ ok: false, reason: "error" });
   });
 });

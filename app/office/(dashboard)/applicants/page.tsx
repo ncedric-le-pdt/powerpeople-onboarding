@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { ApplicantFilters } from "@/components/office/applicant-filters";
 import { ApplicantBatchExportPanel } from "@/components/office/applicant-batch-export-panel";
@@ -49,6 +50,7 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
     status: params.status,
     currentStatus: params.currentStatus,
     workflowStatus: params.workflowStatus,
+    operationalView: params.view ?? "active",
     page: params.page,
     sortBy: params.sortBy,
     sortDir: params.sortDir,
@@ -62,9 +64,21 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-xl font-semibold text-brand-charcoal">Bewerber:innen</h1>
-        <p className="mt-1 text-sm text-brand-muted">Übersicht aller Bewerber:innen im Onboarding-Prozess.</p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold text-brand-charcoal">Bewerber:innen</h1>
+          <p className="mt-1 text-sm text-brand-muted">
+            {params.view === "history"
+              ? "Verlauf: als „Nicht angetreten“ oder „Manuell erledigt“ markierte Bewerber:innen."
+              : "Übersicht aller Bewerber:innen im Onboarding-Prozess."}
+          </p>
+        </div>
+        <Link
+          href={buildApplicantListHref(params, { view: params.view === "history" ? "active" : "history", page: 1 })}
+          className="shrink-0 text-sm font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
+        >
+          {params.view === "history" ? "Zu aktiven Bewerber:innen" : "Verlauf"}
+        </Link>
       </div>
 
       <ApplicantFilters current={params} />
