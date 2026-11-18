@@ -25,6 +25,8 @@ describe("no automatic Belehrungen invitation trigger", () => {
       "app/office/(dashboard)/belehrungen/actions.ts",
       "lib/office/belehrung-invitation-service.ts",
       "lib/email/send-belehrung-invitation-email.ts",
+      // BEL-P6: the gated reminder/renewal job (off by default, see its own tests).
+      "lib/belehrungen/jobs-service.ts",
     ]);
     const offenders = SENDER_SYMBOLS.flatMap(filesReferencing).filter((file) => !allowed.has(file));
     expect(offenders).toEqual([]);
