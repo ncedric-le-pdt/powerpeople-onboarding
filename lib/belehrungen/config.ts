@@ -2,14 +2,14 @@ import "server-only";
 import type { BelehrungenSendMode } from "@/lib/belehrungen/invitation-types";
 
 /**
- * Code-level lock on live sending. It is `false` and stays `false` until
- * the employee-facing flow (B3) is implemented, tested and explicitly
- * approved; flipping it is a deliberate source change reviewed in that
- * ticket's PR. Setting BELEHRUNGEN_SEND_MODE=live without it does NOT
- * send: the mode resolves to 'off'. The database independently refuses a
- * live claim unless belehrung_settings.live_sending_enabled is true.
+ * Code-level lock on live sending. Opened (`true`) by an explicitly approved
+ * source change for the production release; this alone sends nothing.
+ * Sending still requires BELEHRUNGEN_SEND_MODE=live in the environment AND
+ * belehrung_settings.live_sending_enabled = true in the database (a live
+ * claim raises P0005 otherwise). Automatic invitations additionally need
+ * the go-live cutoff and automatic_invitations_enabled, both off by default.
  */
-export const BELEHRUNGEN_LIVE_SENDING_UNLOCKED = false;
+export const BELEHRUNGEN_LIVE_SENDING_UNLOCKED = true;
 
 /**
  * 'off' (default, also for a missing, empty or unknown value), 'preview'

@@ -7,7 +7,7 @@ defaults it sends nothing, even once the timer runs.
 Gates (all must allow it; each is independent):
 
 1. `BELEHRUNGEN_SEND_MODE=live` and the code constant `BELEHRUNGEN_LIVE_SENDING_UNLOCKED`
-   (`lib/belehrungen/config.ts`, currently `false`). `off`: the job does nothing. `preview`: it only
+   (`lib/belehrungen/config.ts`, currently `true`: open, so the send mode and the database flag decide). `off`: the job does nothing. `preview`: it only
    reports how many items are due.
 2. `belehrung_settings.live_sending_enabled` (database; a claim is refused otherwise).
 3. `belehrung_settings.automatic_reminders_enabled` (reminders) and

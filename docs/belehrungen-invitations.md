@@ -6,10 +6,10 @@ Migration: `supabase/migrations/20261103090000_belehrungen_manual_invitations.sq
 ## Sending safeguards
 
 - `BELEHRUNGEN_SEND_MODE` = `off` (default) | `preview` | `live`.
-- `live` is locked in source (`BELEHRUNGEN_LIVE_SENDING_UNLOCKED = false` in
+- `live` needs the source lock open (`BELEHRUNGEN_LIVE_SENDING_UNLOCKED = true` in
   `lib/belehrungen/config.ts`) and in the database
-  (`belehrung_settings.live_sending_enabled = false`, no write grant; a live
-  claim raises `P0005`). B3 must change both deliberately.
+  (`belehrung_settings.live_sending_enabled`, default false, no write grant; a live
+  claim raises `P0005` while it is false).
 - `preview` records an `invitation_prepared` event only: no cycle, invitation,
   send or token, no email, never "Geschickt".
 - Automatic invitations: no trigger, job or route exists; `automatic_invitations_enabled`

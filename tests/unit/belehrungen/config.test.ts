@@ -11,8 +11,8 @@ import {
 const env = (values: Record<string, string>) => values as unknown as NodeJS.ProcessEnv;
 
 describe("send mode (production sending disabled by default)", () => {
-  test("live sending is locked in source until B3 is approved", () => {
-    expect(BELEHRUNGEN_LIVE_SENDING_UNLOCKED).toBe(false);
+  test("the source-level live-sending lock is open (approved for the production release)", () => {
+    expect(BELEHRUNGEN_LIVE_SENDING_UNLOCKED).toBe(true);
   });
 
   test.each([[{}], [{ BELEHRUNGEN_SEND_MODE: "" }], [{ BELEHRUNGEN_SEND_MODE: "banana" }], [{ BELEHRUNGEN_SEND_MODE: "off" }]])(
@@ -26,9 +26,10 @@ describe("send mode (production sending disabled by default)", () => {
     expect(resolveBelehrungenSendMode(env({ BELEHRUNGEN_SEND_MODE: " Preview " }))).toBe("preview");
   });
 
-  test("BELEHRUNGEN_SEND_MODE=live does NOT enable sending while the code lock is closed", () => {
-    expect(resolveBelehrungenSendMode(env({ BELEHRUNGEN_SEND_MODE: "live" }))).toBe("off");
-    expect(resolveBelehrungenSendMode(env({ BELEHRUNGEN_SEND_MODE: "LIVE" }))).toBe("off");
+  test("live only when BELEHRUNGEN_SEND_MODE is explicitly live (the code lock is open)", () => {
+    expect(resolveBelehrungenSendMode(env({ BELEHRUNGEN_SEND_MODE: "live" }))).toBe("live");
+    expect(resolveBelehrungenSendMode(env({ BELEHRUNGEN_SEND_MODE: "LIVE" }))).toBe("live");
+    expect(resolveBelehrungenSendMode(env({ BELEHRUNGEN_SEND_MODE: "livee" }))).toBe("off");
   });
 });
 
