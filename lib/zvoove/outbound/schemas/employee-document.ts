@@ -24,6 +24,8 @@ export type UploadEmployeeFileResponse = z.infer<typeof uploadEmployeeFileRespon
 const employeeDocumentEntrySchema = z.object({
   contactId: z.number().int().nullable().optional(),
   contactDbId: z.number().int().nullable().optional(),
+  // Only used to narrow a duplicate check (BEL-P9); never an identity.
+  fileName: z.string().nullable().optional(),
 });
 
 // PagedMetadata of the paged response. Required: a response without it cannot be proven complete, and the list

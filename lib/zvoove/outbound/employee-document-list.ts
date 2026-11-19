@@ -28,22 +28,35 @@ export type EmployeeDocumentListResult =
   | { ok: true; data: DocumentIdentity[] }
   | { ok: false; failure: ZvooveFailureFields };
 
-function toIdentity(entry: EmployeeDocumentEntry): DocumentIdentity | null {
+/** A listed document with the file name zvoove reports for it (null when the record has none). */
+export type EmployeeDocumentListEntry = DocumentIdentity & { fileName: string | null };
+
+export type EmployeeDocumentEntriesResult =
+  | { ok: true; data: EmployeeDocumentListEntry[] }
+  | { ok: false; failure: ZvooveFailureFields };
+
+function toEntry(entry: EmployeeDocumentEntry): EmployeeDocumentListEntry | null {
   if (entry.contactId === null || entry.contactId === undefined || entry.contactDbId === null || entry.contactDbId === undefined) {
     return null;
   }
-  return { contactId: entry.contactId, contactDbId: entry.contactDbId };
+  return { contactId: entry.contactId, contactDbId: entry.contactDbId, fileName: entry.fileName ?? null };
 }
 
-function incomplete(issue: ListIssue, page: number, totalPages?: number): EmployeeDocumentListResult {
+function incomplete(issue: ListIssue, page: number, totalPages?: number): { ok: false; failure: ZvooveFailureFields } {
   const failure: ZvooveFailureFields = { errorCode: "invalid_response", listIssue: issue, listPage: page };
   if (totalPages !== undefined) failure.listTotalPages = totalPages;
   return { ok: false, failure };
 }
 
 export async function readAllEmployeeDocuments(employeeResourceId: string): Promise<EmployeeDocumentListResult> {
+  const result = await readAllEmployeeDocumentEntries(employeeResourceId);
+  return result.ok ? { ok: true, data: result.data.map(({ contactId, contactDbId }) => ({ contactId, contactDbId })) } : result;
+}
+
+/** The same complete, fail-closed read as readAllEmployeeDocuments, keeping the reported file name of each record. */
+export async function readAllEmployeeDocumentEntries(employeeResourceId: string): Promise<EmployeeDocumentEntriesResult> {
   const base = `/temp-staffing-de/v5/employees/${encodeURIComponent(employeeResourceId)}/documents`;
-  const identities: DocumentIdentity[] = [];
+  const identities: EmployeeDocumentListEntry[] = [];
   const seen = new Set<string>();
   let rawCount = 0;
   let totalPages = 1;
@@ -85,7 +98,7 @@ export async function readAllEmployeeDocuments(employeeResourceId: string): Prom
     rawCount += data.length;
 
     for (const entry of data) {
-      const identity = toIdentity(entry);
+      const identity = toEntry(entry);
       if (identity === null) continue; // not comparable; counted above, never matched
       const key = `${identity.contactId}#${identity.contactDbId}`;
       if (seen.has(key)) return incomplete("duplicate_records", page, totalPages);

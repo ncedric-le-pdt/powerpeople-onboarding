@@ -7,6 +7,7 @@ import { zvooveGet } from "@/lib/zvoove/http-client";
 import {
   EMPLOYEE_DOCUMENT_MAX_PAGES,
   EMPLOYEE_DOCUMENT_PAGE_SIZE,
+  readAllEmployeeDocumentEntries,
   readAllEmployeeDocuments,
 } from "@/lib/zvoove/outbound/employee-document-list";
 
@@ -206,5 +207,29 @@ describe("readAllEmployeeDocuments: fails closed, never partial", () => {
     const result = await readAllEmployeeDocuments(EMPLOYEE);
     expect(result.ok).toBe(false);
     expect("data" in result).toBe(false);
+  });
+});
+
+describe("readAllEmployeeDocumentEntries keeps the reported file name (BEL-P9)", () => {
+  test("every page is read and each record carries its file name; the identity list is unchanged", async () => {
+    const all = records(45).map((r, i) => ({ ...r, fileName: `f${i + 1}.pdf` })) as Rec[];
+    serve(all);
+    const entries = await readAllEmployeeDocumentEntries(EMPLOYEE);
+    expect(entries.ok).toBe(true);
+    if (entries.ok) {
+      expect(entries.data).toHaveLength(45);
+      expect(entries.data[44]).toEqual({ contactId: 45, contactDbId: 0, fileName: "f45.pdf" });
+    }
+    serve(all);
+    const ids = await readAllEmployeeDocuments(EMPLOYEE);
+    expect(ids.ok && ids.data[0]).toEqual({ contactId: 1, contactDbId: 0 });
+  });
+
+  test("a record without a file name is kept with null; an inconsistent list still fails closed", async () => {
+    serve(records(2));
+    const entries = await readAllEmployeeDocumentEntries(EMPLOYEE);
+    expect(entries.ok && entries.data.map((e) => e.fileName)).toEqual([null, null]);
+    serve(records(2), () => ({ meta: { totalRecords: 5 } }));
+    expect((await readAllEmployeeDocumentEntries(EMPLOYEE)).ok).toBe(false);
   });
 });

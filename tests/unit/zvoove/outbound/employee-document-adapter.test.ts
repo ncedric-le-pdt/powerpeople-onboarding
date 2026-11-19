@@ -49,6 +49,18 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
     expect(result).toEqual({ outcome: "success", zvooveContactId: 11, zvooveContactDbId: 2 });
   });
 
+  test("optional multipart fields are sent when given and none otherwise (BEL-P9)", async () => {
+    mockGet.mockResolvedValue(documentsResponse([]));
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 11, contactDbId: 2 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+
+    await exportDocumentToEmployee(FILE);
+    expect(mockPostMultipart.mock.calls[0][1]).toEqual({});
+
+    await exportDocumentToEmployee({ ...FILE, fields: { DocumentCategoryId: "PERS", Description: "d", CreatedAt: "2026-11-18T00:00:00" } });
+    expect(mockPostMultipart.mock.calls[1][1]).toEqual({ DocumentCategoryId: "PERS", Description: "d", CreatedAt: "2026-11-18T00:00:00" });
+  });
+
   test("a definitive upload whose downloaded content does not match the checksum -> reconciliation_required", async () => {
     mockGet.mockResolvedValueOnce(documentsResponse([]));
     mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 11, contactDbId: 2 } });

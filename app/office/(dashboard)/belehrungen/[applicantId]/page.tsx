@@ -10,6 +10,8 @@ import { CompletionRetryButton } from "@/components/belehrungen/completion-retry
 import { getOfficeCompletionDocument } from "@/lib/belehrungen/completion/service";
 import { BelehrungenOshStatus } from "@/components/office/belehrungen-osh-status";
 import { getOfficeBelehrungOshStatus } from "@/lib/office/belehrung-osh-status";
+import { BelehrungenPeStatus } from "@/components/office/belehrungen-pe-status";
+import { getOfficeBelehrungPeStatus } from "@/lib/office/belehrung-pe-status";
 import { BelehrungenProgressCard } from "@/components/office/belehrungen-progress-card";
 import { getOfficeBelehrungEmployee, getOfficeBelehrungProgress } from "@/lib/office/belehrungen-service";
 import { formatApplicantName } from "@/lib/office/applicant-labels";
@@ -54,6 +56,8 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
   const completion = await getOfficeCompletionDocument(applicantId, session.branch);
 
   const oshStatus = await getOfficeBelehrungOshStatus(applicantId);
+  // Independent of the OSH dates: a finalized completion PDF is the only precondition for showing this state.
+  const peStatus = completion?.state === "finalized" ? await getOfficeBelehrungPeStatus(applicantId) : null;
 
   const rows: { label: string; value: string | null }[] = [
     { label: "Name", value: formatApplicantName(employee.firstName, employee.lastName) },
@@ -101,6 +105,12 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
             href={`/office/belehrungen/${applicantId}/completion`}
             retry={<CompletionRetryButton applicantId={applicantId} />}
           />
+        </Card>
+      )}
+
+      {peStatus && (
+        <Card>
+          <BelehrungenPeStatus status={peStatus} />
         </Card>
       )}
 

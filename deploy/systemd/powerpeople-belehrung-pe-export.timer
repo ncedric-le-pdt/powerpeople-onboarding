@@ -1,0 +1,16 @@
+# Schedules powerpeople-belehrung-pe-export.service (see that file).
+#
+# Every 15 minutes on a fixed wall-clock grid. A completion PDF is not time-critical; the short interval only lets
+# an interrupted run continue soon. The database ledger makes every upload idempotent (one row per document, claim
+# token, reconciliation before any retry), so a short interval cannot cause a duplicate upload.
+#
+# Persistent=true: after downtime, one run happens shortly after the timer is next started.
+[Unit]
+Description=Run the PowerPeople Belehrungsnachweis Personalakte upload job every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

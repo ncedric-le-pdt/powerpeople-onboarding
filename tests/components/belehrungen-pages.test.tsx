@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock } = vi.hoisted(() => ({
+const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, peMock } = vi.hoisted(() => ({
+  peMock: vi.fn(),
   completionMock: vi.fn(),
   stateMock: vi.fn(),
   progressMock: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock("@/lib/office/belehrungen-service", () => ({
 }));
 vi.mock("@/lib/belehrungen/completion/service", () => ({ getOfficeCompletionDocument: completionMock }));
 vi.mock("@/lib/office/belehrung-osh-status", () => ({ getOfficeBelehrungOshStatus: oshMock }));
+vi.mock("@/lib/office/belehrung-pe-status", () => ({ getOfficeBelehrungPeStatus: peMock }));
 vi.mock("@/lib/office/belehrung-invitation-service", () => ({ getBelehrungInvitationState: stateMock }));
 vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
   getInvitationTargetsAction: vi.fn(),
@@ -50,10 +52,11 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, peMock].forEach((mock) => mock.mockClear());
   progressMock.mockResolvedValue(null);
   completionMock.mockResolvedValue(null);
   oshMock.mockResolvedValue([]);
+  peMock.mockResolvedValue(null);
   resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim", userId: "office-user-1" });
   countsMock.mockResolvedValue(COUNTS);
   exceptionsMock.mockResolvedValue([]);
@@ -209,6 +212,27 @@ describe("Belehrungen employee page", () => {
     ]);
     await renderEmployee(APPLICANT_ID);
     expect(screen.getByTestId("osh-status-sicherheit")).toHaveTextContent("Wartet auf Mitarbeiter-Anlage in zvoove");
+  });
+
+  test("shows the zvoove Personalakte upload state only for a finalized completion PDF, independent of OSH", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null });
+    completionMock.mockResolvedValue({ state: "finalized", submittedAt: "2026-11-10T14:30:00Z", generatedAt: "2026-11-10T14:31:00Z", byteSize: 10, attemptCount: 1, errorCode: null, leaseExpired: false });
+    peMock.mockResolvedValue({ status: "exported", exportedAt: "2026-11-10T15:00:00Z" });
+    oshMock.mockResolvedValue([{ training: "sicherheit", status: "failed", validFrom: "2026-11-10", validTo: "2027-11-10" }]);
+    await renderEmployee(APPLICANT_ID);
+    expect(peMock).toHaveBeenCalledWith(APPLICANT_ID);
+    expect(screen.getByTestId("pe-status-text")).toHaveTextContent("In die Personalakte in zvoove übertragen");
+    // An OSH failure does not change the PE state, and the PDF stays openable.
+    expect(screen.getByTestId("osh-status-sicherheit")).toHaveTextContent("Übertragung fehlgeschlagen");
+    expect(screen.getByRole("link", { name: "Öffnen" })).toBeInTheDocument();
+  });
+
+  test("shows no Personalakte state and does not query it before the completion PDF is finalized", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null });
+    completionMock.mockResolvedValue({ state: "pending", submittedAt: "2026-11-10T14:30:00Z", generatedAt: null, byteSize: null, attemptCount: 0, errorCode: null, leaseExpired: false });
+    await renderEmployee(APPLICANT_ID);
+    expect(peMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("belehrungen-pe-status")).not.toBeInTheDocument();
   });
 
   test("shows no OSH section before any submission", async () => {

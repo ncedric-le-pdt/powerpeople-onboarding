@@ -85,6 +85,8 @@ type EmployeeExportParams = {
   filename: string;
   mimeType: string;
   expectedSha256: string;
+  /** Optional documented multipart fields (Description, DocumentCategoryId, CreatedAt). Omitted = none sent, as before. */
+  fields?: Record<string, string | undefined>;
   /** Log correlation only (export attempt, document type, ordinal); never affects the export. */
   correlation?: DocumentLogCorrelation;
 };
@@ -121,7 +123,7 @@ async function exportDocumentToEmployeeUnlogged(params: EmployeeExportParams): P
 
   const uploadResult = await zvoovePostMultipart(
     `/temp-staffing-de/v1/employees/${encodeURIComponent(params.employeeResourceId)}/files`,
-    {},
+    params.fields ?? {},
     { buffer: params.fileBuffer, filename: params.filename, mimeType: params.mimeType },
     "File",
   );

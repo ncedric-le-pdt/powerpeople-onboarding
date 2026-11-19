@@ -152,6 +152,7 @@ test.describe("Employee Belehrungen portal", () => {
       await conn.query(`set session_replication_role = replica`);
       const cycles = `(select id from public.belehrung_cycles where applicant_id = any($1::uuid[]))`;
       const invitations = `(select id from public.belehrung_invitations where cycle_id in ${cycles})`;
+      await conn.query(`delete from public.belehrung_pe_exports where applicant_id = any($1::uuid[])`, [ids]);
       await conn.query(`delete from public.belehrung_completion_documents where applicant_id = any($1::uuid[])`, [ids]);
       await conn.query(`delete from public.belehrung_submissions where applicant_id = any($1::uuid[])`, [ids]);
       await conn.query(`delete from public.belehrung_portal_sessions where token_id in (select id from public.belehrung_invitation_tokens where invitation_id in ${invitations})`, [ids]);
@@ -366,6 +367,10 @@ test.describe("Employee Belehrungen portal", () => {
     expect(completion.rows).toHaveLength(1);
     expect(completion.rows[0].objects).toBe(1);
     expect(completion.rows[0].byte_size).toBeGreaterThan(1000);
+    // BEL-P9: finalizing the PDF queues nothing for the zvoove Personalakte upload by itself: no go-live cutoff is
+    // recorded, so no ledger row exists and nothing can be sent (the job is also gated off by default).
+    const peRows = await dbPool.query(`select count(*)::int as n from public.belehrung_pe_exports where applicant_id = $1`, [seed.applicantId]);
+    expect(peRows.rows[0].n).toBe(0);
     await page.reload();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Vielen Dank!");
     await page.goto("/belehrungen/sicherheit");

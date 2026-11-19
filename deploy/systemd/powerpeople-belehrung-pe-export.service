@@ -1,0 +1,23 @@
+# Triggers the Belehrungsnachweis Personalakte upload job (BEL-P9) by calling the app's own internal Route
+# Handler (app/api/internal/belehrung-pe-export/run/route.ts) over the loopback interface only - never a public
+# URL. nginx never proxies this path; the bearer-secret check inside the route is defense-in-depth.
+#
+# NOT installed or enabled by merging or deploying. With BELEHRUNGEN_PE_EXPORT_ENABLED unset the route answers
+# {"enabled":false}; even with it set, the job uploads nothing until the audited policy holds a go-live cutoff
+# AND an approved zvoove destination (see docs/belehrungen-pe-export.md).
+#
+# Type=oneshot: runs to completion and exits. Triggered on a schedule by the companion timer. --max-time bounds
+# one run; the job stops starting new documents after 90 s. Independent of the OSH export, the Einreichungsnachweis
+# job and the zvoove discovery timer.
+[Unit]
+Description=PowerPeople Belehrungsnachweis Personalakte upload job trigger
+After=powerpeople-onboarding.service
+Requires=powerpeople-onboarding.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/home/cedric/powerpeople-onboarding/.env.local
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 170 \
+  --request POST \
+  --header "Authorization: Bearer ${BELEHRUNGEN_PE_CRON_SECRET}" \
+  http://127.0.0.1:3000/api/internal/belehrung-pe-export/run
