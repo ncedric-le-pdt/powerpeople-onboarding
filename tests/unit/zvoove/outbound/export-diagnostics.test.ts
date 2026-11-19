@@ -433,7 +433,12 @@ describe("employee adapter — ambiguous upload diagnostics", () => {
     expectedSha256: CHECKSUM,
     correlation: CORRELATION,
   };
-  const docs = (...ids: number[]) => ok({ data: ids.map((id) => ({ contactId: 7, contactDbId: id })) });
+  // One complete page of the real paged shape (zero-based PageNumber, 40 per page).
+  const docs = (...ids: number[]) =>
+    ok({
+      metadata: { pageNumber: 0, pageSize: 40, totalPages: ids.length === 0 ? 0 : 1, totalRecords: ids.length },
+      data: ids.map((id) => ({ contactId: 7, contactDbId: id })),
+    });
 
   test("504 upload + 429 re-list: reconciliation_required, one upload, causes logged", async () => {
     mockGet.mockResolvedValueOnce(docs(1)).mockResolvedValueOnce(fail(ERR_429));

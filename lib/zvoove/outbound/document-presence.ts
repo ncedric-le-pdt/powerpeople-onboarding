@@ -12,10 +12,11 @@ import { readbackMatches } from "./document-readback";
 //   found     A byte-identical copy was read from Zvoove. Positive
 //             evidence; safe to act on.
 //   no_match  Every file the list returned was read and none matched.
-//             This is ADVISORY ONLY and is never proof of absence: the
-//             Zvoove file list is not proven to be complete (its paging
-//             behaviour is undocumented in this codebase), and Zvoove may
-//             store a file with different bytes than were sent. Callers
+//             This is ADVISORY ONLY and is never proof of absence: Zvoove
+//             may store a file with different bytes than were sent, and the
+//             candidate-side file list has no documented paging contract.
+//             (The employee document list IS paged, zero-based, and is read
+//             completely or not at all: employee-document-list.ts.) Callers
 //             must never release a document for re-sending on this alone.
 //   unknown   The list or a file could not be read, the list was too
 //             large, or the time budget ran out.
@@ -44,6 +45,16 @@ export type PresenceResult =
 /** Receives the failure of a listing call that returned null (diagnostics only). */
 export type ListFailureSink = (failure: ZvooveFailureFields) => void;
 
+/**
+ * The most files whose CONTENT this check will download and hash. A longer list answers "unknown / too_many_files",
+ * which every caller treats as "do not upload": it fails closed, but it also means that for an employee with more
+ * than 25 documents (payslips alone are monthly) a document with an uncertain earlier attempt can be neither found
+ * nor released by this check. Pre-existing; tracked as a separate issue (narrow the comparison set, e.g. by the
+ * documented CreatedFrom filter, instead of hashing the whole list).
+ *
+ * Only records WITH a contact identity are compared: a record without contactId/contactDbId cannot be downloaded,
+ * so it can never produce a match (no false positive), but it is also invisible here.
+ */
 const MAX_FILES_TO_COMPARE = 25;
 
 /** Total time one presence check may spend reading file contents. */
