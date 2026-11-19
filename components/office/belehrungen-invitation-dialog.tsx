@@ -109,7 +109,7 @@ export function BelehrungenInvitationDialog({
         applicantIds: kind === "initial" ? eligible.map((target) => target.applicantId) : applicantIds,
         kind,
         requestKey,
-        ...(singleHistorical ? { historicalConfirmed: historicalAck } : {}),
+        ...(singleHistorical && mode === "live" ? { historicalConfirmed: historicalAck } : {}),
       });
       setResult(response);
     } catch {
@@ -125,7 +125,7 @@ export function BelehrungenInvitationDialog({
   }
 
   const notice = SEND_MODE_NOTICES[mode];
-  const canConfirm = mode !== "off" && !isSubmitting && !result && targets !== null && sendCount > 0 && (!singleHistorical || historicalAck);
+  const canConfirm = mode !== "off" && !isSubmitting && !result && targets !== null && sendCount > 0 && (!singleHistorical || mode !== "live" || historicalAck);
 
   return (
     <dialog
@@ -159,7 +159,18 @@ export function BelehrungenInvitationDialog({
                   <strong data-testid="eligible-count">{eligible.length}</strong> werden eingeladen ·{" "}
                   <strong data-testid="skipped-count">{skipped.length + notFoundCount}</strong> übersprungen
                 </p>
-                {singleHistorical && (
+                {singleHistorical && mode === "preview" && (
+                  <p
+                    role="status"
+                    className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+                    data-testid="historical-preview-notice"
+                  >
+                    Historisch (Papier): Dieser Mitarbeiter wurde vor dem Start der digitalen Belehrung exportiert und hat die
+                    Belehrung bereits auf Papier unterschrieben. Die Vorschau versendet nichts. Für einen echten Versand ist die
+                    ausdrückliche Bestätigung in diesem Dialog erforderlich.
+                  </p>
+                )}
+                {singleHistorical && mode === "live" && (
                   <label
                     className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
                     data-testid="historical-confirmation"

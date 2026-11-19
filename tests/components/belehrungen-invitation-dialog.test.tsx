@@ -196,3 +196,52 @@ describe("BelehrungenInvitationDialog (historical paper employees)", () => {
     expect(call).not.toHaveProperty("historicalConfirmed");
   });
 });
+
+describe("BelehrungenInvitationDialog (historical employee in preview mode)", () => {
+  const H = "44444444-4444-4444-4444-444444444444";
+
+  test("names the historical employee, explains the confirmation needed for a real send, and does not require it", async () => {
+    const user = userEvent.setup();
+    targetsMock.mockResolvedValue({
+      success: true,
+      mode: "preview",
+      notFoundCount: 0,
+      max: 50,
+      targets: [target(H, "Historisch", "ok", "h@example.invalid", true)],
+    });
+    sendMock.mockResolvedValue({
+      success: true,
+      mode: "preview",
+      rows: [{ applicantId: H, outcome: "prepared_preview", message: "Testmodus: vorbereitet, nichts versendet" }],
+      summary: { successful: 1, skipped: 0, failed: 0 },
+    });
+    render(<BelehrungenInvitationDialog kind="initial" applicantIds={[H]} mode="preview" onClose={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByTestId("historical-preview-notice")).toBeInTheDocument());
+    const notice = screen.getByTestId("historical-preview-notice");
+    expect(notice).toHaveTextContent("Historisch (Papier)");
+    expect(notice).toHaveTextContent("Papier unterschrieben");
+    expect(notice).toHaveTextContent("Bestätigung");
+    expect(screen.queryByTestId("historical-confirmation")).not.toBeInTheDocument();
+
+    const preview = screen.getByRole("button", { name: /Vorschau erzeugen/ });
+    expect(preview).toBeEnabled();
+    await user.click(preview);
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock.mock.calls[0][0]).not.toHaveProperty("historicalConfirmed");
+  });
+
+  test("a historical employee inside a preview bulk is still listed as skipped with the historical reason", async () => {
+    targetsMock.mockResolvedValue({
+      success: true,
+      mode: "preview",
+      notFoundCount: 0,
+      max: 50,
+      targets: [target(A, "Alpha", "ok", "a@example.invalid"), target(H, "Historisch", "ok", "h@example.invalid", true)],
+    });
+    render(<BelehrungenInvitationDialog kind="initial" applicantIds={[A, H]} mode="preview" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("eligible-count")).toHaveTextContent("1"));
+    const skipped = screen.getByRole("list", { name: "Übersprungen", hidden: true });
+    expect(within(skipped).getByText(/Historisch \(Papier\)/)).toBeInTheDocument();
+  });
+});
