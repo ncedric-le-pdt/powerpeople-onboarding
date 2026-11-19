@@ -636,4 +636,68 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrung completion document (BEL
     expect(await exportInterface.getCompletionExportRef(failedDoc.id)).toMatchObject({ status: "failed", identityState: "not_finalized", exportFilename: null });
     expect(await check(failedDoc.id, link.personalnummer, link.personalnummer_source)).toBe("not_finalized");
   });
+
+  test("transition_evidence_required is fail-closed: nothing is retried, regenerated or removed", async () => {
+    const e = await submittedEmployee({ source: "candidate_id" });
+    const row = await finalizedDoc(e);
+    const objectsBefore = await objectsOf(e.applicantId);
+    expect(objectsBefore).toHaveLength(1);
+
+    // The Personalnummer changes from the candidate id to a payroll number.
+    await setLink(e.applicantId, { personalnummer: `P-${randomUUID()}`, source: "external_payroll_employee_number" });
+    const next = await linkOf(e.applicantId);
+    expect(await check(row.id, next.personalnummer, next.personalnummer_source)).toBe("transition_evidence_required");
+    expect((await refOf(row.id)).identity_state).toBe("transition_evidence_required");
+
+    // No path treats it as a reason to act: not selected by the sweep, not regenerated automatically or manually,
+    // not touched by the Office retry, and the evidence (row and object) is exactly as before.
+    const due = expectRpcSuccess(await testClient.rpc("list_belehrung_completion_documents_needing_generation", { p_limit: 50 })) as { submission_id: string }[];
+    expect(due.map((d) => d.submission_id)).not.toContain(e.submissionId);
+    await service.runCompletionRecovery({ limit: 50 });
+    expect((await service.generateCompletionDocument(e.submissionId)).status).toBe("already_finalized");
+    expect((await service.generateCompletionDocument(e.submissionId, { manual: true })).status).toBe("already_finalized");
+    expect(await service.retryOfficeCompletionGeneration(e.applicantId, "Mannheim")).toEqual({ success: true, state: "finalized" });
+    expect(await docRow(e.submissionId)).toEqual(row);
+    expect(await objectsOf(e.applicantId)).toEqual(objectsBefore);
+    const dl = await service.getOfficeCompletionDownload(e.applicantId, "Mannheim");
+    expect(dl.status).toBe("ok");
+    if (dl.status === "ok") expect(createHash("sha256").update(dl.bytes).digest("hex")).toBe(row.pdf_sha256);
+
+    // The evidence cannot be deleted through the database either.
+    await expect(pool.query("delete from public.belehrung_completion_documents where id = $1", [row.id])).rejects.toMatchObject({ code: "P0003" });
+  });
+
+  test("catalog: no role but service_role can execute the completion functions, and no role can write the table", async () => {
+    const fns = await pool.query(
+      `select p.oid::regprocedure::text as sig,
+              has_function_privilege('anon', p.oid, 'execute') as anon,
+              has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+              coalesce((select bool_or(a.grantee = 0) from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a), false) as public_grant
+         from pg_proc p
+        where p.pronamespace = 'public'::regnamespace and p.proname like '%belehrung_completion%'`,
+    );
+    const names = fns.rows.map((r) => r.sig as string);
+    for (const expected of [
+      "finalize_belehrung_completion_document(uuid,uuid,text,text,integer,text)",
+      "finalize_belehrung_completion_document_v2(uuid,uuid,text,text,integer,text,text,text)",
+      "get_belehrung_completion_export_ref(uuid)",
+      "check_belehrung_completion_identity(uuid,text,text)",
+      "get_belehrung_completion_storage_ref(uuid)",
+    ]) {
+      expect(names).toContain(expected);
+    }
+    // Exactly the two finalize overloads exist: the legacy signature (fails closed) and v2.
+    expect(names.filter((n) => n.startsWith("finalize_belehrung_completion_document"))).toHaveLength(2);
+    for (const row of fns.rows) {
+      expect({ sig: row.sig, anon: row.anon, authenticated: row.authenticated, public_grant: row.public_grant }).toEqual({
+        sig: row.sig, anon: false, authenticated: false, public_grant: false,
+      });
+    }
+    const writes = await pool.query(
+      `select grantee, privilege_type from information_schema.table_privileges
+        where table_schema = 'public' and table_name = 'belehrung_completion_documents'
+          and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC') and privilege_type <> 'SELECT'`,
+    );
+    expect(writes.rows).toEqual([]);
+  });
 });
