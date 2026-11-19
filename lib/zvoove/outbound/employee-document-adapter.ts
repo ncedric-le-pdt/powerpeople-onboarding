@@ -1,6 +1,6 @@
 import "server-only";
 import { exceedsExportLimit } from "./export-size-limit";
-import { zvooveGet, zvoovePostMultipart } from "../http-client";
+import { zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
 import { failureFields, type DocumentLogCorrelation, type ZvooveFailureFields } from "../failure-fields";
 import { transferTimeoutMs } from "../transfer-timeout";
@@ -15,11 +15,8 @@ import {
 } from "./diagnostic-log";
 import type { DocumentFailureStage } from "./errors";
 import type { ListFailureSink, RemoteFileIdentity } from "./document-presence";
-import {
-  employeeDocumentsPagedResponseSchema,
-  uploadEmployeeFileResponseSchema,
-  type EmployeeDocumentEntry,
-} from "./schemas/employee-document";
+import { uploadEmployeeFileResponseSchema } from "./schemas/employee-document";
+import { readAllEmployeeDocuments, type DocumentIdentity, type EmployeeDocumentListResult } from "./employee-document-list";
 
 /**
  * Ticket T11 employee document adapter — direct file upload, no Kontakt
@@ -39,27 +36,15 @@ import {
  * stubbed, per explicit instruction not to add a special bypass.
  */
 
-type IdentityPair = { contactId: number; contactDbId: number };
+type IdentityPair = DocumentIdentity;
 
-function toIdentity(entry: EmployeeDocumentEntry): IdentityPair | null {
-  if (entry.contactId === null || entry.contactId === undefined || entry.contactDbId === null || entry.contactDbId === undefined) {
-    return null;
-  }
-  return { contactId: entry.contactId, contactDbId: entry.contactDbId };
-}
+type EmployeeListResult = EmployeeDocumentListResult;
 
-type EmployeeListResult = { ok: true; data: RemoteFileIdentity[] } | { ok: false; failure: ZvooveFailureFields };
-
+// Complete, all-pages read (see employee-document-list.ts): zero-based paging, validated metadata, fail-closed. A
+// failed or inconsistent read is NEVER partial data: before an upload it means no upload, after an uncertain upload
+// it means reconciliation_required.
 async function listEmployeeDocumentsChecked(employeeResourceId: string): Promise<EmployeeListResult> {
-  const result = await zvooveGet(`/temp-staffing-de/v5/employees/${encodeURIComponent(employeeResourceId)}/documents`);
-  if (!result.success) {
-    return { ok: false, failure: failureFields(result.error) };
-  }
-  const parsed = employeeDocumentsPagedResponseSchema.safeParse(result.data);
-  if (!parsed.success) {
-    return { ok: false, failure: { errorCode: "invalid_response" } };
-  }
-  return { ok: true, data: parsed.data.data.map(toIdentity).filter((identity): identity is IdentityPair => identity !== null) };
+  return readAllEmployeeDocuments(employeeResourceId);
 }
 
 export async function listEmployeeDocuments(employeeResourceId: string, onFailure?: ListFailureSink): Promise<RemoteFileIdentity[] | null> {
