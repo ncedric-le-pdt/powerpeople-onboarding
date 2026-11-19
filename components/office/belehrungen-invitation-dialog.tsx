@@ -37,6 +37,7 @@ const SKIP_LABELS: Record<string, string> = {
   already_invited: "Bereits eingeladen",
   missing_email: "Keine E-Mail-Adresse",
   invalid_email: "Ungültige E-Mail-Adresse",
+  historical: "Historisch (Papier): nur einzeln und mit Bestätigung",
 };
 
 /**
@@ -61,6 +62,7 @@ export function BelehrungenInvitationDialog({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isSubmitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<SendInvitationsActionResult | null>(null);
+  const [historicalAck, setHistoricalAck] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -85,8 +87,15 @@ export function BelehrungenInvitationDialog({
     };
   }, [kind, applicantIds]);
 
-  const eligible = (targets ?? []).filter((target) => target.eligibility === "ok");
-  const skipped = (targets ?? []).filter((target) => target.eligibility !== "ok");
+  // A historical (paper) employee is only ever invited alone and with an explicit confirmation; in a bulk the
+  // database refuses them anyway, so they are shown as skipped here.
+  const singleHistorical =
+    kind === "initial" && applicantIds.length === 1 && (targets ?? []).length === 1 && (targets ?? [])[0].isHistorical;
+  const allowedTargets = (targets ?? []).filter((target) => !target.isHistorical || singleHistorical);
+  const eligible = allowedTargets.filter((target) => target.eligibility === "ok");
+  const skipped = (targets ?? []).filter((target) => !eligible.includes(target));
+  const skipReason = (target: InvitationTarget) =>
+    target.eligibility === "ok" && target.isHistorical ? "historical" : target.eligibility;
   const sendCount = kind === "initial" ? eligible.length : 1;
   const nameById = new Map((targets ?? []).map((t) => [t.applicantId, formatApplicantName(t.firstName, t.lastName)]));
 
@@ -100,6 +109,7 @@ export function BelehrungenInvitationDialog({
         applicantIds: kind === "initial" ? eligible.map((target) => target.applicantId) : applicantIds,
         kind,
         requestKey,
+        ...(singleHistorical ? { historicalConfirmed: historicalAck } : {}),
       });
       setResult(response);
     } catch {
@@ -115,7 +125,7 @@ export function BelehrungenInvitationDialog({
   }
 
   const notice = SEND_MODE_NOTICES[mode];
-  const canConfirm = mode !== "off" && !isSubmitting && !result && targets !== null && sendCount > 0;
+  const canConfirm = mode !== "off" && !isSubmitting && !result && targets !== null && sendCount > 0 && (!singleHistorical || historicalAck);
 
   return (
     <dialog
@@ -149,6 +159,23 @@ export function BelehrungenInvitationDialog({
                   <strong data-testid="eligible-count">{eligible.length}</strong> werden eingeladen ·{" "}
                   <strong data-testid="skipped-count">{skipped.length + notFoundCount}</strong> übersprungen
                 </p>
+                {singleHistorical && (
+                  <label
+                    className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+                    data-testid="historical-confirmation"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={historicalAck}
+                      onChange={(event) => setHistoricalAck(event.target.checked)}
+                      className="mt-0.5 size-4 accent-brand-pink"
+                    />
+                    <span>
+                      Historisch (Papier): Dieser Mitarbeiter wurde vor dem Start der digitalen Belehrung exportiert und hat die
+                      Belehrung bereits auf Papier unterschrieben. Ich bestätige, dass ich ihn trotzdem digital einladen möchte.
+                    </span>
+                  </label>
+                )}
                 {eligible.length > 0 && (
                   <ul className="flex flex-col gap-1 text-sm text-brand-charcoal" aria-label="Empfänger">
                     {eligible.map((target) => (
@@ -164,7 +191,7 @@ export function BelehrungenInvitationDialog({
                     {skipped.map((target) => (
                       <li key={target.applicantId} className="flex flex-wrap justify-between gap-x-3 text-red-700">
                         <span>{formatApplicantName(target.firstName, target.lastName)}</span>
-                        <span>{SKIP_LABELS[target.eligibility] ?? target.eligibility}</span>
+                        <span>{SKIP_LABELS[skipReason(target)] ?? skipReason(target)}</span>
                       </li>
                     ))}
                     {notFoundCount > 0 && (

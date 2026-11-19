@@ -5,8 +5,9 @@ import { getBelehrungenInvitationSettings, resolveBelehrungenSendMode } from "@/
 import { buildBelehrungInvitationUrl } from "@/lib/belehrungen/invitation-links";
 import { sendBelehrungInvitationEmail } from "@/lib/email/send-belehrung-invitation-email";
 
-// Durable Belehrungen job: reminders for open invitations and the
-// annual-renewal invitation. Same three steps as a manual live send
+// Durable Belehrungen job: reminders for open invitations, the
+// annual-renewal invitation and (BEL-P8) the first invitation of a NEW applicant
+// (first qualifying export at or after the go-live cutoff; never a historical one). Same three steps as a manual live send
 // (lib/office/belehrung-invitation-service.ts): claim (RPC) -> send
 // (provider) -> finalize (RPC); only a confirmed provider acceptance is
 // recorded as sent, an uncertain one is 'unknown' and never retried.
@@ -15,8 +16,10 @@ import { sendBelehrungInvitationEmail } from "@/lib/email/send-belehrung-invitat
 //     code-level BELEHRUNGEN_LIVE_SENDING_UNLOCKED). 'off': nothing is
 //     read or written. 'preview': due work is only counted (dry run).
 //   * the database refuses a claim unless live_sending_enabled (P0005)
-//   * automatic_reminders_enabled / automatic_renewal_enabled decide what
-//     is due at all (renewal additionally needs the interval reviewed).
+//   * automatic_reminders_enabled / automatic_renewal_enabled /
+//     automatic_invitations_enabled decide what is due at all (renewal
+//     additionally needs the interval reviewed, the first invitation the
+//     go-live cutoff).
 
 export type BelehrungenJobSummary = {
   mode: "off" | "preview" | "live";
@@ -31,7 +34,7 @@ export type BelehrungenJobSummary = {
   stoppedEarly: boolean;
 };
 
-type DueRow = { kind: "reminder" | "renewal"; applicant_id: string; ref_id: string; sequence: number };
+type DueRow = { kind: "reminder" | "renewal" | "initial"; applicant_id: string; ref_id: string; sequence: number };
 type ClaimRow = {
   outcome: string;
   send_id: string | null;
@@ -77,7 +80,9 @@ export async function runBelehrungenJobs(now: () => number = Date.now): Promise<
     const requestKey =
       item.kind === "reminder"
         ? `belehrung-reminder:${item.ref_id}:${item.sequence}`
-        : `belehrung-renewal:${item.ref_id}`;
+        : item.kind === "initial"
+          ? `belehrung-initial:${item.ref_id}:${item.sequence}`
+          : `belehrung-renewal:${item.ref_id}`;
 
     const claimResult = await supabase.rpc("belehrung_job_claim_send", {
       p_kind: item.kind,

@@ -3,13 +3,14 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock } = vi.hoisted(() => ({
+const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock } = vi.hoisted(() => ({
   completionMock: vi.fn(),
   stateMock: vi.fn(),
   progressMock: vi.fn(),
   oshMock: vi.fn(),
   countsMock: vi.fn(),
   listMock: vi.fn(),
+  exceptionsMock: vi.fn(),
   employeeMock: vi.fn(),
   resolveMock: vi.fn(),
   notFoundMock: vi.fn(() => {
@@ -20,6 +21,7 @@ const { countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock
 vi.mock("@/lib/office/belehrungen-service", () => ({
   getOfficeBelehrungenCounts: countsMock,
   listOfficeBelehrungen: listMock,
+  listAutomaticInvitationExceptions: exceptionsMock,
   getOfficeBelehrungEmployee: employeeMock,
   getOfficeBelehrungProgress: progressMock,
 }));
@@ -48,12 +50,13 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock].forEach((mock) => mock.mockClear());
   progressMock.mockResolvedValue(null);
   completionMock.mockResolvedValue(null);
   oshMock.mockResolvedValue([]);
-  resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim" });
+  resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim", userId: "office-user-1" });
   countsMock.mockResolvedValue(COUNTS);
+  exceptionsMock.mockResolvedValue([]);
   stateMock.mockResolvedValue({
     cycleStatus: null,
     invitationStatus: null,
@@ -69,6 +72,28 @@ beforeEach(() => {
 });
 
 describe("Belehrungen dashboard page", () => {
+  test("lists the automatic first invitation exceptions with an actionable reason, scoped to the session", async () => {
+    listMock.mockResolvedValue({ items: [], totalCount: 0, page: 1, pageSize: 25 });
+    exceptionsMock.mockResolvedValue([
+      { applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", reason: "missing_email", failedAttempts: 0, firstExportAt: "2026-11-20T10:00:00Z" },
+      { applicantId: "99999999-9999-9999-9999-999999999999", firstName: "Max", lastName: "Mustermann", reason: "send_failed_exhausted", failedAttempts: 3, firstExportAt: "2026-11-20T11:00:00Z" },
+    ]);
+    await renderList();
+
+    expect(exceptionsMock).toHaveBeenCalledWith("office-user-1", "Mannheim");
+    const section = screen.getByTestId("automatic-exceptions");
+    expect(within(section).getByText("Keine E-Mail-Adresse")).toBeInTheDocument();
+    expect(within(section).getByText("Versand mehrfach fehlgeschlagen")).toBeInTheDocument();
+    expect(within(section).getByText(/manuell senden/)).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: "Erika Muster" })).toHaveAttribute("href", `/office/belehrungen/${APPLICANT_ID}`);
+  });
+
+  test("no exceptions: the section is not rendered", async () => {
+    listMock.mockResolvedValue({ items: [], totalCount: 0, page: 1, pageSize: 25 });
+    await renderList();
+    expect(screen.queryByTestId("automatic-exceptions")).not.toBeInTheDocument();
+  });
+
   test("opens on Exportiert, scoped to the session branch, with the four database-backed cards", async () => {
     listMock.mockResolvedValue({
       items: [

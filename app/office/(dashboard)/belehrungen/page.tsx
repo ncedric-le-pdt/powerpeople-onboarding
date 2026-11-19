@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { Card } from "@/components/ui/card";
 import { BelehrungenCards } from "@/components/office/belehrungen-cards";
+import { BelehrungenAutomaticExceptions } from "@/components/office/belehrungen-automatic-exceptions";
 import { BelehrungenEmployeeTable } from "@/components/office/belehrungen-employee-table";
 import { BelehrungenPagination } from "@/components/office/belehrungen-pagination";
-import { getOfficeBelehrungenCounts, listOfficeBelehrungen } from "@/lib/office/belehrungen-service";
+import { getOfficeBelehrungenCounts, listAutomaticInvitationExceptions, listOfficeBelehrungen } from "@/lib/office/belehrungen-service";
 import {
   BELEHRUNGEN_VIEW_EMPTY_STATES,
   BELEHRUNGEN_VIEW_LABELS,
@@ -37,9 +38,10 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
   const view = parseBelehrungenView(params.view);
   const page = parseBelehrungenPage(params.page);
 
-  const [counts, list] = await Promise.all([
+  const [counts, list, exceptions] = await Promise.all([
     getOfficeBelehrungenCounts(session.branch),
     listOfficeBelehrungen(session.branch, view, page),
+    listAutomaticInvitationExceptions(session.userId, session.branch),
   ]);
 
   const emptyState = BELEHRUNGEN_VIEW_EMPTY_STATES[view];
@@ -52,6 +54,8 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
       </div>
 
       <BelehrungenCards counts={counts} activeView={view} />
+
+      <BelehrungenAutomaticExceptions exceptions={exceptions} />
 
       <section aria-label={BELEHRUNGEN_VIEW_LABELS[view]} className="flex flex-col gap-3">
         <h2 className="text-base font-semibold text-brand-charcoal">{BELEHRUNGEN_VIEW_LABELS[view]}</h2>

@@ -31,6 +31,7 @@ export type InvitationOutcome =
   | "not_eligible"
   | "missing_email"
   | "invalid_email"
+  | "historical_unconfirmed"
   | "cooldown"
   | "in_flight"
   | "rate_limited"
@@ -51,6 +52,7 @@ export const INVITATION_OUTCOME_GROUP: Record<InvitationOutcome, InvitationOutco
   not_eligible: "skipped",
   missing_email: "skipped",
   invalid_email: "skipped",
+  historical_unconfirmed: "skipped",
   cooldown: "skipped",
   in_flight: "skipped",
   rate_limited: "skipped",
@@ -74,6 +76,7 @@ export const INVITATION_OUTCOME_LABELS: Record<InvitationOutcome, string> = {
   not_eligible: "Belehrung bereits begonnen oder abgegeben",
   missing_email: "Keine E-Mail-Adresse",
   invalid_email: "Ungültige E-Mail-Adresse",
+  historical_unconfirmed: "Historisch (Papier): Einzeleinladung mit Bestätigung nötig",
   cooldown: "Wartezeit aktiv",
   in_flight: "Versand läuft bereits",
   rate_limited: "Stündliches Limit erreicht",
@@ -97,6 +100,8 @@ export type InvitationTarget = {
   recipientEmail: string | null;
   emailOverridden: boolean;
   eligibility: InvitationTargetEligibility;
+  /** First qualifying export before the go-live cutoff: the paper Belehrung was signed already. */
+  isHistorical: boolean;
 };
 
 export type InvitationEventType =

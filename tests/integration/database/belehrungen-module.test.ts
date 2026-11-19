@@ -275,6 +275,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen module foundation (B1)
           "first_name",
           "folgebelehrung_completed_at",
           "invited_at",
+          "is_historical",
           "last_name",
           "next_renewal_due_on",
           "personalnummer",
@@ -490,9 +491,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen module foundation (B1)
     });
 
     test("enabling automation requires a timestamp (so it can never act retroactively)", async () => {
+      // BEL-P8: the cutoff guard (P0006) answers first; the original table constraint stays as the second line.
       await expect(
         dbPool.query(`update public.belehrung_settings set automatic_invitations_enabled = true`),
-      ).rejects.toMatchObject({ code: "23514" });
+      ).rejects.toMatchObject({ code: "P0006" });
+      const { rows } = await dbPool.query(
+        `select 1 from pg_constraint where conname = 'belehrung_settings_enabled_has_timestamp' and conrelid = 'public.belehrung_settings'::regclass`,
+      );
+      expect(rows).toHaveLength(1);
     });
 
     test("settings are readable but not writable by service_role; invisible to anon", async () => {

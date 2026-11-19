@@ -24,6 +24,7 @@ const ITEM: OfficeBelehrungListItem = {
   sicherheitsbelehrungCompletedAt: null,
   submittedAt: "2026-10-05T08:00:00Z",
   nextRenewalDueOn: null,
+  isHistorical: false,
 };
 
 describe("BelehrungenEmployeeTable", () => {
@@ -178,5 +179,44 @@ describe("BelehrungenEmployeeTable", () => {
       expect(link.className).toContain("after:inset-0");
       expect(link.closest("tr")!.className).toContain("cursor-pointer");
     });
+  });
+});
+
+describe("BelehrungenEmployeeTable (historical paper employees)", () => {
+  const HIST = { ...ITEM, applicantId: "33333333-3333-3333-3333-333333333333", firstName: "Hanna", lastName: "Historisch", isHistorical: true };
+  const NEW_A = { ...ITEM, applicantId: "44444444-4444-4444-4444-444444444444", firstName: "Neu", lastName: "Eins" };
+  const NEW_B = { ...ITEM, applicantId: "55555555-5555-5555-5555-555555555555", firstName: "Neu", lastName: "Zwei" };
+
+  test("a historical employee carries the visible marker, a new one does not", () => {
+    render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[HIST, NEW_A]} />);
+    const histRow = screen.getByRole("link", { name: "Hanna Historisch" }).closest("tr")!;
+    expect(within(histRow).getByTestId("historical-marker")).toHaveTextContent("Historisch (Papier)");
+    const newRow = screen.getByRole("link", { name: "Neu Eins" }).closest("tr")!;
+    expect(within(newRow).queryByTestId("historical-marker")).not.toBeInTheDocument();
+  });
+
+  test("select-all never selects historical employees", async () => {
+    const user = userEvent.setup();
+    render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[HIST, NEW_A, NEW_B]} />);
+    await user.click(screen.getByRole("checkbox", { name: "Alle Mitarbeiter dieser Seite auswählen" }));
+    expect(screen.getByTestId("selection-summary")).toHaveTextContent("2 ausgewählt");
+    expect(screen.getByRole("checkbox", { name: "Hanna Historisch auswählen" })).not.toBeChecked();
+  });
+
+  test("a historical employee can be selected alone for an individual invitation, never mixed into a bulk", async () => {
+    const user = userEvent.setup();
+    render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[HIST, NEW_A, NEW_B]} />);
+
+    await user.click(screen.getByRole("checkbox", { name: "Neu Eins auswählen" }));
+    await user.click(screen.getByRole("checkbox", { name: "Hanna Historisch auswählen" }));
+    expect(screen.getByTestId("selection-summary")).toHaveTextContent("1 ausgewählt");
+    expect(screen.getByRole("checkbox", { name: "Hanna Historisch auswählen" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Neu Eins auswählen" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Belehrung senden" })).toBeEnabled();
+
+    await user.click(screen.getByRole("checkbox", { name: "Neu Zwei auswählen" }));
+    expect(screen.getByTestId("selection-summary")).toHaveTextContent("1 ausgewählt");
+    expect(screen.getByRole("checkbox", { name: "Hanna Historisch auswählen" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Neu Zwei auswählen" })).toBeChecked();
   });
 });
