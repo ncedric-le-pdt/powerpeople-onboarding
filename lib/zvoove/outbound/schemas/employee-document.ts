@@ -26,7 +26,19 @@ const employeeDocumentEntrySchema = z.object({
   contactDbId: z.number().int().nullable().optional(),
 });
 
+// PagedMetadata of the paged response. Required: a response without it cannot be proven complete, and the list
+// reader (employee-document-list.ts) fails closed on it. PageNumber is ZERO-based (omitted = 0).
+const pagedMetadataSchema = z.object({
+  pageNumber: z.number().int().min(0),
+  pageSize: z.number().int().min(1),
+  totalPages: z.number().int().min(0),
+  totalRecords: z.number().int().min(0),
+});
+
 export const employeeDocumentsPagedResponseSchema = z.object({
-  data: z.array(employeeDocumentEntrySchema),
+  metadata: pagedMetadataSchema,
+  // `data` is nullable in the OpenAPI contract (EmployeeDocumentsV5ResponsePagedResponse). A null page is read as an
+  // empty page; the reader's count check accepts that only where the metadata promises no record on that page.
+  data: z.array(employeeDocumentEntrySchema).nullable(),
 });
 export type EmployeeDocumentEntry = z.infer<typeof employeeDocumentEntrySchema>;

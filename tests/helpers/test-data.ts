@@ -9,6 +9,7 @@ const SYNTHETIC_EMAIL_DOMAIN = "example.invalid";
 
 const DOCUMENTS_BUCKET = "applicant-documents";
 const RECEIPTS_BUCKET = "submission-receipts";
+const COMPLETION_BUCKET = "belehrung-completion-documents";
 
 /**
  * Generates a unique synthetic applicant email under example.invalid,
@@ -134,6 +135,20 @@ export class TestApplicantTracker {
         errors.push(error);
       }
       const trackedIds = Array.from(this.applicantIds);
+      // BEL-P3: a Belehrungen completion document is immutable evidence (its applicant foreign key is
+      // RESTRICT, and the guard refuses deletes). Test fixtures only: remove it with triggers off.
+      try {
+        const conn = await dbPool.connect();
+        try {
+          await conn.query("set session_replication_role = replica");
+          await conn.query("delete from public.belehrung_completion_documents where applicant_id = any($1::uuid[])", [trackedIds]);
+        } finally {
+          await conn.query("reset session_replication_role");
+          conn.release();
+        }
+      } catch (error) {
+        errors.push(error);
+      }
       try {
         await deleteApplicantsRetryingDeadlocks(dbPool, Array.from(this.applicantIds));
       } catch (error) {
@@ -142,17 +157,19 @@ export class TestApplicantTracker {
       this.applicantIds.clear();
 
       for (const applicantId of trackedIds) {
-        try {
-          const folder = storageClient.storage.from(RECEIPTS_BUCKET);
-          const { data: objects, error: listError } = await folder.list(applicantId);
-          if (listError) {
-            errors.push(listError);
-          } else if (objects && objects.length > 0) {
-            const { error } = await folder.remove(objects.map((object) => `${applicantId}/${object.name}`));
-            if (error) errors.push(error);
+        for (const bucket of [RECEIPTS_BUCKET, COMPLETION_BUCKET]) {
+          try {
+            const folder = storageClient.storage.from(bucket);
+            const { data: objects, error: listError } = await folder.list(applicantId);
+            if (listError) {
+              errors.push(listError);
+            } else if (objects && objects.length > 0) {
+              const { error } = await folder.remove(objects.map((object) => `${applicantId}/${object.name}`));
+              if (error) errors.push(error);
+            }
+          } catch (error) {
+            errors.push(error);
           }
-        } catch (error) {
-          errors.push(error);
         }
       }
     }
