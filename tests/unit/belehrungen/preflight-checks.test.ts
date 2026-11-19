@@ -43,10 +43,10 @@ describe("preflight env", () => {
 
 describe("preflight locks", () => {
   const source = readFileSync(join(__dirname, "../../../lib/belehrungen/config.ts"), "utf8");
-  test("reads the real config constant and reports closed locks as INFO", () => {
+  test("reads the real config constant and reports the source lock as INFO", () => {
     const rs = checkLocks(source, { live_sending_enabled: false, automatic_invitations_enabled: false });
     expect(status(rs, "lock BELEHRUNGEN_LIVE_SENDING_UNLOCKED")).toBe("INFO");
-    expect(rs.find((r) => r.name === "lock BELEHRUNGEN_LIVE_SENDING_UNLOCKED")?.detail).toContain("closed");
+    expect(rs.find((r) => r.name === "lock BELEHRUNGEN_LIVE_SENDING_UNLOCKED")?.detail).toContain("TRUE (open)");
     expect(verdict(rs)).toBe(true);
   });
   test("open lock is shown as open; missing constant or settings fails", () => {

@@ -11,8 +11,8 @@ describe("B3 keeps the safety locks closed", () => {
     expect(MIGRATION).not.toMatch(/insert\s+into\s+public\.belehrung_settings/i);
   });
 
-  test("the code-level live-sending lock is still closed", () => {
-    expect(readFileSync("lib/belehrungen/config.ts", "utf8")).toMatch(/BELEHRUNGEN_LIVE_SENDING_UNLOCKED\s*=\s*false/);
+  test("the code-level live-sending lock is open (approved); the database flag and the send mode remain the other gates", () => {
+    expect(readFileSync("lib/belehrungen/config.ts", "utf8")).toMatch(/BELEHRUNGEN_LIVE_SENDING_UNLOCKED\s*=\s*true/);
   });
 
   test("the API roles get no direct write access and the answer key stays unreadable", () => {
