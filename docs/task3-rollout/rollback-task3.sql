@@ -46,6 +46,7 @@ drop function if exists public.internal_archive_applicant(uuid, text, uuid);
 drop function if exists public.office_get_applicant_operational_states(uuid[], public.branch_enum);
 drop function if exists public.office_set_applicant_operational_outcome(uuid, text, text, uuid, public.branch_enum);
 drop function if exists public.internal_applicant_export_state(uuid);
+drop function if exists public.internal_applicant_has_unresolved_partial_export(uuid);
 
 drop function if exists public.office_list_applicants(
   text, public.applicant_status_enum, public.current_status_enum, integer, integer, text, text, text[], public.branch_enum, text
