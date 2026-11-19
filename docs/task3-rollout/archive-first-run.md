@@ -5,39 +5,42 @@ The job archives an applicant when their **latest successful direct zvoove expor
 applicant from the active Office views; nothing is deleted and Wiederherstellen reverses it. The job ships
 **disabled** (`auto_archive_enabled = 'false'`) and the timer is not installed by the deployment.
 
-## 1. The 61 applicants (read-only analysis, 2026-11-18)
+## 1. The 59 applicants (read-only analysis, 2026-11-19)
 
-Production had 97 applicants: 67 with a successful direct export, **61 due today**, 6 not yet due (< 10 days).
-The queries are in `archive-due-analysis.sql` (counts only, no personal data); re-run it before the first run.
+Production has 67 applicants with a successful direct export. Three applicants have an **unresolved
+`partial_success`** (see below) and are excluded by the rule, so 65 remain, of which **59 are due today** and 6 are
+not yet due (< 10 days). The queries are in `archive-due-analysis.sql` (counts only, no personal data); re-run it
+before the first run. (On 2026-11-18, before the `partial_success` rule, the figure was 61.)
 
-| Category | Count (of the 61) |
+| Category | Count (of the 59) |
 |---|---|
-| Age since latest success: 10-14 days / 15-30 / 31-45 / over 45 | 3 / 11 / 41 / 6 |
-| `applicants.status = submitted`, workflow `exported` | 61 / 61 |
-| Branch Mannheim | 61 |
-| Imported from zvoove (candidate link) | 61 |
-| Latest success is `success` / `already_current` | 58 / 3 |
+| Age since latest success: 10-14 days / 15-30 / 31-45 / over 45 | 3 / 10 / 40 / 6 |
+| `applicants.status = submitted`, workflow `exported` | 59 / 59 |
+| Branch Mannheim | 59 |
+| Imported from zvoove (candidate link) | 59 |
+| Latest success is `success` / `already_current` | 56 / 3 |
 | With a successful XLSX export record as well | 2 (irrelevant for the rule) |
-| With onboarding suppression, open Nachreichung, or open exports | 0 / 0 / 0 |
-| Lohn review completed / not yet completed | 57 / 4 |
-| With a submission receipt | 25 |
+| With onboarding suppression, open Nachreichung, or later pending / uncertain / partial attempt | 0 / 0 / 0 |
+| Lohn review completed / not yet completed | 55 / 4 |
+| With a submission receipt | 23 |
 
 How they became eligible: every one has a confirmed direct zvoove export older than 10 days; none is in progress
-or marked. The population is dominated by older exports (47 are older than 30 days) because the feature is new, so
-the **first enabled run would archive all 61 at once** (batch limit is 100).
+or marked. The population is dominated by older exports (46 are older than 14 days and 40 are 31-45 days old)
+because the feature is new, so the **first enabled run would archive all 59 at once** (batch limit is 100).
 
 ### Unexpected cases
 
-1. **One applicant's latest attempt is `partial_success`** (after an earlier success). Under the current rule it
-   would be archived although a document export needs reconciliation. See README section 0: decide before enabling.
+1. **Three applicants with an unresolved `partial_success` are excluded** (fifth migration, section 0 of the README):
+   two have a completed export (one whose latest attempt is a `partial_success`; one whose later `documents_only`
+   success did not provably settle its outstanding documents) and one has only a `partial_success` (the workflow is
+   `exported`, but it is not counted as a completed export; "Manuell erledigt" is not offered). They stay in the
+   active views until Office reconciles the documents or a later export succeeds.
 2. **Two applicants have later `failed` attempts (`zvoove_read_failed`)** after their latest success. A failed
    attempt is not an unresolved export, so the rule archives them; this looks harmless (a later read failed) but
    is worth a glance by Office.
-3. **One further applicant outside the 61** is `exported` in the workflow with only a `partial_success` and no
-   success: not in "Zuletzt exportiert", never auto-archived, and "Manuell erledigt" would be offered (section 0).
-4. **Four of the 61 have no completed Lohn review.** Lohn views are not changed by TASK3, so Lohn keeps seeing and
+3. **Four of the 59 have no completed Lohn review.** Lohn views are not changed by TASK3, so Lohn keeps seeing and
    completing them; only the Office lists change.
-5. Nothing was found that would block: no pending or uncertain attempts, no suppressed applicants, no
+4. Nothing else was found that would block: no pending or uncertain attempts, no suppressed applicants, no
    never-submitted applicants, no applicants that are exported but not `submitted`.
 
 ## 2. Evaluate-only procedure (first run; nothing is archived)
@@ -58,15 +61,19 @@ setting is on: set it to `'false'` first) or `failed > 0`.
 
 ## 3. Staged enabling (separate approval, after the evaluate review)
 
-Because enabling at the default would archive all 61 immediately, raise the age threshold first and lower it in
+Because enabling at the default would archive all 59 immediately, raise the age threshold first and lower it in
 steps, reviewing the Archiv page in between (Wiederherstellen is available throughout):
 
-| Step | `export_archive_days` | Would archive (2026-11-18 data) |
+| Step | `export_archive_days` | Would archive (2026-11-19 data) |
 |---|---|---|
 | 1 | 45 | 6 |
-| 2 | 30 | 48 (cumulative) |
-| 3 | 14 | 59 |
-| 4 | 10 (default) | 61 |
+| 2 | 30 | 46 (cumulative) |
+| 3 | 14 | 57 |
+| 4 | 10 (default) | 59 |
+
+Numbers come from `archive-due-analysis.sql` ("would archive at other thresholds": 10 -> 59, 14 -> 57, 21 -> 46,
+30 -> 46, 45 -> 6, 55 -> 1). No applicant is 21-29 days old, so steps at 30 and 21 are identical; the data moves by
+one day each day, so recompute immediately before enabling.
 
 ```sql
 update public.applicant_lifecycle_settings set value = '45', updated_at = now() where key = 'export_archive_days';

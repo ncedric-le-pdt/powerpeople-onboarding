@@ -54,6 +54,20 @@ describe("TASK3 rollout files", () => {
     }
     expect(readme).toContain("tested on a scratch database, never on production");
     expect(readme).toContain("Rollback decision tree");
+    // all five TASK3 migrations are listed, in order, with the partial_success handling last
+    const order = [
+      "20261120090000_applicant_operational_outcomes.sql",
+      "20261120100000_dashboard_latest_exports.sql",
+      "20261120110000_applicant_archive_restore.sql",
+      "20261120120000_applicant_auto_archive.sql",
+      "20261120130000_partial_success_export_handling.sql",
+    ].map((name) => readme.slice(readme.indexOf("## 3. Migration order")).indexOf(name));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(readme).toContain("Apply the **five** migrations");
+    expect(readme).toContain("internal_applicant_has_unresolved_partial_export");
+    expect(read("archive-first-run.md")).toContain("59 applicants");
+    expect(read("archive-first-run.md")).not.toContain("all 61");
     expect(read("archive-first-run.md")).toContain("Evaluate-only procedure");
     expect(read("backup-and-restore-check.md")).toContain("throw-away container");
     expect(readme).toContain("Do not apply any migration unless it prints `PREFLIGHT OK`");

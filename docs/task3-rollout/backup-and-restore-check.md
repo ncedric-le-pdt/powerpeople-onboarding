@@ -58,8 +58,12 @@ Never restore over the live database as a first reaction. If data is damaged: st
 verified dump into the throw-away container first, compare, and decide. A restore replaces everything written
 after the backup (applications, exports, reminders), so it is a business decision (rollback tree D).
 
-## 4. Rehearsal record (2026-11-18, scratch databases only)
+## 4. Rehearsal record (scratch databases only)
 
-Dump of a database with TASK3 applied and seeded rows (applicants, one outcome, one archive): 1.9 MB, 2,204 TOC
-entries, restore into a fresh container with `supabase_admin`: exit 0, zero errors, 2 s; fingerprints identical
-(442 lines). Not run against production data: no production data was copied off the server.
+2026-11-18, TASK3 (four migrations) applied with seeded rows: dump 1.9 MB, 2,204 TOC entries, restore into a fresh
+container with `supabase_admin`: exit 0, zero errors, 2 s; fingerprints identical (442 lines).
+
+2026-11-19, all **five** TASK3 migrations applied, seeded rows (5 applicants, an outcome, an archive with a restore, a
+job run, a `partial_success` history): checksum OK, 2,102 TOC entries, restore exit 0 with zero errors, fingerprints
+identical (409 lines, including the md5 of `internal_applicant_has_unresolved_partial_export` and the exact row
+counts of the TASK3 tables). Not run against production data: no production data was copied off the server.
