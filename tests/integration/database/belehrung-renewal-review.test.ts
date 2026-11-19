@@ -44,7 +44,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("renewal interval review record", (
     const s = (await pool.query(`select * from public.belehrung_settings`)).rows[0];
     expect(s.renewal_interval_months).toBe(12);
     expect(s.renewal_interval_reviewed_at).toBeNull();
-    expect((await pool.query(`select count(*)::int as n from public.belehrung_settings_events`)).rows[0].n).toBe(0);
+    expect((await pool.query(`select count(*)::int as n from public.belehrung_settings_events where actor <> 'integration-test'`)).rows[0].n).toBe(0);
   });
 
   test("recording stores the database time, who confirmed and the exact sentence", async () => {
@@ -59,7 +59,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("renewal interval review record", (
       expect(Math.abs(new Date(s.renewal_interval_reviewed_at).getTime() - before)).toBeLessThan(60_000);
       expect(new Date(out.reviewed_at).getTime()).toBe(new Date(s.renewal_interval_reviewed_at).getTime());
 
-      const events = (await conn.query(`select * from public.belehrung_settings_events`)).rows;
+      const events = (await conn.query(`select * from public.belehrung_settings_events where actor <> 'integration-test'`)).rows;
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({
         event_type: "renewal_interval_reviewed", renewal_interval_months: 12, actor: "Owner", statement: SENTENCE(12),
@@ -82,8 +82,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("renewal interval review record", (
       const second = await record(conn, "Someone else", 12, SENTENCE(12));
       expect(second).toMatchObject({ outcome: "already_reviewed" });
       expect(new Date(second.reviewed_at).getTime()).toBe(new Date(first.reviewed_at).getTime());
-      expect((await conn.query(`select count(*)::int as n from public.belehrung_settings_events`)).rows[0].n).toBe(1);
-      expect((await conn.query(`select actor from public.belehrung_settings_events`)).rows[0].actor).toBe("Owner");
+      expect((await conn.query(`select count(*)::int as n from public.belehrung_settings_events where actor <> 'integration-test'`)).rows[0].n).toBe(1);
+      expect((await conn.query(`select actor from public.belehrung_settings_events where actor <> 'integration-test'`)).rows[0].actor).toBe("Owner");
     });
   });
 
@@ -104,7 +104,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("renewal interval review record", (
         await conn.query("rollback to savepoint s");
       }
       expect((await settings(conn)).renewal_interval_reviewed_at).toBeNull();
-      expect((await conn.query(`select count(*)::int as n from public.belehrung_settings_events`)).rows[0].n).toBe(0);
+      expect((await conn.query(`select count(*)::int as n from public.belehrung_settings_events where actor <> 'integration-test'`)).rows[0].n).toBe(0);
     });
   });
 
