@@ -25,8 +25,10 @@ import { ApplicantResidenceSection } from "@/components/office/applicant-residen
 import { ApplicantTaxSection } from "@/components/office/applicant-tax-section";
 import { ApplicantSocialInsuranceSection } from "@/components/office/applicant-social-insurance-section";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
+import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
+import { OperationalOutcomeControls } from "@/components/office/operational-outcome-controls";
 import { NotAttendedButton } from "@/components/office/not-attended-button";
-import { formatApplicantName } from "@/lib/office/applicant-labels";
+import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import { ApplicantDocumentsSection } from "@/components/office/applicant-documents-section";
 import { ConnectedInformationRequestsSection } from "@/components/office/connected-information-requests-section";
 import { InformationRequestsStateProvider } from "@/components/office/information-requests-state";
@@ -202,6 +204,29 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
           canRequest={workflow !== null}
         />
         <ApplicantSubmissionSection detail={detail} />
+        {detail.archivedAt && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-border bg-brand-bg-secondary px-4 py-3 text-sm text-brand-charcoal">
+            <span>Archiviert seit {formatGermanDateTime(detail.archivedAt)}. Alle Daten sind unverändert; es werden keine automatischen Nachrichten oder Exporte ausgelöst.</span>
+            <RestoreApplicantButton
+              variant="detail"
+              applicantId={applicantId}
+              applicantName={formatApplicantName(detail.firstName, detail.lastName)}
+            />
+          </div>
+        )}
+        {detail.operationalOutcome && detail.operationalOutcome !== "active" && (
+          <p role="status" className="text-sm text-brand-muted">
+            Status: {detail.operationalOutcome === "nicht_angetreten" ? "Nicht angetreten" : "Manuell erledigt"}
+            {detail.operationalDecidedAt ? ` seit ${formatGermanDateTime(detail.operationalDecidedAt)}` : ""}
+          </p>
+        )}
+        <OperationalOutcomeControls
+          variant="detail"
+          applicantId={applicantId}
+          applicantName={formatApplicantName(detail.firstName, detail.lastName)}
+          canMarkNichtAngetreten={detail.canMarkNichtAngetreten === true}
+          canMarkManuellErledigt={detail.canMarkManuellErledigt === true}
+        />
         {(detail.notAttended || detail.canMarkNotAttended) && (
           <div className="flex items-center gap-3">
             {detail.notAttended ? (

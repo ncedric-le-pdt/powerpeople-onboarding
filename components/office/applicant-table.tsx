@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
 import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
 import { SortButton } from "@/components/office/sort-button";
+import { OperationalOutcomeControls } from "@/components/office/operational-outcome-controls";
 import { NotAttendedButton } from "@/components/office/not-attended-button";
 import {
   formatApplicantName,
@@ -200,6 +201,11 @@ export function ApplicantTable({
                 <td className="px-4 py-3 text-brand-muted">{item.email}</td>
                 <td className="px-4 py-3">
                   <ApplicantStatusBadge status={item.status} notAttended={item.notAttended} />
+                  {item.operationalOutcome && item.operationalOutcome !== "active" && (
+                    <span className="ml-2 inline-flex items-center rounded-full bg-brand-bg-secondary px-2.5 py-0.5 text-xs font-medium text-brand-muted">
+                      {item.operationalOutcome === "nicht_angetreten" ? "Nicht angetreten" : "Manuell erledigt"}
+                    </span>
+                  )}
                   {item.canMarkNotAttended && (
                     <div className="mt-1">
                       <NotAttendedButton applicantId={item.applicantId} applicantName={applicantName} />
@@ -213,6 +219,12 @@ export function ApplicantTable({
                 <td className="px-4 py-3 text-brand-muted">{formatGermanDateTime(item.lastActivityAt)}</td>
                 <td className="px-4 py-3 text-brand-muted">{formatGermanDate(item.createdAt)}</td>
                 <td className="px-4 py-3 text-right">
+                  <OperationalOutcomeControls
+                    applicantId={item.applicantId}
+                    applicantName={applicantName}
+                    canMarkNichtAngetreten={item.canMarkNichtAngetreten === true}
+                    canMarkManuellErledigt={item.canMarkManuellErledigt === true}
+                  />
                   <Link
                     href={href}
                     aria-label={`${applicantName} öffnen`}
