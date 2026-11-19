@@ -333,6 +333,100 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen manual invitations (B2
       expect(await rowCount("invitations", applicantId)).toBe(1);
     });
 
+    describe("P7: Office resolution of unknown sends", () => {
+      async function resolve(applicantId: string, sendId: string, resolution: string, opts: { userId?: string; branch?: string } = {}) {
+        return client.rpc("office_resolve_belehrung_unknown_send", {
+          p_applicant_id: applicantId,
+          p_send_id: sendId,
+          p_resolution: resolution,
+          p_office_user_id: opts.userId ?? officeUserId,
+          p_office_branch: opts.branch ?? "Frankfurt",
+        });
+      }
+
+      test("delivered: activates the link, Geschickt, audit event; second resolve is refused", async () => {
+        await enableLive();
+        const { applicantId } = await exportedApplicant();
+        const before = await counts();
+        const c = await claim(applicantId, "initial");
+        await finalize(c.row!.send_id!, "unknown");
+
+        const state = expectRpcSuccess(
+          await client.rpc("office_get_belehrung_invitation_state", { p_applicant_id: applicantId, p_office_branch: "Frankfurt" }),
+        ) as { unknown_sends: { send_id: string; kind: string }[] };
+        expect(state.unknown_sends.map((u) => u.send_id)).toEqual([c.row!.send_id]);
+
+        expect(expectRpcSuccess(await resolve(applicantId, c.row!.send_id!, "delivered"))).toBe("delivered");
+        expect(await validate(c.token.hash)).toBe("valid");
+        expect((await counts()).geschickt).toBe(before.geschickt + 1);
+        expect(await events(applicantId)).toEqual(["delivery_unknown", "unknown_resolved_delivered"]);
+        const { rows } = await dbPool.query(
+          `select status, resolved_by, resolved_at is not null as resolved from public.belehrung_invitation_sends where id = $1`,
+          [c.row!.send_id],
+        );
+        expect(rows[0]).toEqual({ status: "sent", resolved_by: officeUserId, resolved: true });
+        expect(expectRpcSuccess(await resolve(applicantId, c.row!.send_id!, "delivered"))).toBe("not_unknown");
+        expect(expectRpcSuccess(await resolve(applicantId, c.row!.send_id!, "not_delivered"))).toBe("not_unknown");
+        const after = expectRpcSuccess(
+          await client.rpc("office_get_belehrung_invitation_state", { p_applicant_id: applicantId, p_office_branch: "Frankfurt" }),
+        ) as { unknown_sends: unknown[] };
+        expect(after.unknown_sends).toEqual([]);
+      });
+
+      test("not_delivered: link stays dead, initial invitation fails and the cycle is freed", async () => {
+        await enableLive();
+        const { applicantId } = await exportedApplicant();
+        const before = await counts();
+        const c = await claim(applicantId, "initial");
+        await finalize(c.row!.send_id!, "unknown");
+
+        expect(expectRpcSuccess(await resolve(applicantId, c.row!.send_id!, "not_delivered"))).toBe("not_delivered");
+        expect(await validate(c.token.hash)).toBe("invalid");
+        expect(await counts()).toEqual(before);
+        expect(await events(applicantId)).toEqual(["delivery_unknown", "unknown_resolved_not_delivered"]);
+        expect((await claim(applicantId, "initial")).row?.outcome).toBe("claimed");
+      });
+
+      test("invalid resolution, foreign branch and a non-unknown send are refused", async () => {
+        await enableLive();
+        const { applicantId } = await exportedApplicant();
+        const c = await claim(applicantId, "initial");
+        await finalize(c.row!.send_id!, "sent");
+        expectRpcError(await resolve(applicantId, c.row!.send_id!, "retry"), "P0004");
+        expectRpcError(await resolve(applicantId, c.row!.send_id!, "delivered", { userId: otherBranchUserId, branch: "Hannover" }), "P0002");
+        expect(expectRpcSuccess(await resolve(applicantId, c.row!.send_id!, "delivered"))).toBe("not_unknown");
+      });
+
+      test("an email correction that revoked the link keeps it dead even when resolved as delivered", async () => {
+        await enableLive();
+        const { applicantId } = await exportedApplicant();
+        const c = await claim(applicantId, "initial");
+        await finalize(c.row!.send_id!, "unknown");
+        expectRpcSuccess(
+          await client.rpc("office_correct_belehrung_email", {
+            p_applicant_id: applicantId,
+            p_new_email: `fix-${randomUUID()}@example.com`,
+            p_office_user_id: officeUserId,
+            p_office_branch: "Frankfurt",
+            p_mode: "live",
+          }),
+        );
+        expect(expectRpcSuccess(await resolve(applicantId, c.row!.send_id!, "delivered"))).toBe("link_revoked");
+        expect(await validate(c.token.hash)).toBe("invalid");
+      });
+
+      test("the RPC is not executable by anon", async () => {
+        const result = await anonClient.rpc("office_resolve_belehrung_unknown_send", {
+          p_applicant_id: randomUUID(),
+          p_send_id: randomUUID(),
+          p_resolution: "delivered",
+          p_office_user_id: randomUUID(),
+          p_office_branch: "Frankfurt",
+        });
+        expect(result.error).not.toBeNull();
+      });
+    });
+
     test("a claim whose process died expires to UNKNOWN (never failed, never sent)", async () => {
       await enableLive();
       const { applicantId } = await exportedApplicant();
