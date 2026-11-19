@@ -1,0 +1,14 @@
+# Schedules powerpeople-belehrung-osh-export.service every 15 minutes on a fixed wall-clock grid.
+# A completed Belehrung does not need minute precision, and a failed or uncertain export is never retried
+# faster by a shorter interval: the database state machine (bounded attempts, never re-sending an uncertain
+# write) decides, not this schedule. Overlap is prevented by systemd's single instance per unit and by the
+# database claim; Persistent=true runs one catch-up after downtime.
+[Unit]
+Description=Run the PowerPeople Belehrungen OSH export job every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
