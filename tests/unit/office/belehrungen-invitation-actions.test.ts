@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { sessionMock, attemptMock, bulkMock, targetsMock, correctMock, modeMock } = vi.hoisted(() => ({
+const { sessionMock, attemptMock, bulkMock, targetsMock, correctMock, modeMock, resolveMock } = vi.hoisted(() => ({
   sessionMock: vi.fn(),
   attemptMock: vi.fn(),
   bulkMock: vi.fn(),
   targetsMock: vi.fn(),
   correctMock: vi.fn(),
   modeMock: vi.fn(() => "preview"),
+  resolveMock: vi.fn(),
 }));
 
 vi.mock("@/lib/office/session", () => ({ verifyOfficeSession: sessionMock }));
@@ -18,11 +19,13 @@ vi.mock("@/lib/office/belehrung-invitation-service", () => ({
   attemptBulkBelehrungInvitations: bulkMock,
   getBelehrungInvitationTargets: targetsMock,
   correctBelehrungInvitationEmail: correctMock,
+  resolveBelehrungUnknownSend: resolveMock,
 }));
 
 import {
   correctInvitationEmailAction,
   getInvitationTargetsAction,
+  resolveUnknownSendAction,
   sendInvitationsAction,
 } from "@/app/office/(dashboard)/belehrungen/actions";
 
@@ -31,7 +34,7 @@ const ID_B = "22222222-2222-4222-8222-222222222222";
 const KEY = "99999999-9999-4999-8999-999999999999";
 
 beforeEach(() => {
-  [sessionMock, attemptMock, bulkMock, targetsMock, correctMock].forEach((m) => m.mockReset());
+  [sessionMock, attemptMock, bulkMock, targetsMock, correctMock, resolveMock].forEach((m) => m.mockReset());
   sessionMock.mockResolvedValue({ valid: true, userId: "office-1", branch: "Mannheim" });
 });
 
@@ -162,5 +165,66 @@ describe("targets action", () => {
     targetsMock.mockResolvedValue([{ applicantId: ID_A }]);
     const result = await getInvitationTargetsAction([ID_A, ID_B]);
     expect(result).toMatchObject({ success: true, mode: "preview", notFoundCount: 1, max: 50 });
+  });
+});
+
+describe("historical (paper) confirmation", () => {
+  test("a single initial invitation passes the explicit confirmation through", async () => {
+    attemptMock.mockResolvedValue({ outcome: "sent" });
+    await sendInvitationsAction({ applicantIds: [ID_A], kind: "initial", requestKey: KEY, historicalConfirmed: true });
+    expect(attemptMock.mock.calls[0][0]).toMatchObject({ historicalConfirmed: true });
+  });
+
+  test("without it, or with anything but literally true, the invitation is not confirmed", async () => {
+    attemptMock.mockResolvedValue({ outcome: "historical_unconfirmed" });
+    await sendInvitationsAction({ applicantIds: [ID_A], kind: "initial", requestKey: KEY });
+    await sendInvitationsAction({ applicantIds: [ID_A], kind: "initial", requestKey: KEY, historicalConfirmed: "true" as never });
+    expect(attemptMock.mock.calls[0][0]).toMatchObject({ historicalConfirmed: false });
+    expect(attemptMock.mock.calls[1][0]).toMatchObject({ historicalConfirmed: false });
+  });
+
+  test("a bulk never receives the confirmation, even when the client sends it", async () => {
+    bulkMock.mockResolvedValue([
+      { applicantId: ID_A, result: { outcome: "historical_unconfirmed" } },
+      { applicantId: ID_B, result: { outcome: "sent" } },
+    ]);
+    const result = await sendInvitationsAction({ applicantIds: [ID_A, ID_B], kind: "initial", requestKey: KEY, historicalConfirmed: true });
+    expect(bulkMock.mock.calls[0][0]).not.toHaveProperty("historicalConfirmed");
+    expect(attemptMock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ success: true, summary: { successful: 1, skipped: 1, failed: 0 } });
+  });
+
+  test("a resend or reminder never carries the confirmation", async () => {
+    attemptMock.mockResolvedValue({ outcome: "sent" });
+    await sendInvitationsAction({ applicantIds: [ID_A], kind: "resend", requestKey: KEY, historicalConfirmed: true });
+    expect(attemptMock.mock.calls[0][0]).toMatchObject({ kind: "resend", historicalConfirmed: false });
+  });
+});
+
+describe("resolveUnknownSendAction", () => {
+  test("refuses an invalid session and malformed input before calling the service", async () => {
+    sessionMock.mockResolvedValue({ valid: false });
+    expect((await resolveUnknownSendAction({ applicantId: ID_A, sendId: ID_B, resolution: "delivered" })).success).toBe(false);
+    sessionMock.mockResolvedValue({ valid: true, userId: "office-1", branch: "Mannheim" });
+    expect((await resolveUnknownSendAction({ applicantId: "x", sendId: ID_B, resolution: "delivered" })).success).toBe(false);
+    expect((await resolveUnknownSendAction({ applicantId: ID_A, sendId: ID_B, resolution: "retry" as never })).success).toBe(false);
+    expect(resolveMock).not.toHaveBeenCalled();
+  });
+
+  test("user and branch come from the session; outcomes map to messages", async () => {
+    resolveMock.mockResolvedValue("not_delivered");
+    const ok = await resolveUnknownSendAction({ applicantId: ID_A, sendId: ID_B, resolution: "not_delivered" });
+    expect(ok.success).toBe(true);
+    expect(resolveMock).toHaveBeenCalledWith({
+      applicantId: ID_A,
+      sendId: ID_B,
+      resolution: "not_delivered",
+      officeUserId: "office-1",
+      officeBranch: "Mannheim",
+    });
+    resolveMock.mockResolvedValue("not_unknown");
+    expect((await resolveUnknownSendAction({ applicantId: ID_A, sendId: ID_B, resolution: "delivered" })).success).toBe(false);
+    resolveMock.mockResolvedValue("error");
+    expect((await resolveUnknownSendAction({ applicantId: ID_A, sendId: ID_B, resolution: "delivered" })).success).toBe(false);
   });
 });

@@ -47,19 +47,28 @@ export function BelehrungenEmployeeTable({ view, items, sendMode }: BelehrungenE
   const selectable = view === "exportiert";
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
-  const allSelected = items.length > 0 && items.every((item) => selected.has(item.applicantId));
+  // Historical (paper) employees are never part of the default bulk selection. One of them can be selected on its
+  // own for an individual invitation (with confirmation in the dialog); mixing them into a selection is not possible.
+  const bulkItems = items.filter((item) => !item.isHistorical);
+  const historicalIds = new Set(items.filter((item) => item.isHistorical).map((item) => item.applicantId));
+  const allSelected = bulkItems.length > 0 && bulkItems.every((item) => selected.has(item.applicantId));
 
   function toggle(applicantId: string) {
     setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(applicantId)) next.delete(applicantId);
-      else next.add(applicantId);
+      if (current.has(applicantId)) {
+        const next = new Set(current);
+        next.delete(applicantId);
+        return next;
+      }
+      if (historicalIds.has(applicantId)) return new Set([applicantId]);
+      const next = new Set(Array.from(current).filter((id) => !historicalIds.has(id)));
+      next.add(applicantId);
       return next;
     });
   }
 
   function toggleAll() {
-    setSelected(allSelected ? new Set() : new Set(items.map((item) => item.applicantId)));
+    setSelected(allSelected ? new Set() : new Set(bulkItems.map((item) => item.applicantId)));
   }
 
   return (
@@ -155,6 +164,15 @@ export function BelehrungenEmployeeTable({ view, items, sendMode }: BelehrungenE
                     >
                       {name}
                     </Link>
+                    {item.isHistorical && (
+                      <span
+                        className="ml-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900"
+                        data-testid="historical-marker"
+                        title="Vor dem Start der digitalen Belehrung exportiert; Papier-Belehrung bereits unterschrieben."
+                      >
+                        Historisch (Papier)
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-brand-charcoal sm:px-5">{item.personalnummer}</td>
                   <td className="px-4 py-3 text-brand-muted sm:px-5">{formatGermanDateTime(dateColumn.pick(item))}</td>

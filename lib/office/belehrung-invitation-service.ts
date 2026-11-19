@@ -51,6 +51,7 @@ const CLAIM_REJECTIONS = new Set([
   "not_invited",
   "missing_email",
   "invalid_email",
+  "historical_unconfirmed",
   "cooldown",
 ]);
 
@@ -65,6 +66,8 @@ export async function attemptBelehrungInvitation(input: {
   requestKey: string;
   officeUserId: string;
   officeBranch: Branch;
+  /** Explicit confirmation of a first invitation to a historical (paper) applicant. Single invitations only. */
+  historicalConfirmed?: boolean;
 }): Promise<InvitationAttemptResult> {
   const mode = resolveBelehrungenSendMode();
   if (mode === "off") {
@@ -119,6 +122,7 @@ export async function attemptBelehrungInvitation(input: {
     p_request_key: input.requestKey,
     p_cooldown_seconds: settings.cooldownSeconds,
     p_hourly_limit: settings.hourlyLimit,
+    p_historical_confirmed: input.historicalConfirmed === true,
   });
 
   if (error) {
@@ -222,6 +226,9 @@ export type BulkInvitationResult = { applicantId: string; result: InvitationAtte
  * rest). Each employee gets its own request key derived from the bulk
  * key, so a repeated submission of the same bulk is a per-employee
  * duplicate_request, never a second email.
+ *
+ * A bulk never carries the historical confirmation: a historical (paper) applicant in the selection comes back as
+ * historical_unconfirmed and nothing is sent to them. They are invited one by one, with confirmation.
  */
 export async function attemptBulkBelehrungInvitations(input: {
   applicantIds: string[];
@@ -257,6 +264,7 @@ type TargetRow = {
   recipient_email: string | null;
   email_overridden: boolean;
   eligibility: InvitationTargetEligibility;
+  is_historical: boolean;
 };
 
 export async function getBelehrungInvitationTargets(
@@ -282,6 +290,7 @@ export async function getBelehrungInvitationTargets(
     recipientEmail: row.recipient_email,
     emailOverridden: row.email_overridden,
     eligibility: row.eligibility,
+    isHistorical: row.is_historical === true,
   }));
 }
 
@@ -314,6 +323,34 @@ export async function correctBelehrungInvitationEmail(input: {
   return { outcome: row.outcome as CorrectEmailOutcome, invitationRevoked: row.invitation_revoked === true };
 }
 
+export type ResolveUnknownSendOutcome = "delivered" | "not_delivered" | "link_revoked" | "not_unknown" | "not_found" | "error";
+
+/** Explicit Office resolution of a send whose delivery outcome was 'unknown'. Sends nothing, never retries. */
+export async function resolveBelehrungUnknownSend(input: {
+  applicantId: string;
+  sendId: string;
+  resolution: "delivered" | "not_delivered";
+  officeUserId: string;
+  officeBranch: Branch;
+}): Promise<ResolveUnknownSendOutcome> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_resolve_belehrung_unknown_send", {
+    p_applicant_id: input.applicantId,
+    p_send_id: input.sendId,
+    p_resolution: input.resolution,
+    p_office_user_id: input.officeUserId,
+    p_office_branch: input.officeBranch,
+  });
+  if (error) {
+    if (error.code === "P0002") return "not_found";
+    logFailure("Failed to resolve unknown Belehrung send", error.code);
+    return "error";
+  }
+  if (data === "delivered" || data === "not_delivered" || data === "link_revoked" || data === "not_unknown") return data;
+  logFailure("Failed to resolve unknown Belehrung send", "UNEXPECTED_RESPONSE_SHAPE");
+  return "error";
+}
+
 type StateJson = {
   cycle_status: InvitationState["cycleStatus"];
   invitation_status: InvitationState["invitationStatus"];
@@ -324,6 +361,7 @@ type StateJson = {
   email_changed_at: string | null;
   email_changed_by_name: string | null;
   send_in_flight: boolean;
+  unknown_sends?: { send_id: string; kind: InvitationKind; at: string }[];
   events: {
     event_type: InvitationEvent["eventType"];
     mode: InvitationEvent["mode"];
@@ -359,6 +397,7 @@ export async function getBelehrungInvitationState(
     emailChangedAt: state.email_changed_at,
     emailChangedByName: state.email_changed_by_name,
     sendInFlight: state.send_in_flight,
+    unknownSends: (state.unknown_sends ?? []).map((u) => ({ sendId: u.send_id, kind: u.kind, at: u.at })),
     events: state.events.map((event) => ({
       eventType: event.event_type,
       mode: event.mode,

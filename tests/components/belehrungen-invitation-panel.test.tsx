@@ -3,13 +3,14 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const { correctMock, refreshMock } = vi.hoisted(() => ({ correctMock: vi.fn(), refreshMock: vi.fn() }));
+const { correctMock, refreshMock, resolveMock } = vi.hoisted(() => ({ correctMock: vi.fn(), refreshMock: vi.fn(), resolveMock: vi.fn() }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: refreshMock }) }));
 vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
   getInvitationTargetsAction: vi.fn(),
   sendInvitationsAction: vi.fn(),
   correctInvitationEmailAction: correctMock,
+  resolveUnknownSendAction: resolveMock,
 }));
 
 import { BelehrungenInvitationPanel } from "@/components/office/belehrungen-invitation-panel";
@@ -27,6 +28,7 @@ const BASE: InvitationState = {
   emailChangedAt: null,
   emailChangedByName: null,
   sendInFlight: false,
+  unknownSends: [],
   events: [],
 };
 
@@ -42,6 +44,7 @@ beforeAll(() => {
 beforeEach(() => {
   correctMock.mockReset();
   refreshMock.mockReset();
+  resolveMock.mockReset();
 });
 
 describe("BelehrungenInvitationPanel", () => {
@@ -149,5 +152,24 @@ describe("BelehrungenInvitationPanel", () => {
     release({ success: true, message: "Die Einladungs-E-Mail wurde korrigiert. Der bisherige Einladungslink wurde widerrufen – bitte senden Sie die Einladung neu." });
     await waitFor(() => expect(screen.getByText(/widerrufen – bitte senden/)).toBeInTheDocument());
     expect(refreshMock).toHaveBeenCalled();
+  });
+
+  test("unknown sends: Office can confirm delivered / not delivered explicitly; nothing without a click", async () => {
+    resolveMock.mockResolvedValue({ success: true, message: "Als zugestellt bestätigt." });
+    const SEND = "22222222-2222-2222-2222-222222222222";
+    const state = { ...BASE, invitationStatus: "pending" as const, unknownSends: [{ sendId: SEND, kind: "initial" as const, at: "2026-11-18T10:00:00Z" }] };
+    render(<BelehrungenInvitationPanel applicantId={ID} mode="live" state={state} />);
+    const box = screen.getByTestId("unknown-sends");
+    expect(resolveMock).not.toHaveBeenCalled();
+    await userEvent.click(within(box).getByRole("button", { name: "Als zugestellt bestätigen" }));
+    await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ applicantId: ID, sendId: SEND, resolution: "delivered" }));
+    expect(await screen.findByText("Als zugestellt bestätigt.")).toBeInTheDocument();
+    await userEvent.click(within(box).getByRole("button", { name: "Als nicht zugestellt bestätigen" }));
+    await waitFor(() => expect(resolveMock).toHaveBeenLastCalledWith({ applicantId: ID, sendId: SEND, resolution: "not_delivered" }));
+  });
+
+  test("no unknown sends: no recovery box", () => {
+    render(<BelehrungenInvitationPanel applicantId={ID} mode="live" state={BASE} />);
+    expect(screen.queryByTestId("unknown-sends")).toBeNull();
   });
 });

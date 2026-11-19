@@ -25,6 +25,8 @@ describe("no automatic Belehrungen invitation trigger", () => {
       "app/office/(dashboard)/belehrungen/actions.ts",
       "lib/office/belehrung-invitation-service.ts",
       "lib/email/send-belehrung-invitation-email.ts",
+      // BEL-P6: the gated reminder/renewal job (off by default, see its own tests).
+      "lib/belehrungen/jobs-service.ts",
     ]);
     const offenders = SENDER_SYMBOLS.flatMap(filesReferencing).filter((file) => !allowed.has(file));
     expect(offenders).toEqual([]);
@@ -43,5 +45,39 @@ describe("no automatic Belehrungen invitation trigger", () => {
     expect(sql).not.toMatch(/update\s+public\.belehrung_settings/i);
     expect(sql).not.toMatch(/insert\s+into\s+public\.belehrung_settings/i);
     expect(sql).not.toMatch(/create\s+trigger[^;]*after\s+insert[^;]*zvoove/i);
+  });
+});
+
+describe("BEL-P8 migration safety (automatic first invitation)", () => {
+  const sql = readFileSync("supabase/migrations/20261119500000_belehrung_automatic_initial.sql", "utf8");
+  const code = sql
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .join("\n");
+
+  test("the migration enables nothing, sets no cutoff and writes no data", () => {
+    expect(code).not.toMatch(/automatic_invitations_enabled\s*=\s*true/i);
+    expect(code).not.toMatch(/automatic_enabled_at\s*=/i);
+    expect(code).not.toMatch(/update\s+public\.belehrung_settings/i);
+    // Outside function bodies (between $$ markers) there is no data statement at all.
+    const topLevel = code.replace(/\$\$[\s\S]*?\$\$/g, "");
+    expect(topLevel).not.toMatch(/^\s*(insert\s+into|update|delete\s+from)\b/im);
+  });
+
+  test("the automatic kind has no path around the cutoff: the candidates are limited to exports at or after it", () => {
+    expect(code).toMatch(/ex\.first_export_at\s*>=\s*st\.automatic_enabled_at/);
+    expect(code).toMatch(/st\.automatic_enabled_at is not null/i);
+    expect(code).toMatch(/where st\.automatic_invitations_enabled\s+and c\.reason = 'due'/i);
+  });
+
+  test("classification uses every qualifying export (incl. partial_success) while sending needs a real success", () => {
+    expect(code).toMatch(/att\.status in \('success', 'already_current', 'partial_success'\)/);
+    expect(code).toMatch(/bool_or\(att\.status in \('success', 'already_current'\)\) as has_success/);
+    expect(code).toMatch(/when not s\.has_success then 'partial_export_only'/);
+  });
+
+  test("no timer or deploy unit is added for it", () => {
+    const hits = filesReferencing("belehrung_automatic_initial").filter((file) => /^deploy\//.test(file));
+    expect(hits).toEqual([]);
   });
 });
