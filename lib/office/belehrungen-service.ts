@@ -37,6 +37,7 @@ type ListRpcItem = {
   sicherheitsbelehrung_completed_at: string | null;
   submitted_at: string | null;
   next_renewal_due_on: string | null;
+  is_historical: boolean;
 };
 
 type ListRow = { items: ListRpcItem[]; total_count: number | string };
@@ -104,6 +105,7 @@ export async function listOfficeBelehrungen(
       sicherheitsbelehrungCompletedAt: item.sicherheitsbelehrung_completed_at,
       submittedAt: item.submitted_at,
       nextRenewalDueOn: item.next_renewal_due_on,
+      isHistorical: item.is_historical !== false,
     })),
     totalCount: Number(row.total_count),
     page,
@@ -203,4 +205,64 @@ export async function getOfficeBelehrungProgress(
       renewalDueOn: s.renewal_due_on,
     })),
   };
+}
+
+/** Why the automatic first invitation cannot (or can no longer) handle a new employee. Closed vocabulary. */
+export type AutomaticInvitationExceptionReason =
+  | "no_verified_link"
+  | "partial_export_only"
+  | "missing_email"
+  | "invalid_email"
+  | "send_failed_exhausted";
+
+export type AutomaticInvitationException = {
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  reason: AutomaticInvitationExceptionReason;
+  failedAttempts: number;
+  firstExportAt: string;
+};
+
+const EXCEPTION_REASONS: readonly string[] = [
+  "no_verified_link",
+  "partial_export_only",
+  "missing_email",
+  "invalid_email",
+  "send_failed_exhausted",
+];
+
+type ExceptionRpcItem = {
+  applicant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  reason: string;
+  failed_attempts: number;
+  first_export_at: string;
+};
+
+/** New employees the automatic first invitation skipped, with an actionable reason. Branch-scoped, read-only. */
+export async function listAutomaticInvitationExceptions(
+  officeUserId: string,
+  branch: Branch,
+): Promise<AutomaticInvitationException[]> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_list_belehrung_automatic_exceptions", {
+    p_office_user_id: officeUserId,
+    p_office_branch: branch,
+  });
+  if (error || !Array.isArray(data)) {
+    console.error("Failed to list automatic Belehrung exceptions", { code: error?.code ?? "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to list automatic Belehrung exceptions");
+  }
+  return (data as ExceptionRpcItem[])
+    .filter((item) => EXCEPTION_REASONS.includes(item.reason))
+    .map((item) => ({
+      applicantId: item.applicant_id,
+      firstName: item.first_name,
+      lastName: item.last_name,
+      reason: item.reason as AutomaticInvitationExceptionReason,
+      failedAttempts: Number(item.failed_attempts),
+      firstExportAt: item.first_export_at,
+    }));
 }

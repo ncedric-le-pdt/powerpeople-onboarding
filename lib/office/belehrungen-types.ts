@@ -71,6 +71,8 @@ export type OfficeBelehrungListItem = {
   sicherheitsbelehrungCompletedAt: string | null;
   submittedAt: string | null;
   nextRenewalDueOn: string | null;
+  /** First qualifying export before the go-live cutoff (or no cutoff yet): the paper Belehrung was signed already. */
+  isHistorical: boolean;
 };
 
 export type OfficeBelehrungListResult = {

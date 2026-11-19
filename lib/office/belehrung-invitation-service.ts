@@ -51,6 +51,7 @@ const CLAIM_REJECTIONS = new Set([
   "not_invited",
   "missing_email",
   "invalid_email",
+  "historical_unconfirmed",
   "cooldown",
 ]);
 
@@ -65,6 +66,8 @@ export async function attemptBelehrungInvitation(input: {
   requestKey: string;
   officeUserId: string;
   officeBranch: Branch;
+  /** Explicit confirmation of a first invitation to a historical (paper) applicant. Single invitations only. */
+  historicalConfirmed?: boolean;
 }): Promise<InvitationAttemptResult> {
   const mode = resolveBelehrungenSendMode();
   if (mode === "off") {
@@ -119,6 +122,7 @@ export async function attemptBelehrungInvitation(input: {
     p_request_key: input.requestKey,
     p_cooldown_seconds: settings.cooldownSeconds,
     p_hourly_limit: settings.hourlyLimit,
+    p_historical_confirmed: input.historicalConfirmed === true,
   });
 
   if (error) {
@@ -222,6 +226,9 @@ export type BulkInvitationResult = { applicantId: string; result: InvitationAtte
  * rest). Each employee gets its own request key derived from the bulk
  * key, so a repeated submission of the same bulk is a per-employee
  * duplicate_request, never a second email.
+ *
+ * A bulk never carries the historical confirmation: a historical (paper) applicant in the selection comes back as
+ * historical_unconfirmed and nothing is sent to them. They are invited one by one, with confirmation.
  */
 export async function attemptBulkBelehrungInvitations(input: {
   applicantIds: string[];
@@ -257,6 +264,7 @@ type TargetRow = {
   recipient_email: string | null;
   email_overridden: boolean;
   eligibility: InvitationTargetEligibility;
+  is_historical: boolean;
 };
 
 export async function getBelehrungInvitationTargets(
@@ -282,6 +290,7 @@ export async function getBelehrungInvitationTargets(
     recipientEmail: row.recipient_email,
     emailOverridden: row.email_overridden,
     eligibility: row.eligibility,
+    isHistorical: row.is_historical === true,
   }));
 }
 

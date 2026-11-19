@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   getOfficeBelehrungEmployee,
   getOfficeBelehrungenCounts,
+  listAutomaticInvitationExceptions,
   listOfficeBelehrungen,
 } from "@/lib/office/belehrungen-service";
 
@@ -61,6 +62,7 @@ describe("listOfficeBelehrungen", () => {
               sicherheitsbelehrung_completed_at: null,
               submitted_at: null,
               next_renewal_due_on: null,
+              is_historical: true,
             },
           ],
           total_count: "1",
@@ -78,7 +80,7 @@ describe("listOfficeBelehrungen", () => {
       p_office_branch: "Mannheim",
     });
     expect(result).toMatchObject({ totalCount: 1, page: 2, pageSize: 25 });
-    expect(result.items[0]).toMatchObject({ applicantId: APPLICANT_ID, personalnummer: "100234", firstName: "Erika" });
+    expect(result.items[0]).toMatchObject({ applicantId: APPLICANT_ID, personalnummer: "100234", firstName: "Erika", isHistorical: true });
   });
 
   test("throws on an RPC error or malformed response — never an empty list", async () => {
@@ -128,5 +130,32 @@ describe("getOfficeBelehrungEmployee", () => {
     await expect(getOfficeBelehrungEmployee(APPLICANT_ID, "Mannheim")).rejects.toThrow(
       "Failed to load Belehrungen employee",
     );
+  });
+});
+
+describe("listAutomaticInvitationExceptions", () => {
+  test("maps the closed reasons, scopes the RPC to user and branch, and drops an unknown reason", async () => {
+    rpcMock.mockResolvedValue({
+      data: [
+        { applicant_id: APPLICANT_ID, first_name: "Erika", last_name: "Muster", reason: "invalid_email", failed_attempts: 0, first_export_at: "2026-11-20T10:00:00Z" },
+        { applicant_id: "2", first_name: null, last_name: null, reason: "something_new", failed_attempts: 0, first_export_at: "2026-11-20T10:00:00Z" },
+      ],
+      error: null,
+    });
+    const result = await listAutomaticInvitationExceptions("user-1", "Mannheim");
+    expect(rpcMock).toHaveBeenCalledWith("office_list_belehrung_automatic_exceptions", {
+      p_office_user_id: "user-1",
+      p_office_branch: "Mannheim",
+    });
+    expect(result).toEqual([
+      { applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", reason: "invalid_email", failedAttempts: 0, firstExportAt: "2026-11-20T10:00:00Z" },
+    ]);
+  });
+
+  test("throws on an RPC error or malformed response: a failed load is never a quiet empty list", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: "XX000" } });
+    await expect(listAutomaticInvitationExceptions("user-1", "Mannheim")).rejects.toThrow("Failed to list automatic Belehrung exceptions");
+    rpcMock.mockResolvedValue({ data: { not: "an array" }, error: null });
+    await expect(listAutomaticInvitationExceptions("user-1", "Mannheim")).rejects.toThrow("Failed to list automatic Belehrung exceptions");
   });
 });

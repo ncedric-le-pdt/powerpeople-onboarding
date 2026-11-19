@@ -168,6 +168,39 @@ describe("targets action", () => {
   });
 });
 
+describe("historical (paper) confirmation", () => {
+  test("a single initial invitation passes the explicit confirmation through", async () => {
+    attemptMock.mockResolvedValue({ outcome: "sent" });
+    await sendInvitationsAction({ applicantIds: [ID_A], kind: "initial", requestKey: KEY, historicalConfirmed: true });
+    expect(attemptMock.mock.calls[0][0]).toMatchObject({ historicalConfirmed: true });
+  });
+
+  test("without it, or with anything but literally true, the invitation is not confirmed", async () => {
+    attemptMock.mockResolvedValue({ outcome: "historical_unconfirmed" });
+    await sendInvitationsAction({ applicantIds: [ID_A], kind: "initial", requestKey: KEY });
+    await sendInvitationsAction({ applicantIds: [ID_A], kind: "initial", requestKey: KEY, historicalConfirmed: "true" as never });
+    expect(attemptMock.mock.calls[0][0]).toMatchObject({ historicalConfirmed: false });
+    expect(attemptMock.mock.calls[1][0]).toMatchObject({ historicalConfirmed: false });
+  });
+
+  test("a bulk never receives the confirmation, even when the client sends it", async () => {
+    bulkMock.mockResolvedValue([
+      { applicantId: ID_A, result: { outcome: "historical_unconfirmed" } },
+      { applicantId: ID_B, result: { outcome: "sent" } },
+    ]);
+    const result = await sendInvitationsAction({ applicantIds: [ID_A, ID_B], kind: "initial", requestKey: KEY, historicalConfirmed: true });
+    expect(bulkMock.mock.calls[0][0]).not.toHaveProperty("historicalConfirmed");
+    expect(attemptMock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ success: true, summary: { successful: 1, skipped: 1, failed: 0 } });
+  });
+
+  test("a resend or reminder never carries the confirmation", async () => {
+    attemptMock.mockResolvedValue({ outcome: "sent" });
+    await sendInvitationsAction({ applicantIds: [ID_A], kind: "resend", requestKey: KEY, historicalConfirmed: true });
+    expect(attemptMock.mock.calls[0][0]).toMatchObject({ kind: "resend", historicalConfirmed: false });
+  });
+});
+
 describe("resolveUnknownSendAction", () => {
   test("refuses an invalid session and malformed input before calling the service", async () => {
     sessionMock.mockResolvedValue({ valid: false });

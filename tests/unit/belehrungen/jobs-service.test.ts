@@ -136,3 +136,57 @@ describe("live run", () => {
     expect(JSON.stringify(errorSpy.mock.calls)).not.toMatch(/erika|example\.invalid|token/i);
   });
 });
+
+describe("automatic first invitation (initial)", () => {
+  const INITIAL = { kind: "initial", applicant_id: "a3", ref_id: "a3", sequence: 2 };
+
+  test("claims with the per-attempt request key, sends the initial email and records the confirmed send", async () => {
+    modeMock.mockReturnValue("live");
+    sendEmailMock.mockResolvedValue({ status: "accepted", messageId: "msg-1" });
+    const finalizeMock = vi.fn(() => ({ data: "recorded", error: null }));
+    const claimMock = vi.fn(() => CLAIMED("send-9"));
+    rpcByName({
+      belehrung_job_list_due: { data: [INITIAL], error: null },
+      belehrung_job_claim_send: claimMock,
+      belehrung_job_finalize_send: finalizeMock,
+    });
+
+    const summary = await runBelehrungenJobs();
+
+    expect(summary).toMatchObject({ mode: "live", due: 1, sent: 1, failed: 0 });
+    expect(claimMock).toHaveBeenCalledWith(
+      expect.objectContaining({ p_kind: "initial", p_ref_id: "a3", p_request_key: "belehrung-initial:a3:2" }),
+    );
+    expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ kind: "initial" }));
+    expect(finalizeMock).toHaveBeenCalledWith(expect.objectContaining({ p_outcome: "sent" }));
+  });
+
+  test("an unknown provider outcome is recorded as unknown and never retried in the same run", async () => {
+    modeMock.mockReturnValue("live");
+    sendEmailMock.mockResolvedValue({ status: "unknown", code: "SEND_THREW" });
+    const finalizeMock = vi.fn(() => ({ data: "recorded", error: null }));
+    rpcByName({
+      belehrung_job_list_due: { data: [INITIAL], error: null },
+      belehrung_job_claim_send: CLAIMED("send-10"),
+      belehrung_job_finalize_send: finalizeMock,
+    });
+    const summary = await runBelehrungenJobs();
+    expect(summary).toMatchObject({ unknown: 1, sent: 0, failed: 0 });
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    expect(finalizeMock).toHaveBeenCalledWith(expect.objectContaining({ p_outcome: "unknown", p_error_code: "SEND_THREW" }));
+  });
+
+  test("a claim that is not due, in flight or without a usable email is skipped without an email", async () => {
+    modeMock.mockReturnValue("live");
+    for (const outcome of ["not_due", "in_flight", "missing_email", "invalid_email", "duplicate_request"]) {
+      sendEmailMock.mockReset();
+      rpcByName({
+        belehrung_job_list_due: { data: [INITIAL], error: null },
+        belehrung_job_claim_send: { data: [{ outcome, send_id: null, recipient_email: null, first_name: null, expires_at: null }], error: null },
+      });
+      const summary = await runBelehrungenJobs();
+      expect(summary).toMatchObject({ skipped: 1, sent: 0 });
+      expect(sendEmailMock).not.toHaveBeenCalled();
+    }
+  });
+});

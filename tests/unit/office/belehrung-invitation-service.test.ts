@@ -208,3 +208,52 @@ describe("token validation", () => {
     await expect(validateBelehrungInvitationToken("")).resolves.toBe("invalid");
   });
 });
+
+describe("historical (paper) employees", () => {
+  beforeEach(() => modeMock.mockReturnValue("live"));
+
+  test("the confirmation is passed to the claim only when given, and defaults to false", async () => {
+    rpcByName({
+      office_claim_belehrung_invitation: { data: [CLAIMED], error: null },
+      office_finalize_belehrung_send: { data: "recorded", error: null },
+    });
+    sendEmailMock.mockResolvedValue({ status: "accepted", messageId: "m" });
+
+    await attemptBelehrungInvitation(INPUT);
+    await attemptBelehrungInvitation({ ...INPUT, requestKey: "key-2", historicalConfirmed: true });
+
+    const claims = rpcMock.mock.calls.filter((c) => c[0] === "office_claim_belehrung_invitation").map((c) => c[1]);
+    expect(claims[0].p_historical_confirmed).toBe(false);
+    expect(claims[1].p_historical_confirmed).toBe(true);
+  });
+
+  test("an unconfirmed historical first invitation is a skipped outcome and sends nothing", async () => {
+    rpcByName({
+      office_claim_belehrung_invitation: {
+        data: [{ outcome: "historical_unconfirmed", send_id: null, recipient_email: null, first_name: null, expires_at: null, retry_after_seconds: null }],
+        error: null,
+      },
+    });
+    await expect(attemptBelehrungInvitation(INPUT)).resolves.toEqual({ outcome: "historical_unconfirmed" });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(rpcMock.mock.calls.map((c) => c[0])).toEqual(["office_claim_belehrung_invitation"]);
+  });
+
+  test("a bulk never carries the confirmation, so no historical employee in a bulk is invited", async () => {
+    rpcByName({
+      office_claim_belehrung_invitation: {
+        data: [{ outcome: "historical_unconfirmed", send_id: null, recipient_email: null, first_name: null, expires_at: null, retry_after_seconds: null }],
+        error: null,
+      },
+    });
+    const results = await attemptBulkBelehrungInvitations({
+      applicantIds: ["a1", "a2"],
+      bulkRequestKey: "bulk",
+      officeUserId: "u1",
+      officeBranch: "Mannheim",
+    });
+    expect(results.map((r) => r.result.outcome)).toEqual(["historical_unconfirmed", "historical_unconfirmed"]);
+    for (const call of rpcMock.mock.calls) expect(call[1].p_historical_confirmed).toBe(false);
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
+});

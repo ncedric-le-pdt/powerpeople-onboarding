@@ -107,6 +107,8 @@ export async function sendInvitationsAction(input: {
   applicantIds: string[];
   kind: InvitationKind;
   requestKey: string;
+  /** Explicit confirmation of a first invitation to ONE historical (paper) employee. Ignored for a bulk. */
+  historicalConfirmed?: boolean;
 }): Promise<SendInvitationsActionResult> {
   const session = await verifyOfficeSession();
   if (!session.valid) return { success: false, error: NOT_AUTHORIZED };
@@ -144,6 +146,7 @@ export async function sendInvitationsAction(input: {
             requestKey: `${requestKeyBase}:${applicantIds[0]}`,
             officeUserId: session.userId,
             officeBranch: session.branch,
+            historicalConfirmed: kind.data === "initial" && input?.historicalConfirmed === true,
           }),
         },
       ];

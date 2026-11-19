@@ -118,7 +118,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen manual invitations (B2
   async function claim(
     applicantId: string,
     kind: "initial" | "resend" | "reminder",
-    overrides: { key?: string; cooldown?: number; hourly?: number; userId?: string; branch?: string } = {},
+    overrides: { key?: string; cooldown?: number; hourly?: number; userId?: string; branch?: string; historicalConfirmed?: boolean } = {},
   ) {
     const token = newToken();
     const result = await client.rpc("office_claim_belehrung_invitation", {
@@ -131,6 +131,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen manual invitations (B2
       p_request_key: overrides.key ?? randomUUID(),
       p_cooldown_seconds: overrides.cooldown ?? 0,
       p_hourly_limit: overrides.hourly ?? 1000,
+      // These tests are about the other rules; the historical confirmation has its own suite
+      // (belehrung-automatic-initial.test.ts).
+      p_historical_confirmed: overrides.historicalConfirmed ?? true,
     });
     if (result.error && !["P0002", "P0004", "P0005"].includes(result.error.code)) {
       throw new Error(`unexpected claim error ${result.error.code}: ${result.error.message}`);
