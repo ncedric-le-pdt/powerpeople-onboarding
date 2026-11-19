@@ -2,6 +2,8 @@ import "server-only";
 import { toDocumentSide } from "@/lib/onboarding/document-sides";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadNotAttendedStates } from "@/lib/office/not-attended-service";
+import { getArchiveState } from "@/lib/office/archive-service";
+import { loadOperationalStates, operationalStateOrDefault } from "@/lib/office/operational-outcome-service";
 import { listNotRequiredRequirementIds } from "@/lib/office/document-not-required-service";
 import type { Branch } from "@/lib/data/branches";
 import { EMPTY_STORED_BANK_IDENTIFICATION, type StoredBankIdentification } from "@/lib/bank/types";
@@ -135,6 +137,12 @@ export type OfficeApplicantDetail = {
   documents: OfficeApplicantDocumentItem[];
   notAttended?: boolean;
   canMarkNotAttended?: boolean;
+  operationalOutcome?: "active" | "nicht_angetreten" | "manuell_erledigt";
+  operationalDecidedAt?: string | null;
+  canMarkNichtAngetreten?: boolean;
+  canMarkManuellErledigt?: boolean;
+  /** Set while the applicant is archived (Archiv); null otherwise. */
+  archivedAt?: string | null;
 };
 
 export type OfficeApplicantDetailResult =
@@ -471,10 +479,22 @@ export async function getOfficeApplicantDetail(
   // inherits it.
   const notAttendedState = (await loadNotAttendedStates(new Map([[applicantId, mappedDetail.status]]))).get(applicantId);
 
+  const operationalState = operationalStateOrDefault(
+    await loadOperationalStates([applicantId], officeBranch),
+    applicantId,
+  );
+
+  const archiveState = await getArchiveState(applicantId, officeBranch);
+
   return {
     status: "found",
     detail: {
       ...mappedDetail,
+      archivedAt: archiveState?.archivedAt ?? null,
+      operationalOutcome: operationalState.outcome,
+      operationalDecidedAt: operationalState.decidedAt,
+      canMarkNichtAngetreten: operationalState.canMarkNichtAngetreten,
+      canMarkManuellErledigt: operationalState.canMarkManuellErledigt,
       notAttended: notAttendedState?.notAttended ?? false,
       canMarkNotAttended: notAttendedState?.canMarkNotAttended ?? false,
       documents: documentRows
