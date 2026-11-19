@@ -392,6 +392,115 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen automatic first invita
     });
   });
 
+  describe("concurrent scheduler runs and Office actions", () => {
+    async function manualClaimRaw(applicantId: string, confirmed: boolean) {
+      const result = await client.rpc("office_claim_belehrung_invitation", {
+        p_applicant_id: applicantId,
+        p_office_user_id: officeUserId,
+        p_office_branch: "Frankfurt",
+        p_kind: "initial",
+        p_token_hash: token(),
+        p_expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+        p_request_key: randomUUID(),
+        p_cooldown_seconds: 0,
+        p_hourly_limit: 1000,
+        p_historical_confirmed: confirmed,
+      });
+      return (result.data as Claim[] | null)?.[0]?.outcome ?? `error:${result.error?.code}`;
+    }
+
+    async function counts(applicantId: string) {
+      const { rows } = await db.query(
+        `select (select count(*)::int from public.belehrung_cycles where applicant_id = $1) as cycles,
+                (select count(*)::int from public.belehrung_invitations i join public.belehrung_cycles c on c.id = i.cycle_id where c.applicant_id = $1) as invitations,
+                (select count(*)::int from public.belehrung_invitation_sends s join public.belehrung_invitations i on i.id = s.invitation_id
+                   join public.belehrung_cycles c on c.id = i.cycle_id where c.applicant_id = $1) as sends`,
+        [applicantId],
+      );
+      return rows[0] as { cycles: number; invitations: number; sends: number };
+    }
+
+    test("several scheduler runs claiming the same applicant at once create exactly one send", async () => {
+      const a = await applicant({ exports: [["success", "now()"]] });
+      await goLive();
+      // Same deterministic key (two runs that read the same due list) and different keys (a stale list): both safe.
+      const sameKey = await Promise.all(Array.from({ length: 6 }, () => jobClaim(a)));
+      const outcomes = sameKey.map((r) => r.row?.outcome ?? `error:${r.error?.code}`).sort();
+      expect(outcomes.filter((o) => o === "claimed")).toHaveLength(1);
+      expect(outcomes.filter((o) => o !== "claimed").every((o) => o === "duplicate_request" || o === "in_flight" || o === "not_due")).toBe(true);
+      expect(await counts(a)).toEqual({ cycles: 1, invitations: 1, sends: 1 });
+
+      const b = await applicant({ exports: [["success", "now()"]] });
+      const differentKeys = await Promise.all(Array.from({ length: 6 }, (_, i) => jobClaim(b, 1, `run-${i}-${randomUUID()}`)));
+      const diff = differentKeys.map((r) => r.row?.outcome ?? `error:${r.error?.code}`);
+      expect(diff.filter((o) => o === "claimed")).toHaveLength(1);
+      expect(diff.filter((o) => o !== "claimed").every((o) => o === "in_flight" || o === "not_due")).toBe(true);
+      expect(await counts(b)).toEqual({ cycles: 1, invitations: 1, sends: 1 });
+    });
+
+    test("a scheduler run and an Office action racing for the same new applicant produce one invitation", async () => {
+      const a = await applicant({ exports: [["success", "now()"]] });
+      await goLive();
+      const [auto, manual] = await Promise.all([jobClaim(a), manualClaimRaw(a, false)]);
+      const outcomes = [auto.row?.outcome, manual];
+      expect(outcomes.filter((o) => o === "claimed")).toHaveLength(1);
+      expect((await counts(a)).invitations).toBe(1);
+      expect((await counts(a)).sends).toBe(1);
+    });
+
+    test("the retry limit holds under concurrency: a retry after a failure is claimed once, and nothing after the third failure", async () => {
+      const a = await applicant({ exports: [["success", "now()"]] });
+      await goLive();
+      const ageFailures = () =>
+        db.query(
+          `update public.belehrung_invitation_sends s set finalized_at = now() - interval '5 hours'
+             from public.belehrung_invitations i, public.belehrung_cycles c
+            where s.invitation_id = i.id and i.cycle_id = c.id and c.applicant_id = $1`,
+          [a],
+        );
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        const racers = await Promise.all(Array.from({ length: 5 }, (_, i) => jobClaim(a, attempt, i === 0 ? undefined : `racer-${attempt}-${i}-${randomUUID()}`)));
+        const claimed = racers.filter((r) => r.row?.outcome === "claimed");
+        expect(claimed).toHaveLength(1);
+        await client.rpc("belehrung_job_finalize_send", {
+          p_send_id: claimed[0].row?.send_id,
+          p_outcome: "failed",
+          p_provider_message_id: null,
+          p_error_code: "PROVIDER_REJECTED",
+        });
+        await ageFailures();
+      }
+      // The limit is reached: concurrent runs get nothing, and nothing new is created.
+      const after = await Promise.all(Array.from({ length: 5 }, (_, i) => jobClaim(a, 4, `late-${i}-${randomUUID()}`)));
+      expect(after.every((r) => r.row?.outcome === "not_due")).toBe(true);
+      expect(await due(a)).toEqual([]);
+      expect(await counts(a)).toEqual({ cycles: 1, invitations: 3, sends: 3 });
+      expect(await exceptionReason(a)).toBe("send_failed_exhausted");
+    });
+
+    test("concurrent confirmed and unconfirmed manual claims for a historical applicant: only the confirmed one can win", async () => {
+      const a = await applicant({ exports: [["success", HOURS(5)]] });
+      await goLive();
+      const outcomes = await Promise.all([
+        manualClaimRaw(a, false),
+        manualClaimRaw(a, true),
+        manualClaimRaw(a, false),
+        manualClaimRaw(a, true),
+      ]);
+      // Serialized per applicant: exactly one claim wins, and it is never an unconfirmed one. An unconfirmed claim
+      // is refused either as unconfirmed or (arriving after the winner) as in flight; nothing else.
+      expect(outcomes.filter((o) => o === "claimed")).toHaveLength(1);
+      expect([outcomes[0], outcomes[2]].every((o) => o === "historical_unconfirmed" || o === "in_flight")).toBe(true);
+      expect([outcomes[1], outcomes[3]].filter((o) => o === "claimed")).toHaveLength(1);
+      expect(await counts(a)).toEqual({ cycles: 1, invitations: 1, sends: 1 });
+      const { rows } = await db.query(
+        `select i.historical_confirmed from public.belehrung_invitations i join public.belehrung_cycles c on c.id = i.cycle_id where c.applicant_id = $1`,
+        [a],
+      );
+      expect(rows).toEqual([{ historical_confirmed: true }]);
+    });
+  });
+
   describe("manual invitations of historical applicants", () => {
     async function manualClaim(applicantId: string, kind: "initial" | "resend", confirmed?: boolean) {
       const result = await client.rpc("office_claim_belehrung_invitation", {
