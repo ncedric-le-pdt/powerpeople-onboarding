@@ -19,6 +19,7 @@ import {
   attemptBulkBelehrungInvitations,
   correctBelehrungInvitationEmail,
   getBelehrungInvitationTargets,
+  resolveBelehrungUnknownSend,
   type InvitationAttemptResult,
 } from "@/lib/office/belehrung-invitation-service";
 
@@ -211,6 +212,55 @@ export async function correctInvitationEmailAction(
       return { success: false, error: "Gerade läuft ein Versand. Bitte versuchen Sie es in einigen Minuten erneut." };
     case "invalid_email":
       return { success: false, error: "Bitte geben Sie eine gültige E-Mail-Adresse ein." };
+    case "not_found":
+      return { success: false, error: NOT_AUTHORIZED };
+    default:
+      return { success: false, error: GENERIC_ERROR };
+  }
+}
+
+const resolutionSchema = z.enum(["delivered", "not_delivered"]);
+
+export type ResolveUnknownSendActionResult = { success: true; message: string } | { success: false; error: string };
+
+/**
+ * Explicit Office resolution of an invitation email whose delivery is
+ * unknown. Records the decision (audit event, who/when); sends nothing and
+ * never retries.
+ */
+export async function resolveUnknownSendAction(input: {
+  applicantId: string;
+  sendId: string;
+  resolution: "delivered" | "not_delivered";
+}): Promise<ResolveUnknownSendActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) return { success: false, error: NOT_AUTHORIZED };
+
+  const applicantId = uuidSchema.safeParse(input?.applicantId);
+  const sendId = uuidSchema.safeParse(input?.sendId);
+  const resolution = resolutionSchema.safeParse(input?.resolution);
+  if (!applicantId.success || !sendId.success || !resolution.success) return { success: false, error: GENERIC_ERROR };
+
+  const outcome = await resolveBelehrungUnknownSend({
+    applicantId: applicantId.data,
+    sendId: sendId.data,
+    resolution: resolution.data,
+    officeUserId: session.userId,
+    officeBranch: session.branch,
+  });
+
+  switch (outcome) {
+    case "delivered":
+      return { success: true, message: "Als zugestellt bestätigt. Der Mitarbeiter gilt jetzt als „Geschickt“." };
+    case "link_revoked":
+      return {
+        success: true,
+        message: "Als zugestellt bestätigt. Der Einladungslink war bereits widerrufen – bitte senden Sie die Einladung neu.",
+      };
+    case "not_delivered":
+      return { success: true, message: "Als nicht zugestellt bestätigt. Sie können die Einladung erneut senden." };
+    case "not_unknown":
+      return { success: false, error: "Dieser Versand wurde bereits bearbeitet." };
     case "not_found":
       return { success: false, error: NOT_AUTHORIZED };
     default:

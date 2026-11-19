@@ -7,6 +7,12 @@ export type BelehrungenSendMode = (typeof BELEHRUNGEN_SEND_MODES)[number];
 export const INVITATION_KINDS = ["initial", "resend", "reminder"] as const;
 export type InvitationKind = (typeof INVITATION_KINDS)[number];
 
+export const INVITATION_KIND_LABELS: Record<InvitationKind, string> = {
+  initial: "Einladung",
+  resend: "Erneuter Versand",
+  reminder: "Erinnerung",
+};
+
 /** Most employees one bulk submission may contain. */
 export const BELEHRUNGEN_BULK_MAX = 50;
 
@@ -112,7 +118,9 @@ export type InvitationEventType =
   | "email_corrected"
   | "delivery_failed"
   | "delivery_unknown"
-  | "invitation_revoked";
+  | "invitation_revoked"
+  | "unknown_resolved_delivered"
+  | "unknown_resolved_not_delivered";
 
 export const INVITATION_EVENT_LABELS: Record<InvitationEventType, string> = {
   invitation_prepared: "Einladung vorbereitet",
@@ -123,6 +131,8 @@ export const INVITATION_EVENT_LABELS: Record<InvitationEventType, string> = {
   delivery_failed: "Zustellung fehlgeschlagen",
   delivery_unknown: "Zustellung unklar",
   invitation_revoked: "Einladungslink widerrufen",
+  unknown_resolved_delivered: "Unklare Zustellung: als zugestellt bestätigt",
+  unknown_resolved_not_delivered: "Unklare Zustellung: als nicht zugestellt bestätigt",
 };
 
 export type InvitationEvent = {
@@ -144,6 +154,8 @@ export type InvitationState = {
   emailChangedAt: string | null;
   emailChangedByName: string | null;
   sendInFlight: boolean;
+  /** Sends with an uncertain delivery outcome that Office has not resolved yet. */
+  unknownSends: { sendId: string; kind: InvitationKind; at: string }[];
   events: InvitationEvent[];
 };
 

@@ -4,10 +4,11 @@ import { useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { BelehrungenInvitationDialog } from "@/components/office/belehrungen-invitation-dialog";
-import { correctInvitationEmailAction } from "@/app/office/(dashboard)/belehrungen/actions";
+import { correctInvitationEmailAction, resolveUnknownSendAction } from "@/app/office/(dashboard)/belehrungen/actions";
 import { formatGermanDateTime } from "@/lib/office/applicant-labels";
 import {
   INVITATION_EVENT_LABELS,
+  INVITATION_KIND_LABELS,
   SEND_MODE_NOTICES,
   type BelehrungenSendMode,
   type InvitationKind,
@@ -47,6 +48,15 @@ export function BelehrungenInvitationPanel({ applicantId, mode, state }: Belehru
   const busy = state.sendInFlight || isPending;
   const disabled = mode === "off" || busy;
   const notice = SEND_MODE_NOTICES[mode];
+
+  function handleResolve(sendId: string, resolution: "delivered" | "not_delivered") {
+    if (isPending) return;
+    startTransition(async () => {
+      const result = await resolveUnknownSendAction({ applicantId, sendId, resolution });
+      setFeedback({ ok: result.success, text: result.success ? result.message : result.error });
+      router.refresh();
+    });
+  }
 
   function handleCorrect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -107,6 +117,28 @@ export function BelehrungenInvitationPanel({ applicantId, mode, state }: Belehru
           <p role="status" className="text-sm text-amber-800">
             Die Zustellung der Einladung wurde nicht bestätigt. Der Mitarbeiter gilt nicht als „Geschickt“.
           </p>
+        )}
+
+        {state.unknownSends.length > 0 && (
+          <div role="group" aria-label="Unklare Zustellung" className="flex flex-col gap-2 rounded-lg bg-amber-50 px-3 py-2" data-testid="unknown-sends">
+            <p className="text-sm font-medium text-amber-900">
+              Zustellung unklar: Der Versand wurde nicht bestätigt und wird nie automatisch wiederholt. Prüfen Sie
+              Postfach bzw. Anbieter und bestätigen Sie das Ergebnis.
+            </p>
+            {state.unknownSends.map((send) => (
+              <div key={send.sendId} className="flex flex-wrap items-center gap-3 text-sm text-amber-900">
+                <span>
+                  {INVITATION_KIND_LABELS[send.kind]} vom {formatGermanDateTime(send.at)}
+                </span>
+                <Button type="button" variant="secondary" disabled={isPending} onClick={() => handleResolve(send.sendId, "delivered")}>
+                  Als zugestellt bestätigen
+                </Button>
+                <Button type="button" variant="secondary" disabled={isPending} onClick={() => handleResolve(send.sendId, "not_delivered")}>
+                  Als nicht zugestellt bestätigen
+                </Button>
+              </div>
+            ))}
+          </div>
         )}
 
         <div className="flex flex-wrap gap-3">
