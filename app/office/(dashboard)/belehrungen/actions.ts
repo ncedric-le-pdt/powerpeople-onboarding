@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { verifyOfficeSession } from "@/lib/office/session";
+import { retryOfficeCompletionGeneration, type CompletionRetryResult } from "@/lib/belehrungen/completion/service";
 import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
 import {
   BELEHRUNGEN_BULK_MAX,
@@ -212,4 +213,19 @@ export async function correctInvitationEmailAction(
     default:
       return { success: false, error: GENERIC_ERROR };
   }
+}
+
+/**
+ * Office retry for the Belehrungen completion PDF (pending / failed / interrupted generation).
+ * Session and branch come from the verified Office session; generation is idempotent and
+ * lease-fenced, so this can neither create a second document nor regenerate a finalized one.
+ */
+export async function retryBelehrungCompletionAction(applicantId: string): Promise<CompletionRetryResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) return { success: false, error: NOT_AUTHORIZED };
+
+  const parsed = uuidSchema.safeParse(applicantId);
+  if (!parsed.success) return { success: false, error: GENERIC_ERROR };
+
+  return retryOfficeCompletionGeneration(parsed.data, session.branch);
 }
