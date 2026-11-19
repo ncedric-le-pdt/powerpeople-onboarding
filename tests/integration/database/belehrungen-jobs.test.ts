@@ -32,6 +32,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen reminders and renewal 
     );
   });
 
+  // The review is recorded through belehrung_record_renewal_review once the audited review record (its guard trigger
+  // rejects a direct write) is part of the schema; before that it is a plain column. Works with or without it.
+  async function markIntervalReviewed() {
+    const fn = await db.query(`select to_regprocedure('public.belehrung_record_renewal_review(text,integer,text)') as f`);
+    if (fn.rows[0].f === null) {
+      await db.query(`update public.belehrung_settings set renewal_interval_reviewed_at = now()`);
+      return;
+    }
+    const months = (await db.query(`select renewal_interval_months as m from public.belehrung_settings`)).rows[0].m as number;
+    await db.query(`select public.belehrung_record_renewal_review($1, $2, $3)`, [
+      "integration-test",
+      months,
+      `Ich bestätige das Erneuerungsintervall von ${months} Monaten für Sicherheitsbelehrung und Folgebelehrung`,
+    ]);
+  }
+
   async function resetSettings() {
     await db.query(`update public.belehrung_settings set
       live_sending_enabled = false, automatic_reminders_enabled = false, automatic_renewal_enabled = false,
@@ -150,7 +166,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen reminders and renewal 
 
   test("renewal automation is refused while the interval is not reviewed", async () => {
     await expect(db.query(`update public.belehrung_settings set automatic_renewal_enabled = true`)).rejects.toMatchObject({ code: "23514" });
-    await db.query(`update public.belehrung_settings set renewal_interval_reviewed_at = now(), automatic_renewal_enabled = true`);
+    await markIntervalReviewed();
+    await db.query(`update public.belehrung_settings set automatic_renewal_enabled = true`);
   });
 
   test("gate off: nothing is due, and a claim is refused without live sending", async () => {
@@ -234,7 +251,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen reminders and renewal 
     const { applicantId, cycleId } = await submittedCycle(20);
     await db.query(`update public.belehrung_settings set live_sending_enabled = true`);
     expect(await due(applicantId)).toEqual([]);
-    await db.query(`update public.belehrung_settings set renewal_interval_reviewed_at = now(), automatic_renewal_enabled = true`);
+    await markIntervalReviewed();
+    await db.query(`update public.belehrung_settings set automatic_renewal_enabled = true`);
     expect(await due(applicantId)).toEqual([{ kind: "renewal", applicant_id: applicantId, ref_id: cycleId, sequence: 2 }]);
 
     const key = `belehrung-renewal:${cycleId}`;
@@ -259,7 +277,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen reminders and renewal 
   });
 
   test("renewal is not due before the lead time; a failed renewal send is not retried automatically", async () => {
-    await db.query(`update public.belehrung_settings set renewal_interval_reviewed_at = now(), automatic_renewal_enabled = true, live_sending_enabled = true`);
+    await markIntervalReviewed();
+    await db.query(`update public.belehrung_settings set automatic_renewal_enabled = true, live_sending_enabled = true`);
     const far = await submittedCycle(90);
     expect(await due(far.applicantId)).toEqual([]);
     const near = await submittedCycle(5);
