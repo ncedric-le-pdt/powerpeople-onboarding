@@ -6,9 +6,17 @@
 -- attempt finalized 'success' means every document it looked at is exported.
 --
 -- Rule added here (additive; no attempt row is rewritten):
---   * unresolved partial_success = a partial_success attempt with NO later success / already_current attempt
---     (any scope: a documents_only 'success' is exactly the document reconciliation, a full 'success' /
---     'already_current' also covers documents). Same shape as the existing verification_failed rule.
+--   * A partial_success attempt P is UNRESOLVED unless one of these provably settles it, for the same applicant
+--     and the SAME export context (resolved_resource_type and resolved_zvoove_resource_id equal and known; an
+--     unknown context never matches, so the rule fails closed):
+--       (a) a later FULL-scope attempt finalized success / already_current (a full success is only reported when
+--           every eligible document also settled), or
+--       (b) a later documents_only attempt finalized success AND P left at least one outstanding document
+--           (a failed / reconciliation_required row in applicant_zvoove_document_exports linked to P) AND every
+--           outstanding document is now settled: the latest row for that document identity (applicant document
+--           or receipt) and target is 'success', or a failed row that Office reconciled manually
+--           (reconciliation_resolved_at). If P has no outstanding document row, or any one is still open, a
+--           documents_only success is not proof and does not clear the blocker.
 --   * An unresolved partial_success is an archive blocker and, like pending / verification_failed, counts as
 --     an unresolved export for the operational outcomes ("Nicht angetreten", "Manuell erledigt"):
 --     internal_applicant_export_state.in_flight is true.
@@ -27,14 +35,58 @@ security definer
 set search_path = ''
 as $$
   select exists (
-    select 1 from public.applicant_zvoove_export_attempts x
-    where x.applicant_id = p_applicant_id
-      and x.status = 'partial_success'
-      and not exists (
-        select 1 from public.applicant_zvoove_export_attempts y
-        where y.applicant_id = p_applicant_id
-          and y.status in ('success', 'already_current')
-          and y.created_at > x.created_at
+    select 1
+    from public.applicant_zvoove_export_attempts p
+    where p.applicant_id = p_applicant_id
+      and p.status = 'partial_success'
+      and not (
+        -- (a) a later full-scope success / already_current for the same export context
+        exists (
+          select 1 from public.applicant_zvoove_export_attempts y
+          where y.applicant_id = p.applicant_id
+            and y.scope = 'full'
+            and y.status in ('success', 'already_current')
+            and y.created_at > p.created_at
+            and y.resolved_resource_type = p.resolved_resource_type
+            and y.resolved_zvoove_resource_id = p.resolved_zvoove_resource_id
+        )
+        or (
+          -- (b) a later documents_only success that provably settles every outstanding document of p
+          exists (
+            select 1 from public.applicant_zvoove_export_attempts y
+            where y.applicant_id = p.applicant_id
+              and y.scope = 'documents_only'
+              and y.status = 'success'
+              and y.created_at > p.created_at
+              and y.resolved_resource_type = p.resolved_resource_type
+              and y.resolved_zvoove_resource_id = p.resolved_zvoove_resource_id
+          )
+          and exists (
+            select 1 from public.applicant_zvoove_document_exports o
+            where o.export_attempt_id = p.id and o.status in ('failed', 'reconciliation_required')
+          )
+          and not exists (
+            select 1 from public.applicant_zvoove_document_exports o
+            where o.export_attempt_id = p.id
+              and o.status in ('failed', 'reconciliation_required')
+              and not exists (
+                select 1
+                from (
+                  select l.status, l.reconciliation_resolved_at
+                  from public.applicant_zvoove_document_exports l
+                  where l.applicant_document_id is not distinct from o.applicant_document_id
+                    and l.submission_receipt_id is not distinct from o.submission_receipt_id
+                    and l.resolved_resource_type = o.resolved_resource_type
+                    and l.resolved_resource_id = o.resolved_resource_id
+                    and l.created_at >= o.created_at
+                  order by l.created_at desc, l.id desc
+                  limit 1
+                ) lat
+                where lat.status = 'success'
+                   or (lat.status = 'failed' and lat.reconciliation_resolved_at is not null)
+              )
+          )
+        )
       )
   );
 $$;

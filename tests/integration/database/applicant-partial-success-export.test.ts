@@ -8,7 +8,17 @@ import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmai
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
-type Attempt = { status: string; scope?: "full" | "documents_only"; at: string; resolved?: boolean };
+type Doc = { id: "A" | "B"; status: "success" | "failed" | "reconciliation_required"; manual?: boolean; at?: string };
+type Attempt = {
+  status: string;
+  scope?: "full" | "documents_only";
+  at: string;
+  resolved?: boolean;
+  /** zvoove export context (resource id); default is the applicant's one target */
+  target?: string;
+  /** per-document export evidence recorded by this attempt */
+  docs?: Doc[];
+};
 
 // Unresolved partial_success handling. Years are far in the future (2200) so the dashboard assertions are
 // independent of other files' data, and the due check uses a clock in 2300.
@@ -32,6 +42,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
 
   afterEach(async () => {
     await dbPool.query("update public.applicant_lifecycle_settings set value = 'false' where key = 'auto_archive_enabled'");
+    if (applicantIds.length > 0) {
+      await dbPool.query(
+        `delete from public.applicant_zvoove_document_exports
+         where export_attempt_id in (select id from public.applicant_zvoove_export_attempts where applicant_id = any($1::uuid[]))`,
+        [applicantIds],
+      );
+    }
     if (inboundIds.length > 0) {
       await dbPool.query("delete from public.zvoove_inbound_candidates where id = any($1::uuid[])", [inboundIds]);
       inboundIds.length = 0;
@@ -76,12 +93,37 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
     const applicantId = imported[0].applicant_id;
     applicantIds.push(applicantId);
     await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() where id = $1", [applicantId]);
+    const documents = new Map<string, string>();
+    const documentId = async (key: "A" | "B") => {
+      if (!documents.has(key)) {
+        const doc = await dbPool.query(
+          `insert into public.applicant_documents (applicant_id, document_type, storage_path, original_filename, mime_type, file_size)
+           values ($1, 'passport', $2, 'x.pdf', 'application/pdf', 10) returning id`,
+          [applicantId, `partial-test/${randomUUID()}.pdf`],
+        );
+        documents.set(key, doc.rows[0].id as string);
+      }
+      return documents.get(key)!;
+    };
     for (const a of attempts) {
-      await dbPool.query(
-        `insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, scope, resolved_at, created_at)
-         values ($1, 'p-1', $2, $3, $4, $5)`,
-        [applicantId, a.status, a.scope ?? "full", a.status === "pending" || a.resolved === false ? null : a.at, a.at],
+      const target = a.target ?? "300000001";
+      const resolvedAt = a.status === "pending" || a.resolved === false ? null : a.at;
+      const inserted = await dbPool.query(
+        `insert into public.applicant_zvoove_export_attempts
+           (applicant_id, personalnummer, status, scope, resolved_at, created_at, resolved_resource_type, resolved_zvoove_resource_id)
+         values ($1, 'p-1', $2, $3, $4, $5, 'candidate', $6) returning id`,
+        [applicantId, a.status, a.scope ?? "full", resolvedAt, a.at, target],
       );
+      for (const d of a.docs ?? []) {
+        await dbPool.query(
+          `insert into public.applicant_zvoove_document_exports
+             (export_attempt_id, applicant_document_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route,
+              status, resolved_at, created_at, reconciliation_resolved_at, reconciliation_note)
+           values ($1, $2, repeat('a', 64), 'candidate', $3, 'GB', $4, $5, $5,
+                   case when $6::boolean then $5::timestamptz end, case when $6::boolean then 'manual' end)`,
+          [inserted.rows[0].id, await documentId(d.id), target, d.status, d.at ?? a.at, d.manual === true],
+        );
+      }
     }
     return applicantId;
   }
@@ -129,13 +171,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
     ["partial_success only", [{ status: "partial_success", at: T(1) }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
     ["partial_success -> success (resolved)", [{ status: "partial_success", at: T(1) }, { status: "success", at: T(2) }], { listed: true, archive: "archived", manuell: "not_eligible", nicht: "set" }],
     ["partial_success -> already_current (resolved)", [{ status: "partial_success", at: T(1) }, { status: "already_current", at: T(2) }], { listed: true, archive: "archived", manuell: "not_eligible", nicht: "set" }],
-    ["partial_success -> documents_only success (the document reconciliation itself)", [{ status: "partial_success", at: T(1) }, { status: "success", scope: "documents_only", at: T(2) }], { listed: true, archive: "archived", manuell: "not_eligible", nicht: "set" }],
-    ["success -> documents_only partial_success (documents unresolved again)", [{ status: "success", at: T(1) }, { status: "partial_success", scope: "documents_only", at: T(2) }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["partial_success -> documents_only success that settles the outstanding document", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }] }, { status: "success", scope: "documents_only", at: T(2), docs: [{ id: "A", status: "success" }] }], { listed: true, archive: "archived", manuell: "not_eligible", nicht: "set" }],
+    ["success -> documents_only partial_success (documents unresolved again)", [{ status: "success", at: T(1) }, { status: "partial_success", scope: "documents_only", at: T(2), docs: [{ id: "A", status: "failed" }] }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
     ["a success BEFORE the partial_success does not resolve it", [{ status: "success", at: T(1) }, { status: "partial_success", at: T(3) }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
     ["partial_success -> failed does not resolve it", [{ status: "partial_success", at: T(1) }, { status: "failed", at: T(2) }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
     ["success -> partial_success -> failed does not resolve it", [{ status: "success", at: T(1) }, { status: "partial_success", at: T(2) }, { status: "failed", at: T(3) }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
     ["partial_success -> verification_failed does not resolve it", [{ status: "partial_success", at: T(1) }, { status: "verification_failed", at: T(2) }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
     ["partial_success -> success -> partial_success (unresolved again)", [{ status: "partial_success", at: T(1) }, { status: "success", at: T(2) }, { status: "partial_success", at: T(3) }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["documents_only success but the outstanding document is still failed", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }] }, { status: "success", scope: "documents_only", at: T(2) }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["documents_only success for a DIFFERENT document than the outstanding one", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }] }, { status: "success", scope: "documents_only", at: T(2), docs: [{ id: "B", status: "success" }] }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["documents_only success but the partial has no outstanding document row (not provable)", [{ status: "partial_success", at: T(1) }, { status: "success", scope: "documents_only", at: T(2), docs: [{ id: "A", status: "success" }] }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["documents_only success for a different export context (target)", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }] }, { status: "success", scope: "documents_only", at: T(2), target: "399999999", docs: [{ id: "A", status: "success" }] }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["full success for a different export context (target) does not resolve", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }] }, { status: "success", at: T(2), target: "399999999" }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["one outstanding document settled, the other still reconciliation_required", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }, { id: "B", status: "reconciliation_required" }] }, { status: "success", scope: "documents_only", at: T(2), docs: [{ id: "A", status: "success" }] }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["outstanding document settled, then failed again (latest evidence wins)", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }] }, { status: "success", scope: "documents_only", at: T(2), docs: [{ id: "A", status: "success" }] }, { status: "failed", scope: "documents_only", at: T(3), docs: [{ id: "A", status: "failed" }] }], { listed: false, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
+    ["both outstanding documents settled (one reconciled by Office first, as the unique settled-identity rule requires)", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }, { id: "B", status: "failed", manual: true }] }, { status: "success", scope: "documents_only", at: T(2), docs: [{ id: "A", status: "success" }, { id: "B", status: "success" }] }], { listed: true, archive: "archived", manuell: "not_eligible", nicht: "set" }],
+    ["outstanding document reconciled manually by Office, then a documents_only success", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed", manual: true }] }, { status: "success", scope: "documents_only", at: T(2) }], { listed: true, archive: "archived", manuell: "not_eligible", nicht: "set" }],
     // unchanged rules for the other states
     ["failed only: not an export, manual completion stays available (unchanged)", [{ status: "failed", at: T(1) }], { listed: false, archive: "archived", manuell: "set", nicht: "set" }],
     ["success -> verification_failed: unresolved (unchanged)", [{ status: "success", at: T(1) }, { status: "verification_failed", at: T(2) }], { listed: true, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
