@@ -5,6 +5,9 @@ import { Card } from "@/components/ui/card";
 import { BelehrungenInvitationPanel } from "@/components/office/belehrungen-invitation-panel";
 import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
 import { getBelehrungInvitationState } from "@/lib/office/belehrung-invitation-service";
+import { CompletionDocumentCard } from "@/components/belehrungen/completion-document-card";
+import { CompletionRetryButton } from "@/components/belehrungen/completion-retry-button";
+import { getOfficeCompletionDocument } from "@/lib/belehrungen/completion/service";
 import { BelehrungenOshStatus } from "@/components/office/belehrungen-osh-status";
 import { getOfficeBelehrungOshStatus } from "@/lib/office/belehrung-osh-status";
 import { BelehrungenProgressCard } from "@/components/office/belehrungen-progress-card";
@@ -48,6 +51,7 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
   }
 
   const progress = await getOfficeBelehrungProgress(applicantId, session.branch);
+  const completion = await getOfficeCompletionDocument(applicantId, session.branch);
 
   const oshStatus = await getOfficeBelehrungOshStatus(applicantId);
 
@@ -87,6 +91,16 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
       {progress && progress.stages.length > 0 && (
         <Card>
           <BelehrungenProgressCard progress={progress} />
+        </Card>
+      )}
+
+      {completion && completion.state !== "not_available" && (
+        <Card>
+          <CompletionDocumentCard
+            view={completion}
+            href={`/office/belehrungen/${applicantId}/completion`}
+            retry={<CompletionRetryButton applicantId={applicantId} />}
+          />
         </Card>
       )}
 

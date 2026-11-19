@@ -121,6 +121,11 @@ test.describe("Office dashboard overview", () => {
     // test has no need to actually perform) — reach 'exported' directly
     // via the dedicated test-only helper instead.
     await setApplicantWorkflowExportedForTest(dbPool, exportedId);
+    // "Zuletzt exportiert" is driven by the authoritative successful direct zvoove export.
+    await dbPool.query(
+      "insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, resolved_at) values ($1, 'p-e2e', 'success', now())",
+      [exportedId],
+    );
 
     await loginOffice(page);
     await page.goto("/office");
@@ -162,8 +167,8 @@ test.describe("Office dashboard overview", () => {
     await expect(exportSection.getByText(`${marker}ExportReady Test`)).toBeVisible();
     await expect(exportSection.getByText(`${marker}Exported Test`)).toHaveCount(0);
 
-    // Exportiert shows the exported applicant, and only that one.
-    const exportedSection = sectionByHeading("Exportiert");
+    // Zuletzt exportiert shows the exported applicant, and only that one.
+    const exportedSection = sectionByHeading("Zuletzt exportiert");
     await expect(exportedSection.getByText(`${marker}Exported Test`)).toBeVisible();
     await expect(exportedSection.getByText(`${marker}ExportReady Test`)).toHaveCount(0);
 

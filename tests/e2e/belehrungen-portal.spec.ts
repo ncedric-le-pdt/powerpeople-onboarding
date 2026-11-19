@@ -152,6 +152,7 @@ test.describe("Employee Belehrungen portal", () => {
       await conn.query(`set session_replication_role = replica`);
       const cycles = `(select id from public.belehrung_cycles where applicant_id = any($1::uuid[]))`;
       const invitations = `(select id from public.belehrung_invitations where cycle_id in ${cycles})`;
+      await conn.query(`delete from public.belehrung_completion_documents where applicant_id = any($1::uuid[])`, [ids]);
       await conn.query(`delete from public.belehrung_submissions where applicant_id = any($1::uuid[])`, [ids]);
       await conn.query(`delete from public.belehrung_portal_sessions where token_id in (select id from public.belehrung_invitation_tokens where invitation_id in ${invitations})`, [ids]);
       await conn.query(`delete from public.belehrung_invitation_tokens where invitation_id in ${invitations}`, [ids]);
@@ -347,6 +348,24 @@ test.describe("Employee Belehrungen portal", () => {
       [seed.applicantId],
     );
     expect(rows.rows[0]).toEqual({ submissions: 1, status: "submitted" });
+
+    // BEL-P3: the completion PDF is generated in the background after the submission: one finalized,
+    // verified row and exactly one private object, without the employee seeing anything of it.
+    await expect
+      .poll(
+        async () =>
+          (await dbPool.query(`select status from public.belehrung_completion_documents where applicant_id = $1`, [seed.applicantId])).rows[0]?.status,
+        { timeout: 30_000 },
+      )
+      .toBe("finalized");
+    const completion = await dbPool.query(
+      `select d.storage_path, d.byte_size, (select count(*) from storage.objects o where o.bucket_id = 'belehrung-completion-documents' and o.name like $1 || '/%')::int as objects
+         from public.belehrung_completion_documents d where d.applicant_id = $1::uuid`,
+      [seed.applicantId],
+    );
+    expect(completion.rows).toHaveLength(1);
+    expect(completion.rows[0].objects).toBe(1);
+    expect(completion.rows[0].byte_size).toBeGreaterThan(1000);
     await page.reload();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Vielen Dank!");
     await page.goto("/belehrungen/sicherheit");

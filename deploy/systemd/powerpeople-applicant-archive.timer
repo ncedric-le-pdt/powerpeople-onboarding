@@ -1,0 +1,16 @@
+# Schedules powerpeople-applicant-archive.service (see that file).
+#
+# Once a day at 03:30. Archiving is by calendar day, so one run per day is enough; the database
+# bounds each run to 100 applicants, so a backlog is worked off over successive runs, and reruns
+# are idempotent.
+#
+# Persistent=true: after downtime, one run happens shortly after the timer is next started.
+[Unit]
+Description=Run the PowerPeople automatic applicant archive job daily
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
