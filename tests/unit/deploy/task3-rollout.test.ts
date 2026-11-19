@@ -11,6 +11,8 @@ describe("TASK3 rollout files", () => {
   const rollback = read("rollback-task3.sql");
   const preflight = read("preflight.sql");
   const inventory = read("inventory.sql");
+  const backupVerify = read("backup-verify.sql");
+  const dueAnalysis = read("archive-due-analysis.sql");
   const readme = read("README.md");
 
   test("the rollback script is manual only: outside migrations, psql-only and confirmation-gated", () => {
@@ -33,21 +35,27 @@ describe("TASK3 rollout files", () => {
   });
 
   test("the preflight and inventory are read-only", () => {
-    for (const sql of [code(preflight), code(inventory)]) {
+    for (const sql of [code(preflight), code(inventory), code(backupVerify), code(dueAnalysis)]) {
       expect(sql).not.toMatch(/\b(insert\s+into|delete\s+from|truncate|create\s+(or\s+replace\s+)?(table|function|index|trigger|temp)|alter\s+table|drop\s+(table|function|trigger))\b/i);
     }
     expect(inventory).toContain("default_transaction_read_only = on");
+    expect(backupVerify).toContain("default_transaction_read_only = on");
+    expect(dueAnalysis).toContain("default_transaction_read_only = on");
     expect(preflight).toContain("raise exception");
     expect(preflight).toContain("PREFLIGHT OK");
   });
 
   test("the files contain no credentials, hosts or personal data, and the docs state the scratch-only test", () => {
-    for (const text of [rollback, preflight, inventory, readme]) {
+    const docs = ["backup-and-restore-check.md", "compatibility-rehearsal.md", "archive-first-run.md"].map(read);
+    for (const text of [rollback, preflight, inventory, backupVerify, dueAnalysis, readme, ...docs]) {
       expect(text).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
       expect(text).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}|sb_secret|sb_publishable|BEGIN [A-Z ]*PRIVATE KEY|postgres(ql)?:\/\//i);
       expect(text).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/);
     }
     expect(readme).toContain("tested on a scratch database, never on production");
+    expect(readme).toContain("Rollback decision tree");
+    expect(read("archive-first-run.md")).toContain("Evaluate-only procedure");
+    expect(read("backup-and-restore-check.md")).toContain("throw-away container");
     expect(readme).toContain("Do not apply any migration unless it prints `PREFLIGHT OK`");
   });
 });
