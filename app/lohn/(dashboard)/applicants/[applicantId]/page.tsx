@@ -16,6 +16,8 @@ import {
   isValidLohnUuid,
 } from "@/lib/lohn/review-service";
 import { resolveLohnUser } from "@/lib/lohn/session";
+import { CompletionDocumentCard } from "@/components/belehrungen/completion-document-card";
+import { getLohnCompletionDocument } from "@/lib/belehrungen/completion/service";
 import { getLohnSubmissionReceipt } from "@/lib/lohn/submission-receipt-service";
 import { fetchPpExportFields } from "@/lib/zvoove/outbound/pp-fields";
 import { EditableSection, SectionEditAction } from "@/components/staff-edit/editable-section";
@@ -61,13 +63,14 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
   }
   const { review } = result;
 
-  const [documents, ppFields, profileResult, progressResult, bankResult, receipt] = await Promise.all([
+  const [documents, ppFields, profileResult, progressResult, bankResult, receipt, completion] = await Promise.all([
     getLohnReviewDocuments(user.userId, applicantId),
     fetchPpExportFields(applicantId),
     getLohnApplicantProfile(user.userId, applicantId),
     getLohnReviewProgress(user.userId, applicantId),
     getLohnApplicantBank(user.userId, applicantId),
     getLohnSubmissionReceipt(user.userId, applicantId),
+    getLohnCompletionDocument(user.userId, applicantId),
   ]);
 
   // Progress decides whether completion is offered; a failure throws to
@@ -148,6 +151,12 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
         progress={progressResult.progress}
         receipt={receipt}
       />
+
+      {completion?.state === "finalized" && (
+        <Card className="p-4">
+          <CompletionDocumentCard view={completion} href={`/lohn/applicants/${applicantId}/belehrung-completion`} />
+        </Card>
+      )}
     </div>
   );
 }

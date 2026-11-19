@@ -35,7 +35,7 @@ begin
       'internal_applicant_export_state', 'guard_applicant_operational_outcome_not_set',
       'internal_archive_applicant', 'office_restore_applicant', 'office_list_archived_applicants',
       'office_get_archive_states', 'internal_run_applicant_auto_archive',
-      'internal_applicants_due_for_auto_archive'
+      'internal_applicants_due_for_auto_archive', 'internal_applicant_has_unresolved_partial_export'
     )
   ) s;
   if v_bad is not null then

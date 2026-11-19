@@ -1,0 +1,27 @@
+# Triggers the Belehrungen completion document recovery job by calling the app's own internal Route Handler
+# (app/api/internal/belehrung-completion-documents/run/route.ts) over the loopback interface only - never a
+# public URL. nginx never proxies this path; the bearer-secret check inside the route is
+# defense-in-depth on top of the loopback boundary.
+#
+# Type=oneshot: runs to completion and exits. Triggered on a schedule by the companion
+# powerpeople-belehrung-completion-documents.timer, never enabled on its own.
+#
+# --fail makes curl exit non-zero on an HTTP error status (401/503/5xx), so a bad response shows up
+# as a failed unit. --max-time bounds one run; the route itself stops starting new documents after
+# 90 s, so a slow run never blocks the next tick.
+#
+# BELEHRUNG_COMPLETION_CRON_SECRET is read from the same .env.local the application loads; the exact
+# same value must be present in both. Independent of the (retired) Zvoove scheduler and of the
+# active Zvoove discovery timer.
+[Unit]
+Description=PowerPeople Belehrungen completion document recovery job trigger
+After=powerpeople-onboarding.service
+Requires=powerpeople-onboarding.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/home/cedric/powerpeople-onboarding/.env.local
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 150 \
+  --request POST \
+  --header "Authorization: Bearer ${BELEHRUNG_COMPLETION_CRON_SECRET}" \
+  http://127.0.0.1:3000/api/internal/belehrung-completion-documents/run
