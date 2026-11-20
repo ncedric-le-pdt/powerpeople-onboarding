@@ -18,3 +18,33 @@ export function describeArchiveSource(source: "auto_export" | "manual" | null, r
   if (source === "manual") return reason ? `manuell: ${reason}` : "manuell";
   return "archiviert";
 }
+
+const REVIEW_STATUS_LABELS: Record<string, string> = {
+  open: "Prüfung offen",
+  resolved: "Prüfung abgeschlossen",
+  closed_by_restore: "Durch Wiederherstellung beendet",
+  none: "Keine Prüfung",
+};
+
+export function describeReviewStatus(status: string): string {
+  return REVIEW_STATUS_LABELS[status] ?? REVIEW_STATUS_LABELS.none;
+}
+
+const ISSUE_REASON_LABELS: Record<string, string> = {
+  missing: "fehlt",
+  requested: "angefordert, noch nicht eingegangen",
+  rejected_by_office: "von Office abgelehnt, Ersatz fehlt",
+  rejected_by_lohn: "von Lohn abgelehnt, Ersatz fehlt",
+  review: "hochgeladen, Prüfung offen",
+  answered_unresolved: "beantwortet, Office-Aktion offen",
+};
+
+/** One unresolved item as text: "<document> – <why>" or the answered information request. */
+export function describeOpenIssue(
+  issue: { source: "document" | "information_request"; documentType: string | null; reason: string },
+  documentLabel: (documentType: string) => string,
+): string {
+  const reason = ISSUE_REASON_LABELS[issue.reason] ?? issue.reason;
+  if (issue.source === "information_request") return `Informationsanfrage ${reason}`;
+  return `${issue.documentType ? documentLabel(issue.documentType) : "Dokument"} ${reason}`;
+}

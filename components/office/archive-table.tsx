@@ -3,7 +3,8 @@ import { RestoreApplicantButton } from "@/components/office/restore-applicant-bu
 import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeRetentionStatus } from "@/lib/office/archive-labels";
-import { describeArchiveSource } from "@/lib/office/archive-labels";
+import { describeArchiveSource, describeReviewStatus } from "@/lib/office/archive-labels";
+import { OpenIssuesList, ReviewHistory } from "@/components/office/archive-issue-cells";
 
 const OUTCOME_LABELS: Record<ArchivedApplicantItem["operationalOutcome"], string> = {
   active: "Aktiv",
@@ -15,7 +16,7 @@ const OUTCOME_LABELS: Record<ArchivedApplicantItem["operationalOutcome"], string
 export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
   return (
     <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
-      <table className="w-full min-w-[960px] text-left text-sm">
+      <table className="w-full min-w-[1100px] text-left text-sm">
         <thead className="bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
             <th scope="col" className="px-4 py-3">Name</th>
@@ -24,6 +25,7 @@ export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
             <th scope="col" className="px-4 py-3">Ergebnis</th>
             <th scope="col" className="px-4 py-3">Export</th>
             <th scope="col" className="px-4 py-3">Archiviert am</th>
+            <th scope="col" className="px-4 py-3">Offene Unterlagen</th>
             <th scope="col" className="px-4 py-3">Aufbewahrung</th>
             <th scope="col" className="px-4 py-3"><span className="sr-only">Aktion</span></th>
           </tr>
@@ -49,12 +51,22 @@ export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
                 </td>
                 <td className="px-4 py-3 text-brand-muted">
                   {formatGermanDateTime(item.archivedAt)}
+                  <span className="block text-xs">
+                    {item.daysArchived === 1 ? "1 Tag im Archiv" : `${item.daysArchived} Tage im Archiv`}
+                  </span>
                   <span className="block text-xs">{describeArchiveSource(item.archiveSource, item.archiveReason)}</span>
                   {item.reactivationCount > 0 ? (
                     <span className="block text-xs">
                       {item.reactivationCount === 1 ? "1× zuvor reaktiviert" : `${item.reactivationCount}× zuvor reaktiviert`}
                     </span>
                   ) : null}
+                </td>
+                <td className="px-4 py-3">
+                  <OpenIssuesList issues={item.openIssues} />
+                  {item.reviewStatus !== "none" ? (
+                    <span className="mt-1 block text-xs font-medium text-brand-muted">{describeReviewStatus(item.reviewStatus)}</span>
+                  ) : null}
+                  <ReviewHistory history={item.reviewHistory} />
                 </td>
                 <td className="px-4 py-3 text-brand-muted">
                   {describeRetentionStatus(item.retentionStatus)}

@@ -2,9 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { ArchiveTable } from "@/components/office/archive-table";
+import { ArchiveCountBoxes } from "@/components/office/archive-count-boxes";
+import { RetentionTable } from "@/components/office/retention-table";
 import {
   ARCHIVE_PAGE_SIZE,
   buildArchiveHref,
+  getArchiveOverview,
   listArchivedApplicants,
   parseArchiveListParams,
 } from "@/lib/office/archive-service";
@@ -29,7 +32,12 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
     return null;
   }
   const params = parseArchiveListParams(await searchParams);
-  const result = await listArchivedApplicants(session.branch, params);
+  // Boxes and table read the same database scope, so a box always equals the rows of its table.
+  const [result, overview] = await Promise.all([
+    listArchivedApplicants(session.branch, params),
+    getArchiveOverview(session.branch, { search: params.search, outcome: params.outcome }),
+  ]);
+  const retention = params.view === "retention";
   const totalPages = Math.max(1, Math.ceil(result.totalCount / ARCHIVE_PAGE_SIZE));
   const filtered = params.search !== null || params.outcome !== null;
 
@@ -42,7 +50,10 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
         </p>
       </div>
 
+      <ArchiveCountBoxes overview={overview} params={params} />
+
       <form method="get" action="/office/archive" role="search" className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        {retention ? <input type="hidden" name="view" value="retention" /> : null}
         <label className="flex flex-1 flex-col gap-1 text-sm font-medium text-brand-charcoal">
           Suche
           <input
@@ -76,16 +87,20 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
 
       {result.items.length === 0 ? (
         <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
-          <h2 className="text-base font-semibold text-brand-charcoal">{filtered ? "Keine Ergebnisse" : "Das Archiv ist leer"}</h2>
+          <h2 className="text-base font-semibold text-brand-charcoal">
+            {filtered ? "Keine Ergebnisse" : retention ? "Keine offenen Aufbewahrungsprüfungen" : "Das Archiv ist leer"}
+          </h2>
           <p className="max-w-sm text-sm text-brand-muted">
             {filtered
               ? "Keine archivierten Bewerber:innen entsprechen der Suche oder dem Filter."
-              : "Archivierte Bewerber:innen erscheinen hier."}
+              : retention
+                ? "Niemand hat nach 30 Tagen im Archiv noch offene Unterlagen oder Anfragen."
+                : "Archivierte Bewerber:innen erscheinen hier."}
           </p>
         </Card>
       ) : (
         <>
-          <ArchiveTable items={result.items} />
+          {retention ? <RetentionTable items={result.items} /> : <ArchiveTable items={result.items} />}
           <nav aria-label="Seiten" className="flex items-center justify-between text-sm text-brand-muted">
             <span>
               Seite {params.page} von {totalPages} · {result.totalCount} {result.totalCount === 1 ? "Eintrag" : "Einträge"}
