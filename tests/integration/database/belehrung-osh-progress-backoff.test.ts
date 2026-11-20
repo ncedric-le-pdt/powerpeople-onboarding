@@ -8,7 +8,7 @@ import { createSubmittedApplicant } from "../../helpers/receipt-fixtures";
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { expectRpcError } from "../../helpers/rpc";
 
-// Migration 20261120180000: retry backoff, the fair-rotation marker and the guarded link sync of the OSH export.
+// Migration 20261120180000: retry backoff and the fair-rotation marker of the OSH export.
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 const OFFICE = 910506;
 
@@ -152,52 +152,25 @@ describe.skipIf(!hasIsolatedTestEnvironment)("OSH export progress, backoff and l
     );
   });
 
-  describe("sync_link_employee", () => {
-    async function link(type: "candidate" | "employee", resourceId = "300000010", claimed = false) {
-      const { applicantId } = await createSubmittedApplicant(client, tracker);
-      await pool.query(
-        `insert into public.zvoove_links (applicant_id, personalnummer, personalnummer_source, resource_type, zvoove_resource_id, zvoove_office_id, branch, export_claim_token, export_claimed_at)
-         values ($1, $2, 'candidate_id', $3, $4, $5, 'Mannheim', $6, $7)`,
-        [applicantId, `sl-${randomUUID()}`, type, resourceId, OFFICE, claimed ? randomUUID() : null, claimed ? new Date() : null],
-      );
-      return applicantId;
-    }
-    const typeOf = async (applicantId: string) =>
-      (await pool.query(`select resource_type, zvoove_resource_id from public.zvoove_links where applicant_id = $1`, [applicantId])).rows[0];
-
-    test("candidate -> employee for exactly the verified id", async () => {
-      const applicantId = await link("candidate");
-      const res = await client.rpc("internal_belehrung_osh_sync_link_employee", { p_applicant_id: applicantId, p_zvoove_resource_id: "300000010" });
-      expect(res.error).toBeNull();
-      expect(res.data).toBe(true);
-      expect(await typeOf(applicantId)).toEqual({ resource_type: "employee", zvoove_resource_id: "300000010" });
-    });
-
-    test("a different resource id (a link corrected meanwhile) is left alone", async () => {
-      const applicantId = await link("candidate");
-      const res = await client.rpc("internal_belehrung_osh_sync_link_employee", { p_applicant_id: applicantId, p_zvoove_resource_id: "300000011" });
-      expect(res.data).toBe(false);
-      expect((await typeOf(applicantId)).resource_type).toBe("candidate");
-    });
-
-    test("never the reverse direction and never while an Office export holds the link", async () => {
-      const employee = await link("employee");
-      expect((await client.rpc("internal_belehrung_osh_sync_link_employee", { p_applicant_id: employee, p_zvoove_resource_id: "300000010" })).data).toBe(false);
-      const claimed = await link("candidate", "300000010", true);
-      expect((await client.rpc("internal_belehrung_osh_sync_link_employee", { p_applicant_id: claimed, p_zvoove_resource_id: "300000010" })).data).toBe(false);
-      expect((await typeOf(claimed)).resource_type).toBe("candidate");
-    });
-
-    test("an invalid id is rejected", async () => {
-      const applicantId = await link("candidate");
-      expectRpcError(await client.rpc("internal_belehrung_osh_sync_link_employee", { p_applicant_id: applicantId, p_zvoove_resource_id: "abc" }), "P0004");
-    });
+  test("the OSH ledger functions never modify the applicant's zvoove link", async () => {
+    const { id } = await exportRow();
+    const { applicantId } = await createSubmittedApplicant(client, tracker);
+    await pool.query(
+      `insert into public.zvoove_links (applicant_id, personalnummer, personalnummer_source, resource_type, zvoove_resource_id, zvoove_office_id, branch)
+       values ($1, $2, 'candidate_id', 'candidate', '300000010', $3, 'Mannheim')`,
+      [applicantId, `sl-${randomUUID()}`, OFFICE],
+    );
+    const snapshot = async () => (await pool.query(`select * from public.zvoove_links where applicant_id = $1`, [applicantId])).rows;
+    const before = await snapshot();
+    await client.rpc("internal_belehrung_osh_enqueue");
+    await failIt(id);
+    await client.rpc("internal_belehrung_osh_mark_checked", { p_export_ids: [id] });
+    await client.rpc("internal_belehrung_osh_sweep_stale", { p_stale_minutes: 1 });
+    expect(await snapshot()).toEqual(before);
   });
 
   test("the new functions are not callable by anon", async () => {
     const res = await anon.rpc("internal_belehrung_osh_mark_checked", { p_export_ids: [] });
     expect(res.error).not.toBeNull();
-    const res2 = await anon.rpc("internal_belehrung_osh_sync_link_employee", { p_applicant_id: randomUUID(), p_zvoove_resource_id: "1" });
-    expect(res2.error).not.toBeNull();
   });
 });

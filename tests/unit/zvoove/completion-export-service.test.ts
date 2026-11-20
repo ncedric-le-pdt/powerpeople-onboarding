@@ -175,6 +175,21 @@ describe("confirmed employee", () => {
     expect(iface.load).not.toHaveBeenCalled();
   });
 
+  test("a cached 'employee' link (e.g. corrected by an Office export) is blocked the same way and never routed to an employee file", async () => {
+    getLink.mockResolvedValue({ ...LINK, resourceType: "employee" });
+    core.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "100007136", changed: false });
+    expect(await exportCompletionRow({ exportId: "exp-1", mode: "upload" })).toBe("blocked_employee");
+    expect(core).toHaveBeenCalledWith("100007136", "employee", "100007136", "candidate_id", expect.anything());
+    expect(adapter.upload).not.toHaveBeenCalled();
+  });
+
+  test("a cached 'candidate' link whose candidate record is verified still uploads to that candidate's Kontakt", async () => {
+    getLink.mockResolvedValue({ ...LINK, resourceType: "candidate" });
+    core.mockResolvedValue({ resolved: true, resourceType: "candidate", resourceId: "100007136", changed: false });
+    expect(await exportCompletionRow({ exportId: "exp-1", mode: "upload" })).toBe("exported");
+    expect(adapter.upload).toHaveBeenCalledTimes(1);
+  });
+
   test("an unconfirmable transition is an identity block, not an employee verdict", async () => {
     core.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "1", changed: true });
     iface.check.mockResolvedValue("transition_evidence_required");

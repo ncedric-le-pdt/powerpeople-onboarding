@@ -19,7 +19,6 @@ const rpc = {
   noteOshBlock: vi.fn(),
   clearOshBlock: vi.fn(),
   markOshChecked: vi.fn(),
-  syncLinkToEmployee: vi.fn(),
 };
 vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({
   enqueueOshExports: (...a: unknown[]) => rpc.enqueueOshExports(...a),
@@ -32,7 +31,6 @@ vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({
   noteOshBlock: (...a: unknown[]) => rpc.noteOshBlock(...a),
   clearOshBlock: (...a: unknown[]) => rpc.clearOshBlock(...a),
   markOshChecked: (...a: unknown[]) => rpc.markOshChecked(...a),
-  syncLinkToEmployee: (...a: unknown[]) => rpc.syncLinkToEmployee(...a),
 }));
 
 const getMapping = vi.fn();
@@ -78,8 +76,7 @@ beforeEach(() => {
   rpc.listClaimableOshExports.mockResolvedValue([ROW]);
   rpc.listReconciliationOshExports.mockResolvedValue([]);
   rpc.markOshChecked.mockResolvedValue(undefined);
-  rpc.syncLinkToEmployee.mockResolvedValue(true);
-  resolveTarget.mockResolvedValue({ kind: "employee", id: "100006887", convertedFromCandidate: false });
+  resolveTarget.mockResolvedValue({ kind: "employee", id: "100006887" });
   rpc.claimOshExport.mockResolvedValue({ claimToken: "tok" });
   rpc.finalizeOshExport.mockResolvedValue(true);
   rpc.failOshExport.mockResolvedValue(true);
@@ -194,7 +191,7 @@ describe("multi-applicant processing, progress and isolation", () => {
     ];
     rpc.listClaimableOshExports.mockResolvedValue(rows);
     resolveTarget.mockImplementation(async (id: string) =>
-      id.startsWith("emp") ? { kind: "employee", id: "7", convertedFromCandidate: false } : id.startsWith("cand") ? { kind: "deferred" } : { kind: "blocked", reason: "identity_unverified" },
+      id.startsWith("emp") ? { kind: "employee", id: "7" } : id.startsWith("cand") ? { kind: "deferred" } : { kind: "blocked", reason: "identity_unverified" },
     );
     post.mockResolvedValue({ success: true, data: [5] });
     const s = await runBelehrungOshExport();
@@ -227,7 +224,7 @@ describe("multi-applicant processing, progress and isolation", () => {
     rpc.listClaimableOshExports.mockResolvedValue(rows);
     resolveTarget.mockImplementation(async (id: string) => {
       if (id === "bad") throw new Error("boom");
-      return { kind: "employee", id: "9", convertedFromCandidate: false };
+      return { kind: "employee", id: "9" };
     });
     post.mockResolvedValue({ success: true, data: [5] });
     const s = await runBelehrungOshExport();
@@ -272,29 +269,12 @@ describe("multi-applicant processing, progress and isolation", () => {
     expect(s).toMatchObject({ attempted: 5, exported: 5 });
   });
 
-  test("a candidate that became a verified employee: the cached link is corrected and the dates are exported", async () => {
-    resolveTarget.mockResolvedValue({ kind: "employee", id: "55", convertedFromCandidate: true });
+  test("the cached zvoove link is never touched by the OSH worker (receipt and document exports own it)", async () => {
+    resolveTarget.mockResolvedValue({ kind: "employee", id: "55" });
     post.mockResolvedValue({ success: true, data: [7] });
     const s = await runBelehrungOshExport();
-    expect(rpc.syncLinkToEmployee).toHaveBeenCalledWith("app-1", "55");
-    expect(rpc.syncLinkToEmployee.mock.invocationCallOrder[0]).toBeLessThan(rpc.claimOshExport.mock.invocationCallOrder[0]);
-    expect(s).toMatchObject({ exported: 1, linkSynced: 1 });
-  });
-
-  test("a failed cache correction never stops or changes the export", async () => {
-    resolveTarget.mockResolvedValue({ kind: "employee", id: "55", convertedFromCandidate: true });
-    rpc.syncLinkToEmployee.mockResolvedValue(false);
-    post.mockResolvedValue({ success: true, data: [7] });
-    const s = await runBelehrungOshExport();
-    expect(s).toMatchObject({ exported: 1, linkSynced: 0 });
-  });
-
-  test("the cache is not touched for an employee link that was already correct, nor for a still-waiting candidate", async () => {
-    post.mockResolvedValue({ success: true, data: [7] });
-    await runBelehrungOshExport();
-    resolveTarget.mockResolvedValue({ kind: "deferred" });
-    await runBelehrungOshExport();
-    expect(rpc.syncLinkToEmployee).not.toHaveBeenCalled();
+    expect(s).toMatchObject({ exported: 1 });
+    expect(Object.keys(rpc)).not.toContain("syncLinkToEmployee");
   });
 });
 
@@ -315,9 +295,9 @@ describe("end to end across runs: completed as a candidate, exported after the c
     expect(post).not.toHaveBeenCalled();
     expect(ledger.status).toBe("pending");
 
-    resolveTarget.mockResolvedValue({ kind: "employee", id: "100007286", convertedFromCandidate: true });
+    resolveTarget.mockResolvedValue({ kind: "employee", id: "100007286" });
     const second = await runBelehrungOshExport();
-    expect(second).toMatchObject({ exported: 1, linkSynced: 1 });
+    expect(second).toMatchObject({ exported: 1 });
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith("/temp-staffing-de/v1/employees/100007286/osh", [
       { oshType: "Safety", key: "4", validFrom: "2026-11-18", validTo: "2027-11-18" },

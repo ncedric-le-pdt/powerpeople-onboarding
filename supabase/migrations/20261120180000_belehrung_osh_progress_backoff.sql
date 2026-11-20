@@ -1,4 +1,4 @@
--- OSH export: reliable progress across runs, retry backoff, and an accurate cached zvoove link.
+-- OSH export: reliable progress across runs and retry backoff.
 --
 -- Additive on top of 20261119210000 (ledger) and 20261120150000 (Package 3 controls). The state machine is
 -- unchanged: pending -> in_flight -> exported | failed | reconciliation_required. This migration only adds
@@ -7,8 +7,9 @@
 --   2) next_attempt_at   retry backoff for a 'failed' row (the write certainly did not happen): the next attempt
 --                        is not due before this time, instead of every scheduler run;
 --   3) a bulk 'mark checked' function;
---   4) a guarded, one-directional cache sync of zvoove_links (candidate -> employee) after the worker has
---      VERIFIED the identity live.
+--
+-- The OSH worker deliberately never writes zvoove_links: that table's resource_type decides where the receipt
+-- and document exports start their identity lookup, so only the Office-triggered, claim-fenced exports change it.
 --
 -- Nothing here sends anything to zvoove and nothing changes an existing row's status.
 
@@ -94,45 +95,12 @@ begin
 end;
 $$;
 
--- ---------------------------------------------------------------------
--- sync_link_employee: keep the cached zvoove link accurate once the worker has proven, against the LIVE
--- zvoove record, that the applicant is an employee. One-directional and fenced:
---   * only candidate -> employee, never the reverse and never a different resource id;
---   * only for the exact id the worker verified (a link that was corrected meanwhile is left alone);
---   * only when no Office export currently holds the link's claim (export_claim_token is null), so it can
---     never race the claim-fenced reconcile of an Office-triggered export.
--- Returns true when the cache was updated.
--- ---------------------------------------------------------------------
-create function public.internal_belehrung_osh_sync_link_employee(p_applicant_id uuid, p_zvoove_resource_id text)
-returns boolean
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_updated integer;
-begin
-  if p_applicant_id is null or p_zvoove_resource_id is null or p_zvoove_resource_id !~ '^[0-9]+$' then
-    raise exception 'invalid OSH link sync input' using errcode = 'P0004';
-  end if;
-  update public.zvoove_links l
-     set resource_type = 'employee'
-   where l.applicant_id = p_applicant_id
-     and l.resource_type = 'candidate'
-     and l.zvoove_resource_id = p_zvoove_resource_id
-     and l.export_claim_token is null;
-  get diagnostics v_updated = row_count;
-  return v_updated = 1;
-end;
-$$;
-
 do $$
 declare
   f text;
 begin
   foreach f in array array[
-    'internal_belehrung_osh_mark_checked(uuid[])',
-    'internal_belehrung_osh_sync_link_employee(uuid, text)'
+    'internal_belehrung_osh_mark_checked(uuid[])'
   ] loop
     execute format('revoke all on function public.%s from public', f);
     execute format('revoke all on function public.%s from anon', f);

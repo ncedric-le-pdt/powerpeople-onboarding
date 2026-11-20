@@ -104,23 +104,6 @@ export async function markOshChecked(exportIds: string[]): Promise<void> {
   if (error) console.error("internal_belehrung_osh_mark_checked_failed", { code: error.code ?? "UNKNOWN" });
 }
 
-/**
- * After the live identity check proved the applicant is an employee, correct the cached link (candidate ->
- * employee only, same resource id, only while no Office export holds the link's claim). Best effort: the export
- * never depends on it. Returns true when the cache changed.
- */
-export async function syncLinkToEmployee(applicantId: string, zvooveResourceId: string): Promise<boolean> {
-  const { data, error } = await createAdminClient().rpc("internal_belehrung_osh_sync_link_employee", {
-    p_applicant_id: applicantId,
-    p_zvoove_resource_id: zvooveResourceId,
-  });
-  if (error) {
-    console.error("internal_belehrung_osh_sync_link_employee_failed", { code: error.code ?? "UNKNOWN" });
-    return false;
-  }
-  return data === true;
-}
-
 export async function listReconciliationOshExports(limit: number): Promise<OshExportRow[] | "error"> {
   const { data, error } = await createAdminClient()
     .from("belehrung_osh_exports")

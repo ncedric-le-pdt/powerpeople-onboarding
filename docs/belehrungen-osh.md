@@ -151,8 +151,14 @@ if the stored Personalnummer verifies. For a link whose Personalnummer comes fro
 match alone does not prove that the new employee record belongs to this person, so the employee's own payroll
 number must equal the Personalnummer. Absent = "identity not verified", different = "identity mismatch": no write,
 the reason is stored and Office sees it; the block lifts by itself as soon as zvoove shows a matching record.
-A verified employee is written. The cached link is then corrected (candidate to employee only, same id, only
-while no Office export holds the link) so Office views and the other zvoove exports agree with reality.
+A verified employee is written. The cached link (`zvoove_links.resource_type`) is deliberately **not** updated
+by this job: the receipt and document exports start their identity lookup from it, and a cached `employee`
+would make them try the employee record first, which can send an Einreichungsnachweis to the employee file route
+instead of the candidate PE Kontakt while the original candidate record is still readable. Only those exports'
+own claim-fenced reconcile changes it. Consequence: Office views that read the cached type (for example "Wartet
+auf Mitarbeiter") can lag until the OSH export row turns `exported`, which for a verified employee happens within
+one run. The Belehrungsnachweis (completion PDF) export keeps its own rule: candidate PE Kontakt only, blocked
+after conversion; OSH dates and PDFs stay separate. A test fails if any OSH module starts writing the link.
 
 ### Retry
 

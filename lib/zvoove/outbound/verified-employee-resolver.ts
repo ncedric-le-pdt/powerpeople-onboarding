@@ -29,12 +29,7 @@ export type IdentityBlockReason =
   | "identity_unresolvable";
 
 export type VerifiedEmployeeTarget =
-  | {
-      kind: "employee";
-      id: string;
-      /** The cached link said 'candidate' but the live record is an employee (confirmed by the independent payroll number). */
-      convertedFromCandidate: boolean;
-    }
+  | { kind: "employee"; id: string }
   | { kind: "deferred" }
   | { kind: "blocked"; reason: IdentityBlockReason }
   | { kind: "unavailable" };
@@ -95,5 +90,5 @@ export async function resolveVerifiedEmployee(applicantId: string): Promise<Veri
     if (payroll === null || payroll === undefined) return { kind: "blocked", reason: "identity_unverified" };
     if (String(payroll) !== link.personalnummer) return { kind: "blocked", reason: "identity_mismatch" };
   }
-  return { kind: "employee", id: identity.resourceId, convertedFromCandidate: converted };
+  return { kind: "employee", id: identity.resourceId };
 }

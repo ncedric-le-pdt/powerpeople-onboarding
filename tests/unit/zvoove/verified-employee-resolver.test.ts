@@ -50,7 +50,7 @@ describe("verification", () => {
   test("a verified employee is the target", async () => {
     getLink.mockResolvedValue({ ...LINK, resourceType: "employee" });
     core.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "55", changed: false });
-    expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55", convertedFromCandidate: false });
+    expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
     expect(employeeCore).not.toHaveBeenCalled();
   });
 
@@ -59,7 +59,7 @@ describe("verification", () => {
 
     test("accepted only when the employee's OWN payroll number independently confirms the Personalnummer", async () => {
       employeeCore.mockResolvedValue({ success: true, identity: { id: 55, externalPayrollEmployeeNumber: 55 } });
-      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55", convertedFromCandidate: true });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
       expect(employeeCore).toHaveBeenCalledWith("55");
     });
 
@@ -82,7 +82,7 @@ describe("verification", () => {
 
     test("the stricter check does not apply to a link whose Personalnummer is an external payroll number (already independent)", async () => {
       getLink.mockResolvedValue({ ...LINK, personalnummerSource: "external_payroll_employee_number" });
-      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55", convertedFromCandidate: true });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
       expect(employeeCore).not.toHaveBeenCalled();
     });
   });

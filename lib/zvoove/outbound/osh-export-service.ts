@@ -16,7 +16,6 @@ import {
   listReconciliationOshExports,
   markOshChecked,
   noteOshBlock,
-  syncLinkToEmployee,
   sweepStaleOshExports,
   type OshExportRow,
 } from "./osh-export-rpc";
@@ -114,7 +113,6 @@ export type OshExportSummary =
       attempted: number;
       errors: number;
       stoppedByBudget: boolean;
-      linkSynced: number;
     };
 
 /** What happened to one ledger row in one pass. The vocabulary of the manual audit (belehrung_osh_manual_events). */
@@ -177,9 +175,8 @@ export async function exportOshRow(row: OshExportRow, summary: RunSummary, optio
     return { attempted: false, outcome: "skipped_other" };
   }
   if (row.blockReason) await clearOshBlock(row.id);
-  // Keep the cached link accurate (Office views read it) once the live check proved an employee. Best effort,
-  // fenced in the database; the export does not depend on it.
-  if (target.convertedFromCandidate && (await syncLinkToEmployee(row.applicantId, target.id))) summary.linkSynced += 1;
+  // The cached zvoove link is deliberately NOT updated here: its resource_type decides where the receipt and
+  // document exports start their identity lookup, and only their own claim-fenced Office flow may change it.
 
   const body = buildOshBody(mapping.oshType, mapping.key, row.validFrom, row.validTo);
   const claim = await claimOshExport({
@@ -326,7 +323,6 @@ export function newOshRunSummary(): RunSummary {
     attempted: 0,
     errors: 0,
     stoppedByBudget: false,
-    linkSynced: 0,
   };
 }
 
