@@ -34,5 +34,9 @@ describe("Belehrungsnachweis export units", () => {
     expect(readme).toContain("ZVOOVE_COMPLETION_EXPORT_ENABLED=true");
     expect(readme).toContain("enable --now powerpeople-belehrung-completion-export.timer");
     expect(readme).toContain("Shipped gated OFF");
+    expect(readme).toContain("Rollout checklist");
+    expect(readme).toContain("Keep the feature disabled");
+    expect(readme).toContain("`reconciliation_required`: identify and resolve");
+    expect(readme).toContain("Nothing is ever re-sent automatically");
   });
 });
