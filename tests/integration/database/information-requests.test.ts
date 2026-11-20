@@ -45,7 +45,7 @@ type HistoryRow = {
 type QueueRow = {
   applicant_id: string;
   needs_review: boolean;
-  documents: unknown[];
+  documents: { document_type: string; state: string }[];
   workflow_status: string | null;
   information_responses: { request_id: string; answered_at: string }[];
 };
@@ -570,7 +570,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Informationen anfordern", () => {
 
       const result = await answer(created.token.hash, "Antwort");
       const answered = await queueEntry(applicantId);
-      expect(answered).toMatchObject({ needs_review: true, documents: [] });
+      expect(answered).toMatchObject({ needs_review: true });
+      // Only the never-uploaded always-required document is listed; no Nachreichung rows.
+      expect(answered?.documents.filter((d) => d.state !== "missing")).toEqual([]);
       expect(answered?.information_responses).toEqual([{ request_id: created.requestId, answered_at: result.answered_at }]);
 
       expectRpcSuccess(await resolve(applicantId, created.requestId));
@@ -634,7 +636,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Informationen anfordern", () => {
       await answer(created.token.hash, "Antwort");
 
       const entry = await queueEntry(applicantId);
-      expect(entry?.documents).toEqual([
+      expect(entry?.documents.filter((d) => d.state !== "missing")).toEqual([
         expect.objectContaining({ document_type: "school_certificate", state: "waiting" }),
       ]);
       expect(entry?.information_responses).toHaveLength(1);

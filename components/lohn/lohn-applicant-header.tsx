@@ -6,13 +6,13 @@ import type { LohnApplicantReview, LohnReviewState } from "@/lib/lohn/review-ser
 
 const STATE_LABELS: Record<LohnReviewState, string> = {
   exported: "Exportiert",
-  recent: "Zuletzt",
+  recent: "Aktualisiert",
   completed: "Erledigt",
 };
 
 const STATE_BACK: Record<LohnReviewState, { href: string; label: string }> = {
   exported: { href: "/lohn/exported", label: "Zurück zu Exportiert" },
-  recent: { href: "/lohn/recent", label: "Zurück zu Zuletzt" },
+  recent: { href: "/lohn/recent", label: "Zurück zu Aktualisiert" },
   completed: { href: "/lohn/completed", label: "Zurück zu Erledigt" },
 };
 

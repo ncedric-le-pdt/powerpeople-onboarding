@@ -143,6 +143,8 @@ export type OfficeApplicantDetail = {
   canMarkManuellErledigt?: boolean;
   /** Set while the applicant is archived (Archiv); null otherwise. */
   archivedAt?: string | null;
+  archiveSource?: "auto_export" | "manual" | null;
+  archiveReason?: string | null;
 };
 
 export type OfficeApplicantDetailResult =
@@ -491,6 +493,8 @@ export async function getOfficeApplicantDetail(
     detail: {
       ...mappedDetail,
       archivedAt: archiveState?.archivedAt ?? null,
+      archiveSource: archiveState?.source ?? null,
+      archiveReason: archiveState?.reason ?? null,
       operationalOutcome: operationalState.outcome,
       operationalDecidedAt: operationalState.decidedAt,
       canMarkNichtAngetreten: operationalState.canMarkNichtAngetreten,

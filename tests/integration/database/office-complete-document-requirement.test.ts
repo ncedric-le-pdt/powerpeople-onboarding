@@ -98,6 +98,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
     return rows.find((row) => row.applicant_id === applicantId);
   }
 
+  // The queue also lists never-uploaded required documents ("missing", e.g. the
+  // always-required infection-protection instruction). These tests are about
+  // Nachreichung rows, so they read the non-missing rows and assert the missing
+  // ones explicitly where it matters.
+  async function nachreichungDocs(applicantId: string) {
+    return ((await entry(applicantId))?.documents ?? []).filter((d) => d.state !== "missing");
+  }
+
   async function openRequest(applicantId: string, requirementId: string) {
     return expectRpcSuccess(
       await client.rpc("applicant_has_open_document_request", { p_applicant_id: applicantId, p_requirement_id: requirementId }),
@@ -120,11 +128,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
 
   test("completing one of two leaves the other open; only that requirement leaves the queue", async () => {
     const { applicantId, school, university } = await submittedWithTwoRequests();
-    expect((await entry(applicantId))!.documents.map((d) => d.document_type).sort()).toEqual([SCHOOL, UNIVERSITY]);
+    expect((await nachreichungDocs(applicantId)).map((d) => d.document_type).sort()).toEqual([SCHOOL, UNIVERSITY]);
 
     expect(await outcome(applicantId, school)).toBe("completed");
 
-    expect((await entry(applicantId))!.documents).toEqual([expect.objectContaining({ document_type: UNIVERSITY, state: "waiting" })]);
+    expect(await nachreichungDocs(applicantId)).toEqual([expect.objectContaining({ document_type: UNIVERSITY, state: "waiting" })]);
     expect(await openRequest(applicantId, school)).toBe(false);
     expect(await openRequest(applicantId, university)).toBe(true);
     const closed = expectRpcSuccess(await client.rpc("applicant_manually_closed_requirement_ids", { p_applicant_id: applicantId })) as { requirement_id: string }[];
@@ -135,7 +143,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
     const { applicantId, school, university } = await submittedWithTwoRequests();
     await outcome(applicantId, school);
     await outcome(applicantId, university);
-    expect(await entry(applicantId)).toBeUndefined();
+    // No Nachreichung remains. The applicant is still listed only because the
+    // always-required infection-protection instruction was never uploaded.
+    expect(await nachreichungDocs(applicantId)).toEqual([]);
+    expect((await entry(applicantId))!.documents).toEqual([
+      expect.objectContaining({ document_type: "infection_protection_instruction", state: "missing" }),
+    ]);
   });
 
   test("records who and when, once; a repeat is an idempotent no-op", async () => {
@@ -252,11 +265,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
   test("a later Office request re-opens the requirement; the earlier completion stays on record", async () => {
     const { applicantId, school } = await submittedWithTwoRequests();
     await outcome(applicantId, school);
-    expect((await entry(applicantId))!.documents.map((d) => d.document_type)).toEqual([UNIVERSITY]);
+    expect((await nachreichungDocs(applicantId)).map((d) => d.document_type)).toEqual([UNIVERSITY]);
 
     await request(applicantId, [SCHOOL]);
 
-    expect((await entry(applicantId))!.documents.map((d) => d.document_type).sort()).toEqual([SCHOOL, UNIVERSITY]);
+    expect((await nachreichungDocs(applicantId)).map((d) => d.document_type).sort()).toEqual([SCHOOL, UNIVERSITY]);
     expect(await openRequest(applicantId, school)).toBe(true);
     const { rows } = await dbPool.query("select count(*)::int as n from public.applicant_document_requirement_completions where requirement_id = $1", [school]);
     expect(rows[0].n).toBe(1);
@@ -282,6 +295,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
     await uploadTinyFixture(client, prep[0].storage_path);
     tracker.trackStoragePath(prep[0].storage_path);
     expectRpcSuccess(await client.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: prep[0].document_id }));
-    expect((await entry(applicantId))!.documents).toEqual([expect.objectContaining({ document_type: UNIVERSITY, state: "submitted" })]);
+    expect(await nachreichungDocs(applicantId)).toEqual([expect.objectContaining({ document_type: UNIVERSITY, state: "submitted" })]);
   });
 });

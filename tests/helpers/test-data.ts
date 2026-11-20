@@ -141,6 +141,7 @@ export class TestApplicantTracker {
         const conn = await dbPool.connect();
         try {
           await conn.query("set session_replication_role = replica");
+          await conn.query("delete from public.belehrung_completion_exports where applicant_id = any($1::uuid[])", [trackedIds]);
           await conn.query("delete from public.belehrung_completion_documents where applicant_id = any($1::uuid[])", [trackedIds]);
         } finally {
           await conn.query("reset session_replication_role");

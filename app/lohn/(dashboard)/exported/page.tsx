@@ -10,6 +10,6 @@ type PageProps = {
 };
 
 export default async function LohnExportiertPage({ searchParams }: PageProps) {
-  const { page } = await searchParams;
-  return <LohnReviewListPage state="exported" rawPage={page} />;
+  const { page, search } = await searchParams;
+  return <LohnReviewListPage state="exported" rawPage={page} rawSearch={search} />;
 }
