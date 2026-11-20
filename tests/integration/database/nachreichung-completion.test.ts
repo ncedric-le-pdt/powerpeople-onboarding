@@ -195,11 +195,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung Fertig", () => {
     ) as { applicant_id: string; needs_review: boolean; documents: { document_type: string; state: string }[] }[];
     const item = queue.find((row) => row.applicant_id === applicantId)!;
     expect(item.needs_review).toBe(false);
-    expect(Object.fromEntries(item.documents.map((d) => [d.document_type, d.state]))).toEqual({
+    // university_enrollment_certificate is a never-uploaded required document of
+    // this fixture: it is listed as "missing", independent of the Nachreichung.
+    expect(Object.fromEntries(item.documents.filter((d) => d.state !== "missing").map((d) => [d.document_type, d.state]))).toEqual({
       [RESIDENCE]: "waiting",
       [WORK]: "waiting",
       [INFECTION]: "waiting",
     });
+    expect(item.documents.filter((d) => d.state === "missing").map((d) => d.document_type)).toEqual(["university_enrollment_certificate"]);
   });
 
   test("0-of-N Fertig is idempotent, and a later upload or request re-opens it", async () => {
@@ -254,7 +257,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung Fertig", () => {
     ) as { applicant_id: string; needs_review: boolean; documents: { document_type: string; state: string }[] }[];
     const item = queue.find((row) => row.applicant_id === applicantId)!;
     expect(item.needs_review).toBe(true);
-    const byType = Object.fromEntries(item.documents.map((d) => [d.document_type, d.state]));
+    const byType = Object.fromEntries(item.documents.filter((d) => d.state !== "missing").map((d) => [d.document_type, d.state]));
     expect(byType).toEqual({ [RESIDENCE]: "submitted", [WORK]: "waiting", [INFECTION]: "waiting" });
   });
 

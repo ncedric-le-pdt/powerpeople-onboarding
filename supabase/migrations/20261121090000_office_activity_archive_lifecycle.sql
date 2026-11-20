@@ -625,6 +625,7 @@ as $$
   where x.completed_at is not null
     and (p_applicant_ids is null or a.id = any(p_applicant_ids))
     and not exists (select 1 from public.applicant_archives ar where ar.applicant_id = a.id)
+    and not public.internal_applicant_has_unresolved_partial_export(a.id)
     and not public.internal_office_activity_ambiguous(a.id)
     and greatest(x.completed_at, coalesce(public.internal_office_last_activity(a.id), x.completed_at))
           + make_interval(days => p_days) <= p_now

@@ -79,6 +79,30 @@ describe("DocumentUpdatesList", () => {
     expect(screen.getByText("In Nachreichung")).toBeInTheDocument();
   });
 
+  test("the manual workflow status still shows when the only listed document is a missing one", () => {
+    render(
+      <DocumentUpdatesList
+        items={[
+          {
+            ...ITEM,
+            needsReview: false,
+            manualWorkflowStatus: "missing_info_requested",
+            documents: [
+              { requirementId: "req-infection", documentType: "infection_protection_instruction", state: "missing", reason: "missing", notificationFailed: false, since: "2026-10-01T10:00:00Z" },
+            ],
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText("In Nachreichung", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("Fehlt")).toBeInTheDocument();
+  });
+
+  test("the manual workflow status is not repeated next to derived Nachreichung rows", () => {
+    render(<DocumentUpdatesList items={[{ ...ITEM, manualWorkflowStatus: "missing_info_requested" }]} />);
+    expect(screen.queryByText("In Nachreichung", { exact: true })).not.toBeInTheDocument();
+  });
+
   test("Erledigt is offered only for outstanding (waiting) documents, one button each", () => {
     render(<DocumentUpdatesList items={[ITEM]} />);
     expect(screen.getAllByRole("button", { name: /als erledigt markieren/ })).toHaveLength(1);

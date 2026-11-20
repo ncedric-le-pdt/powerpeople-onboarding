@@ -87,7 +87,7 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
               ) : null}
             </Link>
             <span className="flex flex-col gap-1">
-              {item.documents.length === 0 && item.manualWorkflowStatus ? (
+              {item.manualWorkflowStatus && !item.documents.some((doc) => doc.state !== "missing") ? (
                 <span>
                   <span
                     className={clsx(
