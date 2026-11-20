@@ -369,19 +369,19 @@ describe("Belehrungen monitoring tabs (Office)", () => {
         {
           exportId: "e1", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
           training: "sicherheit", status: "reconciliation_required", reason: "reconciliation_required",
-          errorCode: "duplicate_remote_records", attempts: 1, identityMismatch: false, completedAt: "2026-11-19T09:00:00Z",
+          errorCode: "duplicate_remote_records", attempts: 1, identityMismatch: false, blockReason: null, completedAt: "2026-11-19T09:00:00Z",
           validFrom: "2026-11-18", validTo: "2027-11-18",
         },
         {
           exportId: "e2", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
           training: "folgebelehrung", status: "failed", reason: "export_failed",
-          errorCode: "preread_http_404", attempts: 2, identityMismatch: false, completedAt: "2026-11-19T09:00:00Z",
+          errorCode: "preread_http_404", attempts: 2, identityMismatch: false, blockReason: null, completedAt: "2026-11-19T09:00:00Z",
           validFrom: "2026-11-19", validTo: "2027-11-19",
         },
         {
           exportId: "e3", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
           training: "sicherheit", status: "pending", reason: "mapping_missing",
-          errorCode: null, attempts: 0, identityMismatch: false, completedAt: null, validFrom: "2026-11-18", validTo: "2027-11-18",
+          errorCode: null, attempts: 0, identityMismatch: false, blockReason: null, completedAt: null, validFrom: "2026-11-18", validTo: "2027-11-18",
         },
       ]),
     );
@@ -399,6 +399,32 @@ describe("Belehrungen monitoring tabs (Office)", () => {
     expect(within(section).queryAllByRole("button").filter((b) => !(b as HTMLButtonElement).disabled)).toHaveLength(0);
     expect(within(section).queryAllByRole("checkbox")).toHaveLength(0);
     expect(within(section).queryByText(/erneut senden|Retry|Wiederholen/i)).not.toBeInTheDocument();
+  });
+
+  test("OSH-Fehler: a Package 3 block reason is a German sentence; unknown reasons fall back; raw codes never show", async () => {
+    const base = {
+      applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+      training: "sicherheit" as const, attempts: 1, identityMismatch: false, completedAt: null,
+      validFrom: "2026-11-18", validTo: "2027-11-18",
+    };
+    oshProblemsMock.mockResolvedValue(
+      ok([
+        { ...base, exportId: "b1", status: "failed", reason: "export_failed", errorCode: "post_http_500", blockReason: "identity_mismatch" },
+        { ...base, exportId: "b2", status: "failed", reason: "export_failed", errorCode: "something_unmapped", blockReason: "brand_new_reason" },
+        { ...base, exportId: "b3", status: "failed", reason: "export_failed", errorCode: "something_unmapped", blockReason: null },
+      ]),
+    );
+    await renderList({ view: "osh_fehler" });
+
+    const rows = screen.getAllByTestId("monitor-row");
+    expect(within(rows[0]).getByTestId("osh-block-reason")).toHaveTextContent(/Personalnummer in zvoove passt nicht/);
+    expect(within(rows[0]).getByText("Identität")).toBeInTheDocument();
+    expect(within(rows[1]).getByTestId("osh-block-reason")).toHaveTextContent(/Der Grund ist hier nicht bekannt/);
+    expect(within(rows[2]).queryByTestId("osh-block-reason")).toBeNull();
+    const text = screen.getByRole("region", { name: "OSH-Fehler" }).textContent ?? "";
+    for (const raw of ["identity_mismatch", "brand_new_reason", "something_unmapped", "post_http_500"]) {
+      expect(text).not.toContain(raw);
+    }
   });
 
   test.each([

@@ -45,18 +45,25 @@ id is returned.
 
 ## Known limitations and expected states
 
-- **Cached zvoove status.** "Wartet auf Mitarbeiter" reads `zvoove_links.resource_type` as last cached by the
-  existing zvoove sync. It does not call zvoove. An applicant who was converted to an employee in zvoove stays in
-  this tab until the next sync refreshes the link; conversely a stale `employee` value hides a record that is not
-  actually resolvable. The tab is therefore a monitoring aid, not proof of the live zvoove state.
-- **`mapping_missing` is the expected state until mappings are approved.** Production has no approved OSH catalog
-  mappings yet, so every pending OSH record is listed under OSH-Fehler with reason `mapping_missing`. This is
-  correct, not a defect: the records cannot be exported until an operator approves a mapping (BEL-P4 approval
-  flow). The tab count will fall as mappings are approved.
+- **Cached zvoove status.** "Wartet auf Mitarbeiter" reads `zvoove_links.resource_type` as cached in PowerPeople.
+  The dashboard never calls zvoove. The cache is created as `candidate` when a candidate is imported and is
+  rewritten only by `zvoove_export_reconcile_link_resource`, which runs inside an Office-triggered zvoove export
+  when the live identity lookup finds the resource changed. No timer refreshes it, and the zvoove discovery timer
+  only lists new candidates and does not touch existing links. A candidate converted to an employee therefore
+  stays in this tab until that applicant is exported again, or until the OSH export job (when it is enabled)
+  looks the record up live and writes its OSH records, which removes it from the tab. The tab is a monitoring
+  aid, not proof of the live zvoove state.
+- **`mapping_missing` means no approved row in `belehrung_osh_mappings` for that training.** The dashboard checks
+  the same table and the same approval condition as the export (`getValidatedOshMapping`: a row with an approval
+  event). Whether production has approved mappings must be read from production (`osh-mapping.mjs status`);
+  this document does not assume either state. An unapproved legacy row is `mapping_invalid`.
 - **Exportiert follows the current cycle.** An applicant leaves Exportiert only when the current cycle is
   `invited` or later. A new `pending` renewal cycle, or an email correction that revokes the invitation, puts the
   applicant back under Exportiert. Failed, unknown and in-flight sends never change the cycle.
 - **Provider acceptance is not delivery.** "Vom E-Mail-Anbieter angenommen" means the provider accepted the
   message. Only an Office confirmation of an unknown send is shown as delivered.
-- **Package 3 `block_reason`** (OSH manual controls) is not shown in OSH-Fehler; surfacing it is a follow-up once
-  that package is merged.
+- **Package 3 `block_reason`.** The OSH-Fehler tab shows it as a German sentence once Package 3's migration
+  (`20261120150000`) is deployed. Before that the field is empty. It is read through the row's JSON form, so this
+  migration applies with or without the column. The reason only decorates a row that is already listed; a record
+  that is blocked but has no other problem reason is not added to OSH-Fehler, so counts are unchanged. Its
+  closed vocabulary is four identity codes; unknown values show a generic sentence.

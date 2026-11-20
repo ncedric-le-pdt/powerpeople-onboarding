@@ -223,6 +223,11 @@ export type BelehrungOshProblemRow = {
   attempts: number;
   /** The employee id of the last attempt no longer matches the applicant's current zvoove link. */
   identityMismatch: boolean;
+  /**
+   * Package 3's stored reason why a waiting record is not being written (a closed vocabulary), or null. Kept as
+   * a plain string on purpose: an unknown value must still render (generic fallback), never fail the load.
+   */
+  blockReason: string | null;
   completedAt: string | null;
   validFrom: string;
   validTo: string;

@@ -109,6 +109,14 @@ describe("mapOshProblemList", () => {
     });
   });
 
+  test("passes the Package 3 block reason through; absent means not blocked; unknown values are kept, not rejected", () => {
+    const row = (patch: object) => mapOshProblemList([{ items: [{ ...item, ...patch }], total_count: 1 }], 1).items[0];
+    expect(row({ block_reason: "identity_unverified" }).blockReason).toBe("identity_unverified");
+    expect(row({}).blockReason).toBeNull();
+    expect(row({ block_reason: null }).blockReason).toBeNull();
+    expect(row({ block_reason: "future_reason" }).blockReason).toBe("future_reason");
+  });
+
   test.each([
     ["reason", { reason: "identity_link_missing" }],
     ["status", { status: "done" }],

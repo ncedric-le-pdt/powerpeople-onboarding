@@ -96,7 +96,7 @@ describe("Lohn Belehrungen page (read-only)", () => {
         ? { invitationId: "i1", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "1", origin: "manual", invitationState: "sent", attemptedAt: "2026-11-20T10:00:00Z", sentAt: "2026-11-20T10:00:00Z", revokedAt: null, cycleNumber: 1, sendKind: "initial", sendStatus: "sent", sendResolved: false, errorCode: null }
         : view === "wartet_auf_mitarbeiter"
           ? { applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "1", completedAt: "2026-11-19T09:00:00Z", reason: "candidate_not_converted", trainings: [{ training: "sicherheit", status: "pending", validFrom: "2026-11-18", validTo: "2027-11-18" }] }
-          : { exportId: "e1", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "1", training: "sicherheit", status: "failed", reason: "export_failed", errorCode: null, attempts: 1, identityMismatch: false, completedAt: null, validFrom: "2026-11-18", validTo: "2027-11-18" };
+          : { exportId: "e1", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "1", training: "sicherheit", status: "failed", reason: "export_failed", errorCode: null, attempts: 1, identityMismatch: false, blockReason: null, completedAt: null, validFrom: "2026-11-18", validTo: "2027-11-18" };
     mock().mockResolvedValue({ status: "ok", result: { items: [row], totalCount: 40, page: 1, pageSize: 25 } });
     await renderPage({ view });
 

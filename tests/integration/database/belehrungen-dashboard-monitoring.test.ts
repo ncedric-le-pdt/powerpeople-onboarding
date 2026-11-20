@@ -554,6 +554,50 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen dashboard & monitoring
       expect(row).toMatchObject({ status: "failed", error_code: "preread_http_404", identity_mismatch: false });
     });
 
+    test("block_reason is null while Package 3's column is absent and is shown once it exists, without changing rows or counts", async () => {
+      await approveMapping("sicherheit", true);
+      await approveMapping("folgebelehrung", true);
+      const { applicantId } = await exportedApplicant({ resourceType: "employee", resourceId: "100006887" });
+      await submittedWithOsh(applicantId, "failed");
+
+      // This branch does not contain Package 3's migration: the column is absent and the field is null.
+      const before = await list("osh_fehler");
+      expect(before.items.find((i) => i.applicant_id === applicantId)!.block_reason).toBeNull();
+
+      // Reproduce Package 3's column inside a transaction that always rolls back.
+      const conn = await dbPool.connect();
+      try {
+        await conn.query("begin");
+        await conn.query("set local lock_timeout = '5s'");
+        await conn.query("alter table public.belehrung_osh_exports add column block_reason text");
+        await conn.query(
+          `update public.belehrung_osh_exports set block_reason = 'identity_unverified' where applicant_id = $1 and training = 'sicherheit'`,
+          [applicantId],
+        );
+        const { rows } = await conn.query(
+          `select training, problem_reason, block_reason from public.internal_belehrung_osh_monitor($1::public.branch_enum) where applicant_id = $2 order by training`,
+          [BRANCH, applicantId],
+        );
+        // The reason decorates the row; it neither adds nor removes one, and the problem reason is unchanged.
+        expect(rows).toEqual([
+          { training: "folgebelehrung", problem_reason: "export_failed", block_reason: null },
+          { training: "sicherheit", problem_reason: "export_failed", block_reason: "identity_unverified" },
+        ]);
+        const { rows: counts } = await conn.query(
+          `select count_osh_fehler from public.internal_belehrung_dashboard_summary($1::public.branch_enum)`,
+          [BRANCH],
+        );
+        expect(Number(counts[0].count_osh_fehler)).toBe((await summary(BRANCH)).osh_fehler);
+      } finally {
+        await conn.query("rollback");
+        conn.release();
+      }
+      const { rows: left } = await dbPool.query(
+        `select 1 from information_schema.columns where table_schema = 'public' and table_name = 'belehrung_osh_exports' and column_name = 'block_reason'`,
+      );
+      expect(left).toHaveLength(0);
+    });
+
     test("identity-related: a link changed after the last claim is flagged, whatever the status", async () => {
       await approveMapping("sicherheit", true);
       await approveMapping("folgebelehrung", true);

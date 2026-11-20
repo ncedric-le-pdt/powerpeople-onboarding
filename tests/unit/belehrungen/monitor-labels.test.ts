@@ -2,7 +2,9 @@ import { describe, expect, test } from "vitest";
 import {
   INVITATION_STATE_LABELS,
   OSH_PROBLEM_LABELS,
+  OSH_BLOCK_REASON_FALLBACK,
   describeInvitationError,
+  describeOshBlockReason,
   describeOshErrorCode,
   describeProviderSend,
   isIdentityRelated,
@@ -69,5 +71,39 @@ describe("error information", () => {
     expect(isIdentityRelated({ reason: "export_failed", errorCode: null, identityMismatch: true })).toBe(true);
     expect(isIdentityRelated({ reason: "export_failed", errorCode: "preread_http_404", identityMismatch: false })).toBe(true);
     expect(isIdentityRelated({ reason: "mapping_missing", errorCode: null, identityMismatch: false })).toBe(false);
+  });
+});
+
+describe("Package 3 block reasons", () => {
+  test.each([
+    ["identity_mismatch", /Personalnummer in zvoove passt nicht/],
+    ["identity_unverified", /keine Personalnummer hinterlegt/],
+    ["identity_name_match_unconfirmed", /Nur der Name stimmt überein/],
+    ["identity_unresolvable", /nicht gefunden/],
+  ])("%s has its own accurate sentence, classified as identity, without the raw code", (code, expected) => {
+    const info = describeOshBlockReason(code)!;
+    expect(info.kind).toBe("identity");
+    expect(info.message).toMatch(expected);
+    expect(info.message).not.toContain(code);
+    expect(info.message.length).toBeLessThan(160);
+  });
+
+  test("a record that is not blocked has no block message", () => {
+    expect(describeOshBlockReason(null)).toBeNull();
+    expect(describeOshBlockReason("")).toBeNull();
+  });
+
+  test.each(["something_new", "IDENTITY_MISMATCH", "constructor", "__proto__", "toString"])(
+    "unknown reason %s gets the safe fallback, never the raw value",
+    (code) => {
+      expect(describeOshBlockReason(code)).toEqual({ message: OSH_BLOCK_REASON_FALLBACK, kind: "unknown" });
+    },
+  );
+
+  test("a known identity block marks the row identity-related; an unknown one does not claim a cause", () => {
+    const base = { reason: "export_failed" as const, errorCode: null, identityMismatch: false };
+    expect(isIdentityRelated({ ...base, blockReason: "identity_unverified" })).toBe(true);
+    expect(isIdentityRelated({ ...base, blockReason: "something_new" })).toBe(false);
+    expect(isIdentityRelated({ ...base, blockReason: null })).toBe(false);
   });
 });

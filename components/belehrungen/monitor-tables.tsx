@@ -11,6 +11,7 @@ import {
   TRAINING_LABELS,
   WAITING_REASON_LABELS,
   describeInvitationError,
+  describeOshBlockReason,
   describeOshErrorCode,
   describeProviderSend,
   isIdentityRelated,
@@ -138,6 +139,7 @@ function OshProblemsTable({ items, detailBasePath }: { items: BelehrungOshProble
         {items.map((row) => {
           const label = OSH_PROBLEM_LABELS[row.reason];
           const detail = describeOshErrorCode(row.errorCode);
+          const block = describeOshBlockReason(row.blockReason);
           return (
             <tr key={row.exportId} data-testid="monitor-row" data-reason={row.reason}>
               <td className={td}>
@@ -160,12 +162,16 @@ function OshProblemsTable({ items, detailBasePath }: { items: BelehrungOshProble
                 <span className="block text-xs text-brand-muted">
                   {OSH_STATUS_LABELS[row.status]}
                   {row.attempts > 0 ? ` · ${row.attempts} Versuch${row.attempts === 1 ? "" : "e"}` : ""}
-                  {row.errorCode ? ` · Code ${row.errorCode}` : ""}
                 </span>
               </td>
               <td className={`${td} text-brand-muted`}>
                 {label.action}
                 {detail && <span className="mt-1 block">{detail}</span>}
+                {block && (
+                  <span className="mt-1 block text-amber-900" data-testid="osh-block-reason" data-kind={block.kind}>
+                    {block.message}
+                  </span>
+                )}
               </td>
             </tr>
           );

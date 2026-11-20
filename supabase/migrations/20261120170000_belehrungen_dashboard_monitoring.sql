@@ -97,7 +97,8 @@ returns table (
   created_at timestamptz,
   waiting_reason text,
   problem_reason text,
-  identity_mismatch boolean
+  identity_mismatch boolean,
+  block_reason text
 )
 language sql
 stable
@@ -123,7 +124,11 @@ as $$
     end,
     (x.status in ('pending', 'failed', 'reconciliation_required')
       and x.zvoove_employee_id is not null
-      and l.zvoove_resource_id is distinct from x.zvoove_employee_id)
+      and l.zvoove_resource_id is distinct from x.zvoove_employee_id),
+    -- Package 3 (20261120150000) adds belehrung_osh_exports.block_reason. It is read through the row's JSON form
+    -- so this migration applies with or without that column: NULL until Package 3 is deployed, its stored
+    -- value afterwards. The value only ever decorates a row that is already listed; it never selects one.
+    to_jsonb(x) ->> 'block_reason'
   from public.belehrung_osh_exports x
   join public.internal_belehrung_dashboard_base(p_branch) b on b.applicant_id = x.applicant_id
   join public.belehrung_submissions sub on sub.id = x.submission_id
@@ -377,6 +382,7 @@ begin
           'error_code', pg.last_error_code,
           'attempts', pg.attempts,
           'identity_mismatch', pg.identity_mismatch,
+          'block_reason', pg.block_reason,
           'completed_at', pg.completed_at,
           'valid_from', pg.valid_from,
           'valid_to', pg.valid_to

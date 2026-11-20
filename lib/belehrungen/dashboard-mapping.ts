@@ -160,6 +160,7 @@ export function mapOshProblemList(data: unknown, page: number, pageSize: number 
     errorCode: strOrNull(item.error_code),
     attempts: toCount(item.attempts),
     identityMismatch: item.identity_mismatch === true,
+    blockReason: strOrNull(item.block_reason),
     completedAt: strOrNull(item.completed_at),
     validFrom: str(item.valid_from),
     validTo: str(item.valid_to),

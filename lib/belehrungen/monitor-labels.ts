@@ -126,7 +126,43 @@ export function describeOshErrorCode(code: string | null): string | null {
   return hint ? hint.text : null;
 }
 
+// Package 3 (OSH manual controls, migration 20261120150000) stores WHY a waiting OSH record is not written in
+// belehrung_osh_exports.block_reason. Its closed vocabulary today is exactly these four identity codes
+// (the table check constraint and internal_belehrung_osh_note_block both enforce it). Manual/batch operations
+// are audited separately and do not set a block reason; configuration problems (no approved mapping) and
+// temporary errors (zvoove unreachable) are likewise never stored there, so they are described by the
+// problem reason and the error-code hints above, not here.
+export const OSH_BLOCK_REASON_MESSAGES: Record<string, string> = {
+  identity_mismatch: "Die Personalnummer in zvoove passt nicht zu diesem Mitarbeiter. Es wird nichts übertragen.",
+  identity_unverified:
+    "In zvoove ist keine Personalnummer hinterlegt, die den Mitarbeiter bestätigt. Es wird nichts übertragen.",
+  identity_name_match_unconfirmed:
+    "Nur der Name stimmt überein, das reicht nicht. Bitte den Mitarbeiter in zvoove prüfen; bis dahin wird nichts übertragen.",
+  identity_unresolvable:
+    "Der Datensatz in zvoove wurde nicht gefunden. Bitte die Verknüpfung prüfen; bis dahin wird nichts übertragen.",
+};
+
+/** Shown for a reason this version does not know: accurate (it is held back) without guessing a cause. */
+export const OSH_BLOCK_REASON_FALLBACK =
+  "Die Übertragung ist angehalten. Der Grund ist hier nicht bekannt; bitte die Systemadministration informieren.";
+
+export type OshBlockInfo = { message: string; kind: "identity" | "unknown" };
+
+/** The short German sentence for a stored block reason; null when the record is not blocked. Never the raw code. */
+export function describeOshBlockReason(code: string | null): OshBlockInfo | null {
+  if (!code) return null;
+  const known = Object.hasOwn(OSH_BLOCK_REASON_MESSAGES, code) ? OSH_BLOCK_REASON_MESSAGES[code] : undefined;
+  return known ? { message: known, kind: "identity" } : { message: OSH_BLOCK_REASON_FALLBACK, kind: "unknown" };
+}
+
 /** True when the blocking reason or error code points at the employee's identity in zvoove. */
-export function isIdentityRelated(row: Pick<BelehrungOshProblemRow, "reason" | "errorCode" | "identityMismatch">): boolean {
-  return row.reason === "identity_changed" || row.identityMismatch || (row.errorCode !== null && /(^|_)404$/.test(row.errorCode));
+export function isIdentityRelated(
+  row: Pick<BelehrungOshProblemRow, "reason" | "errorCode" | "identityMismatch"> & { blockReason?: string | null },
+): boolean {
+  return (
+    row.reason === "identity_changed" ||
+    row.identityMismatch ||
+    describeOshBlockReason(row.blockReason ?? null)?.kind === "identity" ||
+    (row.errorCode !== null && /(^|_)404$/.test(row.errorCode))
+  );
 }
