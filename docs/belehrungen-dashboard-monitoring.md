@@ -42,3 +42,21 @@ All list/summary logic lives in `internal_belehrung_dashboard_*` functions that 
 Lohn RPCs (`lohn_get_belehrungen_summary`, `lohn_list_belehrungen`) take only the Lohn user id, resolve the branch
 from `lohn_users` and fail closed (`42501`) otherwise. Nothing writes. No email address, token or provider message
 id is returned.
+
+## Known limitations and expected states
+
+- **Cached zvoove status.** "Wartet auf Mitarbeiter" reads `zvoove_links.resource_type` as last cached by the
+  existing zvoove sync. It does not call zvoove. An applicant who was converted to an employee in zvoove stays in
+  this tab until the next sync refreshes the link; conversely a stale `employee` value hides a record that is not
+  actually resolvable. The tab is therefore a monitoring aid, not proof of the live zvoove state.
+- **`mapping_missing` is the expected state until mappings are approved.** Production has no approved OSH catalog
+  mappings yet, so every pending OSH record is listed under OSH-Fehler with reason `mapping_missing`. This is
+  correct, not a defect: the records cannot be exported until an operator approves a mapping (BEL-P4 approval
+  flow). The tab count will fall as mappings are approved.
+- **Exportiert follows the current cycle.** An applicant leaves Exportiert only when the current cycle is
+  `invited` or later. A new `pending` renewal cycle, or an email correction that revokes the invitation, puts the
+  applicant back under Exportiert. Failed, unknown and in-flight sends never change the cycle.
+- **Provider acceptance is not delivery.** "Vom E-Mail-Anbieter angenommen" means the provider accepted the
+  message. Only an Office confirmation of an unknown send is shown as delivered.
+- **Package 3 `block_reason`** (OSH manual controls) is not shown in OSH-Fehler; surfacing it is a follow-up once
+  that package is merged.
