@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
 import { createSyntheticApplicant } from "../../helpers/applicant-fixtures";
+import { createSubmittedApplicant } from "../../helpers/receipt-fixtures";
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { expectRpcError } from "../../helpers/rpc";
 
@@ -153,8 +154,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("OSH export progress, backoff and l
 
   describe("sync_link_employee", () => {
     async function link(type: "candidate" | "employee", resourceId = "300000010", claimed = false) {
-      const { applicantId } = await createSyntheticApplicant(client);
-      tracker.track(applicantId);
+      const { applicantId } = await createSubmittedApplicant(client, tracker);
       await pool.query(
         `insert into public.zvoove_links (applicant_id, personalnummer, personalnummer_source, resource_type, zvoove_resource_id, zvoove_office_id, branch, export_claim_token, export_claimed_at)
          values ($1, $2, 'candidate_id', $3, $4, $5, 'Mannheim', $6, $7)`,
