@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
-import { CheckCheck, Clock, LayoutDashboard, PackageCheck, X } from "lucide-react";
+import { CheckCheck, Clock, GraduationCap, LayoutDashboard, PackageCheck, X } from "lucide-react";
 import type { ComponentType } from "react";
 
 type LohnNavItem = {
@@ -17,6 +17,7 @@ const NAV_ITEMS: LohnNavItem[] = [
   { label: "Exportiert", href: "/lohn/exported", icon: PackageCheck },
   { label: "Aktualisiert", href: "/lohn/recent", icon: Clock },
   { label: "Erledigt", href: "/lohn/completed", icon: CheckCheck },
+  { label: "Belehrungen", href: "/lohn/belehrungen", icon: GraduationCap },
 ];
 
 type LohnSidebarProps = {
@@ -50,7 +51,7 @@ export function LohnSidebar({ isOpen, onClose }: LohnSidebarProps) {
         </div>
         <nav className="flex flex-col gap-1 p-3">
           {NAV_ITEMS.map((item) => {
-            const isActive = pathname === item.href;
+            const isActive = pathname === item.href || (item.href !== "/lohn" && pathname.startsWith(`${item.href}/`));
             const Icon = item.icon;
             return (
               <Link
