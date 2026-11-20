@@ -663,3 +663,61 @@ describe("exportDocumentToCandidate — ContactOperatorId on Kontakt CREATE (ZVO
   // unchanged by the existing "Ticket T11.2 … unexpected_status 400" tests
   // above, which now run with the operator configured.
 });
+
+describe("exportDocumentToCandidate — Belehrungsnachweis next to the Einreichungsnachweis (PE Kontakt)", () => {
+  const PE_FILE = { ...FILE, kontaktType: "PE" as const, filename: "Belehrungsnachweis_2026-11-20_abcdef12.pdf" };
+
+  test("an existing PE Kontakt that already holds the Einreichungsnachweis receives the second PDF: one upload to that Kontakt, no Kontakt created, nothing else written", async () => {
+    mockGet
+      .mockResolvedValueOnce(contactsResponse([{ id: 9, contactTypeId: "AE" }, { id: 5, contactTypeId: "PE" }]))
+      .mockResolvedValueOnce(filesResponse([{ contactId: 100, contactDbId: 1 }])); // the Einreichungsnachweis is already there
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 101, contactDbId: 1 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("x") });
+
+    const result = await exportDocumentToCandidate(PE_FILE);
+
+    expect(mockPostJson).not.toHaveBeenCalled();
+    expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+    const [path, fields, file, fileField] = mockPostMultipart.mock.calls[0];
+    expect(path).toMatch(/\/v2\/candidates\/100007136\/contacts\/files$/);
+    expect(fields).toEqual({ ContactId: "5", FileType: "File" });
+    expect(file).toMatchObject({ filename: "Belehrungsnachweis_2026-11-20_abcdef12.pdf", mimeType: "application/pdf" });
+    expect(fileField).toBe("File");
+    expect(result.outcome).toBe("success");
+  });
+
+  test("several PE Kontakte: the one PowerPeople created itself (Thema PE) comes first, otherwise the oldest — deterministic, never list order", async () => {
+    mockGet
+      .mockResolvedValueOnce({
+        success: true as const,
+        data: [
+          { id: 30, contactTypeId: "PE", subject: "Unterlagen manuell" },
+          { id: 12, contactTypeId: "PE", subject: "PE" },
+          { id: 8, contactTypeId: "PE", subject: "Anderes" },
+        ],
+      })
+      .mockResolvedValueOnce(filesResponse([]));
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 12, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("x") });
+
+    await exportDocumentToCandidate(PE_FILE);
+    expect(mockPostMultipart.mock.calls[0][1]).toMatchObject({ ContactId: "12" });
+  });
+
+  test("no PE Kontakt yet: exactly one is created through the verified candidate contact mechanism, then the PDF is attached to it", async () => {
+    mockGet.mockResolvedValueOnce(contactsResponse([{ id: 9, contactTypeId: "AE" }])).mockResolvedValueOnce(filesResponse([]));
+    mockPostJson.mockResolvedValue({ success: true, data: 21 });
+    mockPostMultipart.mockResolvedValue({ success: true, data: { contactId: 21, contactDbId: 0 } });
+    mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("x") });
+
+    const result = await exportDocumentToCandidate(PE_FILE);
+
+    expect(mockPostJson).toHaveBeenCalledTimes(1);
+    expect(mockPostJson).toHaveBeenCalledWith(
+      expect.stringMatching(/\/v2\/candidates\/.*\/contacts$/),
+      { contactTypeId: "PE", subject: "PE", completed: true, contactOperatorId: "SYS" },
+    );
+    expect(mockPostMultipart.mock.calls[0][1]).toMatchObject({ ContactId: "21" });
+    expect(result.outcome).toBe("success");
+  });
+});
