@@ -20,6 +20,21 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now powerpeople-belehrung-osh-export.timer
 ```
 
+## Change the interval of an installed timer (15 -> 5 minutes)
+
+Only after the change is merged and deployed. The unit files in the repository are the source of truth; copy
+them over the installed ones and reload (no restart of the app, no change of the gate, no second timer):
+
+```bash
+sudo cp deploy/systemd/powerpeople-belehrung-osh-export.service /etc/systemd/system/
+sudo cp deploy/systemd/powerpeople-belehrung-osh-export.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart powerpeople-belehrung-osh-export.timer
+systemctl list-timers powerpeople-belehrung-osh-export.timer   # NEXT within 5 minutes
+```
+
+Roll back by restoring the previous `OnCalendar=*:0/15` line and repeating the last three commands.
+
 ## Verify
 
 ```bash

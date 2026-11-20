@@ -1,6 +1,7 @@
 import "server-only";
 import { getApplicantZvooveIdentityLink } from "./osh-export-rpc";
 import { logIdentityReadFailure } from "./identity-read-diagnostic";
+import { getZvooveEmployeeIdentityCore } from "./full-fetch";
 import { resolvePersonalnummerIdentityCore } from "./personalnummer-identity-resolver";
 
 /**
@@ -28,7 +29,12 @@ export type IdentityBlockReason =
   | "identity_unresolvable";
 
 export type VerifiedEmployeeTarget =
-  | { kind: "employee"; id: string }
+  | {
+      kind: "employee";
+      id: string;
+      /** The cached link said 'candidate' but the live record is an employee (confirmed by the independent payroll number). */
+      convertedFromCandidate: boolean;
+    }
   | { kind: "deferred" }
   | { kind: "blocked"; reason: IdentityBlockReason }
   | { kind: "unavailable" };
@@ -64,5 +70,22 @@ export async function resolveVerifiedEmployee(applicantId: string): Promise<Veri
     }
   }
 
-  return identity.resourceType === "employee" ? { kind: "employee", id: identity.resourceId } : { kind: "deferred" };
+  if (identity.resourceType !== "employee") return { kind: "deferred" };
+
+  // A candidate that became an employee, with a Personalnummer taken from the candidate id: the same-id match
+  // above only proves the link still points at the id it was created with. It does not prove the employee record
+  // at that id belongs to this person, so the employee's OWN, independent payroll number must confirm it. Absent
+  // = unverified, different = mismatch; either way nothing is written.
+  const converted = link.resourceType === "candidate";
+  if (converted && link.personalnummerSource === "candidate_id") {
+    const live = await getZvooveEmployeeIdentityCore(identity.resourceId);
+    if (!live.success) {
+      if (live.error.code !== "not_found") return { kind: "unavailable" };
+      return { kind: "blocked", reason: "identity_unresolvable" };
+    }
+    const payroll = live.identity.externalPayrollEmployeeNumber;
+    if (payroll === null || payroll === undefined) return { kind: "blocked", reason: "identity_unverified" };
+    if (String(payroll) !== link.personalnummer) return { kind: "blocked", reason: "identity_mismatch" };
+  }
+  return { kind: "employee", id: identity.resourceId, convertedFromCandidate: converted };
 }

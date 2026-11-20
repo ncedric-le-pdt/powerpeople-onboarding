@@ -14,7 +14,9 @@ import {
   finalizeOshExport,
   listClaimableOshExports,
   listReconciliationOshExports,
+  markOshChecked,
   noteOshBlock,
+  syncLinkToEmployee,
   sweepStaleOshExports,
   type OshExportRow,
 } from "./osh-export-rpc";
@@ -34,12 +36,30 @@ import { resolveVerifiedEmployee } from "./verified-employee-resolver";
 //     reconciliation_required forever, never re-sent;
 //   * NO file and NO notes are sent (business decision pending).
 
-export const OSH_MAX_AUTOMATIC_ATTEMPTS = 5;
+// Retry: a 'failed' row (certainly not written) is retried with backoff (5 min, 15 min, 1 h, 3 h, 6 h, set by the
+// database when the attempt fails), up to 6 automatic attempts, about 10 hours in total. After that it stays
+// 'failed' and is shown to Office as exhausted: it is never silently dropped and never retried automatically
+// again, only manually (Package 3 controls).
+export const OSH_MAX_AUTOMATIC_ATTEMPTS = 6;
 const MAX_ATTEMPTS = OSH_MAX_AUTOMATIC_ATTEMPTS;
-const BATCH_LIMIT = 25;
-/** Rows examined per run: waiting (candidate) and blocked rows do not count against BATCH_LIMIT, so they cannot starve later employees. */
+
+// Capacity per scheduled run (every 5 minutes). Sized from measured zvoove latency (read-only probe from the
+// production host, 2026-11-20: candidate GET 62 ms, employee GET 88 ms, OSH GET 189 ms median; a write
+// attempt = identity 2 reads + pre-read + POST, about 1 s with the database calls):
+//   * at most ATTEMPT_LIMIT write attempts (about 25 s typical), and
+//   * at most EXAMINE_LIMIT rows examined (waiting rows cost 2 reads, about 0.2 s each),
+// which is roughly 1 zvoove request per second at the very most, far below any rate limit. A larger backlog is
+// drained across runs: examined waiting rows rotate to the back (last_checked_at), unexamined rows go first.
+// Throughput: 25 attempts x 12 runs = 300 exports per hour (150 applicants with two trainings each).
+const ATTEMPT_LIMIT = 25;
 const EXAMINE_LIMIT = 50;
 const STALE_CLAIM_MINUTES = 10;
+/**
+ * The scheduler's HTTP call is cut off after 170 s. No new row is started after this much time, so even a slow
+ * zvoove (10 s per read timeout) lets the run finish its last row and answer before the cut-off.
+ */
+export const OSH_RUN_BUDGET_MS = 100_000;
+const BUDGET_FOR_RECONCILIATION_MS = 130_000;
 
 export type OshExportBody = {
   oshType: "Safety" | "Health";
@@ -89,6 +109,12 @@ export type OshExportSummary =
       skippedNoMapping: number;
       skippedOther: number;
       reconciled: number;
+      /** rows examined / write attempts started / rows that threw (isolated) / stopped by the time budget */
+      examined: number;
+      attempted: number;
+      errors: number;
+      stoppedByBudget: boolean;
+      linkSynced: number;
     };
 
 /** What happened to one ledger row in one pass. The vocabulary of the manual audit (belehrung_osh_manual_events). */
@@ -151,6 +177,9 @@ export async function exportOshRow(row: OshExportRow, summary: RunSummary, optio
     return { attempted: false, outcome: "skipped_other" };
   }
   if (row.blockReason) await clearOshBlock(row.id);
+  // Keep the cached link accurate (Office views read it) once the live check proved an employee. Best effort,
+  // fenced in the database; the export does not depend on it.
+  if (target.convertedFromCandidate && (await syncLinkToEmployee(row.applicantId, target.id))) summary.linkSynced += 1;
 
   const body = buildOshBody(mapping.oshType, mapping.key, row.validFrom, row.validTo);
   const claim = await claimOshExport({
@@ -263,11 +292,19 @@ export async function reconcileOshRow(row: OshExportRow): Promise<"reconciled" |
 }
 
 /** Reconciliation sweep of the automatic job. */
-async function reconcileStored(summary: RunSummary): Promise<void> {
-  const rows = await listReconciliationOshExports(BATCH_LIMIT);
+async function reconcileStored(summary: RunSummary, startedAt: number): Promise<void> {
+  const rows = await listReconciliationOshExports(ATTEMPT_LIMIT);
   if (rows === "error") return;
   for (const row of rows) {
-    if ((await reconcileOshRow(row)) === "reconciled") summary.reconciled += 1;
+    if (Date.now() - startedAt >= BUDGET_FOR_RECONCILIATION_MS) {
+      summary.stoppedByBudget = true;
+      return;
+    }
+    try {
+      if ((await reconcileOshRow(row)) === "reconciled") summary.reconciled += 1;
+    } catch {
+      summary.errors += 1;
+    }
   }
 }
 
@@ -285,12 +322,28 @@ export function newOshRunSummary(): RunSummary {
     skippedNoMapping: 0,
     skippedOther: 0,
     reconciled: 0,
+    examined: 0,
+    attempted: 0,
+    errors: 0,
+    stoppedByBudget: false,
+    linkSynced: 0,
   };
 }
 
-export async function runBelehrungOshExport(): Promise<OshExportSummary> {
+export type OshRunOptions = {
+  /** Smaller limits for the run triggered right after a completion; the scheduled run uses the defaults. */
+  attemptLimit?: number;
+  examineLimit?: number;
+  budgetMs?: number;
+};
+
+export async function runBelehrungOshExport(options: OshRunOptions = {}): Promise<OshExportSummary> {
   if (!isBelehrungOshExportEnabled()) return { enabled: false };
 
+  const startedAt = Date.now();
+  const attemptLimit = options.attemptLimit ?? ATTEMPT_LIMIT;
+  const examineLimit = options.examineLimit ?? EXAMINE_LIMIT;
+  const budgetMs = options.budgetMs ?? OSH_RUN_BUDGET_MS;
   const summary = newOshRunSummary();
 
   const enqueued = await enqueueOshExports();
@@ -298,14 +351,30 @@ export async function runBelehrungOshExport(): Promise<OshExportSummary> {
   const swept = await sweepStaleOshExports(STALE_CLAIM_MINUTES);
   if (swept !== "error") summary.staleSwept = swept;
 
-  const rows = await listClaimableOshExports(MAX_ATTEMPTS, EXAMINE_LIMIT);
+  const rows = await listClaimableOshExports(MAX_ATTEMPTS, examineLimit);
   if (rows !== "error") {
-    let attempted = 0;
+    const waiting: string[] = [];
     for (const row of rows) {
-      if (attempted >= BATCH_LIMIT) break;
-      if ((await exportOshRow(row, summary)).attempted) attempted += 1;
+      if (summary.attempted >= attemptLimit) break;
+      if (Date.now() - startedAt >= budgetMs) {
+        summary.stoppedByBudget = true;
+        break;
+      }
+      summary.examined += 1;
+      // One row can never stop the others: an unexpected error is counted and the run continues. (A write that
+      // was claimed and then threw becomes a stale claim, which the sweep turns into reconciliation_required.)
+      let result: OshRowResult = { attempted: false, outcome: "skipped_other" };
+      try {
+        result = await exportOshRow(row, summary);
+      } catch {
+        console.error("osh_export_row_unexpected_error");
+        summary.errors += 1;
+      }
+      if (result.attempted) summary.attempted += 1;
+      else if (result.outcome !== "claimed_elsewhere") waiting.push(row.id);
     }
+    await markOshChecked(waiting);
   }
-  await reconcileStored(summary);
+  await reconcileStored(summary, startedAt);
   return summary;
 }

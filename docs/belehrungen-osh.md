@@ -105,17 +105,77 @@ people who maintain the employee records which key their Folgebelehrung actually
    and the Office views all read those stored dates, so they agree. Tests assert 12 months for both trainings.
    Remaining step: the interval's *review* is still not recorded (`renewal_interval_reviewed_at` is empty), which
    the renewal automation requires; recording it is a data change, separate from the interval itself.
-4. **POST has never run.** Whether zvoove accepts the exact body, persists `notes` on POST, or refuses a duplicate
-   is unknown. The first write needs an explicit approval and a dedicated test employee, with a backup and a
-   read-back like the earlier PUT test.
+4. **POST has run, once per record, in production (2026-11-19/20).** Six records for three employees were created
+   by the worker and read back with GET on 2026-11-20: correct type, key, name, `validFrom` and `validTo`, no
+   notes, no reminder, no duplicates. Not yet known: whether zvoove refuses a duplicate or an overlapping period
+   (the worker never sends one: it reads first and adopts an identical record). The Safety record's `id` was `1`
+   for all three employees while the Health ids were large and distinct: the Safety id is a number per employee
+   (a position in that employee's list), not a global id. It is stored as returned and only ever used together
+   with the employee id.
 5. A typo cannot be approved: the approval step re-reads the live catalog and refuses a (type, key) that is not there with the same name.
 
 ## Scheduler
 
 `deploy/systemd/powerpeople-belehrung-osh-export.{service,timer}`, installed by hand (see
-`deploy/systemd/README-belehrung-osh-export.md`): every 15 minutes it POSTs to the loopback route with
+`deploy/systemd/README-belehrung-osh-export.md`): every **5 minutes** it POSTs to the loopback route with
 `BELEHRUNGEN_OSH_CRON_SECRET`. Installing it does not enable writes; with the gate off it answers
-`{"enabled":false}`. It is not part of the zvoove discovery scheduler.
+`{"enabled":false}`. It is not part of the zvoove discovery scheduler. Five minutes is a recurring fallback, not
+a promise that every export finishes within five minutes.
+
+### What one run does
+
+1. Queue: every submitted training gets one ledger row (`belehrung_osh_exports`, unique per submission and
+   training). The completion itself never depends on zvoove: the row is created by the job from the immutable
+   submission, so a zvoove outage cannot lose or delay the completion, only the transfer.
+2. Examine up to 50 rows, fairly (never-examined first, then least recently examined, then oldest) and write for
+   at most 25 of them. A row that waits (still a candidate, identity blocked, no approved mapping, link
+   unreadable) is marked as examined and moves behind the rest, so waiting rows cannot starve an employee further
+   back in the queue and a large backlog is worked off over several runs.
+3. For each row: approved mapping, live identity (see below), claim (atomic, one worker per row), pre-read of the
+   employee's OSH records, POST (or adopt an identical record), record the zvoove id. One row that fails or throws
+   never stops the others.
+4. Reconciliation sweep of rows whose write outcome was uncertain (read-only toward zvoove).
+
+Limits and their basis (measured from the production host on 2026-11-20, read-only: median GET 62 ms for the
+candidate lookup, 88 ms for the employee lookup, 189 ms for the OSH list): a write attempt costs about 1 s
+including the database, a waiting row about 0.2 s. A full run is therefore about 25 s, at most about one zvoove
+request per second. No new row is started after 100 s and the HTTP call is cut off after 170 s, so a slow zvoove
+cannot make a run overlap the next one; overlap is anyway prevented by systemd (one instance of a oneshot unit)
+and by the database claim. Capacity: 25 write attempts per run, 300 per hour (150 applicants with two trainings).
+
+### Candidate that becomes an employee (no second export needed)
+
+The job does not trust the cached `zvoove_links.resource_type`. On every pass it asks zvoove (the existing
+resolver): the candidate record first, the employee record only after a genuine 404, and the result counts only
+if the stored Personalnummer verifies. For a link whose Personalnummer comes from the candidate id, the same-id
+match alone does not prove that the new employee record belongs to this person, so the employee's own payroll
+number must equal the Personalnummer. Absent = "identity not verified", different = "identity mismatch": no write,
+the reason is stored and Office sees it; the block lifts by itself as soon as zvoove shows a matching record.
+A verified employee is written. The cached link is then corrected (candidate to employee only, same id, only
+while no Office export holds the link) so Office views and the other zvoove exports agree with reality.
+
+### Retry
+
+A `failed` row (zvoove certainly stored nothing) is retried with backoff: 5 min, 15 min, 1 h, 3 h, 6 h, at most 6
+automatic attempts (about 10 hours). After that it stays `failed`, is shown as exhausted, and only a person can
+retry it (manual controls). An uncertain outcome is never retried: it becomes `reconciliation_required` and
+resolves only when exactly one identical record exists in zvoove.
+
+### Immediate processing
+
+Right after a completion the portal action starts one small, bounded run (5 write attempts, 10 rows, 30 s) after
+the response. It uses the same ledger, claim and rules. If it is skipped, fails, or the person is still a
+candidate, the timer does the work.
+
+### Renewal: POST or PUT (finding, not implemented)
+
+The OpenAPI document describes each OSH entry as a dated record (`validFrom`, `validTo`, `reminder`) and the list
+as "valid on a date". The production read-back confirms that a POST creates one new dated record per training and
+leaves the other records alone. A PUT identifies a record by `id` and rewrites it, which would erase the proof of
+the earlier instruction. For a renewal, POST of a new record with the new `validFrom` is the consistent choice and
+is what the worker already does (a different `validFrom` is a different slot). Not verified, therefore no renewal
+write is implemented: whether zvoove accepts overlapping periods (a renewal passed before the old `validTo`) and
+how the Safety per-employee ids behave when a second Safety record exists. The renewal interval stays 12 months.
 
 ## Tests
 
