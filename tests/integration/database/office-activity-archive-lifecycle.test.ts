@@ -121,11 +121,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
     )[0];
   }
 
+  // Simulates an export that happened `daysAgo` days ago. The applicant's profile data is dated one
+  // day before it (otherwise the export would, correctly, not be current: data newer than the export).
+  // Triggers are bypassed for this session only to backdate the fixture row.
   async function ageExport(id: string, daysAgo: number) {
     await dbPool.query(
       "update public.applicant_zvoove_export_attempts set resolved_at = now() - make_interval(days => $2), created_at = now() - make_interval(days => $2) where applicant_id = $1",
       [id, daysAgo],
     );
+    const c = await dbPool.connect();
+    try {
+      await c.query("set session_replication_role = replica");
+      await c.query("update public.applicant_profiles set updated_at = now() - make_interval(days => $2) where applicant_id = $1", [id, daysAgo + 1]);
+    } finally {
+      await c.query("reset session_replication_role").catch(() => undefined);
+      c.release();
+    }
   }
 
   // ------------------------------------------------------- applicability
@@ -400,7 +411,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
     test("Office activity restarts the clock; an unexported applicant is never archived", async () => {
       const id = await exported();
       await ageExport(id, 30);
-      await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '30 days', verified_at = now() - interval '30 days' where applicant_id = $1", [id]);
+      await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '31 days', verified_at = now() - interval '31 days' where applicant_id = $1", [id]);
       await dbPool.query("delete from public.applicant_office_activity_events where applicant_id = $1", [id]);
       await dbPool.query("update public.applicant_archive_events set created_at = created_at where applicant_id = $1", [id]);
       // Without fresh activity the 30-day-old export is due now.
@@ -420,7 +431,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       const id = await exported();
       await ageExport(id, 30);
       await dbPool.query("delete from public.applicant_office_activity_events where applicant_id = $1", [id]);
-      await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '30 days', verified_at = now() - interval '30 days' where applicant_id = $1", [id]);
+      await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '31 days', verified_at = now() - interval '31 days' where applicant_id = $1", [id]);
       const holder = await dbPool.connect();
       try {
         await holder.query("begin");
@@ -437,7 +448,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
     test("ambiguous history (verified document without verified_at, no ledger) is not treated as inactivity", async () => {
       const id = await exported();
       await ageExport(id, 30);
-      await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '30 days' where applicant_id = $1", [id]);
+      await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '31 days' where applicant_id = $1", [id]);
       await dbPool.query("delete from public.applicant_office_activity_events where applicant_id = $1", [id]);
       const attempted = await dbPool.query("update public.applicant_documents set verified_at = null where applicant_id = $1 and status = 'verified' returning id", [id]).catch(() => null);
       if (!attempted || attempted.rowCount === 0) return; // schema forbids this state: nothing ambiguous can exist
@@ -549,7 +560,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   test("the historical preview is read-only and classifies exported applicants", async () => {
     const due = await exported();
     await ageExport(due, 30);
-    await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '30 days', verified_at = now() - interval '30 days' where applicant_id = $1", [due]);
+    await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '31 days', verified_at = now() - interval '31 days' where applicant_id = $1", [due]);
     await dbPool.query("delete from public.applicant_office_activity_events where applicant_id = $1", [due]);
     const recent = await exported();
     const gone = await exported();

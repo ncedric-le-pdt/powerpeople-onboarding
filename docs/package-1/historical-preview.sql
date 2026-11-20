@@ -4,7 +4,7 @@
 --   docker exec -i supabase-db psql -U postgres -v ON_ERROR_STOP=1 < historical-preview.sql
 select jsonb_pretty(public.internal_office_lifecycle_preview(now(), null));
 -- Keys: exported, eligible, already_archived, excluded_recent_activity, excluded_export_in_flight,
--- ambiguous_activity, with_unresolved_document_issues, eligible_with_unresolved_document_issues,
+-- excluded_export_not_current (data changed after the last covering export, or not provable), ambiguous_activity, with_unresolved_document_issues, eligible_with_unresolved_document_issues,
 -- would_enter_retention_handoff, archived_total, inactivity_days, retention_days.
 select key, value from public.applicant_lifecycle_settings
 where key in ('auto_archive_enabled', 'office_inactivity_archive_days', 'retention_handoff_enabled',

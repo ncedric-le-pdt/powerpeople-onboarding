@@ -226,6 +226,14 @@ begin
     return 'export_in_flight';
   end if;
 
+  -- Automatic archiving additionally needs proof that the last successful export
+  -- still represents the applicant's current data (a failed or missing newer
+  -- export of changed data must keep the applicant active). A manual archive is
+  -- an explicit Office decision with a reason and is not gated by this.
+  if p_source = 'auto_export' and public.internal_applicant_export_currency(p_applicant_id) <> 'current' then
+    return 'export_not_current';
+  end if;
+
   insert into public.applicant_archives (applicant_id, source, archived_by, reason)
   values (p_applicant_id, p_source, p_actor, v_reason)
   returning archived_at into v_archived_at;
@@ -553,7 +561,14 @@ as $$
     (select max(c.created_at) from public.applicant_change_events c
        where c.applicant_id = p_applicant_id and c.actor_role = 'office'),
     (select max(ev.created_at) from public.applicant_archive_events ev
-       where ev.applicant_id = p_applicant_id and ev.event_type in ('restored', 'reactivated'))
+       where ev.applicant_id = p_applicant_id and ev.event_type in ('restored', 'reactivated')),
+    -- Office manually reconciled a document export: the resolution of an earlier
+    -- unresolved export is Office work and restarts the clock, so an old success
+    -- can never make the applicant immediately due once it is resolved.
+    (select max(de.reconciliation_resolved_at)
+       from public.applicant_zvoove_document_exports de
+       join public.applicant_zvoove_export_attempts t on t.id = de.export_attempt_id
+       where t.applicant_id = p_applicant_id)
   );
 $$;
 
@@ -597,6 +612,69 @@ alter table public.applicant_lifecycle_job_runs
   add constraint applicant_lifecycle_job_runs_mode_check check (mode in ('evaluate', 'archive', 'handoff', 'locked'));
 alter table public.applicant_lifecycle_job_runs add column handed_off integer not null default 0;
 
+-- Export currency: does the last covering export provably represent the
+-- applicant's CURRENT data? Reuses the existing authoritative evidence, no new
+-- identity mechanism:
+--   * profile data version  = applicant_profiles.updated_at (the same version the
+--     staff edit forms use for stale-form protection) and Office/Lohn corrections
+--     (applicant_change_events);
+--   * document content      = applicant_documents upload / verification /
+--     rejection timestamps (what a documents_only export transfers);
+--   * export coverage       = attempts that finished: success / already_current,
+--     or a partial_success (only reached here when no partial is unresolved).
+--     A full-scope attempt covers profile data AND documents, a documents_only
+--     attempt covers documents only. Coverage starts at the attempt's created_at
+--     (when it began reading), so data changed while it ran is not "covered".
+-- Result: 'current' | 'stale' (data changed after the covering export, e.g. a
+-- failed or never-run newer export) | 'unprovable' (no profile row, no full-scope
+-- coverage, or an unresolved partial). Redundant failed retries do not matter:
+-- they change neither the data nor the coverage. Anything but 'current' fails closed.
+create function public.internal_applicant_export_currency(p_applicant_id uuid)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_profile timestamptz;
+  v_full timestamptz;
+  v_any timestamptz;
+  v_docs timestamptz;
+  v_corrections timestamptz;
+begin
+  select p.updated_at into v_profile from public.applicant_profiles p where p.applicant_id = p_applicant_id;
+  if not found or v_profile is null then
+    return 'unprovable';
+  end if;
+  if public.internal_applicant_has_unresolved_partial_export(p_applicant_id) then
+    return 'unprovable';
+  end if;
+
+  select max(t.created_at) filter (where t.scope = 'full'), max(t.created_at)
+    into v_full, v_any
+  from public.applicant_zvoove_export_attempts t
+  where t.applicant_id = p_applicant_id
+    and t.resolved_at is not null
+    and t.status in ('success', 'already_current', 'partial_success');
+  if v_full is null or v_any is null then
+    return 'unprovable';
+  end if;
+
+  select max(greatest(d.uploaded_at, d.verified_at, d.rejected_at)) into v_docs
+  from public.applicant_documents d where d.applicant_id = p_applicant_id;
+  select max(c.created_at) into v_corrections
+  from public.applicant_change_events c where c.applicant_id = p_applicant_id;
+
+  if v_profile > v_full or coalesce(v_corrections > v_full, false) or coalesce(v_docs > v_any, false) then
+    return 'stale';
+  end if;
+  return 'current';
+end;
+$$;
+
+revoke all on function public.internal_applicant_export_currency(uuid) from public, anon, authenticated, service_role;
+
 -- Due when: the latest SUCCESSFUL export (success / already_current, resolved)
 -- exists, the applicant is not archived, the history is not ambiguous, and
 -- p_days full days (p_days * 24h) passed since the LATER of the export and the
@@ -626,6 +704,7 @@ as $$
     and (p_applicant_ids is null or a.id = any(p_applicant_ids))
     and not exists (select 1 from public.applicant_archives ar where ar.applicant_id = a.id)
     and not public.internal_applicant_has_unresolved_partial_export(a.id)
+    and public.internal_applicant_export_currency(a.id) = 'current'
     and not public.internal_office_activity_ambiguous(a.id)
     and greatest(x.completed_at, coalesce(public.internal_office_last_activity(a.id), x.completed_at))
           + make_interval(days => p_days) <= p_now
@@ -949,7 +1028,8 @@ begin
            exists (select 1 from public.applicant_archives ar where ar.applicant_id = e.applicant_id) as archived,
            public.internal_office_activity_ambiguous(e.applicant_id) as ambiguous,
            public.internal_office_last_activity(e.applicant_id) as last_activity,
-           coalesce((select s.in_flight from public.internal_applicant_export_state(e.applicant_id) s), false) as in_flight
+           coalesce((select s.in_flight from public.internal_applicant_export_state(e.applicant_id) s), false) as in_flight,
+           public.internal_applicant_export_currency(e.applicant_id) as currency
     from exported e
     where e.completed_at is not null
   ),
@@ -959,6 +1039,7 @@ begin
         when ex.archived then 'already_archived'
         when ex.ambiguous then 'ambiguous_activity'
         when ex.in_flight then 'export_in_flight'
+        when ex.currency <> 'current' then 'export_not_current'
         when greatest(ex.completed_at, coalesce(ex.last_activity, ex.completed_at)) + make_interval(days => v_days) <= p_now then 'eligible'
         else 'recent_activity'
       end as bucket
@@ -976,6 +1057,7 @@ begin
     'already_archived', (select count(*) from classified where bucket = 'already_archived'),
     'excluded_recent_activity', (select count(*) from classified where bucket = 'recent_activity'),
     'excluded_export_in_flight', (select count(*) from classified where bucket = 'export_in_flight'),
+    'excluded_export_not_current', (select count(*) from classified where bucket = 'export_not_current'),
     'ambiguous_activity', (select count(*) from classified where bucket = 'ambiguous_activity'),
     'with_unresolved_document_issues', (select count(*) from classified c where c.applicant_id in (select applicant_id from issues)),
     'eligible_with_unresolved_document_issues',
