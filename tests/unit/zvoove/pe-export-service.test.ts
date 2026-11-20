@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { buildPeUploadFields, peRequestFingerprint, runBelehrungPeExport } from "@/lib/zvoove/outbound/pe-export-service";
+import { EMPLOYEE_UPLOAD_CAN_TARGET_EXISTING_KONTAKT, PE_UPLOAD_FIELD_NAMES } from "@/lib/zvoove/outbound/pe-export-gate";
 
 vi.mock("server-only", () => ({}));
 
@@ -26,11 +27,9 @@ vi.mock("@/lib/zvoove/outbound/pe-export-rpc", () => ({
   failPeExport: (...a: unknown[]) => rpc.failPeExport(...a),
 }));
 
-const getLink = vi.fn();
-vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({ getApplicantZvooveLink: (...a: unknown[]) => getLink(...a) }));
-
-const resolveResource = vi.fn();
-vi.mock("@/lib/zvoove/resource-resolver", () => ({ resolveZvooveResource: (...a: unknown[]) => resolveResource(...a) }));
+// The shared verified resolver (PR A) decides WHO the upload target is: only a verified employee is written to.
+const resolveTarget = vi.fn();
+vi.mock("@/lib/zvoove/outbound/verified-employee-resolver", () => ({ resolveVerifiedEmployee: (...a: unknown[]) => resolveTarget(...a) }));
 
 const identityCore = vi.fn();
 vi.mock("@/lib/zvoove/outbound/full-fetch", () => ({ getZvooveEmployeeIdentityCore: (...a: unknown[]) => identityCore(...a) }));
@@ -76,8 +75,8 @@ const BYTES = { status: "ok", bytes: Buffer.from("pdf"), sha256: SHA, byteSize: 
 beforeEach(() => {
   vi.stubEnv("BELEHRUNGEN_PE_EXPORT_ENABLED", "true");
   Object.values(rpc).forEach((m) => m.mockReset());
-  [getLink, resolveResource, identityCore, getRef, checkIdentity, loadBytes, listEntries, readback, upload].forEach((m) => m.mockReset());
-  rpc.getPePolicy.mockResolvedValue({ cutoffAt: "2026-11-20T00:00:00Z", categoryId: "PERS" });
+  [resolveTarget, identityCore, getRef, checkIdentity, loadBytes, listEntries, readback, upload].forEach((m) => m.mockReset());
+  rpc.getPePolicy.mockResolvedValue({ cutoffAt: "2026-11-20T00:00:00Z", categoryId: "PERS", destinationKind: "pe" });
   rpc.enqueuePeExports.mockResolvedValue(1);
   rpc.sweepStalePeExports.mockResolvedValue(0);
   rpc.listClaimablePeExports.mockResolvedValue([ROW]);
@@ -85,7 +84,7 @@ beforeEach(() => {
   rpc.claimPeExport.mockResolvedValue({ claimToken: "tok" });
   rpc.finalizePeExport.mockResolvedValue(true);
   rpc.failPeExport.mockResolvedValue(true);
-  getLink.mockResolvedValue({ resourceType: "employee", resourceId: "100006887" });
+  resolveTarget.mockResolvedValue({ kind: "employee", id: "100006887" });
   identityCore.mockResolvedValue({ success: true, identity: { id: 100006887, externalPayrollEmployeeNumber: null } });
   getRef.mockResolvedValue(REF);
   checkIdentity.mockResolvedValue("match");
@@ -107,9 +106,10 @@ describe("gates", () => {
     expect(await runBelehrungPeExport()).toEqual({ enabled: false });
   });
   test.each([
-    ["no cutoff", { cutoffAt: null, categoryId: "PERS" }, "no_cutoff"],
-    ["no approved destination", { cutoffAt: "2026-11-20T00:00:00Z", categoryId: null }, "no_destination"],
-    ["a malformed category", { cutoffAt: "2026-11-20T00:00:00Z", categoryId: "bad category!" }, "no_destination"],
+    ["no cutoff", { cutoffAt: null, categoryId: "PERS", destinationKind: "pe" }, "no_cutoff"],
+    ["no approved destination", { cutoffAt: "2026-11-20T00:00:00Z", categoryId: null, destinationKind: null }, "no_destination"],
+    ["a category without a destination kind", { cutoffAt: "2026-11-20T00:00:00Z", categoryId: "PERS", destinationKind: null }, "no_destination"],
+    ["a malformed category", { cutoffAt: "2026-11-20T00:00:00Z", categoryId: "bad category!", destinationKind: "pe" }, "no_destination"],
     ["an unreadable policy", "error", "policy_unreadable"],
   ])("the switch alone never uploads: %s", async (_name, policy, blocked) => {
     rpc.getPePolicy.mockResolvedValue(policy);
@@ -122,25 +122,36 @@ describe("gates", () => {
 });
 
 describe("refusals before any claim or upload", () => {
-  test("still a candidate in zvoove -> deferred, no claim, no upload", async () => {
-    getLink.mockResolvedValue({ resourceType: "candidate", resourceId: "55" });
-    resolveResource.mockResolvedValue({ success: true, resource: { found: true, resourceType: "candidate", resourceId: "55" } });
+  test("a verified candidate -> deferred, no claim, no upload", async () => {
+    resolveTarget.mockResolvedValue({ kind: "deferred" });
     expect(await runBelehrungPeExport()).toMatchObject({ deferredCandidate: 1, exported: 0 });
     expect(rpc.claimPeExport).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();
   });
 
-  test("a candidate converted since the link was cached is uploaded to the employee", async () => {
-    getLink.mockResolvedValue({ resourceType: "candidate", resourceId: "100006887" });
-    resolveResource.mockResolvedValue({ success: true, resource: { found: true, resourceType: "employee", resourceId: "100006887" } });
+  test("a candidate converted since the link was cached is uploaded to the VERIFIED employee id", async () => {
+    resolveTarget.mockResolvedValue({ kind: "employee", id: "100006887" });
     expect(await runBelehrungPeExport()).toMatchObject({ exported: 1 });
+    expect(upload.mock.calls[0][0].employeeResourceId).toBe("100006887");
   });
 
-  test("no zvoove link / link unreadable -> skipped without a claim", async () => {
-    getLink.mockResolvedValue(null);
+  test("no zvoove link / zvoove unreadable -> skipped without a claim", async () => {
+    resolveTarget.mockResolvedValue({ kind: "unavailable" });
     expect(await runBelehrungPeExport()).toMatchObject({ skippedOther: 1 });
     expect(rpc.claimPeExport).not.toHaveBeenCalled();
   });
+
+  test.each(["identity_mismatch", "identity_unverified", "identity_name_match_unconfirmed", "identity_unresolvable"])(
+    "the live record does not prove the applicant (%s): blocked with the closed reason, nothing is claimed, listed or uploaded",
+    async (reason) => {
+      resolveTarget.mockResolvedValue({ kind: "blocked", reason });
+      expect(await runBelehrungPeExport()).toMatchObject({ blockedIdentity: 1, exported: 0 });
+      expect(rpc.noteBlockPeExport).toHaveBeenCalledWith("exp-1", reason);
+      expect(rpc.claimPeExport).not.toHaveBeenCalled();
+      expect(listEntries).not.toHaveBeenCalled();
+      expect(upload).not.toHaveBeenCalled();
+    },
+  );
 
   test("document not finalized or unreadable reference -> skipped", async () => {
     getRef.mockResolvedValue({ ...REF, status: "failed", pdfSha256: null });
@@ -226,7 +237,7 @@ describe("upload", () => {
     expect(call.fields).not.toHaveProperty("ValidFrom");
     expect(call.fields).not.toHaveProperty("ValidTo");
     expect(rpc.claimPeExport).toHaveBeenCalledWith(
-      expect.objectContaining({ exportId: "exp-1", zvooveEmployeeId: "100006887", categoryId: "PERS", pdfSha256: SHA, byteSize: 1234, maxAttempts: 5 }),
+      expect.objectContaining({ exportId: "exp-1", zvooveEmployeeId: "100006887", destinationKind: "pe", categoryId: "PERS", pdfSha256: SHA, byteSize: 1234, maxAttempts: 5 }),
     );
     expect(rpc.finalizePeExport).toHaveBeenCalledWith({ exportId: "exp-1", claimToken: "tok", contactId: 7, contactDbId: 8 });
   });
@@ -356,11 +367,72 @@ describe("pure helpers", () => {
     expect(buildPeUploadFields({ categoryId: "X", submittedAt: "2026-11-18T23:30:00Z" }).Description).toContain("19.11.2026");
   });
   test("the fingerprint binds employee, bytes, category and file name", () => {
-    const base = { employeeId: "1", pdfSha256: SHA, categoryId: "A", filename: "f.pdf" };
+    const base = { employeeId: "1", pdfSha256: SHA, destinationKind: "pe" as const, categoryId: "A", filename: "f.pdf" };
     const fp = peRequestFingerprint(base);
     expect(fp).toMatch(/^[0-9a-f]{64}$/);
     expect(peRequestFingerprint({ ...base, employeeId: "2" })).not.toBe(fp);
     expect(peRequestFingerprint({ ...base, categoryId: "B" })).not.toBe(fp);
+    expect(peRequestFingerprint({ ...base, destinationKind: "si" })).not.toBe(fp);
     expect(peRequestFingerprint({ ...base, pdfSha256: "b".repeat(64) })).not.toBe(fp);
+  });
+});
+
+describe("destination (owner decision: PE preferred, SI alternative, one at a time)", () => {
+  test("the documented employee upload cannot target an existing Kontakt or set a Kontakt type: the fields are classification-by-category only", () => {
+    expect(EMPLOYEE_UPLOAD_CAN_TARGET_EXISTING_KONTAKT).toBe(false);
+    const fields = buildPeUploadFields({ categoryId: "PERS", submittedAt: "2026-11-18T10:00:00Z" });
+    expect(Object.keys(fields).sort()).toEqual([...PE_UPLOAD_FIELD_NAMES].sort());
+    for (const forbidden of ["ContactId", "KontaktId", "ContactTypeId", "ContactType", "Kontakt", "ValidFrom", "ValidTo"]) {
+      expect(fields).not.toHaveProperty(forbidden);
+    }
+  });
+
+  test("kind PE: uploaded once through the employee upload with the approved PE category, and the destination is recorded on the claim", async () => {
+    rpc.getPePolicy.mockResolvedValue({ cutoffAt: "2026-11-20T00:00:00Z", categoryId: "PE_CAT", destinationKind: "pe" });
+    expect(await runBelehrungPeExport()).toMatchObject({ exported: 1 });
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0][0].fields.DocumentCategoryId).toBe("PE_CAT");
+    expect(rpc.claimPeExport).toHaveBeenCalledWith(expect.objectContaining({ destinationKind: "pe", categoryId: "PE_CAT" }));
+    // the remote document identifiers returned by zvoove are what gets recorded
+    expect(rpc.finalizePeExport).toHaveBeenCalledWith({ exportId: "exp-1", claimToken: "tok", contactId: 7, contactDbId: 8 });
+  });
+
+  test("kind SI: the approved alternative uses its own approved category and is recorded as SI", async () => {
+    rpc.getPePolicy.mockResolvedValue({ cutoffAt: "2026-11-20T00:00:00Z", categoryId: "SI_CAT", destinationKind: "si" });
+    expect(await runBelehrungPeExport()).toMatchObject({ exported: 1 });
+    expect(upload.mock.calls[0][0].fields.DocumentCategoryId).toBe("SI_CAT");
+    expect(rpc.claimPeExport).toHaveBeenCalledWith(expect.objectContaining({ destinationKind: "si", categoryId: "SI_CAT" }));
+  });
+
+  test("PE and SI claims have different fingerprints (the destination is part of the request identity)", async () => {
+    await runBelehrungPeExport();
+    rpc.getPePolicy.mockResolvedValue({ cutoffAt: "2026-11-20T00:00:00Z", categoryId: "PERS", destinationKind: "si" });
+    await runBelehrungPeExport();
+    const [pe, si] = rpc.claimPeExport.mock.calls.map((c) => c[0].requestFingerprint);
+    expect(pe).not.toBe(si);
+  });
+
+  test("an uncertain upload is never re-sent or redirected: a later policy change does not touch it, reconciliation uses the row's own snapshot", async () => {
+    rpc.listClaimablePeExports.mockResolvedValue([]);
+    rpc.listReconciliationPeExports.mockResolvedValue([
+      { ...ROW, status: "reconciliation_required", zvooveEmployeeId: "100006887", destinationKind: "pe", categoryId: "PERS", pdfSha256: SHA, byteSize: 1234 },
+    ]);
+    // the owner has since switched the active destination to SI
+    rpc.getPePolicy.mockResolvedValue({ cutoffAt: "2026-11-20T00:00:00Z", categoryId: "SI_CAT", destinationKind: "si" });
+    listEntries.mockResolvedValue({ ok: true, data: [] });
+    const summary = await runBelehrungPeExport();
+    expect(summary).toMatchObject({ reconciled: 0, exported: 0 });
+    expect(listEntries).toHaveBeenCalledWith("100006887");
+    expect(rpc.claimPeExport).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(rpc.failPeExport).not.toHaveBeenCalled();
+  });
+
+  test("an ambiguous upload ends in reconciliation_required for that destination and no second destination is attempted in the same run", async () => {
+    upload.mockResolvedValue({ outcome: "reconciliation_required", failureStage: "upload", errorCode: "timeout" });
+    await runBelehrungPeExport();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(rpc.failPeExport).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required" }));
+    expect(rpc.claimPeExport).toHaveBeenCalledTimes(1);
   });
 });

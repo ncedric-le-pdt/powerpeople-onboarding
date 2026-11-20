@@ -25,6 +25,35 @@ zvoove has no DELETE and no idempotency key for files, so a wrong upload cannot 
 below exist. One upload per finalized completion document = per Belehrung cycle (the PDF holds both trainings; a
 renewal is a new cycle with a new PDF).
 
+## Destination (owner decision, Package 3)
+
+The PDF must be attached to the verified employee and be accessible in zvoove. The approved preference order, and
+what the API actually allows (checked against both OpenAPI revisions and the owner's read-only probes):
+
+1. **Attach to the existing PE Kontakt: not supported.** `POST /v1/employees/{id}/files` has no `ContactId` (or any
+   field naming a Kontakt) and no Kontakt type. The only endpoint that attaches to an existing Kontakt,
+   `POST /v2/candidates/{candidateId}/contacts/files` (`ContactId` = PERSKONT.LFDNR), answers 404 once the person is
+   an employee. Continuity itself is demonstrated (the candidate-stage PE Kontakt and its file are visible on the
+   employee side, same bytes), but no documented operation can add a second file to it. A support question is open.
+   The code pins this (`EMPLOYEE_UPLOAD_CAN_TARGET_EXISTING_KONTAKT = false`, field set test): it never pretends to
+   target a Kontakt and never creates a Kontakt through another endpoint.
+2. **New PE Kontakt through the documented employee upload.** The upload creates its own contact; the only
+   classification input is `DocumentCategoryId`, a *Dokumentenart*, which is **not** a Kontakt type code (PE, SI, VO,
+   GB are Kontakt types from `contact-types/personal-selectable`; the two code spaces must not be mixed). The API
+   offers no listing of Dokumentenarten and no read of the Kontakt type a category produces on upload. Whether some
+   category yields a PE Kontakt is therefore **unverified**: it needs the owner to name the category and confirm the
+   result in a controlled test (or zvoove's answer).
+3. **SI (Sicherheit / Datenschutz)** only if PE classification turns out not to be achievable, and only with a
+   category whose result is verified the same way.
+4. Otherwise: **stop**. Nothing is uploaded.
+
+The active destination is one pair, `kind` (`pe` | `si`) plus `DocumentCategoryId`, approved with an audited sentence
+that names both (`... als Kontakt PE in der zvoove-Dokumentenart <code>`). The code never chooses or switches kind. A
+claim snapshots (kind, category) on the ledger row together with the zvoove file identity returned by the upload, so
+the ledger records the actual destination and remote identifiers. An uncertain upload is reconciled against its own
+snapshot and is never re-sent or redirected to another destination, even if the policy is changed afterwards.
+VO ("Vorlagen Personal") is a template Kontakt type and is not a destination.
+
 ## Gates (all must hold, in this order)
 
 1. `BELEHRUNGEN_PE_EXPORT_ENABLED=true` in the application environment. Anything else: the job reads nothing and sends
@@ -33,10 +62,14 @@ renewal is a new cycle with a new PDF).
    **and** submitted at or after the cutoff are ever enqueued: there is **no automatic backfill** of historical PDFs.
    The cutoff can only move forward and cannot be set more than one hour in the past. A backfill needs its own
    approved policy and ticket.
-3. An **approved destination** (zvoove document category, `DocumentCategoryId`) in the audited policy. Without one the
-   job refuses to upload, even with the switch on.
-4. The person is a zvoove **employee** (a candidate waits, shown as "Wartet auf Mitarbeiter-Anlage").
-5. **Verified identity.** The PDF records the Personalnummer it printed and its source. Before sending, the live zvoove
+3. An **approved destination** (kind `pe`/`si` and zvoove document category `DocumentCategoryId`) in the audited policy.
+   Without one the job refuses to upload, even with the switch on.
+4. The person is a **verified** zvoove employee: the shared resolver (`verified-employee-resolver.ts`, also used by the
+   OSH export) checks the stored Personalnummer against the live record and never trusts the cached type. A verified
+   candidate waits ("Wartet auf Mitarbeiter-Anlage"); a mismatch, an unconfirmed or name-only match or a record that
+   cannot be found blocks the row (`identity_mismatch`, `identity_unverified`, `identity_name_match_unconfirmed`,
+   `identity_unresolvable`) before anything else is read or sent.
+5. **Verified document identity.** The PDF records the Personalnummer it printed and its source. Before sending, the live zvoove
    employee is read and the database check `check_belehrung_completion_identity` must answer `match`. Anything else
    blocks the row with a closed reason:
    - `identity_not_matching`, `identity_not_recorded`, `identity_unavailable`, `employee_unresolved`
@@ -95,9 +128,9 @@ tamper-evident record of the decision, not an identity check.
 node scripts/belehrungen/pe-policy.mjs status
 # prints the sentence to pass; nothing is written without --statement
 node scripts/belehrungen/pe-policy.mjs cutoff --at 2026-12-01T06:00:00Z
-node scripts/belehrungen/pe-policy.mjs destination --category <Dokumentenart-Kürzel>
+node scripts/belehrungen/pe-policy.mjs destination --kind pe --category <Dokumentenart-Kürzel>
 node scripts/belehrungen/pe-policy.mjs cutoff --at 2026-12-01T06:00:00Z --by "<name>" --statement "<that sentence>"
-node scripts/belehrungen/pe-policy.mjs destination --category <code> --by "<name>" --statement "<that sentence>"
+node scripts/belehrungen/pe-policy.mjs destination --kind pe --category <code> --by "<name>" --statement "<that sentence>"
 ```
 
 `status` also shows the ledger counts and whether the switch is on. The tool writes only to PowerPeople's own tables.
@@ -111,7 +144,7 @@ blocked (identity / transition / document), in flight, exported (with time), fai
 
 ## Still open (must be answered before the first live upload)
 
-1. **Which `DocumentCategoryId` is the Personalakte?** The API has no listing of Dokumentenarten
+1. **Which `DocumentCategoryId` produces a PE (or, failing that, SI) Kontakt?** The API has no listing of Dokumentenarten
    (`global.dokumentenarten.ckuerzel`); `GET /v1/documents/groups` is a different taxonomy (filter only, not settable on
    upload). The owner must name the code (how a manually filed Belehrungsnachweis looks in zvoove).
 2. **The employee upload has never run live.** To verify in a controlled test on one dedicated test employee: the file
@@ -127,7 +160,8 @@ blocked (identity / transition / document), in flight, exported (with time), fai
 1. Merge the PR; apply migration `20261120140000_belehrung_pe_exports.sql` (additive: two tables, functions; the deployed
    application ignores them); deploy the application. The switch stays unset.
 2. Set `BELEHRUNGEN_PE_CRON_SECRET` and `BELEHRUNGEN_PE_OPERATOR_SECRET` (two different values) in `.env.local`, restart.
-3. Owner answers open question 1. Record the destination: `pe-policy.mjs destination ...`.
+3. Owner answers open question 1 with evidence of the resulting Kontakt type. Record the destination:
+   `pe-policy.mjs destination --kind pe|si --category <code> ...`.
 4. Controlled live test on the dedicated test employee (open questions 2 and 5): record a cutoff just ahead of a test
    completion, set the switch, run the job **once by hand**
    (`curl -X POST -H "Authorization: Bearer $BELEHRUNGEN_PE_CRON_SECRET" http://127.0.0.1:3000/api/internal/belehrung-pe-export/run`),
@@ -140,7 +174,7 @@ blocked (identity / transition / document), in flight, exported (with time), fai
 
 ## Tests
 
-Unit: job (gates, policy, identity, duplicates, reconciliation, field set, independence from OSH), routes, status labels,
+Unit: job (gates, policy, shared-resolver identity, destination PE/SI, duplicates, reconciliation against the row's snapshot, field set, independence from OSH), routes, status labels,
 adapter fields, list reader file names, systemd units. Integration (local Supabase): policy rules and immutability, no
 backfill, state machine, concurrent claim, privileges. E2E: finalizing the PDF enqueues nothing without a cutoff. No test
 talks to the real zvoove.

@@ -40,7 +40,7 @@ describe("policy route", () => {
     rpcMock.mockResolvedValue({ data: [{ cutoff_at: "2026-12-01T06:00:00Z", category_id: null }], error: null });
     selectMock.mockResolvedValue({ data: [{ status: "pending" }, { status: "pending" }, { status: "exported" }], error: null });
     const res = await GET(req("op-secret"));
-    expect(await res.json()).toEqual({ exportEnabled: false, policy: { cutoffAt: "2026-12-01T06:00:00Z", categoryId: null }, counts: { pending: 2, exported: 1 } });
+    expect(await res.json()).toEqual({ exportEnabled: false, policy: { cutoffAt: "2026-12-01T06:00:00Z", categoryId: null, destinationKind: null }, counts: { pending: 2, exported: 1 } });
     expect(rpcMock).toHaveBeenCalledTimes(1);
     expect(rpcMock.mock.calls[0][0]).toBe("internal_belehrung_pe_policy");
   });
@@ -49,8 +49,20 @@ describe("policy route", () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
     await POST(req("op-secret", { method: "POST", body: JSON.stringify({ action: "set_cutoff", cutoff: "2026-12-01T06:00:00Z", by: "A", statement: "s" }) }));
     expect(rpcMock.mock.calls[0]).toEqual(["internal_belehrung_pe_set_cutoff", { p_cutoff: "2026-12-01T06:00:00.000Z", p_actor: "A", p_statement: "s" }]);
-    await POST(req("op-secret", { method: "POST", body: JSON.stringify({ action: "approve_destination", category: "PERS", by: "A", statement: "s" }) }));
-    expect(rpcMock.mock.calls[2]).toEqual(["internal_belehrung_pe_approve_destination", { p_category: "PERS", p_actor: "A", p_statement: "s" }]);
+    await POST(req("op-secret", { method: "POST", body: JSON.stringify({ action: "approve_destination", kind: "pe", category: "PERS", by: "A", statement: "s" }) }));
+    expect(rpcMock.mock.calls[2]).toEqual(["internal_belehrung_pe_approve_destination", { p_kind: "pe", p_category: "PERS", p_actor: "A", p_statement: "s" }]);
+  });
+
+  test("approve_destination needs a kind of exactly pe or si (nothing reaches the database otherwise)", async () => {
+    rpcMock.mockClear();
+    for (const kind of [undefined, "", "PE", "employee", "pe "]) {
+      const res = await POST(req("op-secret", { method: "POST", body: JSON.stringify({ action: "approve_destination", kind, category: "PERS", by: "A", statement: "s" }) }));
+      expect(res.status).toBe(400);
+    }
+    expect(rpcMock).not.toHaveBeenCalled();
+    rpcMock.mockResolvedValue({ data: null, error: null });
+    await POST(req("op-secret", { method: "POST", body: JSON.stringify({ action: "approve_destination", kind: "si", category: "SI_CAT", by: "A", statement: "s" }) }));
+    expect(rpcMock.mock.calls[0][1]).toMatchObject({ p_kind: "si", p_category: "SI_CAT" });
   });
 
   test("a mismatching statement or a refused cutoff is a 422; bad input is a 400", async () => {

@@ -5,7 +5,7 @@
 //
 //   node scripts/belehrungen/pe-policy.mjs status
 //   node scripts/belehrungen/pe-policy.mjs cutoff --at 2026-12-01T06:00:00Z --by "<name>" --statement "<sentence>"
-//   node scripts/belehrungen/pe-policy.mjs destination --category <Dokumentenart-Kürzel> --by "<name>" --statement "<sentence>"
+//   node scripts/belehrungen/pe-policy.mjs destination --kind pe|si --category <Dokumentenart-Kürzel> --by "<name>" --statement "<sentence>"
 //
 // Without --statement, `cutoff` and `destination` print the exact sentence that has to be passed and write nothing.
 // Environment: BELEHRUNGEN_PE_OPERATOR_SECRET (same value as in the app), optional PE_POLICY_BASE_URL
@@ -18,6 +18,7 @@ const { positionals, values } = parseArgs({
   options: {
     at: { type: "string" },
     category: { type: "string" },
+    kind: { type: "string" },
     by: { type: "string" },
     statement: { type: "string" },
   },
@@ -39,8 +40,8 @@ function cutoffSentence(iso) {
   if (Number.isNaN(d.getTime())) fail("--at must be an ISO timestamp");
   return `Ich setze den Go-Live-Stichtag für den Belehrungsnachweis auf ${d.toISOString().replace(/\.\d{3}Z$/, "Z")}`;
 }
-const destinationSentence = (category) =>
-  `Ich genehmige die Ablage des Belehrungsnachweises in der zvoove-Dokumentenart ${category}`;
+const destinationSentence = (kind, category) =>
+  `Ich genehmige die Ablage des Belehrungsnachweises als Kontakt ${kind.toUpperCase()} in der zvoove-Dokumentenart ${category}`;
 
 async function show(response) {
   const text = await response.text();
@@ -55,7 +56,8 @@ if (command === "status") {
   const isCutoff = command === "cutoff";
   if (isCutoff && !values.at) fail("--at <ISO timestamp> is required");
   if (!isCutoff && !values.category) fail("--category is required");
-  const sentence = isCutoff ? cutoffSentence(values.at) : destinationSentence(values.category);
+  if (!isCutoff && values.kind !== "pe" && values.kind !== "si") fail("--kind must be pe or si");
+  const sentence = isCutoff ? cutoffSentence(values.at) : destinationSentence(values.kind, values.category);
   if (!values.statement) {
     console.log(`required sentence (pass it with --statement and --by <name> to record):\n${sentence}`);
     process.exit(0);
@@ -63,8 +65,8 @@ if (command === "status") {
   if (!values.by) fail("--by <name> is required");
   const body = isCutoff
     ? { action: "set_cutoff", cutoff: values.at, by: values.by, statement: values.statement }
-    : { action: "approve_destination", category: values.category, by: values.by, statement: values.statement };
+    : { action: "approve_destination", kind: values.kind, category: values.category, by: values.by, statement: values.statement };
   await show(await fetch(url, { method: "POST", headers, body: JSON.stringify(body) }));
 } else {
-  fail("usage: pe-policy.mjs status | cutoff --at <iso> ... | destination --category <code> ...");
+  fail("usage: pe-policy.mjs status | cutoff --at <iso> ... | destination --kind pe|si --category <code> ...");
 }

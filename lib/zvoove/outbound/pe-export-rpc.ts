@@ -6,7 +6,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 export type PeExportStatus = "pending" | "in_flight" | "exported" | "failed" | "reconciliation_required";
 
+/** Where the PDF goes: 'pe' (Personalunterlagen Eintritt, preferred) or 'si' (Sicherheit / Datenschutz, approved alternative). */
+export type PeDestinationKind = "pe" | "si";
+
 export type PeBlockReason =
+  | "identity_mismatch"
+  | "identity_unverified"
+  | "identity_name_match_unconfirmed"
+  | "identity_unresolvable"
   | "identity_not_matching"
   | "identity_transition_evidence_required"
   | "identity_not_recorded"
@@ -23,6 +30,7 @@ export type PeExportRow = {
   attempts: number;
   zvooveEmployeeId: string | null;
   categoryId: string | null;
+  destinationKind: PeDestinationKind | null;
   pdfSha256: string | null;
   byteSize: number | null;
   zvooveContactId: number | null;
@@ -37,6 +45,7 @@ type LedgerRow = {
   attempts: number;
   zvoove_employee_id: string | null;
   category_id: string | null;
+  destination_kind: string | null;
   pdf_sha256: string | null;
   byte_size: number | null;
   zvoove_contact_id: number | null;
@@ -44,7 +53,7 @@ type LedgerRow = {
 };
 
 const COLUMNS =
-  "id, document_id, applicant_id, status, attempts, zvoove_employee_id, category_id, pdf_sha256, byte_size, zvoove_contact_id, zvoove_contact_db_id";
+  "id, document_id, applicant_id, status, attempts, zvoove_employee_id, category_id, destination_kind, pdf_sha256, byte_size, zvoove_contact_id, zvoove_contact_db_id";
 
 function mapRow(r: LedgerRow): PeExportRow {
   return {
@@ -55,6 +64,7 @@ function mapRow(r: LedgerRow): PeExportRow {
     attempts: r.attempts,
     zvooveEmployeeId: r.zvoove_employee_id,
     categoryId: r.category_id,
+    destinationKind: r.destination_kind as PeDestinationKind | null,
     pdfSha256: r.pdf_sha256,
     byteSize: r.byte_size,
     zvooveContactId: r.zvoove_contact_id,
@@ -106,6 +116,7 @@ export async function listReconciliationPeExports(limit: number): Promise<PeExpo
 export type PePolicy = {
   cutoffAt: string | null;
   categoryId: string | null;
+  destinationKind: PeDestinationKind | null;
 };
 
 /** The effective audited policy. "error" fails closed. */
@@ -115,8 +126,12 @@ export async function getPePolicy(): Promise<PePolicy | "error"> {
     console.error("pe_export_policy_read_failed", { code: error.code ?? "UNKNOWN" });
     return "error";
   }
-  const row = (data as { cutoff_at: string | null; category_id: string | null }[] | null)?.[0];
-  return { cutoffAt: row?.cutoff_at ?? null, categoryId: row?.category_id ?? null };
+  const row = (data as { cutoff_at: string | null; category_id: string | null; destination_kind: string | null }[] | null)?.[0];
+  return {
+    cutoffAt: row?.cutoff_at ?? null,
+    categoryId: row?.category_id ?? null,
+    destinationKind: (row?.destination_kind as PeDestinationKind | null | undefined) ?? null,
+  };
 }
 
 export async function noteBlockPeExport(exportId: string, reason: PeBlockReason | null): Promise<void> {
@@ -130,6 +145,7 @@ export async function noteBlockPeExport(exportId: string, reason: PeBlockReason 
 export async function claimPeExport(input: {
   exportId: string;
   zvooveEmployeeId: string;
+  destinationKind: PeDestinationKind;
   categoryId: string;
   pdfSha256: string;
   byteSize: number;
@@ -139,6 +155,7 @@ export async function claimPeExport(input: {
   const { data, error } = await createAdminClient().rpc("internal_belehrung_pe_claim", {
     p_export_id: input.exportId,
     p_zvoove_employee_id: input.zvooveEmployeeId,
+    p_destination_kind: input.destinationKind,
     p_category_id: input.categoryId,
     p_pdf_sha256: input.pdfSha256,
     p_byte_size: input.byteSize,

@@ -21,7 +21,16 @@
 -- never re-sent automatically. A pending row that cannot be sent yet (identity not matching, person still a
 -- candidate) keeps status 'pending' and records a closed block_reason; it is re-evaluated on every run.
 --
--- Policy (audited, insert-only): the go-live cutoff and the approved destination (zvoove document category).
+-- Destination (owner decision, Package 3): the PDF goes through the documented employee file upload
+-- (POST /v1/employees/{id}/files). That endpoint has NO field to target an existing Kontakt and none to set a
+-- Kontakt type: the only classification input is DocumentCategoryId. The approved destination is therefore the
+-- pair (kind, category): kind 'pe' (Personalunterlagen Eintritt) is the preference, kind 'si' (Sicherheit /
+-- Datenschutz) the approved alternative when PE classification is not achievable. Exactly ONE destination is
+-- active at a time, chosen by the owner with an audited statement; the code never picks or switches it, and a
+-- claim snapshots (kind, category) on the row, so an uncertain upload is only ever reconciled against the
+-- destination it was sent to and never retried somewhere else.
+--
+-- Policy (audited, insert-only): the go-live cutoff and the approved destination (kind + zvoove document category).
 --   * No cutoff recorded -> nothing is enqueued. Only documents finalized AND submitted at or after the
 --     cutoff are ever enqueued: there is no automatic backfill of historical PDFs.
 --   * The cutoff can only move forward and may not lie more than one hour in the past.
@@ -36,13 +45,15 @@ create table public.belehrung_pe_policy_events (
   event_type text not null check (event_type in ('cutoff_set', 'destination_approved')),
   cutoff_at timestamptz,
   category_id text,
+  destination_kind text check (destination_kind is null or destination_kind in ('pe', 'si')),
   actor text not null check (length(btrim(actor)) > 0),
   statement text not null check (length(btrim(statement)) > 0),
   created_at timestamptz not null default now(),
   constraint belehrung_pe_policy_events_shape check (
-    (event_type = 'cutoff_set' and cutoff_at is not null and category_id is null)
+    (event_type = 'cutoff_set' and cutoff_at is not null and category_id is null and destination_kind is null)
     or (event_type = 'destination_approved' and cutoff_at is null
-        and category_id is not null and category_id ~ '^[A-Za-z0-9_-]{1,20}$')
+        and category_id is not null and category_id ~ '^[A-Za-z0-9_-]{1,20}$'
+        and destination_kind is not null)
   )
 );
 
@@ -84,11 +95,15 @@ create table public.belehrung_pe_exports (
   block_reason text
     check (block_reason is null or block_reason in (
       'identity_not_matching', 'identity_transition_evidence_required', 'identity_not_recorded',
-      'identity_unavailable', 'document_unreadable', 'file_too_large', 'employee_unresolved')),
+      'identity_unavailable', 'document_unreadable', 'file_too_large', 'employee_unresolved',
+      -- the shared verified employee resolver (live Personalnummer check against zvoove)
+      'identity_mismatch', 'identity_unverified', 'identity_name_match_unconfirmed', 'identity_unresolvable')),
   blocked_at timestamptz,
   -- Snapshot of what the latest claim sent.
   zvoove_employee_id text,
   category_id text,
+  -- The destination kind the latest claim sent to; always set together with category_id.
+  destination_kind text check (destination_kind is null or destination_kind in ('pe', 'si')),
   pdf_sha256 text check (pdf_sha256 is null or pdf_sha256 ~ '^[0-9a-f]{64}$'),
   byte_size integer check (byte_size is null or byte_size > 0),
   request_fingerprint text check (request_fingerprint is null or request_fingerprint ~ '^[0-9a-f]{64}$'),
@@ -102,6 +117,7 @@ create table public.belehrung_pe_exports (
   exported_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  constraint belehrung_pe_exports_destination_pair check ((category_id is null) = (destination_kind is null)),
   constraint belehrung_pe_exports_contact_pair check ((zvoove_contact_id is null) = (zvoove_contact_db_id is null)),
   constraint belehrung_pe_exports_exported_consistency check (
     (status = 'exported') = (zvoove_contact_id is not null and exported_at is not null)
@@ -129,20 +145,20 @@ grant select on public.belehrung_pe_exports to service_role;
 create function public.internal_belehrung_pe_policy()
 returns table (
   cutoff_at timestamptz, cutoff_set_by text, cutoff_set_at timestamptz,
-  category_id text, destination_approved_by text, destination_approved_at timestamptz
+  category_id text, destination_kind text, destination_approved_by text, destination_approved_at timestamptz
 )
 language sql
 stable
 security definer
 set search_path = ''
 as $$
-  select c.cutoff_at, c.actor, c.created_at, d.category_id, d.actor, d.created_at
+  select c.cutoff_at, c.actor, c.created_at, d.category_id, d.destination_kind, d.actor, d.created_at
     from (select 1) x
     left join lateral (
       select e.cutoff_at, e.actor, e.created_at from public.belehrung_pe_policy_events e
        where e.event_type = 'cutoff_set' order by e.created_at desc, e.id desc limit 1) c on true
     left join lateral (
-      select e.category_id, e.actor, e.created_at from public.belehrung_pe_policy_events e
+      select e.category_id, e.destination_kind, e.actor, e.created_at from public.belehrung_pe_policy_events e
        where e.event_type = 'destination_approved' order by e.created_at desc, e.id desc limit 1) d on true;
 $$;
 
@@ -192,6 +208,7 @@ $$;
 -- policy: approve the destination (zvoove document category)
 -- ---------------------------------------------------------------------
 create function public.internal_belehrung_pe_approve_destination(
+  p_kind text,
   p_category text,
   p_actor text,
   p_statement text
@@ -202,16 +219,18 @@ security definer
 set search_path = ''
 as $$
 begin
-  if p_category is null or p_category !~ '^[A-Za-z0-9_-]{1,20}$'
+  if p_kind is null or p_kind not in ('pe', 'si')
+     or p_category is null or p_category !~ '^[A-Za-z0-9_-]{1,20}$'
      or p_actor is null or length(btrim(p_actor)) = 0 or p_statement is null then
     raise exception 'invalid destination input' using errcode = 'P0004';
   end if;
-  if p_statement <> 'Ich genehmige die Ablage des Belehrungsnachweises in der zvoove-Dokumentenart ' || p_category then
+  if p_statement <> 'Ich genehmige die Ablage des Belehrungsnachweises als Kontakt ' || upper(p_kind)
+                    || ' in der zvoove-Dokumentenart ' || p_category then
     raise exception 'the approval statement does not match' using errcode = 'P0011';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(hashtext('belehrung_pe_policy'));
-  insert into public.belehrung_pe_policy_events (event_type, category_id, actor, statement)
-  values ('destination_approved', p_category, btrim(p_actor), p_statement);
+  insert into public.belehrung_pe_policy_events (event_type, category_id, destination_kind, actor, statement)
+  values ('destination_approved', p_category, p_kind, btrim(p_actor), p_statement);
 end;
 $$;
 
@@ -282,6 +301,7 @@ $$;
 create function public.internal_belehrung_pe_claim(
   p_export_id uuid,
   p_zvoove_employee_id text,
+  p_destination_kind text,
   p_category_id text,
   p_pdf_sha256 text,
   p_byte_size integer,
@@ -297,6 +317,7 @@ declare
   v_token uuid := gen_random_uuid();
 begin
   if p_zvoove_employee_id is null or p_zvoove_employee_id !~ '^[0-9]+$'
+     or p_destination_kind is null or p_destination_kind not in ('pe', 'si')
      or p_category_id is null or p_category_id !~ '^[A-Za-z0-9_-]{1,20}$'
      or p_pdf_sha256 is null or p_pdf_sha256 !~ '^[0-9a-f]{64}$'
      or p_byte_size is null or p_byte_size < 1
@@ -313,6 +334,7 @@ begin
          attempts = e.attempts + 1,
          zvoove_employee_id = p_zvoove_employee_id,
          category_id = p_category_id,
+         destination_kind = p_destination_kind,
          pdf_sha256 = p_pdf_sha256,
          byte_size = p_byte_size,
          request_fingerprint = p_request_fingerprint,
@@ -446,10 +468,10 @@ begin
     'guard_belehrung_pe_policy_event_immutable()',
     'internal_belehrung_pe_policy()',
     'internal_belehrung_pe_set_cutoff(timestamptz, text, text)',
-    'internal_belehrung_pe_approve_destination(text, text, text)',
+    'internal_belehrung_pe_approve_destination(text, text, text, text)',
     'internal_belehrung_pe_enqueue()',
     'internal_belehrung_pe_note_block(uuid, text)',
-    'internal_belehrung_pe_claim(uuid, text, text, text, integer, text, integer)',
+    'internal_belehrung_pe_claim(uuid, text, text, text, text, integer, text, integer)',
     'internal_belehrung_pe_finalize(uuid, uuid, integer, integer)',
     'internal_belehrung_pe_fail(uuid, uuid, text, text, integer, integer)',
     'internal_belehrung_pe_sweep_stale(integer)'

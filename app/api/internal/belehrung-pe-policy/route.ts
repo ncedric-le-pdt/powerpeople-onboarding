@@ -46,7 +46,7 @@ export async function POST(request: Request): Promise<Response> {
   const denied = authorized(request);
   if (denied) return denied;
 
-  let body: { action?: unknown; cutoff?: unknown; category?: unknown; by?: unknown; statement?: unknown };
+  let body: { action?: unknown; cutoff?: unknown; category?: unknown; kind?: unknown; by?: unknown; statement?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -65,7 +65,9 @@ export async function POST(request: Request): Promise<Response> {
     });
   } else if (body.action === "approve_destination") {
     if (typeof body.category !== "string") return jsonError("category is required.", 400);
+    if (body.kind !== "pe" && body.kind !== "si") return jsonError("kind must be 'pe' or 'si'.", 400);
     result = await admin.rpc("internal_belehrung_pe_approve_destination", {
+      p_kind: body.kind,
       p_category: body.category,
       p_actor: body.by,
       p_statement: body.statement,

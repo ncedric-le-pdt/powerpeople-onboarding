@@ -32,7 +32,12 @@ export function derivePeDisplayStatus(
   if (zvooveResourceType === "candidate") return "waiting_for_employee";
   if (ledgerStatus === "failed") return "failed";
   if (blockReason === "identity_transition_evidence_required") return "blocked_transition";
-  if (blockReason === "identity_not_matching" || blockReason === "identity_not_recorded" || blockReason === "identity_unavailable" || blockReason === "employee_unresolved") {
+  if (
+    blockReason === "identity_mismatch" ||
+    blockReason === "identity_unverified" ||
+    blockReason === "identity_name_match_unconfirmed" ||
+    blockReason === "identity_unresolvable" ||
+    blockReason === "identity_not_matching" || blockReason === "identity_not_recorded" || blockReason === "identity_unavailable" || blockReason === "employee_unresolved") {
     return "blocked_identity";
   }
   if (blockReason === "document_unreadable" || blockReason === "file_too_large") return "blocked_document";

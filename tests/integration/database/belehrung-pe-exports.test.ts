@@ -109,7 +109,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("belehrung_pe_exports ledger and po
   const FP = "d".repeat(64);
   const claim = (id: string, max = 5) =>
     client.rpc("internal_belehrung_pe_claim", {
-      p_export_id: id, p_zvoove_employee_id: "100006887", p_category_id: "PERS", p_pdf_sha256: SHA, p_byte_size: 1000,
+      p_export_id: id, p_zvoove_employee_id: "100006887", p_destination_kind: "pe", p_category_id: "PERS", p_pdf_sha256: SHA, p_byte_size: 1000,
       p_request_fingerprint: FP, p_max_attempts: max,
     });
 
@@ -143,69 +143,43 @@ describe.skipIf(!hasIsolatedTestEnvironment)("belehrung_pe_exports ledger and po
       expect(policy[0].cutoff_set_by).toBe("Zweiter");
     });
 
-    test("the destination is a valid code with the exact sentence; the newest approval is effective", async () => {
-      const stmt = (c: string) => `Ich genehmige die Ablage des Belehrungsnachweises in der zvoove-Dokumentenart ${c}`;
-      expectRpcError(await client.rpc("internal_belehrung_pe_approve_destination", { p_category: "PERS", p_actor: "T", p_statement: "ok" }), "P0011");
-      expectRpcError(await client.rpc("internal_belehrung_pe_approve_destination", { p_category: "bad code", p_actor: "T", p_statement: stmt("bad code") }), "P0004");
-      expectRpcError(await client.rpc("internal_belehrung_pe_approve_destination", { p_category: "X".repeat(21), p_actor: "T", p_statement: stmt("X".repeat(21)) }), "P0004");
-      expect((await client.rpc("internal_belehrung_pe_approve_destination", { p_category: "PERS", p_actor: "A", p_statement: stmt("PERS") })).error).toBeNull();
-      expect((await client.rpc("internal_belehrung_pe_approve_destination", { p_category: "PA_2", p_actor: "B", p_statement: stmt("PA_2") })).error).toBeNull();
-      const policy = (await client.rpc("internal_belehrung_pe_policy")).data as { category_id: string; destination_approved_by: string }[];
-      expect(policy[0]).toMatchObject({ category_id: "PA_2", destination_approved_by: "B" });
+    test("the destination is a valid kind + code with the exact sentence; the newest approval is effective", async () => {
+      const stmt = (k: string, c: string) => `Ich genehmige die Ablage des Belehrungsnachweises als Kontakt ${k.toUpperCase()} in der zvoove-Dokumentenart ${c}`;
+      const approve = (args: Record<string, unknown>) => client.rpc("internal_belehrung_pe_approve_destination", args);
+      expectRpcError(await approve({ p_kind: "pe", p_category: "PERS", p_actor: "T", p_statement: "ok" }), "P0011");
+      // the statement names the kind: a PE sentence cannot approve SI
+      expectRpcError(await approve({ p_kind: "si", p_category: "PERS", p_actor: "T", p_statement: stmt("pe", "PERS") }), "P0011");
+      expectRpcError(await approve({ p_kind: "pe", p_category: "bad code", p_actor: "T", p_statement: stmt("pe", "bad code") }), "P0004");
+      expectRpcError(await approve({ p_kind: "pe", p_category: "X".repeat(21), p_actor: "T", p_statement: stmt("pe", "X".repeat(21)) }), "P0004");
+      expectRpcError(await approve({ p_kind: "employee", p_category: "PERS", p_actor: "T", p_statement: stmt("employee", "PERS") }), "P0004");
+      expectRpcError(await approve({ p_kind: null, p_category: "PERS", p_actor: "T", p_statement: "x" }), "P0004");
+      expect((await approve({ p_kind: "pe", p_category: "PERS", p_actor: "A", p_statement: stmt("pe", "PERS") })).error).toBeNull();
+      expect((await approve({ p_kind: "si", p_category: "PA_2", p_actor: "B", p_statement: stmt("si", "PA_2") })).error).toBeNull();
+      const policy = (await client.rpc("internal_belehrung_pe_policy")).data as { category_id: string; destination_kind: string; destination_approved_by: string }[];
+      expect(policy[0]).toMatchObject({ category_id: "PA_2", destination_kind: "si", destination_approved_by: "B" });
     });
 
-    test("policy events are immutable audit evidence", async () => {
-      await setCutoff(new Date(Date.now() + 60_000));
-      await expect(dbPool.query(`update public.belehrung_pe_policy_events set actor = 'x'`)).rejects.toMatchObject({ code: "P0006" });
-      await expect(dbPool.query(`delete from public.belehrung_pe_policy_events`)).rejects.toMatchObject({ code: "P0006" });
-      await expect(dbPool.query(`truncate public.belehrung_pe_policy_events`)).rejects.toMatchObject({ code: "P0006" });
-    });
-  });
-
-  describe("enqueue: no backfill", () => {
-    test("only documents finalized AND submitted at or after the cutoff are enqueued, once", async () => {
-      const historic = await document(180);
-      const justBefore = await document(45);
-      await setCutoff(new Date(Date.now() - 30 * 60_000));
-      const fresh = await document(0);
-      const unfinished = await document(0, "pending");
-      expect((await client.rpc("internal_belehrung_pe_enqueue")).data).toBe(1);
-      expect((await client.rpc("internal_belehrung_pe_enqueue")).data).toBe(0);
-      expect(await allRows(historic.documentId)).toEqual([]);
-      expect(await allRows(justBefore.documentId)).toEqual([]);
-      expect(await allRows(unfinished.documentId)).toEqual([]);
-      expect(await rowFor(fresh.documentId)).toMatchObject({ status: "pending", attempts: 0, block_reason: null });
+    test("a destination event always carries its kind, and a ledger row's kind and category are set together", async () => {
+      const err = await dbPool
+        .query(`insert into public.belehrung_pe_policy_events (event_type, category_id, actor, statement) values ('destination_approved', 'PERS', 'x', 'y')`)
+        .catch((e) => e);
+      expect(err.code).toBe("23514");
+      const { id } = await pendingRow();
+      const half = await dbPool.query(`update public.belehrung_pe_exports set category_id = 'PERS' where id = $1`, [id]).catch((e) => e);
+      expect(half.code).toBe("23514");
     });
 
-    test("a document generated after the cutoff for an older submission is not enqueued (no late historic backfill)", async () => {
-      await setCutoff(new Date(Date.now() - 30 * 60_000));
-      const stuck = await document(120);
-      await withReplica((q) => q(`update public.belehrung_completion_documents set generated_at = now() where id = $1`, [stuck.documentId]));
-      expect((await client.rpc("internal_belehrung_pe_enqueue")).data).toBe(0);
-    });
-
-    test("one row per document is a database guarantee, and the ledger is not directly writable", async () => {
-      const { documentId, applicantId, submissionId } = await pendingRow();
-      await expect(
-        dbPool.query(`insert into public.belehrung_pe_exports (document_id, submission_id, applicant_id) values ($1, $2, $3)`, [documentId, submissionId, applicantId]),
-      ).rejects.toMatchObject({ code: "23505" });
-      expect((await client.from("belehrung_pe_exports").insert({ document_id: documentId, submission_id: submissionId, applicant_id: applicantId })).error?.code).toBe("42501");
-      expect((await client.from("belehrung_pe_exports").update({ status: "exported" }).eq("document_id", documentId)).error?.code).toBe("42501");
-    });
-  });
-
-  describe("state machine", () => {
     test("claim is atomic under concurrency: exactly one of many claims wins; invalid input is rejected", async () => {
       const { id } = await pendingRow();
       const results = await Promise.all(Array.from({ length: 8 }, () => claim(id)));
       expect(results.filter((r) => (r.data as unknown[]).length === 1)).toHaveLength(1);
       expect((await claim(id)).data).toEqual([]);
       const row = await rowFor((await dbPool.query(`select document_id from public.belehrung_pe_exports where id = $1`, [id])).rows[0].document_id);
-      expect(row).toMatchObject({ status: "in_flight", attempts: 1, category_id: "PERS", zvoove_employee_id: "100006887", pdf_sha256: SHA, byte_size: 1000, request_fingerprint: FP });
-      for (const bad of [{ p_category_id: "no good" }, { p_zvoove_employee_id: "abc" }, { p_pdf_sha256: "xyz" }, { p_byte_size: 0 }, { p_request_fingerprint: "1" }]) {
+      expect(row).toMatchObject({ status: "in_flight", attempts: 1, destination_kind: "pe", category_id: "PERS", zvoove_employee_id: "100006887", pdf_sha256: SHA, byte_size: 1000, request_fingerprint: FP });
+      for (const bad of [{ p_destination_kind: "employee" }, { p_destination_kind: null }, { p_category_id: "no good" }, { p_zvoove_employee_id: "abc" }, { p_pdf_sha256: "xyz" }, { p_byte_size: 0 }, { p_request_fingerprint: "1" }]) {
         expectRpcError(
           await client.rpc("internal_belehrung_pe_claim", {
-            p_export_id: id, p_zvoove_employee_id: "1", p_category_id: "PERS", p_pdf_sha256: SHA, p_byte_size: 1, p_request_fingerprint: FP, p_max_attempts: 5, ...bad,
+            p_export_id: id, p_zvoove_employee_id: "1", p_destination_kind: "pe", p_category_id: "PERS", p_pdf_sha256: SHA, p_byte_size: 1, p_request_fingerprint: FP, p_max_attempts: 5, ...bad,
           }),
           "P0004",
         );

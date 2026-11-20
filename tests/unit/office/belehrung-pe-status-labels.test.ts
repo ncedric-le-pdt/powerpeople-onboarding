@@ -14,6 +14,12 @@ describe("derivePeDisplayStatus (BEL-P9)", () => {
     expect(derivePeDisplayStatus("pending", null, "candidate")).toBe("waiting_for_employee");
     expect(derivePeDisplayStatus("failed", null, "candidate")).toBe("waiting_for_employee");
   });
+  test.each(["identity_mismatch", "identity_unverified", "identity_name_match_unconfirmed", "identity_unresolvable"])(
+    "the shared resolver's block reason %s shows as an identity block",
+    (reason) => {
+      expect(derivePeDisplayStatus("pending", reason, "employee")).toBe("blocked_identity");
+    },
+  );
   test("a pending row shows its closed block reason", () => {
     expect(derivePeDisplayStatus("pending", "identity_not_matching", "employee")).toBe("blocked_identity");
     expect(derivePeDisplayStatus("pending", "employee_unresolved", "employee")).toBe("blocked_identity");

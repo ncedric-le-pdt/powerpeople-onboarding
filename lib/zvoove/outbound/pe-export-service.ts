@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { checkCompletionIdentity, getCompletionExportRef, loadVerifiedCompletionBytes, type CompletionExportRef } from "@/lib/belehrungen/completion/export-interface";
 import type { PersonalnummerSource } from "@/lib/zvoove/personalnummer-source";
 import { getZvooveEmployeeIdentityCore } from "./full-fetch";
-import { resolveZvooveResource } from "../resource-resolver";
 import { transferTimeoutMs } from "../transfer-timeout";
 import { exportDocumentToEmployee } from "./employee-document-adapter";
 import { readAllEmployeeDocumentEntries, type EmployeeDocumentListEntry } from "./employee-document-list";
@@ -21,9 +20,10 @@ import {
   noteBlockPeExport,
   sweepStalePeExports,
   type PeBlockReason,
+  type PeDestinationKind,
   type PeExportRow,
 } from "./pe-export-rpc";
-import { getApplicantZvooveLink } from "./osh-export-rpc";
+import { resolveVerifiedEmployee } from "./verified-employee-resolver";
 
 // BEL-P9: uploads the finalized, immutable Belehrungsnachweis PDF to the employee's zvoove file store
 // (POST /temp-staffing-de/v1/employees/{id}/files, the existing employee upload adapter). Independent of the
@@ -32,8 +32,13 @@ import { getApplicantZvooveLink } from "./osh-export-rpc";
 //     go-live cutoff and an approved destination category (never defaulted, never guessed);
 //   * only documents finalized and submitted at or after the cutoff are ever enqueued: no backfill;
 //   * only a finalized document whose stored bytes equal the recorded SHA-256 and size;
-//   * only for a zvoove EMPLOYEE whose live identity matches the identity printed in the PDF; a candidate
-//     waits, an identity mismatch or an unresolved candidate-to-employee transition blocks;
+//   * only for a zvoove EMPLOYEE verified by the shared resolver (the stored Personalnummer is checked against
+//     the LIVE record, the cached type is never trusted) whose identity also matches the one printed in the
+//     PDF; a candidate waits, an identity mismatch or an unresolved candidate-to-employee transition blocks;
+//   * ONE destination, chosen by the owner and audited (kind 'pe' or 'si' + zvoove document category): the
+//     documented employee upload cannot target an existing Kontakt, so the destination is classification by
+//     category only. The claim snapshots (kind, category) on the row; an uncertain upload is reconciled
+//     against that same destination only and is never re-sent anywhere, and nothing here switches kind;
 //   * the employee's COMPLETE document list is read before any upload (all pages, fail closed); a byte-identical
 //     copy is adopted instead of uploaded again;
 //   * after the upload the file is read back and its SHA-256 compared; an uncertain outcome is reconciled
@@ -64,9 +69,21 @@ export function buildPeUploadFields(input: { categoryId: string; submittedAt: st
   };
 }
 
-export function peRequestFingerprint(input: { employeeId: string; pdfSha256: string; categoryId: string; filename: string }): string {
+export function peRequestFingerprint(input: {
+  employeeId: string;
+  pdfSha256: string;
+  destinationKind: PeDestinationKind;
+  categoryId: string;
+  filename: string;
+}): string {
   return createHash("sha256")
-    .update(JSON.stringify({ employeeId: input.employeeId, pdfSha256: input.pdfSha256, categoryId: input.categoryId, filename: input.filename }))
+    .update(JSON.stringify({
+        employeeId: input.employeeId,
+        pdfSha256: input.pdfSha256,
+        destinationKind: input.destinationKind,
+        categoryId: input.categoryId,
+        filename: input.filename,
+      }))
     .digest("hex");
 }
 
@@ -90,20 +107,6 @@ export type PeExportSummary =
     };
 
 type Summary = Extract<PeExportSummary, { enabled: true; blocked?: undefined }>;
-type EmployeeTarget = { kind: "employee"; id: string } | { kind: "deferred" } | { kind: "unavailable" };
-
-async function resolveEmployee(applicantId: string): Promise<EmployeeTarget> {
-  const link = await getApplicantZvooveLink(applicantId);
-  if (link === "error" || link === null) return { kind: "unavailable" };
-  if (link.resourceType === "employee" && link.resourceId) return { kind: "employee", id: link.resourceId };
-  if (!link.resourceId) return { kind: "deferred" };
-  // The cached type may be stale (a candidate converted to an employee): one read-only lookup.
-  const resolved = await resolveZvooveResource(link.resourceId);
-  if (!resolved.success) return { kind: "unavailable" };
-  if (resolved.resource.found && resolved.resource.resourceType === "employee") return { kind: "employee", id: resolved.resource.resourceId };
-  return { kind: "deferred" };
-}
-
 type IdentityVerdict = { ok: true } | { ok: false; reason: PeBlockReason } | { ok: false; reason: null };
 
 /**
@@ -164,7 +167,8 @@ async function findRemoteCopy(entries: EmployeeDocumentListEntry[], filename: st
   return { kind: "conflict", code: "name_collision_content_differs" };
 }
 
-async function exportOne(row: PeExportRow, categoryId: string, summary: Summary): Promise<void> {
+async function exportOne(row: PeExportRow, destination: { kind: PeDestinationKind; categoryId: string }, summary: Summary): Promise<void> {
+  const categoryId = destination.categoryId;
   const ref = await getCompletionExportRef(row.documentId);
   if (ref === null || ref === "error" || ref.status !== "finalized" || !ref.pdfSha256 || !ref.byteSize || !ref.exportFilename) {
     summary.skippedOther += 1;
@@ -176,10 +180,17 @@ async function exportOne(row: PeExportRow, categoryId: string, summary: Summary)
     return;
   }
 
-  const target = await resolveEmployee(row.applicantId);
+  const target = await resolveVerifiedEmployee(row.applicantId);
   if (target.kind === "deferred") {
     await noteBlockPeExport(row.id, null);
     summary.deferredCandidate += 1;
+    return;
+  }
+  if (target.kind === "blocked") {
+    // The live record does not prove this applicant (mismatch, unverified, name only, not found): no claim,
+    // no read of the employee's documents, no upload. The row stays pending with the closed reason.
+    await noteBlockPeExport(row.id, target.reason);
+    summary.blockedIdentity += 1;
     return;
   }
   if (target.kind === "unavailable") {
@@ -215,10 +226,11 @@ async function exportOne(row: PeExportRow, categoryId: string, summary: Summary)
   const claim = await claimPeExport({
     exportId: row.id,
     zvooveEmployeeId: target.id,
+    destinationKind: destination.kind,
     categoryId,
     pdfSha256: loaded.sha256,
     byteSize: loaded.byteSize,
-    requestFingerprint: peRequestFingerprint({ employeeId: target.id, pdfSha256: loaded.sha256, categoryId, filename }),
+    requestFingerprint: peRequestFingerprint({ employeeId: target.id, pdfSha256: loaded.sha256, destinationKind: destination.kind, categoryId, filename }),
     maxAttempts: MAX_ATTEMPTS,
   });
   if (claim === null || claim === "error") {
@@ -287,7 +299,11 @@ async function exportOne(row: PeExportRow, categoryId: string, summary: Summary)
   );
 }
 
-/** Reconciliation sweep: a reconciliation_required row resolves ONLY on exactly one byte-identical remote file. */
+/**
+ * Reconciliation sweep: a reconciliation_required row resolves ONLY on exactly one byte-identical remote file.
+ * It works from the row's own snapshot (employee, hash, file identity) and never reads the current policy, so a
+ * changed or re-approved destination can never redirect an uncertain upload anywhere else.
+ */
 async function reconcileStored(summary: Summary): Promise<void> {
   const rows = await listReconciliationPeExports(BATCH_LIMIT);
   if (rows === "error") return;
@@ -319,8 +335,8 @@ export async function runBelehrungPeExport(): Promise<PeExportSummary> {
   const policy = await getPePolicy();
   if (policy === "error") return { enabled: true, blocked: "policy_unreadable" };
   if (!policy.cutoffAt) return { enabled: true, blocked: "no_cutoff" };
-  if (!policy.categoryId || !PE_CATEGORY_PATTERN.test(policy.categoryId)) return { enabled: true, blocked: "no_destination" };
-  const categoryId = policy.categoryId;
+  if (!policy.categoryId || !PE_CATEGORY_PATTERN.test(policy.categoryId) || !policy.destinationKind) return { enabled: true, blocked: "no_destination" };
+  const destination = { kind: policy.destinationKind, categoryId: policy.categoryId };
 
   const summary: Summary = {
     enabled: true,
@@ -347,7 +363,7 @@ export async function runBelehrungPeExport(): Promise<PeExportSummary> {
   if (rows !== "error") {
     for (const row of rows) {
       if (Date.now() >= deadline) break;
-      await exportOne(row, categoryId, summary);
+      await exportOne(row, destination, summary);
     }
   }
   if (Date.now() < deadline) await reconcileStored(summary);
