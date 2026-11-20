@@ -5,13 +5,14 @@ import type { Pool } from "pg";
 import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant } from "../../helpers/applicant-fixtures";
+import { createSubmittedApplicant } from "../../helpers/receipt-fixtures";
 
 // The verified employee resolver (lib/zvoove/outbound/verified-employee-resolver.ts) depends on exactly this
 // database contract: service_role reads the applicant's link INCLUDING the stored Personalnummer through
 // zvoove_get_link_by_applicant and its provenance through a column grant, while neither is reachable by
 // anon/authenticated and the Personalnummer column is not directly selectable.
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
-const OFFICE = 100;
+const OFFICE = 910505;
 
 describe.skipIf(!hasIsolatedTestEnvironment)("verified resolver: identity link database contract", () => {
   let service: SupabaseClient;
@@ -23,21 +24,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("verified resolver: identity link d
     service = createTestServiceRoleClient();
     anon = createTestAnonClient();
     pool = createTestDatabasePool();
+    await pool.query(`insert into public.zvoove_office_branches (zvoove_office_id, branch) values ($1, 'Mannheim') on conflict do nothing`, [OFFICE]);
   });
   afterEach(async () => {
     await tracker.cleanup(service, pool);
   });
   afterAll(async () => {
+    await pool.query(`delete from public.zvoove_office_branches where zvoove_office_id = $1`, [OFFICE]);
     await pool.end();
   });
 
   async function linked(source: "candidate_id" | "external_payroll_employee_number", type: "candidate" | "employee") {
-    const { applicantId } = await createSyntheticApplicant(service);
-    tracker.track(applicantId);
+    const { applicantId } = await createSubmittedApplicant(service, tracker);
     const personalnummer = `idl-${randomUUID()}`;
     await pool.query(
       `insert into public.zvoove_links (applicant_id, personalnummer, personalnummer_source, resource_type, zvoove_resource_id, zvoove_office_id, branch)
-       select $1, $2, $3, $4, '300000009', $5, a.branch from public.applicants a where a.id = $1`,
+       values ($1, $2, $3, $4, '300000009', $5, 'Mannheim')`,
       [applicantId, personalnummer, source, type, OFFICE],
     );
     return { applicantId, personalnummer };
