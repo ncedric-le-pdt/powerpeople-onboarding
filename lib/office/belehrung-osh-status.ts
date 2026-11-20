@@ -12,8 +12,9 @@ export type OfficeOshTrainingStatus = {
 /**
  * zvoove OSH export state per training for one applicant. Call only after the page has already passed
  * the branch-scoped Belehrungen checks (getOfficeBelehrungEmployee). Empty = no submission yet.
+ * `null` = the status could not be loaded: callers must show an error state, never "nothing transferred".
  */
-export async function getOfficeBelehrungOshStatus(applicantId: string): Promise<OfficeOshTrainingStatus[]> {
+export async function getOfficeBelehrungOshStatus(applicantId: string): Promise<OfficeOshTrainingStatus[] | null> {
   const supabase = createAdminClient();
   const [exportsResult, linkResult] = await Promise.all([
     supabase
@@ -27,7 +28,7 @@ export async function getOfficeBelehrungOshStatus(applicantId: string): Promise<
     console.error("Failed to load Belehrungen OSH status", {
       code: exportsResult.error?.code ?? linkResult.error?.code ?? "UNKNOWN",
     });
-    return [];
+    return null;
   }
   const resourceType = (linkResult.data?.resource_type ?? null) as "candidate" | "employee" | null;
   // Latest submission's row per training (rows are newest first).
