@@ -89,8 +89,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
     await pool.end();
   });
 
-  /** An exported Mannheim applicant with a final Belehrungen submission and a FINALIZED completion document. */
-  async function finalizedDocument() {
+  /**
+   * An exported Mannheim applicant with a final Belehrungen submission and a FINALIZED completion document.
+   * By default the document row is seeded directly (fixture only, triggers off) so the ledger is tested without
+   * private storage; `viaService` runs the real generator (render + storage) instead, which also queues the row.
+   */
+  async function finalizedDocument(options: { viaService?: boolean } = {}) {
     const a = await createSubmittedApplicant(testClient, tracker);
     const id = a.applicantId;
     await pool.query(
@@ -128,11 +132,34 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
         [cycle, id, "Testerklärung eins\nTestbestätigung zwei", videoIds[0], setOf("sicherheit"), videoIds[1], setOf("folgebelehrung")],
       )
     ).rows[0].id as string;
-    expect((await service.generateCompletionDocument(submissionId)).status).toBe("finalized");
+    if (options.viaService) {
+      expect((await service.generateCompletionDocument(submissionId)).status).toBe("finalized");
+    } else {
+      const conn = await pool.connect();
+      try {
+        await conn.query(`set session_replication_role = replica`);
+        await conn.query(
+          `insert into public.belehrung_completion_documents
+             (submission_id, applicant_id, status, attempt_count, generator_version, storage_path, pdf_sha256, byte_size,
+              generated_at, identity_basis, rendered_personalnummer, rendered_personalnummer_source)
+           values ($1, $2, 'finalized', 1, 'int-test', $3, $4, 1000, now(), 'recorded', 'cx-fixture', 'candidate_id')`,
+          [submissionId, id, `test/${randomUUID()}.pdf`, randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "")],
+        );
+      } finally {
+        await conn.query(`reset session_replication_role`);
+        conn.release();
+      }
+      const seeded = (await pool.query(`select id from public.belehrung_completion_documents where submission_id = $1`, [submissionId])).rows[0].id as string;
+      expect(await rpcWrappers.enqueueCompletionExport(seeded)).toEqual(expect.any(String));
+    }
     const doc = (await pool.query(`select id, pdf_sha256, byte_size from public.belehrung_completion_documents where submission_id = $1`, [submissionId])).rows[0];
     return { applicantId: id, submissionId, documentId: doc.id as string, sha: doc.pdf_sha256 as string, size: doc.byte_size as number };
   }
 
+  /** The ledger functions that return void answer null data: success is "no error". */
+  const ok = (result: { error: { code?: string; message?: string } | null }) => {
+    expect(result.error, result.error?.message).toBeNull();
+  };
   const rowOf = async (documentId: string) =>
     (await pool.query(`select * from public.belehrung_completion_exports where document_id = $1`, [documentId])).rows[0];
   const rpc = async (fn: string, args: Record<string, unknown>) => testClient.rpc(fn, args);
@@ -146,7 +173,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
 
   describe("enqueue on finalization", () => {
     test("a finalized document is queued exactly once, with its recorded checksum and size", async () => {
-      const d = await finalizedDocument();
+      const d = await finalizedDocument({ viaService: true });
       const row = await rowOf(d.documentId);
       expect(row).toMatchObject({ status: "pending", attempts: 0, pdf_sha256: d.sha, byte_size: d.size, applicant_id: d.applicantId });
       // A duplicate trigger (second enqueue, regeneration attempt of a finalized document) never adds a row.
@@ -188,7 +215,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
       expect((await rpc("internal_belehrung_cexp_mark_upload_started", { p_export_id: id, p_claim_token: stranger })).error?.code).toBe("P0003");
       expect((await rpc("internal_belehrung_cexp_finalize", { p_export_id: id, p_claim_token: stranger, p_contact_id: 1, p_contact_db_id: 1, p_kontakt_id: 2 })).error?.code).toBe("P0003");
       expect((await settle(id, stranger, "failed")).error?.code).toBe("P0003");
-      expectRpcSuccess(await rpc("internal_belehrung_cexp_mark_upload_started", { p_export_id: id, p_claim_token: token }));
+      ok(await rpc("internal_belehrung_cexp_mark_upload_started", { p_export_id: id, p_claim_token: token }));
       expect((await rpc("internal_belehrung_cexp_mark_upload_started", { p_export_id: id, p_claim_token: token })).error?.code).toBe("P0003");
     });
 
@@ -196,7 +223,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
       const d = await finalizedDocument();
       const id = (await rowOf(d.documentId)).id;
       const token = (await claim(id))!;
-      expectRpcSuccess(await rpc("internal_belehrung_cexp_finalize", { p_export_id: id, p_claim_token: token, p_contact_id: 77, p_contact_db_id: 1, p_kontakt_id: 5 }));
+      ok(await rpc("internal_belehrung_cexp_finalize", { p_export_id: id, p_claim_token: token, p_contact_id: 77, p_contact_db_id: 1, p_kontakt_id: 5 }));
       expect(await rowOf(d.documentId)).toMatchObject({ status: "exported", zvoove_contact_id: 77, zvoove_contact_db_id: 1, zvoove_kontakt_id: 5, claim_token: null });
       expect((await rowOf(d.documentId)).exported_at).not.toBeNull();
       expect(await claim(id)).toBeNull();
@@ -208,13 +235,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
       const d = await finalizedDocument();
       const id = (await rowOf(d.documentId)).id;
       let token = (await claim(id))!;
-      expectRpcSuccess(await settle(id, token, "failed", "zvoove_read_failed", null, 30));
+      ok(await settle(id, token, "failed", "zvoove_read_failed", null, 30));
       expect(await claim(id)).toBeNull(); // backoff not elapsed
       await pool.query(`update public.belehrung_completion_exports set next_attempt_at = now() where id = $1`, [id]);
       token = (await claim(id))!;
       expect(token).toBeTruthy();
       expect((await rowOf(d.documentId)).attempts).toBe(2);
-      expectRpcSuccess(await settle(id, token, "pending", "link_not_ready", null, 0));
+      ok(await settle(id, token, "pending", "link_not_ready", null, 0));
       expect(await rowOf(d.documentId)).toMatchObject({ status: "pending", attempts: 1 });
       await pool.query(`update public.belehrung_completion_exports set status = 'failed', attempts = 5, next_attempt_at = now() where id = $1`, [id]);
       expect(await claim(id)).toBeNull(); // attempt bound reached: only an Office retry can reopen it
@@ -227,7 +254,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
       expect((await settle(id, token, "blocked_identity", "x", null)).error?.code).toBe("P0004");
       expect((await settle(id, token, "failed", "x", "identity_mismatch")).error?.code).toBe("P0004");
       expect((await settle(id, token, "blocked_employee", "x", "identity_mismatch")).error?.code).toBe("P0004");
-      expectRpcSuccess(await settle(id, token, "blocked_employee", "employee_converted", "employee_converted"));
+      ok(await settle(id, token, "blocked_employee", "employee_converted", "employee_converted"));
       expect(await rowOf(d.documentId)).toMatchObject({ status: "blocked_employee", block_reason: "employee_converted" });
       expect(await claim(id)).toBeNull(); // terminal: never retried automatically
     });
@@ -239,7 +266,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
       const idB = (await rowOf(b.documentId)).id;
       await claim(idA);
       const tokenB = (await claim(idB))!;
-      expectRpcSuccess(await rpc("internal_belehrung_cexp_mark_upload_started", { p_export_id: idB, p_claim_token: tokenB }));
+      ok(await rpc("internal_belehrung_cexp_mark_upload_started", { p_export_id: idB, p_claim_token: tokenB }));
       expect(expectRpcSuccess(await rpc("internal_belehrung_cexp_sweep_stale", { p_stale_minutes: 10 }))).toBe(0); // fresh claims untouched
       await pool.query(`update public.belehrung_completion_exports set claimed_at = now() - interval '20 minutes' where id = any($1::uuid[])`, [[idA, idB]]);
       expect(expectRpcSuccess(await rpc("internal_belehrung_cexp_sweep_stale", { p_stale_minutes: 10 }))).toBe(2);
@@ -302,8 +329,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungsnachweis export ledger (
         if (status === "exported") {
           await pool.query(`update public.belehrung_completion_exports set status = 'exported', block_reason = null, zvoove_contact_id = 1, zvoove_contact_db_id = 1, exported_at = now() where id = $1`, [id]);
         } else {
-          await pool.query(`update public.belehrung_completion_exports set zvoove_contact_id = null, zvoove_contact_db_id = null, exported_at = null where id = $1`, [id]);
-          await set(status, block);
+          await pool.query(
+            `update public.belehrung_completion_exports set status = $2, block_reason = $3, attempts = 5, next_attempt_at = now() + interval '1 day',
+               zvoove_contact_id = null, zvoove_contact_db_id = null, exported_at = null where id = $1`,
+            [id, status, block],
+          );
         }
         expect(await retry()).toBe("not_retryable");
         expect((await rowOf(d.documentId)).status).toBe(status);
