@@ -26,6 +26,8 @@ import { ApplicantTaxSection } from "@/components/office/applicant-tax-section";
 import { ApplicantSocialInsuranceSection } from "@/components/office/applicant-social-insurance-section";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
 import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
+import { ArchiveApplicantButton } from "@/components/office/archive-applicant-button";
+import { describeArchiveSource } from "@/lib/office/archive-labels";
 import { OperationalOutcomeControls } from "@/components/office/operational-outcome-controls";
 import { NotAttendedButton } from "@/components/office/not-attended-button";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
@@ -206,9 +208,19 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
         <ApplicantSubmissionSection detail={detail} />
         {detail.archivedAt && (
           <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-border bg-brand-bg-secondary px-4 py-3 text-sm text-brand-charcoal">
-            <span>Archiviert seit {formatGermanDateTime(detail.archivedAt)}. Alle Daten sind unverändert; es werden keine automatischen Nachrichten oder Exporte ausgelöst.</span>
+            <span>
+              Archiviert seit {formatGermanDateTime(detail.archivedAt)} ({describeArchiveSource(detail.archiveSource ?? null, detail.archiveReason ?? null)}). Alle Daten sind unverändert; es werden keine automatischen Nachrichten oder Exporte ausgelöst.
+            </span>
             <RestoreApplicantButton
               variant="detail"
+              applicantId={applicantId}
+              applicantName={formatApplicantName(detail.firstName, detail.lastName)}
+            />
+          </div>
+        )}
+        {!detail.archivedAt && (
+          <div className="flex justify-end">
+            <ArchiveApplicantButton
               applicantId={applicantId}
               applicantName={formatApplicantName(detail.firstName, detail.lastName)}
             />

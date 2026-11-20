@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { LohnKpiCards } from "@/components/lohn/lohn-kpi-cards";
+import { LohnSearchForm } from "@/components/lohn/lohn-search-form";
 import { LohnReviewRows } from "@/components/lohn/lohn-review-rows";
 import { DashboardSection } from "@/components/office/dashboard-section";
 import {
   getLohnReviewCounts,
   listLohnReviews,
   LOHN_DASHBOARD_LIST_SIZE,
+  parseLohnSearch,
 } from "@/lib/lohn/review-service";
 import { resolveLohnUser } from "@/lib/lohn/session";
 
@@ -18,16 +20,21 @@ export const metadata: Metadata = {
 // Server Component only. Counts and both lists come from branch-scoped
 // lohn_* RPCs; a failed load throws to app/lohn/error.tsx instead of
 // rendering as quiet zeros.
-export default async function LohnDashboardPage() {
+type PageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+export default async function LohnDashboardPage({ searchParams }: PageProps) {
   const user = await resolveLohnUser();
   if (!user.valid) {
     return null;
   }
 
+  const search = parseLohnSearch((await searchParams).search);
   const [counts, exported, completed] = await Promise.all([
     getLohnReviewCounts(user.userId),
-    listLohnReviews(user.userId, "exported", 1, LOHN_DASHBOARD_LIST_SIZE),
-    listLohnReviews(user.userId, "completed", 1, LOHN_DASHBOARD_LIST_SIZE),
+    listLohnReviews(user.userId, "exported", 1, LOHN_DASHBOARD_LIST_SIZE, search),
+    listLohnReviews(user.userId, "completed", 1, LOHN_DASHBOARD_LIST_SIZE, search),
   ]);
 
   return (
@@ -41,9 +48,11 @@ export default async function LohnDashboardPage() {
 
       <LohnKpiCards counts={counts} />
 
+      <LohnSearchForm basePath="/lohn" search={search} />
+
       <DashboardSection
         title="Exportiert"
-        emptyMessage="Keine Bewerber:innen zur Prüfung."
+        emptyMessage={search ? `Keine Treffer für „${search}“.` : "Keine Bewerber:innen zur Prüfung."}
         isEmpty={exported.items.length === 0}
       >
         <LohnReviewRows items={exported.items} />
@@ -51,7 +60,7 @@ export default async function LohnDashboardPage() {
 
       <DashboardSection
         title="Erledigt"
-        emptyMessage="Noch keine erledigten Bewerber:innen."
+        emptyMessage={search ? `Keine Treffer für „${search}“.` : "Noch keine erledigten Bewerber:innen."}
         isEmpty={completed.items.length === 0}
       >
         <LohnReviewRows items={completed.items} />
@@ -62,7 +71,7 @@ export default async function LohnDashboardPage() {
             ? "Bei 1 bereits erledigten Bewerber:in wurde seitdem ein weiteres Dokument exportiert."
             : `Bei ${counts.recent} bereits erledigten Bewerber:innen wurde seitdem ein weiteres Dokument exportiert.`}{" "}
           <Link href="/lohn/recent" className="font-semibold text-brand-pink underline-offset-2 hover:underline">
-            Zu „Zuletzt“
+            Zu „Aktualisiert“
           </Link>
         </Card>
       )}

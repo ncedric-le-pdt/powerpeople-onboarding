@@ -49,7 +49,12 @@ export function LohnReviewRows({ items }: LohnReviewRowsProps) {
           href={lohnApplicantHref(item.applicantId)}
           className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 outline-none transition hover:bg-brand-bg-secondary/60 focus-visible:bg-brand-bg-secondary/60 sm:px-5"
         >
-          <span className="font-medium text-brand-charcoal">{formatApplicantName(item.firstName, item.lastName)}</span>
+          <span className="flex flex-col">
+            <span className="font-medium text-brand-charcoal">{formatApplicantName(item.firstName, item.lastName)}</span>
+            {item.personalnummer ? (
+              <span className="text-xs text-brand-muted">Personalnummer: {item.personalnummer}</span>
+            ) : null}
+          </span>
           <RowMeta item={item} />
         </Link>
       ))}

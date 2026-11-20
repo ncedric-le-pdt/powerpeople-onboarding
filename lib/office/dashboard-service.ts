@@ -140,12 +140,16 @@ export async function listOfficeDashboardNewApplicants(officeBranch: Branch): Pr
   return result.items;
 }
 
-export type OfficeDocumentUpdateState = "waiting" | "submitted";
+export type OfficeDocumentUpdateState = "missing" | "waiting" | "submitted";
+
+/** Why a document is on the Aktualisierung queue. */
+export type OfficeDocumentUpdateReason = "missing" | "requested" | "rejected_by_office" | "rejected_by_lohn" | "review";
 
 export type OfficeDocumentUpdateDocument = {
   requirementId: string;
   documentType: string;
   state: OfficeDocumentUpdateState;
+  reason: OfficeDocumentUpdateReason;
   notificationFailed: boolean;
   since: string | null;
 };
@@ -157,6 +161,8 @@ export type OfficeDocumentUpdateItem = {
   needsReview: boolean;
   notificationFailed: boolean;
   lastActivityAt: string | null;
+  /** True when a zvoove export of the applicant succeeded (also true for already exported applicants). */
+  exported: boolean;
   documents: OfficeDocumentUpdateDocument[];
   /** Set only when Office manually put the applicant into In Nachreichung / Nachgereicht via the workflow card. */
   manualWorkflowStatus: Extract<OfficeWorkflowStatus, "missing_info_requested" | "supplied"> | null;
@@ -180,11 +186,13 @@ type DocumentUpdateQueueRpcRow = {
     requirement_id: string;
     document_type: string;
     state: OfficeDocumentUpdateState;
+    reason: OfficeDocumentUpdateReason;
     notification_failed: boolean;
     since: string | null;
   }[];
   workflow_status: "missing_info_requested" | "supplied" | null;
   information_responses: { request_id: string; answered_at: string }[] | null;
+  exported: boolean | null;
 };
 
 /**
@@ -214,6 +222,7 @@ export async function getOfficeDocumentUpdateQueue(officeBranch: Branch): Promis
     needsReview: row.needs_review,
     notificationFailed: row.notification_failed,
     lastActivityAt: row.last_activity_at,
+    exported: row.exported === true,
     manualWorkflowStatus: row.workflow_status,
     informationResponses: (row.information_responses ?? []).map((r) => ({
       requestId: r.request_id,
@@ -223,6 +232,7 @@ export async function getOfficeDocumentUpdateQueue(officeBranch: Branch): Promis
       requirementId: d.requirement_id,
       documentType: d.document_type,
       state: d.state,
+      reason: d.reason,
       notificationFailed: d.notification_failed,
       since: d.since,
     })),

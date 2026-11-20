@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { isAmbiguousZvooveError, type ZvooveError } from "../errors";
 import { zvoovePostJson } from "../http-client";
 import { getZvooveEmployeeOsh } from "../osh-service";
-import { resolveZvooveResource } from "../resource-resolver";
 import { toZvooveOshType, type OshType, type ZvooveEmployeeOshRecord } from "../schemas/osh";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { isBelehrungOshExportEnabled } from "./osh-export-gate";
@@ -12,19 +11,21 @@ import {
   enqueueOshExports,
   failOshExport,
   finalizeOshExport,
-  getApplicantZvooveLink,
   listClaimableOshExports,
   listReconciliationOshExports,
   sweepStaleOshExports,
   type OshExportRow,
 } from "./osh-export-rpc";
 import { getValidatedOshMapping } from "./osh-mapping";
+import { resolveVerifiedEmployee } from "./verified-employee-resolver";
 
 // BEL-P5: exports a submitted Belehrung's pass date / renewal date to the zvoove employee OSH record
 // (POST /temp-staffing-de/v1/employees/{id}/osh). Safety rules, in order of importance:
 //   * gated OFF by default (BELEHRUNGEN_OSH_EXPORT_ENABLED); with the gate off nothing runs;
 //   * only for a training with a VALIDATED mapping (belehrung_osh_mappings, empty by default);
-//   * only for a zvoove EMPLOYEE (OSH is employee-only); a still-candidate applicant waits;
+//   * only for a zvoove EMPLOYEE (OSH is employee-only) whose LIVE record proves the applicant's stored
+//     Personalnummer (verified-employee-resolver.ts); a still-candidate applicant waits, an identity that
+//     cannot be established blocks the write and is reported, never guessed;
 //   * no DELETE and no idempotency key exist, so before any POST the employee's OSH records are read and
 //     an existing identical record is adopted instead of written again;
 //   * an uncertain POST outcome is reconciled by exact match only and otherwise stays
@@ -33,6 +34,8 @@ import { getValidatedOshMapping } from "./osh-mapping";
 
 const MAX_ATTEMPTS = 5;
 const BATCH_LIMIT = 25;
+/** Rows examined per run: waiting (candidate) and blocked rows do not count against BATCH_LIMIT, so they cannot starve later employees. */
+const EXAMINE_LIMIT = 50;
 const STALE_CLAIM_MINUTES = 10;
 
 export type OshExportBody = {
@@ -79,50 +82,44 @@ export type OshExportSummary =
       failed: number;
       reconciliationRequired: number;
       deferredCandidate: number;
+      blockedIdentity: number;
       skippedNoMapping: number;
       skippedOther: number;
       reconciled: number;
     };
 
-type EmployeeTarget = { kind: "employee"; id: string } | { kind: "deferred" } | { kind: "unavailable" };
-
-async function resolveEmployee(applicantId: string): Promise<EmployeeTarget> {
-  const link = await getApplicantZvooveLink(applicantId);
-  if (link === "error" || link === null) return { kind: "unavailable" };
-  if (link.resourceType === "employee" && link.resourceId) return { kind: "employee", id: link.resourceId };
-  if (!link.resourceId) return { kind: "deferred" };
-  // The cached type may be stale (a candidate converted to an employee): one read-only lookup.
-  const resolved = await resolveZvooveResource(link.resourceId);
-  if (!resolved.success) return { kind: "unavailable" };
-  if (resolved.resource.found && resolved.resource.resourceType === "employee") {
-    return { kind: "employee", id: resolved.resource.resourceId };
-  }
-  return { kind: "deferred" };
-}
-
 function codeOf(error: ZvooveError): string {
   return error.status !== undefined ? `${error.code}_${error.status}` : error.code;
 }
 
-async function exportOne(row: OshExportRow, summary: Extract<OshExportSummary, { enabled: true }>): Promise<void> {
+async function exportOne(row: OshExportRow, summary: Extract<OshExportSummary, { enabled: true }>): Promise<boolean> {
+  // Returns true once a write attempt was started (a claim was granted); rows that merely wait or are
+  // blocked return false so they cannot use up the run's write budget (see runBelehrungOshExport).
   const mapping = await getValidatedOshMapping(row.training);
   if (mapping === null) {
     summary.skippedNoMapping += 1;
-    return;
+    return false;
   }
   if (mapping === "error") {
     summary.skippedOther += 1;
-    return;
+    return false;
   }
 
-  const target = await resolveEmployee(row.applicantId);
+  const target = await resolveVerifiedEmployee(row.applicantId);
   if (target.kind === "deferred") {
     summary.deferredCandidate += 1;
-    return;
+    return false;
+  }
+  if (target.kind === "blocked") {
+    // Identity cannot be established: no claim, no write. The row stays pending (nothing is lost) and is
+    // reported with a closed reason only.
+    console.error("osh_export_identity_blocked", { reason: target.reason });
+    summary.blockedIdentity += 1;
+    return false;
   }
   if (target.kind === "unavailable") {
     summary.skippedOther += 1;
-    return;
+    return false;
   }
 
   const body = buildOshBody(mapping.oshType, mapping.key, row.validFrom, row.validTo);
@@ -136,7 +133,7 @@ async function exportOne(row: OshExportRow, summary: Extract<OshExportSummary, {
   });
   if (claim === null || claim === "error") {
     summary.skippedOther += 1;
-    return;
+    return false;
   }
   const token = claim.claimToken;
   const fail = async (status: "failed" | "reconciliation_required", errorCode: string) => {
@@ -158,21 +155,21 @@ async function exportOne(row: OshExportRow, summary: Extract<OshExportSummary, {
   if (!before.success) {
     // Nothing was written: retryable.
     await fail("failed", `preread_${codeOf(before.error)}`);
-    return;
+    return true;
   }
   const exact = before.records.filter((r) => isExactOshMatch(r, body));
   if (exact.length === 1) {
     await finalize(exact[0].id, true);
-    return;
+    return true;
   }
   if (exact.length > 1) {
     await fail("reconciliation_required", "duplicate_remote_records");
-    return;
+    return true;
   }
   if (before.records.some((r) => sameSlot(r, body))) {
     // Same type/key/validFrom with another validTo: writing would create a conflicting record.
     await fail("reconciliation_required", "conflicting_remote_record");
-    return;
+    return true;
   }
 
   const post = await zvoovePostJson(`/temp-staffing-de/v1/employees/${target.id}/osh`, [body]);
@@ -184,12 +181,12 @@ async function exportOne(row: OshExportRow, summary: Extract<OshExportSummary, {
       // The write happened but the response does not identify it: never retried.
       await fail("reconciliation_required", "unexpected_post_response");
     }
-    return;
+    return true;
   }
   if (!isAmbiguousZvooveError(post.error)) {
     // Rejected before persisting (401/403/404/429/400/413/415/422/config): safe to retry later.
     await fail("failed", `post_${codeOf(post.error)}`);
-    return;
+    return true;
   }
 
   const reconciled = await reconcileAmbiguousWrite<ZvooveEmployeeOshRecord, number>({
@@ -207,6 +204,7 @@ async function exportOne(row: OshExportRow, summary: Extract<OshExportSummary, {
   } else {
     await fail("reconciliation_required", "ambiguous_write");
   }
+  return true;
 }
 
 /** Reconciliation sweep: a reconciliation_required row resolves ONLY on exactly one exact remote match. */
@@ -238,6 +236,7 @@ export async function runBelehrungOshExport(): Promise<OshExportSummary> {
     failed: 0,
     reconciliationRequired: 0,
     deferredCandidate: 0,
+    blockedIdentity: 0,
     skippedNoMapping: 0,
     skippedOther: 0,
     reconciled: 0,
@@ -248,10 +247,12 @@ export async function runBelehrungOshExport(): Promise<OshExportSummary> {
   const swept = await sweepStaleOshExports(STALE_CLAIM_MINUTES);
   if (swept !== "error") summary.staleSwept = swept;
 
-  const rows = await listClaimableOshExports(MAX_ATTEMPTS, BATCH_LIMIT);
+  const rows = await listClaimableOshExports(MAX_ATTEMPTS, EXAMINE_LIMIT);
   if (rows !== "error") {
+    let attempted = 0;
     for (const row of rows) {
-      await exportOne(row, summary);
+      if (attempted >= BATCH_LIMIT) break;
+      if (await exportOne(row, summary)) attempted += 1;
     }
   }
   await reconcileStored(summary);

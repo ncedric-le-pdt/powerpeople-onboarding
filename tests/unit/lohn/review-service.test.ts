@@ -72,7 +72,7 @@ describe("read functions", () => {
       error: null,
     });
     const result = await listLohnReviews(USER, "recent", 2, 5);
-    expect(rpcMock).toHaveBeenCalledWith("lohn_list_reviews", { p_lohn_user_id: USER, p_state: "recent", p_page: 2, p_page_size: 5 });
+    expect(rpcMock).toHaveBeenCalledWith("lohn_list_reviews", { p_lohn_user_id: USER, p_state: "recent", p_page: 2, p_page_size: 5, p_search: null });
     expect(result.totalCount).toBe(9);
     expect(result.items[0]).toMatchObject({ applicantId: APPLICANT, state: "recent", newDocumentCount: 2 });
   });

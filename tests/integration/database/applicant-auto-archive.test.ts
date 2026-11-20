@@ -11,8 +11,9 @@ const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
 type RunRow = { run_id: string; mode: string; evaluated: number; archived: number; skipped_in_flight: number; skipped_other: number; failed: number };
 
-// TASK3-PR4: automatic archive 10 calendar days (Europe/Berlin date) after the
-// latest successful direct zvoove export. Times are fixed in 2098 so the
+// Package 1: automatic archive after 5 FULL days (5 x 24h) without meaningful
+// Office activity, counted from the later of the latest successful direct zvoove
+// export and the last Office activity. Times are fixed in 2098 so the
 // synthetic applicants are due independently of the wall clock.
 describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () => {
   let client: SupabaseClient;
@@ -70,13 +71,27 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     )[0];
   }
 
+  // Exports in these fixtures carry historical dates. Data that is "newer than the export" would
+  // (correctly) make the export not current, so fixtures that simulate an old export also date the
+  // applicant's data before it. Triggers are bypassed for this session only (fixture backdating).
+  async function backdateData(id: string, at: string) {
+    const c = await dbPool.connect();
+    try {
+      await c.query("set session_replication_role = replica");
+      await c.query("update public.applicant_profiles set updated_at = $2 where applicant_id = $1", [id, at]);
+    } finally {
+      await c.query("reset session_replication_role").catch(() => undefined);
+      c.release();
+    }
+  }
+
   const isArchived = async (id: string) =>
     ((await dbPool.query("select 1 from public.applicant_archives where applicant_id = $1", [id])).rowCount ?? 0) > 0;
 
-  // Export completed 18 Nov 2098 23:30 Berlin (22:30Z, CET) -> eligible from 28 Nov 00:00 Berlin = 27 Nov 23:00Z.
+  // Export completed 2098-11-18T22:30Z -> eligible exactly 5 x 24h later.
   const EXPORT = "2098-11-18T22:30:00Z";
-  const BEFORE_BOUNDARY = "2098-11-27T22:59:59Z";
-  const AT_BOUNDARY = "2098-11-27T23:00:00Z";
+  const BEFORE_BOUNDARY = "2098-11-23T22:29:59Z";
+  const AT_BOUNDARY = "2098-11-23T22:30:00Z";
 
   test("is disabled by default: it only evaluates, archives nothing and records the run", async () => {
     const setting = await dbPool.query("select value from public.applicant_lifecycle_settings where key = 'auto_archive_enabled'");
@@ -93,12 +108,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     expect(logged.rows[0]).toEqual({ mode: "evaluate", archived: 0 });
   });
 
-  test("archives exactly at the 10th calendar day (Berlin date) and not a second earlier", async () => {
+  test("archives exactly after 5 full days and not a second earlier", async () => {
     await setEnabled(true);
     const id = await applicant();
     await attempt(id, "success", EXPORT);
 
-    await run("2098-11-27T12:00:00Z");
+    await run("2098-11-22T12:00:00Z");
     expect(await isArchived(id)).toBe(false);
     await run(BEFORE_BOUNDARY);
     expect(await isArchived(id)).toBe(false);
@@ -129,10 +144,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     await setEnabled(true);
     const id = await applicant();
     await attempt(id, "success", EXPORT);
-    await attempt(id, "already_current", "2098-11-23T10:00:00Z"); // due 2098-12-03
-    await run("2098-12-02T12:00:00Z");
+    await attempt(id, "already_current", "2098-11-23T10:00:00Z"); // due 2098-11-28T10:00Z
+    await run("2098-11-28T09:00:00Z");
     expect(await isArchived(id)).toBe(false);
-    await run("2098-12-03T12:00:00Z");
+    await run("2098-11-28T11:00:00Z");
     expect(await isArchived(id)).toBe(true);
   });
 
@@ -160,9 +175,300 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     expect(await isArchived(id)).toBe(true);
   });
 
-  test("a restored applicant is not archived again until 10 calendar days after the restore, then starts a new period", async () => {
+  test("a verification_failed export after an old success blocks the job until a later success resolves it", async () => {
     await setEnabled(true);
     const id = await applicant();
+    await attempt(id, "success", EXPORT);
+    await attempt(id, "verification_failed", "2098-11-19T08:00:00Z");
+    const blocked = await run(AT_BOUNDARY);
+    expect(await isArchived(id)).toBe(false);
+    expect(blocked.skipped_in_flight).toBe(1);
+    expect(blocked.archived).toBe(0);
+
+    // a later success resolves the uncertainty; the clock restarts from that export
+    await attempt(id, "success", "2098-11-24T10:00:00Z");
+    await run("2098-11-29T09:59:59Z");
+    expect(await isArchived(id)).toBe(false);
+    await run("2098-11-29T10:00:00Z");
+    expect(await isArchived(id)).toBe(true);
+  });
+
+  test("a success without a resolved_at is not a completed export: it never makes an applicant due", async () => {
+    await setEnabled(true);
+    const id = await applicant();
+    await attempt(id, "success", null);
+    const result = await run("2099-06-01T10:00:00Z");
+    expect(result.evaluated).toBe(0);
+    expect(await isArchived(id)).toBe(false);
+  });
+
+  test("an export attempt that is being created concurrently cannot be overtaken by the archive job", async () => {
+    await setEnabled(true);
+    const id = await applicant();
+    await attempt(id, "success", EXPORT);
+
+    // The exporter's uncommitted 'pending' insert holds a key-share lock on the applicant row
+    // (the foreign key), so the job's FOR UPDATE SKIP LOCKED skips the applicant instead of archiving it.
+    const exporter = await dbPool.connect();
+    try {
+      await exporter.query("begin");
+      await exporter.query(
+        "insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, created_at) values ($1, 'p-1', 'pending', now())",
+        [id],
+      );
+      const during = await run(AT_BOUNDARY);
+      expect(during.archived).toBe(0);
+      expect(during.skipped_other).toBe(1);
+      expect(await isArchived(id)).toBe(false);
+      await exporter.query("commit");
+    } catch (error) {
+      await exporter.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      exporter.release();
+    }
+
+    // Once the attempt is committed it is an in-flight export and the authoritative archive step refuses.
+    const after = await run(AT_BOUNDARY);
+    expect(after.archived).toBe(0);
+    expect(after.skipped_in_flight).toBe(1);
+    expect(await isArchived(id)).toBe(false);
+  });
+
+  test("while the archive decision is in progress an exporter cannot slip a new attempt in between check and insert", async () => {
+    const id = await applicant();
+    await attempt(id, "success", EXPORT);
+    const archiver = await dbPool.connect();
+    const exporter = await dbPool.connect();
+    try {
+      await archiver.query("begin");
+      const archived = await archiver.query("select public.internal_archive_applicant($1, 'auto_export', null, null) as r", [id]);
+      expect(archived.rows[0].r).toBe("archived");
+
+      // The attempt insert needs a key-share lock on the applicant row that the archiver holds FOR UPDATE.
+      // The short lock_timeout is the probe: a blocked insert proves the two decisions are serialized.
+      await exporter.query("begin");
+      await exporter.query("set local lock_timeout = '300ms'");
+      await expect(
+        exporter.query(
+          "insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, created_at) values ($1, 'p-1', 'pending', now())",
+          [id],
+        ),
+      ).rejects.toMatchObject({ code: "55P03" });
+      await exporter.query("rollback");
+    } finally {
+      await archiver.query("rollback").catch(() => undefined);
+      archiver.release();
+      exporter.release();
+    }
+    expect(await isArchived(id)).toBe(false);
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // Export currency: a successful export only licenses automatic archiving while it provably still
+  // represents the applicant's data. Real clock here (no fixed 2098 dates): "changed after the export"
+  // means a real later write, so the actual updated_at / attempt predicates are exercised.
+  // ---------------------------------------------------------------------------------------------
+  describe("export currency (a failed or missing newer export of changed data blocks automatic archiving)", () => {
+    const DAYS = 24 * 3600 * 1000;
+    const plus = (days: number) => new Date(Date.now() + days * DAYS).toISOString();
+
+    async function exportNow(id: string, status: string, scope = "full", resolved = status !== "pending") {
+      await dbPool.query(
+        `insert into public.applicant_zvoove_export_attempts
+           (applicant_id, personalnummer, status, scope, resolved_resource_type, resolved_zvoove_resource_id, resolved_at, created_at)
+         values ($1, 'p-1', $2, $3, 'candidate', 'z-1', case when $4::boolean then clock_timestamp() end, clock_timestamp())`,
+        [id, status, scope, resolved],
+      );
+    }
+    const changeData = (id: string) =>
+      dbPool.query("update public.applicant_profiles set first_name = first_name || 'x' where applicant_id = $1", [id]);
+    const currency = async (id: string) =>
+      (await dbPool.query("select public.internal_applicant_export_currency($1) as c", [id])).rows[0].c as string;
+    const dueNow = async (id: string, days = 6) =>
+      ((await dbPool.query("select 1 from public.internal_applicants_due_for_auto_archive($1, 5, array[$2]::uuid[])", [plus(days), id])).rowCount ?? 0) > 0;
+    const autoRpc = async (id: string) =>
+      (await dbPool.query("select public.internal_archive_applicant($1, 'auto_export', null, null) as r", [id])).rows[0].r as string;
+
+    test("success followed by a redundant failed retry, data unchanged: still allowed", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await exportNow(id, "success");
+      await exportNow(id, "failed");
+      expect(await currency(id)).toBe("current");
+      expect(await dueNow(id)).toBe(true);
+      expect((await run(plus(6))).archived).toBe(1);
+      expect(await isArchived(id)).toBe(true);
+    });
+
+    test("success, then changed applicant data, then a failed export: blocked at selection and at the archive RPC", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await exportNow(id, "success");
+      await changeData(id);
+      await exportNow(id, "failed");
+      expect(await currency(id)).toBe("stale");
+      expect(await dueNow(id)).toBe(false);
+      const result = await run(plus(6));
+      expect(result.archived).toBe(0);
+      expect(await isArchived(id)).toBe(false);
+      expect(await autoRpc(id)).toBe("export_not_current");
+      expect(await isArchived(id)).toBe(false);
+    });
+
+    test("changed data with no newer export attempt at all cannot be proven covered: blocked", async () => {
+      const id = await applicant();
+      await exportNow(id, "success");
+      await changeData(id);
+      expect(await currency(id)).toBe("stale");
+      expect(await dueNow(id)).toBe(false);
+      expect(await autoRpc(id)).toBe("export_not_current");
+    });
+
+    test("success, then changed data, then a pending updated export: blocked as in flight", async () => {
+      const id = await applicant();
+      await exportNow(id, "success");
+      await changeData(id);
+      await exportNow(id, "pending");
+      expect(await autoRpc(id)).toBe("export_in_flight");
+      expect(await isArchived(id)).toBe(false);
+    });
+
+    test("success, then changed data, then an unresolved partial export: blocked at selection and at the archive RPC", async () => {
+      const id = await applicant();
+      await exportNow(id, "success");
+      await changeData(id);
+      await exportNow(id, "partial_success");
+      expect(await dueNow(id)).toBe(false);
+      expect(await currency(id)).toBe("unprovable");
+      expect(await autoRpc(id)).toBe("export_in_flight");
+    });
+
+    test("a newer export that succeeds restarts the clock: the old success never makes the applicant immediately due", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await backdateData(id, plus(-31));
+      await attempt(id, "success", plus(-30)); // old, long overdue on its own
+      await changeData(id); // data changed after it
+      await exportNow(id, "partial_success"); // newer export, unresolved
+      expect((await run(plus(0.1))).archived).toBe(0);
+
+      await exportNow(id, "success"); // newer export completes and is verified (resolved)
+      expect(await currency(id)).toBe("current");
+      expect(await dueNow(id, 4.9)).toBe(false);
+      expect((await run(plus(4.9))).archived).toBe(0);
+      expect(await isArchived(id)).toBe(false);
+      expect(await dueNow(id, 5.1)).toBe(true);
+      expect((await run(plus(5.1))).archived).toBe(1);
+    });
+
+    test("manual reconciliation counts as Office activity, so resolving an old partial export restarts the clock", async () => {
+      const id = await applicant();
+      await backdateData(id, plus(-31));
+      await attempt(id, "success", plus(-30));
+      await exportNow(id, "partial_success");
+      const doc = await dbPool.query(
+        `insert into public.applicant_documents (applicant_id, document_type, original_filename, mime_type, file_size, storage_path, status, uploaded_at, verified_at)
+         values ($1, 'infection_protection_instruction', 'a.png', 'image/png', 10, $2, 'verified', now() - interval '40 days', now() - interval '40 days') returning id`,
+        [id, `${id}/reconcile/a.png`],
+      );
+      const attemptId = (await dbPool.query("select id from public.applicant_zvoove_export_attempts where applicant_id = $1 and status = 'partial_success'", [id])).rows[0].id;
+      const before = (await dbPool.query("select public.internal_office_last_activity($1) as t", [id])).rows[0].t as Date | null;
+      await dbPool.query(
+        `insert into public.applicant_zvoove_document_exports
+           (export_attempt_id, applicant_document_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route, status, reconciliation_resolved_at, reconciliation_note)
+         values ($1, $2, repeat('a', 64), 'candidate', '1', 'GB', 'failed', now(), 'manual')`,
+        [attemptId, doc.rows[0].id],
+      );
+      const after = (await dbPool.query("select public.internal_office_last_activity($1) as t", [id])).rows[0].t as Date;
+      try {
+        expect(after.getTime()).toBeGreaterThan((before ?? new Date(0)).getTime());
+        expect(Math.abs(after.getTime() - Date.now())).toBeLessThan(60_000);
+      } finally {
+        // document exports restrict deleting their attempts; remove the fixture rows so cleanup works
+        await dbPool.query("delete from public.applicant_zvoove_document_exports where export_attempt_id = $1", [attemptId]);
+      }
+    });
+
+    test("unknown evidence fails closed: no profile row, or only a documents-only success", async () => {
+      const noProfile = await applicant();
+      await exportNow(noProfile, "success");
+      await dbPool.query("delete from public.applicant_profiles where applicant_id = $1", [noProfile]);
+      expect(await currency(noProfile)).toBe("unprovable");
+      expect(await dueNow(noProfile)).toBe(false);
+      expect(await autoRpc(noProfile)).toBe("export_not_current");
+
+      const onlyDocuments = await applicant();
+      await exportNow(onlyDocuments, "success", "documents_only");
+      expect(await currency(onlyDocuments)).toBe("unprovable");
+      expect(await dueNow(onlyDocuments)).toBe(false);
+      expect(await autoRpc(onlyDocuments)).toBe("export_not_current");
+    });
+
+    test("a document uploaded or verified after the export is not covered until a newer export completes", async () => {
+      const id = await applicant();
+      await exportNow(id, "success");
+      expect(await currency(id)).toBe("current");
+      await dbPool.query(
+        `insert into public.applicant_documents (applicant_id, document_type, original_filename, mime_type, file_size, storage_path, status, uploaded_at)
+         values ($1, 'infection_protection_instruction', 'b.png', 'image/png', 10, $2, 'uploaded', now())`,
+        [id, `${id}/late/b.png`],
+      );
+      expect(await currency(id)).toBe("stale");
+      await exportNow(id, "success", "documents_only");
+      expect(await currency(id)).toBe("current");
+    });
+
+    test("an export completing concurrently with the archive run: the run skips, then the new export decides", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await backdateData(id, plus(-31));
+      await attempt(id, "success", plus(-30));
+      await changeData(id); // stale: the old export does not cover this change
+
+      const exporter = await dbPool.connect();
+      try {
+        await exporter.query("begin");
+        await exporter.query(
+          "insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, scope, resolved_resource_type, resolved_zvoove_resource_id, resolved_at, created_at) values ($1, 'p-1', 'success', 'full', 'candidate', 'z-1', now(), now())",
+          [id],
+        );
+        const during = await run(plus(6), 100, [id]);
+        expect(during.archived).toBe(0);
+        // the stale applicant is not even selected while the new export is uncommitted
+        expect(during.evaluated).toBe(0);
+        await exporter.query("commit");
+      } catch (error) {
+        await exporter.query("rollback").catch(() => undefined);
+        throw error;
+      } finally {
+        exporter.release();
+      }
+      expect((await run(plus(4), 100, [id])).archived).toBe(0);
+      expect((await run(plus(6), 100, [id])).archived).toBe(1);
+    });
+
+    test("the direct archive RPC enforces the rule for the automatic source only; a manual archive stays an explicit Office decision", async () => {
+      const stale = await applicant();
+      await exportNow(stale, "success");
+      await changeData(stale);
+      expect(await autoRpc(stale)).toBe("export_not_current");
+      expect(await isArchived(stale)).toBe(false);
+      const manual = expectRpcSuccess(
+        await client.rpc("office_archive_applicant", { p_applicant_id: stale, p_office_user_id: officeUserId, p_office_branch: "Mannheim", p_reason: "Test" }),
+      ) as { outcome: string }[];
+      expect(manual[0].outcome).toBe("archived");
+
+      const current = await applicant();
+      await exportNow(current, "success");
+      expect(await autoRpc(current)).toBe("archived");
+    });
+  });
+
+  test("a restored applicant is not archived again until 5 full days after the restore, then starts a new period", async () => {
+    await setEnabled(true);
+    const id = await applicant();
+    await backdateData(id, "1999-12-31T10:00:00Z");
     await attempt(id, "success", "2000-01-01T10:00:00Z"); // long overdue
     await run("2000-02-01T10:00:00Z");
     expect(await isArchived(id)).toBe(true);
@@ -174,9 +480,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
       await dbPool.query("select max(created_at) as t from public.applicant_archive_events where applicant_id = $1 and event_type = 'restored'", [id])
     ).rows[0].t as Date;
 
-    await run(new Date(restoredAt.getTime() + 5 * 24 * 3600 * 1000).toISOString()); // still inside the grace period
+    await run(new Date(restoredAt.getTime() + 4 * 24 * 3600 * 1000).toISOString()); // still inside the grace period
     expect(await isArchived(id)).toBe(false);
-    await run(new Date(restoredAt.getTime() + 11 * 24 * 3600 * 1000).toISOString());
+    await run(new Date(restoredAt.getTime() + 6 * 24 * 3600 * 1000).toISOString());
     expect(await isArchived(id)).toBe(true);
 
     const second = (await dbPool.query("select archived_at from public.applicant_archives where applicant_id = $1", [id])).rows[0].archived_at as Date;

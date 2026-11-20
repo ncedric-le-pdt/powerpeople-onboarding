@@ -113,6 +113,39 @@ export async function getApplicantZvooveLink(applicantId: string): Promise<OshLi
   return data ? { resourceType: data.resource_type as OshLink["resourceType"], resourceId: data.zvoove_resource_id } : null;
 }
 
+export type IdentityLink = {
+  personalnummer: string;
+  personalnummerSource: "external_payroll_employee_number" | "candidate_id";
+  resourceType: "candidate" | "employee";
+  resourceId: string | null;
+};
+
+/**
+ * The applicant's link INCLUDING the stored Personalnummer and its provenance, for identity verification
+ * only (the Personalnummer is never logged or returned to a browser). null = no link; "error" fails closed.
+ */
+export async function getApplicantZvooveIdentityLink(applicantId: string): Promise<IdentityLink | null | "error"> {
+  const admin = createAdminClient();
+  const [linkResult, sourceResult] = await Promise.all([
+    admin.rpc("zvoove_get_link_by_applicant", { p_applicant_id: applicantId }),
+    admin.from("zvoove_links").select("personalnummer_source").eq("applicant_id", applicantId).maybeSingle(),
+  ]);
+  if (linkResult.error || sourceResult.error) {
+    console.error("osh_export_identity_link_read_failed", { code: linkResult.error?.code ?? sourceResult.error?.code ?? "UNKNOWN" });
+    return "error";
+  }
+  const row = (linkResult.data as { personalnummer: string; resource_type: string; zvoove_resource_id: string | null }[] | null)?.[0];
+  if (!row) return null;
+  const source = sourceResult.data?.personalnummer_source;
+  if (source !== "external_payroll_employee_number" && source !== "candidate_id") return "error";
+  return {
+    personalnummer: row.personalnummer,
+    personalnummerSource: source,
+    resourceType: row.resource_type as IdentityLink["resourceType"],
+    resourceId: row.zvoove_resource_id,
+  };
+}
+
 export type ClaimedOshExport = { claimToken: string };
 
 export async function claimOshExport(input: {

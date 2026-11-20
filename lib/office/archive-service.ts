@@ -19,7 +19,12 @@ export type ArchivedApplicantItem = {
   archivedAt: string;
   archiveSource: "auto_export" | "manual";
   retentionReviewDueAt: string;
+  /** archived_waiting | due | handed_off | blocked_hold | blocked_export */
   retentionStatus: string;
+  retentionHandedOffAt: string | null;
+  archiveReason: string | null;
+  reactivationCount: number;
+  lastReactivationType: "restored" | "reactivated" | null;
 };
 
 export type ArchiveListParams = {
@@ -28,7 +33,12 @@ export type ArchiveListParams = {
   page: number;
 };
 
-export type ArchiveState = { archivedAt: string; source: "auto_export" | "manual" };
+export type ArchiveState = {
+  archivedAt: string;
+  source: "auto_export" | "manual";
+  reason: string | null;
+  retentionStatus: string;
+};
 
 const OUTCOMES: readonly string[] = ["active", "nicht_angetreten", "manuell_erledigt"];
 
@@ -66,6 +76,10 @@ type ListRow = {
     archive_source: ArchivedApplicantItem["archiveSource"];
     retention_review_due_at: string;
     retention_status: string;
+    retention_handed_off_at: string | null;
+    archive_reason: string | null;
+    reactivation_count: number;
+    last_reactivation_type: "restored" | "reactivated" | null;
   }[];
   total_count: number | string;
 };
@@ -108,6 +122,10 @@ export async function listArchivedApplicants(
       archiveSource: i.archive_source,
       retentionReviewDueAt: i.retention_review_due_at,
       retentionStatus: i.retention_status,
+      retentionHandedOffAt: i.retention_handed_off_at ?? null,
+      archiveReason: i.archive_reason ?? null,
+      reactivationCount: Number(i.reactivation_count ?? 0),
+      lastReactivationType: i.last_reactivation_type ?? null,
     })),
     totalCount: Number(row.total_count),
   };
@@ -124,8 +142,14 @@ export async function getArchiveState(applicantId: string, officeBranch: Branch)
     console.error("Failed to load archive state", { code: error.code ?? "UNKNOWN" });
     throw new Error("Failed to load archive state");
   }
-  const row = (data as { archived_at: string; archive_source: ArchiveState["source"] }[] | null)?.[0];
-  return row ? { archivedAt: row.archived_at, source: row.archive_source } : null;
+  const row = (
+    data as
+      | { archived_at: string; archive_source: ArchiveState["source"]; archive_reason: string | null; retention_status: string }[]
+      | null
+  )?.[0];
+  return row
+    ? { archivedAt: row.archived_at, source: row.archive_source, reason: row.archive_reason ?? null, retentionStatus: row.retention_status }
+    : null;
 }
 
 export type RestoreApplicantResult = "restored" | "not_archived" | "not_found";
@@ -150,6 +174,37 @@ export async function restoreApplicant(
   if (outcome !== "restored" && outcome !== "not_archived") {
     console.error("Failed to restore applicant", { code: "UNEXPECTED_RESPONSE_SHAPE" });
     throw new Error("Failed to restore applicant");
+  }
+  return outcome;
+}
+
+export type ArchiveApplicantResult = "archived" | "already_archived" | "export_in_flight" | "not_found";
+
+export const ARCHIVE_REASON_MAX_LENGTH = 500;
+
+/** Manual Archivieren. The reason is mandatory (audit); branch ownership is re-checked in the database. */
+export async function archiveApplicant(
+  applicantId: string,
+  officeUserId: string,
+  officeBranch: Branch,
+  reason: string,
+): Promise<ArchiveApplicantResult> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_archive_applicant", {
+    p_applicant_id: applicantId,
+    p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
+    p_reason: reason,
+  });
+  if (error) {
+    if (error.code === "P0002") return "not_found";
+    console.error("Failed to archive applicant", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to archive applicant");
+  }
+  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
+  if (outcome !== "archived" && outcome !== "already_archived" && outcome !== "export_in_flight") {
+    console.error("Failed to archive applicant", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to archive applicant");
   }
   return outcome;
 }

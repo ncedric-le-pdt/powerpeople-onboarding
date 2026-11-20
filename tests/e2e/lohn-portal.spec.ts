@@ -116,7 +116,7 @@ test.describe("Lohn portal", () => {
     await loginLohn(page);
     await expect(page).toHaveURL(/\/lohn$/, { timeout: 15_000 });
     await expect(page.getByRole("heading", { name: "Lohn Dashboard" })).toBeVisible();
-    for (const label of ["Exportiert", "Zuletzt", "Erledigt"]) {
+    for (const label of ["Exportiert", "Aktualisiert", "Erledigt"]) {
       await expect(page.getByRole("link", { name: new RegExp(label) }).first()).toBeVisible();
     }
 
