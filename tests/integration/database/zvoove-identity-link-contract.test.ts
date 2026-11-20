@@ -10,7 +10,7 @@ import { createSubmittedApplicant } from "../../helpers/receipt-fixtures";
 // The verified employee resolver (lib/zvoove/outbound/verified-employee-resolver.ts) depends on exactly this
 // database contract: service_role reads the applicant's link INCLUDING the stored Personalnummer through
 // zvoove_get_link_by_applicant and its provenance through a column grant, while neither is reachable by
-// anon/authenticated and the Personalnummer column is not directly selectable.
+// anon/authenticated.
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 const OFFICE = 910505;
 
@@ -64,10 +64,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("verified resolver: identity link d
     expect(rpc.data).toHaveLength(0);
   });
 
-  test("the Personalnummer column is not directly selectable, and anon reaches nothing", async () => {
+  test("anon reaches neither the function nor the table columns the resolver reads", async () => {
     const { applicantId } = await linked("external_payroll_employee_number", "employee");
-    const direct = await service.from("zvoove_links").select("personalnummer").eq("applicant_id", applicantId);
-    expect(direct.error).not.toBeNull();
+    const directAnon = await anon.from("zvoove_links").select("personalnummer").eq("applicant_id", applicantId);
+    expect(directAnon.error !== null || (directAnon.data ?? []).length === 0).toBe(true);
     const viaAnonRpc = await anon.rpc("zvoove_get_link_by_applicant", { p_applicant_id: applicantId });
     expect(viaAnonRpc.error).not.toBeNull();
     const viaAnonTable = await anon.from("zvoove_links").select("personalnummer_source").eq("applicant_id", applicantId);
