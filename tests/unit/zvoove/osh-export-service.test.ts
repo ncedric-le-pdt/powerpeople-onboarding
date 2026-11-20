@@ -298,6 +298,38 @@ describe("multi-applicant processing, progress and isolation", () => {
   });
 });
 
+describe("end to end across runs: completed as a candidate, exported after the conversion, no Office action in between", () => {
+  test("run 1 waits (candidate), run 2 (employee, cached link still 'candidate') writes once, run 3 finds nothing to do", async () => {
+    // a tiny stateful ledger standing in for the database
+    const ledger = { status: "pending" as "pending" | "exported" };
+    rpc.listClaimableOshExports.mockImplementation(async () => (ledger.status === "pending" ? [ROW] : []));
+    rpc.finalizeOshExport.mockImplementation(async () => {
+      ledger.status = "exported";
+      return true;
+    });
+    post.mockResolvedValue({ success: true, data: [11] });
+
+    resolveTarget.mockResolvedValue({ kind: "deferred" });
+    const first = await runBelehrungOshExport();
+    expect(first).toMatchObject({ deferredCandidate: 1, exported: 0, attempted: 0 });
+    expect(post).not.toHaveBeenCalled();
+    expect(ledger.status).toBe("pending");
+
+    resolveTarget.mockResolvedValue({ kind: "employee", id: "100007286", convertedFromCandidate: true });
+    const second = await runBelehrungOshExport();
+    expect(second).toMatchObject({ exported: 1, linkSynced: 1 });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith("/temp-staffing-de/v1/employees/100007286/osh", [
+      { oshType: "Safety", key: "4", validFrom: "2026-11-18", validTo: "2027-11-18" },
+    ]);
+    expect(ledger.status).toBe("exported");
+
+    const third = await runBelehrungOshExport();
+    expect(third).toMatchObject({ examined: 0, exported: 0 });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("export", () => {
   test("POSTs exactly {oshType,key,validFrom,validTo} (no notes, no files, no reminder) and records the id", async () => {
     post.mockResolvedValue({ success: true, data: [42] });
