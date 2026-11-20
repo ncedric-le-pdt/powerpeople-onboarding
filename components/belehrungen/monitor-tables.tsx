@@ -160,7 +160,7 @@ function OshProblemsTable({ items, detailBasePath }: { items: BelehrungOshProble
                   </span>
                 )}
                 <span className="block text-xs text-brand-muted">
-                  {OSH_STATUS_LABELS[row.status]}
+                  {row.reason === "blocked" ? "Nicht übertragen" : OSH_STATUS_LABELS[row.status]}
                   {row.attempts > 0 ? ` · ${row.attempts} Versuch${row.attempts === 1 ? "" : "e"}` : ""}
                 </span>
               </td>
@@ -192,11 +192,17 @@ function Section<T>({
   load,
   basePath,
   render,
-}: SectionProps<T> & { render: (result: BelehrungMonitorListResult<T>) => ReactNode }) {
+  note,
+}: SectionProps<T> & { render: (result: BelehrungMonitorListResult<T>) => ReactNode; note?: string }) {
   const empty = BELEHRUNGEN_MONITOR_EMPTY_STATES[view];
   return (
     <section aria-label={BELEHRUNGEN_MONITOR_LABELS[view]} className="flex flex-col gap-3">
       <h2 className="text-base font-semibold text-brand-charcoal">{BELEHRUNGEN_MONITOR_LABELS[view]}</h2>
+      {note && load.status === "ok" && (
+        <p className="text-sm text-brand-muted" data-testid="monitor-note">
+          {note}
+        </p>
+      )}
       {load.status === "error" ? (
         <Card className="flex flex-col gap-1 border-red-200 bg-red-50 p-4" data-testid="monitor-error">
           <p role="alert" className="text-sm font-medium text-red-700">
@@ -233,7 +239,13 @@ export function InvitationsSection(props: SectionProps<BelehrungInvitationRow>) 
 }
 
 export function WaitingSection(props: SectionProps<BelehrungWaitingRow>) {
-  return <Section {...props} render={(r) => <WaitingTable items={r.items} detailBasePath={props.detailBasePath} />} />;
+  return (
+    <Section
+      {...props}
+      note="Mitarbeiterstatus laut letzter zvoove-Synchronisierung."
+      render={(r) => <WaitingTable items={r.items} detailBasePath={props.detailBasePath} />}
+    />
+  );
 }
 
 export function OshProblemsSection(props: SectionProps<BelehrungOshProblemRow>) {

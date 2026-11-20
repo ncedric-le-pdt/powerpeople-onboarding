@@ -101,6 +101,11 @@ export const OSH_PROBLEM_LABELS: Record<BelehrungOshProblemReason, { title: stri
     action:
       "Die zvoove-Verknüpfung des Mitarbeiters wurde nach dem letzten Versuch geändert. Bitte prüfen, ob die Belehrung zum richtigen Mitarbeiter gehört; der Datensatz wird nicht ohne Prüfung an die neue Verknüpfung übertragen.",
   },
+  blocked: {
+    title: "Gesperrt",
+    action:
+      "Die Übertragung ist gesperrt, bis der Grund geklärt ist (siehe unten). Sobald die Identität in zvoove bestätigt ist, hebt das System die Sperre beim nächsten Lauf selbst auf.",
+  },
   export_failed: {
     title: "Übertragung fehlgeschlagen",
     action:

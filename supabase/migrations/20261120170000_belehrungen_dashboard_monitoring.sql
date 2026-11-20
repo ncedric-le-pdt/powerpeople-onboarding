@@ -72,7 +72,10 @@ revoke all on function public.internal_belehrung_dashboard_base(public.branch_en
 -- ---------------------------------------------------------------------
 -- waiting_reason   only for status 'pending': the person is not (yet) a zvoove employee.
 -- problem_reason   priority: reconciliation_required > mapping_missing > mapping_invalid > identity_changed >
---                  export_failed. Never for exported / in-flight records.
+--                  blocked > export_failed. 'blocked' = Package 3 holds the record back (block_reason set on a
+--                  pending/failed row); it is one row per record, so a record that is blocked AND failed is listed
+--                  once, as blocked, and block_reason is carried along on every listed row whatever its reason.
+--                  A blocked record is not 'waiting for the employee' (waiting_reason stays null). Never for exported / in-flight records.
 -- identity_mismatch  the zvoove employee id snapshotted by the last claim is no longer the employee the
 --                  applicant's link points at (the link was changed after the claim): an identity question
 --                  Office must see, whatever else blocks the record. Every applicant here has a link
@@ -110,6 +113,7 @@ as $$
     x.training, x.status, x.last_error_code, x.attempts, x.valid_from, x.valid_to,
     sub.submitted_at, b.cycle_status, x.created_at,
     case
+      when bl.br is not null and x.status in ('pending', 'failed') then null
       when x.status = 'pending' and l.resource_type = 'candidate' then 'candidate_not_converted'
       when x.status = 'pending' and l.resource_type = 'employee' and l.zvoove_resource_id is null
         then 'employee_not_resolved'
@@ -120,6 +124,7 @@ as $$
       when x.status in ('pending', 'failed') and m.approval_event_id is null then 'mapping_invalid'
       when x.status in ('pending', 'failed') and x.zvoove_employee_id is not null
            and l.zvoove_resource_id is distinct from x.zvoove_employee_id then 'identity_changed'
+      when x.status in ('pending', 'failed') and bl.br is not null then 'blocked'
       when x.status = 'failed' then 'export_failed'
     end,
     (x.status in ('pending', 'failed', 'reconciliation_required')
@@ -128,8 +133,9 @@ as $$
     -- Package 3 (20261120150000) adds belehrung_osh_exports.block_reason. It is read through the row's JSON form
     -- so this migration applies with or without that column: NULL until Package 3 is deployed, its stored
     -- value afterwards. The value only ever decorates a row that is already listed; it never selects one.
-    to_jsonb(x) ->> 'block_reason'
+    bl.br
   from public.belehrung_osh_exports x
+  cross join lateral (select to_jsonb(x) ->> 'block_reason' as br) bl
   join public.internal_belehrung_dashboard_base(p_branch) b on b.applicant_id = x.applicant_id
   join public.belehrung_submissions sub on sub.id = x.submission_id
   left join lateral (

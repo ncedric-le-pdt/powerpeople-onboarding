@@ -62,8 +62,15 @@ id is returned.
   applicant back under Exportiert. Failed, unknown and in-flight sends never change the cycle.
 - **Provider acceptance is not delivery.** "Vom E-Mail-Anbieter angenommen" means the provider accepted the
   message. Only an Office confirmation of an unknown send is shown as delivered.
-- **Package 3 `block_reason`.** The OSH-Fehler tab shows it as a German sentence once Package 3's migration
-  (`20261120150000`) is deployed. Before that the field is empty. It is read through the row's JSON form, so this
-  migration applies with or without the column. The reason only decorates a row that is already listed; a record
-  that is blocked but has no other problem reason is not added to OSH-Fehler, so counts are unchanged. Its
-  closed vocabulary is four identity codes; unknown values show a generic sentence.
+- **Package 3 `block_reason` and "Gesperrt".** A pending or failed OSH record that Package 3 holds back
+  (`belehrung_osh_exports.block_reason` set) is listed in OSH-Fehler as **Gesperrt**, separate from a plain
+  failure, with a short German sentence for each known reason. It is one row per record: a record that is blocked
+  and also failed is shown once, as Gesperrt (the block is the actionable cause). Precedence: reconciliation
+  required, no or invalid mapping, changed identity, then blocked, then failed. The block sentence is shown on
+  every listed row that carries a reason, whatever its problem reason. A blocked record is no longer "waiting
+  for the employee", so it does not count under Wartet auf Mitarbeiter; an applicant with another, unblocked
+  pending training still does. The counts use the same rule as the lists. Before Package 3's migration
+  (`20261120150000`) is deployed the field is empty and nothing is blocked; the migration reads the column through
+  the row's JSON form, so it applies with or without it. The vocabulary is four identity codes; an unknown value
+  shows a generic sentence. Raw codes are never displayed.
+- **Wartet auf Mitarbeiter** carries the hint "Mitarbeiterstatus laut letzter zvoove-Synchronisierung."

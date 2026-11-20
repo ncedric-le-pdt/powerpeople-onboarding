@@ -581,13 +581,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen dashboard & monitoring
         // The reason decorates the row; it neither adds nor removes one, and the problem reason is unchanged.
         expect(rows).toEqual([
           { training: "folgebelehrung", problem_reason: "export_failed", block_reason: null },
-          { training: "sicherheit", problem_reason: "export_failed", block_reason: "identity_unverified" },
+          // blocked wins over failed: one row, reported as blocked.
+          { training: "sicherheit", problem_reason: "blocked", block_reason: "identity_unverified" },
         ]);
         const { rows: counts } = await conn.query(
           `select count_osh_fehler from public.internal_belehrung_dashboard_summary($1::public.branch_enum)`,
           [BRANCH],
         );
-        expect(Number(counts[0].count_osh_fehler)).toBe((await summary(BRANCH)).osh_fehler);
+        // (Only the connection holding the transaction may read here: the API role would wait on its table lock.)
+        const { rows: listed } = await conn.query(
+          `select total_count from public.internal_belehrung_dashboard_list($1::public.branch_enum, 'osh_fehler', 1, 100)`,
+          [BRANCH],
+        );
+        expect(Number(counts[0].count_osh_fehler)).toBe(Number(listed[0].total_count));
       } finally {
         await conn.query("rollback");
         conn.release();
@@ -596,6 +602,91 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen dashboard & monitoring
         `select 1 from information_schema.columns where table_schema = 'public' and table_name = 'belehrung_osh_exports' and column_name = 'block_reason'`,
       );
       expect(left).toHaveLength(0);
+    });
+
+    test("a blocked export is listed once as 'blocked' (never as failed), counted, and not shown as waiting for the employee", async () => {
+      await approveMapping("sicherheit", true);
+      await approveMapping("folgebelehrung", true);
+      const countBefore = (await summary(BRANCH)).osh_fehler;
+
+      const pendingBlocked = await exportedApplicant({ resourceType: "employee", resourceId: "100006887" });
+      await submittedWithOsh(pendingBlocked.applicantId, "pending");
+      const failedBlocked = await exportedApplicant({ resourceType: "employee", resourceId: "100006888" });
+      await submittedWithOsh(failedBlocked.applicantId, "failed");
+      const candidateBlocked = await exportedApplicant({ resourceType: "candidate", resourceId: "100006889" });
+      await submittedWithOsh(candidateBlocked.applicantId, "pending");
+      const unblocked = await exportedApplicant({ resourceType: "employee", resourceId: "100006890" });
+      await submittedWithOsh(unblocked.applicantId, "pending");
+      const foreign = await exportedApplicant({ branch: OTHER_BRANCH, resourceType: "employee", resourceId: "100006891" });
+      await submittedWithOsh(foreign.applicantId, "pending");
+
+      type Row = { applicant_id: string; training: string; reason: string; block_reason: string | null; status: string };
+      const conn = await dbPool.connect();
+      try {
+        await conn.query("begin");
+        await conn.query("set local lock_timeout = '5s'");
+        await conn.query("alter table public.belehrung_osh_exports add column block_reason text");
+        await conn.query(
+          `update public.belehrung_osh_exports set block_reason = case applicant_id
+               when $1 then 'identity_unverified' when $2 then 'identity_mismatch' when $3 then 'identity_unresolvable' else 'identity_unverified' end
+           where (training = 'sicherheit' or applicant_id = $3) and applicant_id = any($4::uuid[])`,
+          [pendingBlocked.applicantId, failedBlocked.applicantId, candidateBlocked.applicantId,
+            [pendingBlocked.applicantId, failedBlocked.applicantId, candidateBlocked.applicantId, foreign.applicantId]],
+        );
+        const listed = async (branch: Branch, view: string) => {
+          const { rows } = await conn.query(
+            `select items, total_count from public.internal_belehrung_dashboard_list($1::public.branch_enum, $2, 1, 100)`,
+            [branch, view],
+          );
+          return { items: rows[0].items as Record<string, unknown>[], total: Number(rows[0].total_count) };
+        };
+        const problems = await listed(BRANCH, "osh_fehler");
+        const mine = (id: string) => (problems.items as unknown as Row[]).filter((r) => r.applicant_id === id);
+
+        // pending + blocked: one 'blocked' row (the blocked training only), with its reason; the other training is not a problem.
+        expect(mine(pendingBlocked.applicantId)).toEqual([
+          expect.objectContaining({ training: "sicherheit", reason: "blocked", block_reason: "identity_unverified", status: "pending" }),
+        ]);
+        // failed + blocked: still ONE row for the record, reported as blocked; the unblocked failed training stays export_failed.
+        expect(
+          mine(failedBlocked.applicantId).map((r) => [r.training, r.reason, r.block_reason]).sort(),
+        ).toEqual([
+          ["folgebelehrung", "export_failed", null],
+          ["sicherheit", "blocked", "identity_mismatch"],
+        ]);
+        // every record of a blocked candidate is a block, and the applicant is no longer "waiting for the employee".
+        expect(mine(candidateBlocked.applicantId).map((r) => [r.training, r.reason, r.block_reason]).sort()).toEqual([
+          ["folgebelehrung", "blocked", "identity_unresolvable"],
+          ["sicherheit", "blocked", "identity_unresolvable"],
+        ]);
+        const waiting = await listed(BRANCH, "wartet_auf_mitarbeiter");
+        expect(waiting.items.map((i) => i.applicant_id)).not.toContain(candidateBlocked.applicantId);
+        // nothing blocked, nothing failed: not listed at all.
+        expect(mine(unblocked.applicantId)).toHaveLength(0);
+
+        // no duplicates, and the count is exactly the number of listed rows.
+        const keys = (problems.items as unknown as Row[]).map((r) => `${r.applicant_id}/${r.training}`);
+        expect(new Set(keys).size).toBe(keys.length);
+        const { rows: counts } = await conn.query(
+          `select count_osh_fehler, count_wartet_auf_mitarbeiter from public.internal_belehrung_dashboard_summary($1::public.branch_enum)`,
+          [BRANCH],
+        );
+        expect(Number(counts[0].count_osh_fehler)).toBe(problems.total);
+        // pending-blocked 1 + failed-blocked 2 (blocked + the other training failed) + candidate-blocked 2.
+        expect(problems.total).toBe(countBefore + 5);
+        expect(Number(counts[0].count_wartet_auf_mitarbeiter)).toBe(waiting.total);
+
+        // branch isolation: the other branch sees only its own blocked row, never this branch's.
+        const other = await listed(OTHER_BRANCH, "osh_fehler");
+        const otherIds = (other.items as unknown as Row[]).map((r) => r.applicant_id);
+        expect(otherIds).toContain(foreign.applicantId);
+        expect(otherIds).not.toContain(pendingBlocked.applicantId);
+        expect(otherIds).not.toContain(failedBlocked.applicantId);
+        expect(otherIds).not.toContain(candidateBlocked.applicantId);
+      } finally {
+        await conn.query("rollback");
+        conn.release();
+      }
     });
 
     test("identity-related: a link changed after the last claim is flagged, whatever the status", async () => {

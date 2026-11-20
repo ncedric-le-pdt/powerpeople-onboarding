@@ -107,3 +107,11 @@ describe("Package 3 block reasons", () => {
     expect(isIdentityRelated({ ...base, blockReason: null })).toBe(false);
   });
 });
+
+describe("Gesperrt", () => {
+  test("has its own title, distinct from a failure, and mentions neither a code nor a retry button", () => {
+    expect(OSH_PROBLEM_LABELS.blocked.title).toBe("Gesperrt");
+    expect(OSH_PROBLEM_LABELS.blocked.title).not.toBe(OSH_PROBLEM_LABELS.export_failed.title);
+    expect(OSH_PROBLEM_LABELS.blocked.action).not.toMatch(/identity_|_code/);
+  });
+});

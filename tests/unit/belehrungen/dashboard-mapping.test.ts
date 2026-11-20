@@ -117,6 +117,11 @@ describe("mapOshProblemList", () => {
     expect(row({ block_reason: "future_reason" }).blockReason).toBe("future_reason");
   });
 
+  test("accepts the 'blocked' reason", () => {
+    const rows = mapOshProblemList([{ items: [{ ...item, reason: "blocked", block_reason: "identity_mismatch" }], total_count: 1 }], 1);
+    expect(rows.items[0]).toMatchObject({ reason: "blocked", blockReason: "identity_mismatch" });
+  });
+
   test.each([
     ["reason", { reason: "identity_link_missing" }],
     ["status", { status: "done" }],

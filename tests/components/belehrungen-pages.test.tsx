@@ -401,6 +401,60 @@ describe("Belehrungen monitoring tabs (Office)", () => {
     expect(within(section).queryByText(/erneut senden|Retry|Wiederholen/i)).not.toBeInTheDocument();
   });
 
+  test("OSH-Fehler: a blocked record is 'Gesperrt', separate from 'Übertragung fehlgeschlagen', with its German reason and no raw code", async () => {
+    const base = {
+      applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+      training: "sicherheit" as const, attempts: 2, identityMismatch: false, completedAt: null,
+      validFrom: "2026-11-18", validTo: "2027-11-18",
+    };
+    oshProblemsMock.mockResolvedValue(
+      ok([
+        { ...base, exportId: "g1", status: "pending", reason: "blocked", errorCode: null, blockReason: "identity_name_match_unconfirmed" },
+        { ...base, exportId: "g2", status: "failed", reason: "blocked", errorCode: "post_http_404", blockReason: "identity_unresolvable" },
+        { ...base, exportId: "g3", status: "failed", reason: "export_failed", errorCode: "post_http_500", blockReason: null },
+        { ...base, exportId: "g4", status: "pending", reason: "blocked", errorCode: null, blockReason: "a_future_reason" },
+      ]),
+    );
+    await renderList({ view: "osh_fehler" });
+
+    const rows = screen.getAllByTestId("monitor-row");
+    expect(rows).toHaveLength(4);
+    expect(rows.map((r) => r.getAttribute("data-reason"))).toEqual(["blocked", "blocked", "export_failed", "blocked"]);
+    expect(within(rows[0]).getByText("Gesperrt")).toBeInTheDocument();
+    expect(within(rows[0]).getByTestId("osh-block-reason")).toHaveTextContent(/Nur der Name stimmt überein/);
+    expect(within(rows[0]).getByText("Identität")).toBeInTheDocument();
+    // blocked AND failed: shown once, as Gesperrt, never also as failed.
+    expect(within(rows[1]).getByText("Gesperrt")).toBeInTheDocument();
+    expect(within(rows[1]).queryByText("Übertragung fehlgeschlagen")).toBeNull();
+    expect(within(rows[1]).queryByText("Fehlgeschlagen")).toBeNull();
+    expect(within(rows[1]).getByTestId("osh-block-reason")).toHaveTextContent(/nicht gefunden/);
+    // a plain failure keeps its own wording and has no block sentence.
+    expect(within(rows[2]).getByText("Übertragung fehlgeschlagen")).toBeInTheDocument();
+    expect(within(rows[2]).queryByText("Gesperrt")).toBeNull();
+    expect(within(rows[2]).queryByTestId("osh-block-reason")).toBeNull();
+    // an unknown block reason still reads as a block, with the safe fallback.
+    expect(within(rows[3]).getByText("Gesperrt")).toBeInTheDocument();
+    expect(within(rows[3]).getByTestId("osh-block-reason")).toHaveTextContent(/Der Grund ist hier nicht bekannt/);
+    const text = screen.getByRole("region", { name: "OSH-Fehler" }).textContent ?? "";
+    for (const raw of ["identity_name_match_unconfirmed", "identity_unresolvable", "a_future_reason", "post_http_404", "post_http_500"]) {
+      expect(text).not.toContain(raw);
+    }
+  });
+
+  test("Wartet auf Mitarbeiter: states that the employee status is the last synchronised one", async () => {
+    waitingMock.mockResolvedValue(
+      ok([
+        {
+          applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+          completedAt: "2026-11-19T09:00:00Z", reason: "candidate_not_converted",
+          trainings: [{ training: "sicherheit", status: "pending", validFrom: "2026-11-18", validTo: "2027-11-18" }],
+        },
+      ]),
+    );
+    await renderList({ view: "wartet_auf_mitarbeiter" });
+    expect(screen.getByTestId("monitor-note")).toHaveTextContent("Mitarbeiterstatus laut letzter zvoove-Synchronisierung.");
+  });
+
   test("OSH-Fehler: a Package 3 block reason is a German sentence; unknown reasons fall back; raw codes never show", async () => {
     const base = {
       applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",

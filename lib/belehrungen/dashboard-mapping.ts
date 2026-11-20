@@ -155,7 +155,7 @@ export function mapOshProblemList(data: unknown, page: number, pageSize: number 
     training: oneOf(item.training, TRAININGS),
     status: oneOf(item.status, OSH_STATUSES),
     reason: oneOf<BelehrungOshProblemReason>(item.reason, [
-      "reconciliation_required", "mapping_missing", "mapping_invalid", "identity_changed", "export_failed",
+      "reconciliation_required", "mapping_missing", "mapping_invalid", "identity_changed", "blocked", "export_failed",
     ]),
     errorCode: strOrNull(item.error_code),
     attempts: toCount(item.attempts),

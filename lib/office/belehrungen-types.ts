@@ -207,6 +207,7 @@ export type BelehrungOshProblemReason =
   | "identity_changed"
   | "mapping_missing"
   | "mapping_invalid"
+  | "blocked"
   | "export_failed";
 
 /** One row of the OSH-Fehler tab: one OSH export record that needs attention. Read-only. */
