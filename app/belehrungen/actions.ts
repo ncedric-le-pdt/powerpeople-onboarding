@@ -106,26 +106,13 @@ export async function submitBelehrungenAction(confirmed: boolean): Promise<Actio
         // ZVOOVE_COMPLETION_EXPORT_ENABLED is off; the applicant's result never depends on it, and the
         // durable export job picks up anything this run does not finish.
         await runCompletionExportJob({ limit: 3, budgetMs: 170_000 }).catch(() => undefined);
+        // The OSH dates of the new submission follow in the same background task: one small, bounded,
+        // claim-fenced run over the durable ledger (the job queues the row itself). Anything it does not finish
+        // (zvoove down, person still a candidate) is picked up by the five-minute OSH timer.
+        await runBelehrungOshExport({ attemptLimit: 5, examineLimit: 10, budgetMs: 30_000 }).catch(() => undefined);
       });
     } catch {
       console.error("belehrung_completion_not_scheduled");
-    }
-  }
-  // The OSH export of the new submission starts right away, also after the response. It reads the durable ledger
-  // (queued by the same job), never decides anything the scheduled run would not, and is bounded and claim-fenced,
-  // so it cannot duplicate a write. If it fails, is skipped, or the person is still a candidate, the five-minute
-  // timer picks the record up. The completion never depends on zvoove.
-  if (result.ok && !result.data.alreadySubmitted) {
-    try {
-      after(async () => {
-        try {
-          await runBelehrungOshExport({ attemptLimit: 5, examineLimit: 10, budgetMs: 30_000 });
-        } catch {
-          console.error("belehrung_osh_immediate_run_failed");
-        }
-      });
-    } catch {
-      console.error("belehrung_osh_not_scheduled");
     }
   }
   return result;
