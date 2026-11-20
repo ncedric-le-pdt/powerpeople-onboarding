@@ -8,6 +8,8 @@ import { getBelehrungInvitationState } from "@/lib/office/belehrung-invitation-s
 import { CompletionDocumentCard } from "@/components/belehrungen/completion-document-card";
 import { CompletionRetryButton } from "@/components/belehrungen/completion-retry-button";
 import { getOfficeCompletionDocument } from "@/lib/belehrungen/completion/service";
+import { BelehrungenCompletionExportStatus } from "@/components/office/belehrungen-completion-export-status";
+import { getOfficeCompletionExport } from "@/lib/zvoove/outbound/completion-export-rpc";
 import { BelehrungenOshStatus } from "@/components/office/belehrungen-osh-status";
 import { getOfficeBelehrungOshStatus } from "@/lib/office/belehrung-osh-status";
 import { BelehrungenProgressCard } from "@/components/office/belehrungen-progress-card";
@@ -52,6 +54,7 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
 
   const progress = await getOfficeBelehrungProgress(applicantId, session.branch);
   const completion = await getOfficeCompletionDocument(applicantId, session.branch);
+  const completionExport = await getOfficeCompletionExport(applicantId, session.branch);
 
   const oshStatus = await getOfficeBelehrungOshStatus(applicantId);
 
@@ -101,6 +104,12 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
             href={`/office/belehrungen/${applicantId}/completion`}
             retry={<CompletionRetryButton applicantId={applicantId} />}
           />
+        </Card>
+      )}
+
+      {completionExport && (
+        <Card>
+          <BelehrungenCompletionExportStatus applicantId={applicantId} view={completionExport} />
         </Card>
       )}
 
