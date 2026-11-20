@@ -13,7 +13,6 @@ const rpc = {
   sweepStaleOshExports: vi.fn(),
   listClaimableOshExports: vi.fn(),
   listReconciliationOshExports: vi.fn(),
-  getApplicantZvooveLink: vi.fn(),
   claimOshExport: vi.fn(),
   finalizeOshExport: vi.fn(),
   failOshExport: vi.fn(),
@@ -23,7 +22,6 @@ vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({
   sweepStaleOshExports: (...a: unknown[]) => rpc.sweepStaleOshExports(...a),
   listClaimableOshExports: (...a: unknown[]) => rpc.listClaimableOshExports(...a),
   listReconciliationOshExports: (...a: unknown[]) => rpc.listReconciliationOshExports(...a),
-  getApplicantZvooveLink: (...a: unknown[]) => rpc.getApplicantZvooveLink(...a),
   claimOshExport: (...a: unknown[]) => rpc.claimOshExport(...a),
   finalizeOshExport: (...a: unknown[]) => rpc.finalizeOshExport(...a),
   failOshExport: (...a: unknown[]) => rpc.failOshExport(...a),
@@ -35,8 +33,8 @@ vi.mock("@/lib/zvoove/outbound/osh-mapping", () => ({ getValidatedOshMapping: (.
 const getOsh = vi.fn();
 vi.mock("@/lib/zvoove/osh-service", () => ({ getZvooveEmployeeOsh: (...a: unknown[]) => getOsh(...a) }));
 
-const resolveResource = vi.fn();
-vi.mock("@/lib/zvoove/resource-resolver", () => ({ resolveZvooveResource: (...a: unknown[]) => resolveResource(...a) }));
+const resolveTarget = vi.fn();
+vi.mock("@/lib/zvoove/outbound/verified-employee-resolver", () => ({ resolveVerifiedEmployee: (...a: unknown[]) => resolveTarget(...a) }));
 
 const post = vi.fn();
 vi.mock("@/lib/zvoove/http-client", () => ({ zvoovePostJson: (...a: unknown[]) => post(...a) }));
@@ -66,12 +64,12 @@ const EXACT = { oshType: "Safety", id: 99, key: "4", validFrom: "2026-11-18", va
 beforeEach(() => {
   vi.stubEnv("BELEHRUNGEN_OSH_EXPORT_ENABLED", "true");
   Object.values(rpc).forEach((m) => m.mockReset());
-  [getMapping, getOsh, resolveResource, post, reconcileMock].forEach((m) => m.mockReset());
+  [getMapping, getOsh, resolveTarget, post, reconcileMock].forEach((m) => m.mockReset());
   rpc.enqueueOshExports.mockResolvedValue(1);
   rpc.sweepStaleOshExports.mockResolvedValue(0);
   rpc.listClaimableOshExports.mockResolvedValue([ROW]);
   rpc.listReconciliationOshExports.mockResolvedValue([]);
-  rpc.getApplicantZvooveLink.mockResolvedValue({ resourceType: "employee", resourceId: "100006887" });
+  resolveTarget.mockResolvedValue({ kind: "employee", id: "100006887" });
   rpc.claimOshExport.mockResolvedValue({ claimToken: "tok" });
   rpc.finalizeOshExport.mockResolvedValue(true);
   rpc.failOshExport.mockResolvedValue(true);
@@ -103,22 +101,60 @@ describe("refusals before any claim or write", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  test("still a candidate in zvoove -> deferred, no claim, no write", async () => {
-    rpc.getApplicantZvooveLink.mockResolvedValue({ resourceType: "candidate", resourceId: "55" });
-    resolveResource.mockResolvedValue({ success: true, resource: { found: true, resourceType: "candidate", resourceId: "55" } });
+  test("verified but still a candidate -> deferred, no claim, no write", async () => {
+    resolveTarget.mockResolvedValue({ kind: "deferred" });
     const s = await runBelehrungOshExport();
     expect(s).toMatchObject({ deferredCandidate: 1 });
     expect(rpc.claimOshExport).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
   });
 
-  test("a cached candidate that has since become an employee is exported to the resolved id", async () => {
-    rpc.getApplicantZvooveLink.mockResolvedValue({ resourceType: "candidate", resourceId: "55" });
-    resolveResource.mockResolvedValue({ success: true, resource: { found: true, resourceType: "employee", resourceId: "55" } });
+  test("a candidate that has since become a VERIFIED employee is exported to the resolved id", async () => {
+    resolveTarget.mockResolvedValue({ kind: "employee", id: "55" });
     post.mockResolvedValue({ success: true, data: [7] });
     const s = await runBelehrungOshExport();
     expect(s).toMatchObject({ exported: 1 });
     expect(post.mock.calls[0][0]).toBe("/temp-staffing-de/v1/employees/55/osh");
+  });
+
+  test.each(["identity_mismatch", "identity_unverified", "identity_name_match_unconfirmed", "identity_unresolvable"])(
+    "identity %s blocks: no claim, no zvoove OSH read, no write, row stays pending",
+    async (reason) => {
+      resolveTarget.mockResolvedValue({ kind: "blocked", reason });
+      const s = await runBelehrungOshExport();
+      expect(s).toMatchObject({ blockedIdentity: 1, exported: 0, skippedOther: 0 });
+      expect(rpc.claimOshExport).not.toHaveBeenCalled();
+      expect(getOsh).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+      expect(rpc.failOshExport).not.toHaveBeenCalled();
+    },
+  );
+
+  test("an unavailable identity (no link / read failure) is retried later: no claim, no write", async () => {
+    resolveTarget.mockResolvedValue({ kind: "unavailable" });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ skippedOther: 1, exported: 0 });
+    expect(rpc.claimOshExport).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  test("waiting and blocked rows do not starve later employees", async () => {
+    const waiting = Array.from({ length: 30 }, (_, i) => ({ ...ROW, id: `w-${i}`, applicantId: `cand-${i}` }));
+    const ready = { ...ROW, id: "ready", applicantId: "emp-1" };
+    rpc.listClaimableOshExports.mockResolvedValue([...waiting, ready]);
+    resolveTarget.mockImplementation(async (id: string) => (id === "emp-1" ? { kind: "employee", id: "77" } : { kind: "deferred" }));
+    post.mockResolvedValue({ success: true, data: [5] });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ deferredCandidate: 30, exported: 1 });
+  });
+
+  test("the write budget still caps real attempts per run", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ ...ROW, id: `r-${i}`, applicantId: `emp-${i}` }));
+    rpc.listClaimableOshExports.mockResolvedValue(many);
+    post.mockResolvedValue({ success: true, data: [5] });
+    const s = await runBelehrungOshExport();
+    expect(rpc.claimOshExport).toHaveBeenCalledTimes(25);
+    expect(s).toMatchObject({ exported: 25 });
   });
 });
 
