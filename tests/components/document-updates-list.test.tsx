@@ -25,18 +25,19 @@ const ITEM: OfficeDocumentUpdateItem = {
   needsReview: true,
   notificationFailed: false,
   lastActivityAt: "2026-10-01T10:00:00Z",
+  exported: false,
   manualWorkflowStatus: null,
   informationResponses: [],
   documents: [
-    { requirementId: "req-work", documentType: "work_permit", state: "submitted", notificationFailed: false, since: "2026-10-01T10:00:00Z" },
-    { requirementId: "req-school", documentType: "school_certificate", state: "waiting", notificationFailed: true, since: "2026-09-30T10:00:00Z" },
+    { requirementId: "req-work", documentType: "work_permit", state: "submitted", reason: "review", notificationFailed: false, since: "2026-10-01T10:00:00Z" },
+    { requirementId: "req-school", documentType: "school_certificate", state: "waiting", reason: "rejected_by_lohn", notificationFailed: true, since: "2026-09-30T10:00:00Z" },
   ],
 };
 
 describe("DocumentUpdatesList", () => {
   test("shows the empty state", () => {
     render(<DocumentUpdatesList items={[]} />);
-    expect(screen.getByText("Aktuell keine Dokumente in Nachreichung.")).toBeInTheDocument();
+    expect(screen.getByText("Aktuell fehlen keine Dokumente und es gibt keine offenen Nachreichungen.")).toBeInTheDocument();
   });
 
   test("one row per applicant summarizing every document with its state", () => {
@@ -175,3 +176,26 @@ describe("DocumentUpdatesList", () => {
   });
 });
 
+
+describe("DocumentUpdatesList reasons", () => {
+  test("spells out why each document is on the queue and flags exported applicants", () => {
+    render(
+      <DocumentUpdatesList
+        items={[
+          {
+            ...ITEM,
+            exported: true,
+            documents: [
+              { requirementId: "r1", documentType: "work_permit", state: "missing", reason: "missing", notificationFailed: false, since: null },
+              { requirementId: "r2", documentType: "school_certificate", state: "waiting", reason: "rejected_by_lohn", notificationFailed: false, since: null },
+            ],
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText("Exportiert")).toBeInTheDocument();
+    expect(screen.getByText("Fehlt")).toBeInTheDocument();
+    expect(screen.getByText("Noch nicht hochgeladen")).toBeInTheDocument();
+    expect(screen.getByText("Von Lohn abgelehnt, Ersatz fehlt")).toBeInTheDocument();
+  });
+});

@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { DocumentCompleteButton } from "@/components/office/document-complete-button";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime, OFFICE_WORKFLOW_STATUS_LABELS } from "@/lib/office/applicant-labels";
-import type { OfficeDocumentUpdateItem, OfficeDocumentUpdateState } from "@/lib/office/dashboard-service";
+import type { OfficeDocumentUpdateItem, OfficeDocumentUpdateReason, OfficeDocumentUpdateState } from "@/lib/office/dashboard-service";
 import { DOCUMENT_REQUIREMENT_DEFINITIONS } from "@/lib/onboarding/document-requirements";
 import { informationRequestAnchorId } from "@/lib/office/information-request-labels";
 
@@ -15,11 +15,22 @@ type DocumentUpdatesListProps = {
 };
 
 const STATE_LABELS: Record<OfficeDocumentUpdateState, string> = {
+  missing: "Fehlt",
   waiting: "Nachreichung offen",
   submitted: "Nachgereicht",
 };
 
+// Why the document is on the queue; shown next to the state so Office sees what to do.
+const REASON_LABELS: Record<OfficeDocumentUpdateReason, string> = {
+  missing: "Noch nicht hochgeladen",
+  requested: "Nachreichung angefordert, noch nicht eingegangen",
+  rejected_by_office: "Von Office abgelehnt, Ersatz fehlt",
+  rejected_by_lohn: "Von Lohn abgelehnt, Ersatz fehlt",
+  review: "Neu hochgeladen, Prüfung offen",
+};
+
 const STATE_STYLES: Record<OfficeDocumentUpdateState, string> = {
+  missing: "bg-red-100 text-red-800",
   waiting: "bg-orange-100 text-orange-800",
   submitted: "bg-purple-100 text-purple-800",
 };
@@ -30,10 +41,11 @@ function documentLabel(documentType: string): string {
 
 /**
  * The Aktualisierung work queue (page /office/updates) — one row per
- * applicant with documents in Nachreichung, regardless of their workflow
- * status (an exported applicant appears too). Per document: "Nachreichung
- * offen" (waiting for the applicant) or "Nachgereicht" (replacement
- * uploaded, Office must review); a failed notification email is flagged so
+ * applicant with an actionable document issue, regardless of their workflow
+ * status (an exported applicant appears too). Per document: "Fehlt" (a
+ * required document never uploaded), "Nachreichung offen" (requested or
+ * rejected by Office/Lohn, replacement not received) or "Nachgereicht" (new
+ * upload, Office must review), with the reason spelled out; a failed notification email is flagged so
  * Office can retry it on the detail page. An applicant's answer to an Office
  * information request ("Antwort auf Informationsanfrage") is listed in the same
  * row until Office resolves the request; it links straight to that request on
@@ -45,7 +57,7 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
     return (
       <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
         <h2 className="text-base font-semibold text-brand-charcoal">Keine Aktualisierungen</h2>
-        <p className="max-w-sm text-sm text-brand-muted">Aktuell keine Dokumente in Nachreichung.</p>
+        <p className="max-w-sm text-sm text-brand-muted">Aktuell fehlen keine Dokumente und es gibt keine offenen Nachreichungen.</p>
       </Card>
     );
   }
@@ -68,6 +80,11 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
               className="font-medium text-brand-charcoal outline-none after:absolute after:inset-0 hover:underline focus-visible:underline"
             >
               {formatApplicantName(item.firstName, item.lastName)}
+              {item.exported ? (
+                <span className="ml-2 inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                  Exportiert
+                </span>
+              ) : null}
             </Link>
             <span className="flex flex-col gap-1">
               {item.documents.length === 0 && item.manualWorkflowStatus ? (
@@ -112,6 +129,7 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
                     >
                       {STATE_LABELS[doc.state]}
                     </span>
+                    <span className="text-xs text-brand-muted">{REASON_LABELS[doc.reason]}</span>
                     {doc.notificationFailed ? (
                       <span className="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800">
                         E-Mail fehlgeschlagen

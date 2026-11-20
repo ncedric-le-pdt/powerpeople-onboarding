@@ -340,8 +340,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant archive and restore", ()
          has_function_privilege('anon', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as a,
          has_function_privilege('authenticated', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as b,
          has_function_privilege('service_role', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as c,
-         has_function_privilege('service_role', 'public.internal_archive_applicant(uuid,text,uuid)', 'execute') as d,
-         has_function_privilege('authenticated', 'public.internal_archive_applicant(uuid,text,uuid)', 'execute') as e,
+         has_function_privilege('service_role', 'public.internal_archive_applicant(uuid,text,uuid,text)', 'execute') as d,
+         has_function_privilege('authenticated', 'public.internal_archive_applicant(uuid,text,uuid,text)', 'execute') as e,
          has_table_privilege('service_role', 'public.applicant_archives', 'insert') as f,
          has_table_privilege('authenticated', 'public.applicant_archives', 'delete') as g`,
     );

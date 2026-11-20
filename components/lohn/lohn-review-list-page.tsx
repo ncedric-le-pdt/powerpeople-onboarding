@@ -1,7 +1,14 @@
 import { Card } from "@/components/ui/card";
 import { LohnReviewRows } from "@/components/lohn/lohn-review-rows";
 import { LohnReviewPagination } from "@/components/lohn/lohn-review-pagination";
-import { listLohnReviews, parseLohnListPage, type LohnReviewState } from "@/lib/lohn/review-service";
+import { LohnNoSearchResults, LohnSearchForm } from "@/components/lohn/lohn-search-form";
+import {
+  listLohnReviews,
+  parseLohnListPage,
+  parseLohnSearch,
+  type LohnReviewList,
+  type LohnReviewState,
+} from "@/lib/lohn/review-service";
 import { resolveLohnUser } from "@/lib/lohn/session";
 
 const PAGE_COPY: Record<LohnReviewState, { title: string; description: string; empty: string; path: string }> = {
@@ -12,7 +19,7 @@ const PAGE_COPY: Record<LohnReviewState, { title: string; description: string; e
     path: "/lohn/exported",
   },
   recent: {
-    title: "Zuletzt",
+    title: "Aktualisiert",
     description:
       "Bereits erledigt, aber seitdem wurde ein weiteres Dokument nach Zvoove exportiert. Neueste Aktivität zuerst.",
     empty: "Keine neuen Exporte seit der letzten Erledigung.",
@@ -29,10 +36,11 @@ const PAGE_COPY: Record<LohnReviewState, { title: string; description: string; e
 type LohnReviewListPageProps = {
   state: LohnReviewState;
   rawPage: string | string[] | undefined;
+  rawSearch?: string | string[] | undefined;
 };
 
 /** Shared server component behind /lohn/exported, /lohn/recent and /lohn/completed. */
-export async function LohnReviewListPage({ state, rawPage }: LohnReviewListPageProps) {
+export async function LohnReviewListPage({ state, rawPage, rawSearch }: LohnReviewListPageProps) {
   // The layout decides who reaches this page; the RPC re-resolves the
   // caller's branch from lohn_users and fails closed for a non-Lohn id.
   const user = await resolveLohnUser();
@@ -40,8 +48,22 @@ export async function LohnReviewListPage({ state, rawPage }: LohnReviewListPageP
     return null;
   }
 
+  const search = parseLohnSearch(rawSearch);
+  const result = await listLohnReviews(user.userId, state, parseLohnListPage(rawPage), undefined, search);
+
+  return <LohnReviewListView state={state} result={result} search={search} />;
+}
+
+export function LohnReviewListView({
+  state,
+  result,
+  search,
+}: {
+  state: LohnReviewState;
+  result: LohnReviewList;
+  search: string | null;
+}) {
   const copy = PAGE_COPY[state];
-  const result = await listLohnReviews(user.userId, state, parseLohnListPage(rawPage));
 
   return (
     <div className="flex flex-col gap-6">
@@ -50,9 +72,17 @@ export async function LohnReviewListPage({ state, rawPage }: LohnReviewListPageP
         <p className="mt-1 text-sm text-brand-muted">{copy.description}</p>
       </div>
 
+      <LohnSearchForm basePath={copy.path} search={search} />
+
+      {search ? (
+        <p className="text-sm text-brand-muted" data-testid="lohn-search-total">
+          {result.totalCount} Treffer
+        </p>
+      ) : null}
+
       {result.totalCount === 0 ? (
-        <Card className="flex min-h-[120px] items-center justify-center p-6 text-center text-sm text-brand-muted">
-          {copy.empty}
+        <Card className="flex min-h-[120px] flex-col items-center justify-center p-6 text-center text-sm text-brand-muted">
+          {search ? <LohnNoSearchResults basePath={copy.path} search={search} /> : copy.empty}
         </Card>
       ) : (
         <Card className="flex flex-col p-0">
@@ -64,6 +94,7 @@ export async function LohnReviewListPage({ state, rawPage }: LohnReviewListPageP
             page={result.page}
             totalCount={result.totalCount}
             pageSize={result.pageSize}
+            search={search}
           />
         </Card>
       )}

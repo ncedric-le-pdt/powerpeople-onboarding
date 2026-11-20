@@ -11,8 +11,9 @@ const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
 type RunRow = { run_id: string; mode: string; evaluated: number; archived: number; skipped_in_flight: number; skipped_other: number; failed: number };
 
-// TASK3-PR4: automatic archive 10 calendar days (Europe/Berlin date) after the
-// latest successful direct zvoove export. Times are fixed in 2098 so the
+// Package 1: automatic archive after 5 FULL days (5 x 24h) without meaningful
+// Office activity, counted from the later of the latest successful direct zvoove
+// export and the last Office activity. Times are fixed in 2098 so the
 // synthetic applicants are due independently of the wall clock.
 describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () => {
   let client: SupabaseClient;
@@ -73,10 +74,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
   const isArchived = async (id: string) =>
     ((await dbPool.query("select 1 from public.applicant_archives where applicant_id = $1", [id])).rowCount ?? 0) > 0;
 
-  // Export completed 18 Nov 2098 23:30 Berlin (22:30Z, CET) -> eligible from 28 Nov 00:00 Berlin = 27 Nov 23:00Z.
+  // Export completed 2098-11-18T22:30Z -> eligible exactly 5 x 24h later.
   const EXPORT = "2098-11-18T22:30:00Z";
-  const BEFORE_BOUNDARY = "2098-11-27T22:59:59Z";
-  const AT_BOUNDARY = "2098-11-27T23:00:00Z";
+  const BEFORE_BOUNDARY = "2098-11-23T22:29:59Z";
+  const AT_BOUNDARY = "2098-11-23T22:30:00Z";
 
   test("is disabled by default: it only evaluates, archives nothing and records the run", async () => {
     const setting = await dbPool.query("select value from public.applicant_lifecycle_settings where key = 'auto_archive_enabled'");
@@ -93,12 +94,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     expect(logged.rows[0]).toEqual({ mode: "evaluate", archived: 0 });
   });
 
-  test("archives exactly at the 10th calendar day (Berlin date) and not a second earlier", async () => {
+  test("archives exactly after 5 full days and not a second earlier", async () => {
     await setEnabled(true);
     const id = await applicant();
     await attempt(id, "success", EXPORT);
 
-    await run("2098-11-27T12:00:00Z");
+    await run("2098-11-22T12:00:00Z");
     expect(await isArchived(id)).toBe(false);
     await run(BEFORE_BOUNDARY);
     expect(await isArchived(id)).toBe(false);
@@ -129,10 +130,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     await setEnabled(true);
     const id = await applicant();
     await attempt(id, "success", EXPORT);
-    await attempt(id, "already_current", "2098-11-23T10:00:00Z"); // due 2098-12-03
-    await run("2098-12-02T12:00:00Z");
+    await attempt(id, "already_current", "2098-11-23T10:00:00Z"); // due 2098-11-28T10:00Z
+    await run("2098-11-28T09:00:00Z");
     expect(await isArchived(id)).toBe(false);
-    await run("2098-12-03T12:00:00Z");
+    await run("2098-11-28T11:00:00Z");
     expect(await isArchived(id)).toBe(true);
   });
 
@@ -160,7 +161,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     expect(await isArchived(id)).toBe(true);
   });
 
-  test("a restored applicant is not archived again until 10 calendar days after the restore, then starts a new period", async () => {
+  test("a restored applicant is not archived again until 5 full days after the restore, then starts a new period", async () => {
     await setEnabled(true);
     const id = await applicant();
     await attempt(id, "success", "2000-01-01T10:00:00Z"); // long overdue
@@ -174,9 +175,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
       await dbPool.query("select max(created_at) as t from public.applicant_archive_events where applicant_id = $1 and event_type = 'restored'", [id])
     ).rows[0].t as Date;
 
-    await run(new Date(restoredAt.getTime() + 5 * 24 * 3600 * 1000).toISOString()); // still inside the grace period
+    await run(new Date(restoredAt.getTime() + 4 * 24 * 3600 * 1000).toISOString()); // still inside the grace period
     expect(await isArchived(id)).toBe(false);
-    await run(new Date(restoredAt.getTime() + 11 * 24 * 3600 * 1000).toISOString());
+    await run(new Date(restoredAt.getTime() + 6 * 24 * 3600 * 1000).toISOString());
     expect(await isArchived(id)).toBe(true);
 
     const second = (await dbPool.query("select archived_at from public.applicant_archives where applicant_id = $1", [id])).rows[0].archived_at as Date;
