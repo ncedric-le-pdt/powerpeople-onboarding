@@ -16,6 +16,8 @@ const rpc = {
   claimOshExport: vi.fn(),
   finalizeOshExport: vi.fn(),
   failOshExport: vi.fn(),
+  noteOshBlock: vi.fn(),
+  clearOshBlock: vi.fn(),
 };
 vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({
   enqueueOshExports: (...a: unknown[]) => rpc.enqueueOshExports(...a),
@@ -25,6 +27,8 @@ vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({
   claimOshExport: (...a: unknown[]) => rpc.claimOshExport(...a),
   finalizeOshExport: (...a: unknown[]) => rpc.finalizeOshExport(...a),
   failOshExport: (...a: unknown[]) => rpc.failOshExport(...a),
+  noteOshBlock: (...a: unknown[]) => rpc.noteOshBlock(...a),
+  clearOshBlock: (...a: unknown[]) => rpc.clearOshBlock(...a),
 }));
 
 const getMapping = vi.fn();
@@ -127,8 +131,25 @@ describe("refusals before any claim or write", () => {
       expect(getOsh).not.toHaveBeenCalled();
       expect(post).not.toHaveBeenCalled();
       expect(rpc.failOshExport).not.toHaveBeenCalled();
+      // the reason is persisted (closed vocabulary), not just logged
+      expect(rpc.noteOshBlock).toHaveBeenCalledWith("exp-1", reason);
     },
   );
+
+  test("a previously blocked row whose identity now verifies has its block cleared before the claim", async () => {
+    rpc.listClaimableOshExports.mockResolvedValue([{ ...ROW, blockReason: "identity_unverified" }]);
+    post.mockResolvedValue({ success: true, data: [3] });
+    await runBelehrungOshExport();
+    expect(rpc.clearOshBlock).toHaveBeenCalledWith("exp-1");
+    expect(rpc.clearOshBlock.mock.invocationCallOrder[0]).toBeLessThan(rpc.claimOshExport.mock.invocationCallOrder[0]);
+  });
+
+  test("a verified candidate also clears an earlier block (the identity is no longer in doubt)", async () => {
+    rpc.listClaimableOshExports.mockResolvedValue([{ ...ROW, blockReason: "identity_unverified" }]);
+    resolveTarget.mockResolvedValue({ kind: "deferred" });
+    await runBelehrungOshExport();
+    expect(rpc.clearOshBlock).toHaveBeenCalledWith("exp-1");
+  });
 
   test("an unavailable identity (no link / read failure) is retried later: no claim, no write", async () => {
     resolveTarget.mockResolvedValue({ kind: "unavailable" });

@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock } = vi.hoisted(() => ({
+const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, oshOpenMock } = vi.hoisted(() => ({
+  oshOpenMock: vi.fn(),
   completionMock: vi.fn(),
   stateMock: vi.fn(),
   progressMock: vi.fn(),
@@ -27,6 +28,8 @@ vi.mock("@/lib/office/belehrungen-service", () => ({
 }));
 vi.mock("@/lib/belehrungen/completion/service", () => ({ getOfficeCompletionDocument: completionMock }));
 vi.mock("@/lib/office/belehrung-osh-status", () => ({ getOfficeBelehrungOshStatus: oshMock }));
+vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({ listOfficeOshExports: oshOpenMock }));
+vi.mock("@/app/office/(dashboard)/belehrungen/osh-actions", () => ({ previewOshExportAction: vi.fn(), executeOshExportAction: vi.fn() }));
 vi.mock("@/lib/office/belehrung-invitation-service", () => ({ getBelehrungInvitationState: stateMock }));
 vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
   getInvitationTargetsAction: vi.fn(),
@@ -50,10 +53,11 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, oshOpenMock].forEach((mock) => mock.mockClear());
   progressMock.mockResolvedValue(null);
   completionMock.mockResolvedValue(null);
   oshMock.mockResolvedValue([]);
+  oshOpenMock.mockResolvedValue([]);
   resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim", userId: "office-user-1" });
   countsMock.mockResolvedValue(COUNTS);
   exceptionsMock.mockResolvedValue([]);
@@ -209,6 +213,44 @@ describe("Belehrungen employee page", () => {
     ]);
     await renderEmployee(APPLICANT_ID);
     expect(screen.getByTestId("osh-status-sicherheit")).toHaveTextContent("Wartet auf Mitarbeiter-Anlage in zvoove");
+  });
+
+  const OPEN_ROW = {
+    exportId: "22222222-2222-2222-2222-222222222222", applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1",
+    training: "sicherheit", status: "pending", validFrom: "2026-11-18", validTo: "2027-11-18", attempts: 0, lastErrorCode: null,
+    blockReason: null, zvooveResourceType: "employee",
+  };
+  const withOshStatus = () =>
+    oshMock.mockResolvedValue([{ training: "sicherheit", status: "pending", validFrom: "2026-11-18", validTo: "2027-11-18" }]);
+
+  test("offers the manual transfer for THIS employee's open OSH records only, never another employee's", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null });
+    withOshStatus();
+    oshOpenMock.mockResolvedValue([OPEN_ROW, { ...OPEN_ROW, exportId: "33333333-3333-3333-3333-333333333333", applicantId: "99999999-9999-9999-9999-999999999999" }]);
+    await renderEmployee(APPLICANT_ID);
+    expect(oshOpenMock).toHaveBeenCalledWith("Mannheim");
+    const panel = screen.getByTestId("osh-manual-panel");
+    expect(within(panel).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(panel).getByRole("button", { name: /Prüfen/ })).toBeInTheDocument();
+    // sending is never possible before the review step
+    expect(within(panel).queryByRole("button", { name: /Bestätigen/ })).not.toBeInTheDocument();
+  });
+
+  test("shows a persistent identity block reason in German", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null });
+    withOshStatus();
+    oshOpenMock.mockResolvedValue([{ ...OPEN_ROW, blockReason: "identity_mismatch" }]);
+    await renderEmployee(APPLICANT_ID);
+    expect(screen.getByTestId("osh-manual-panel")).toHaveTextContent("passt nicht zu diesem Mitarbeiter");
+  });
+
+  test("no manual panel when nothing is open, and a failed load shows none rather than breaking the page", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null });
+    withOshStatus();
+    await renderEmployee(APPLICANT_ID);
+    expect(screen.queryByTestId("osh-manual-panel")).not.toBeInTheDocument();
+    oshOpenMock.mockResolvedValue("error");
+    await renderEmployee(APPLICANT_ID);
   });
 
   test("shows no OSH section before any submission", async () => {
