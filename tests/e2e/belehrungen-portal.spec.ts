@@ -152,6 +152,7 @@ test.describe("Employee Belehrungen portal", () => {
       await conn.query(`set session_replication_role = replica`);
       const cycles = `(select id from public.belehrung_cycles where applicant_id = any($1::uuid[]))`;
       const invitations = `(select id from public.belehrung_invitations where cycle_id in ${cycles})`;
+      await conn.query(`delete from public.belehrung_completion_exports where applicant_id = any($1::uuid[])`, [ids]);
       await conn.query(`delete from public.belehrung_completion_documents where applicant_id = any($1::uuid[])`, [ids]);
       await conn.query(`delete from public.belehrung_submissions where applicant_id = any($1::uuid[])`, [ids]);
       await conn.query(`delete from public.belehrung_portal_sessions where token_id in (select id from public.belehrung_invitation_tokens where invitation_id in ${invitations})`, [ids]);

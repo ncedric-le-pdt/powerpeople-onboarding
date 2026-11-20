@@ -23,10 +23,12 @@ describe("discovery is the only Zvoove scheduler (retired legacy onboarding cycl
     // The applicant archive timer (TASK3-PR4) is not one either: it only archives applicants in the database.
     // The Belehrungen OSH export timer is a gated zvoove WRITER, not a reader: it never discovers or imports
     // anything, so discovery stays the only timer that reads zvoove changes.
+    // The Belehrungsnachweis export timer (BEL-CX) is likewise a gated candidate-document WRITER, never a reader.
     // Likewise the Belehrungen reminders/renewal timer (BEL-P6): it sends Belehrungen emails.
     expect(timers).toEqual([
       "powerpeople-applicant-archive.timer",
       "powerpeople-belehrung-completion-documents.timer",
+      "powerpeople-belehrung-completion-export.timer",
       "powerpeople-belehrung-osh-export.timer",
       "powerpeople-belehrungen-jobs.timer",
       "powerpeople-document-reminders.timer",
