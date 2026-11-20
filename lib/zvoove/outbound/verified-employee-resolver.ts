@@ -1,8 +1,8 @@
 import "server-only";
 import { getApplicantZvooveIdentityLink } from "./osh-export-rpc";
-import { logIdentityReadFailure } from "./identity-read-diagnostic";
 import { getZvooveEmployeeIdentityCore } from "./full-fetch";
-import { resolvePersonalnummerIdentityCore } from "./personalnummer-identity-resolver";
+import { logIdentityReadFailure } from "./identity-read-diagnostic";
+import { resolvePersonalnummerIdentityCore, type ResolvedDocumentIdentity } from "./personalnummer-identity-resolver";
 
 /**
  * Shared, VERIFIED applicant -> zvoove employee resolution for every exporter that writes to an employee
@@ -39,6 +39,30 @@ export type VerifiedEmployeeTarget =
   | { kind: "blocked"; reason: IdentityBlockReason }
   | { kind: "unavailable" };
 
+/**
+ * Maps an unresolved identity to a closed outcome. Shared by every exporter that verifies a zvoove target:
+ * conflicts and unverifiable records are blocked (needs a person); read failures decided nothing (retry).
+ */
+export function classifyIdentityFailure(
+  identity: Extract<ResolvedDocumentIdentity, { resolved: false }>,
+): { kind: "blocked"; reason: IdentityBlockReason } | { kind: "unavailable" } {
+  switch (identity.errorCode) {
+    case "personalnummer_mismatch":
+    case "personalnummer_mismatch_after_fallback":
+      return { kind: "blocked", reason: "identity_mismatch" };
+    case "personalnummer_unverified":
+      return { kind: "blocked", reason: "identity_unverified" };
+    case "personalnummer_name_match_unconfirmed":
+      return { kind: "blocked", reason: "identity_name_match_unconfirmed" };
+    case "zvoove_identity_reconciliation_required":
+      return { kind: "blocked", reason: "identity_unresolvable" };
+    default:
+      // zvoove_read_failed / zvoove_response_incompatible: transient, nothing was decided.
+      logIdentityReadFailure(identity);
+      return { kind: "unavailable" };
+  }
+}
+
 export async function resolveVerifiedEmployee(applicantId: string): Promise<VerifiedEmployeeTarget> {
   const link = await getApplicantZvooveIdentityLink(applicantId);
   if (link === "error" || link === null) return { kind: "unavailable" };
@@ -52,23 +76,7 @@ export async function resolveVerifiedEmployee(applicantId: string): Promise<Veri
     link.personalnummerSource,
   );
 
-  if (!identity.resolved) {
-    switch (identity.errorCode) {
-      case "personalnummer_mismatch":
-      case "personalnummer_mismatch_after_fallback":
-        return { kind: "blocked", reason: "identity_mismatch" };
-      case "personalnummer_unverified":
-        return { kind: "blocked", reason: "identity_unverified" };
-      case "personalnummer_name_match_unconfirmed":
-        return { kind: "blocked", reason: "identity_name_match_unconfirmed" };
-      case "zvoove_identity_reconciliation_required":
-        return { kind: "blocked", reason: "identity_unresolvable" };
-      default:
-        // zvoove_read_failed / zvoove_response_incompatible: transient, nothing was decided.
-        logIdentityReadFailure(identity);
-        return { kind: "unavailable" };
-    }
-  }
+  if (!identity.resolved) return classifyIdentityFailure(identity);
 
   if (identity.resourceType !== "employee") return { kind: "deferred" };
 

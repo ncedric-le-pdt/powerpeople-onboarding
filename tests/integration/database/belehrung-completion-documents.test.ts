@@ -101,6 +101,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrung completion document (BEL
     const conn = await pool.connect();
     try {
       await conn.query(`set session_replication_role = replica`);
+      await conn.query(`delete from public.belehrung_completion_exports where applicant_id = any($1::uuid[])`, [applicantIds]);
       await conn.query(`delete from public.belehrung_completion_documents where applicant_id = any($1::uuid[])`, [applicantIds]);
       await conn.query(`delete from public.belehrung_submissions where applicant_id = any($1::uuid[])`, [applicantIds]);
       await conn.query(`delete from public.belehrung_cycles where applicant_id = any($1::uuid[])`, [applicantIds]);

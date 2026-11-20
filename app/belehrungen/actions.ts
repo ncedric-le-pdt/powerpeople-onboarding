@@ -2,6 +2,7 @@
 
 import { after } from "next/server";
 import { runCompletionRecovery } from "@/lib/belehrungen/completion/service";
+import { runCompletionExportJob } from "@/lib/zvoove/outbound/completion-export-service";
 import { readPortalSessionHash } from "@/lib/belehrungen/portal-session";
 import { runBelehrungOshExport } from "@/lib/zvoove/outbound/osh-export-service";
 import {
@@ -101,6 +102,10 @@ export async function submitBelehrungenAction(confirmed: boolean): Promise<Actio
     try {
       after(async () => {
         await runCompletionRecovery({ limit: 5 });
+        // BEL-CX: right after the PDF is finalized, export it to zvoove (no timer wait). A no-op while
+        // ZVOOVE_COMPLETION_EXPORT_ENABLED is off; the applicant's result never depends on it, and the
+        // durable export job picks up anything this run does not finish.
+        await runCompletionExportJob({ limit: 3, budgetMs: 170_000 }).catch(() => undefined);
       });
     } catch {
       console.error("belehrung_completion_not_scheduled");

@@ -2,6 +2,8 @@ import Link from "next/link";
 import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
 import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
+import { describeRetentionStatus } from "@/lib/office/archive-labels";
+import { describeArchiveSource } from "@/lib/office/archive-labels";
 
 const OUTCOME_LABELS: Record<ArchivedApplicantItem["operationalOutcome"], string> = {
   active: "Aktiv",
@@ -47,10 +49,18 @@ export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
                 </td>
                 <td className="px-4 py-3 text-brand-muted">
                   {formatGermanDateTime(item.archivedAt)}
-                  <span className="block text-xs">{item.archiveSource === "auto_export" ? "automatisch" : "manuell"}</span>
+                  <span className="block text-xs">{describeArchiveSource(item.archiveSource, item.archiveReason)}</span>
+                  {item.reactivationCount > 0 ? (
+                    <span className="block text-xs">
+                      {item.reactivationCount === 1 ? "1× zuvor reaktiviert" : `${item.reactivationCount}× zuvor reaktiviert`}
+                    </span>
+                  ) : null}
                 </td>
                 <td className="px-4 py-3 text-brand-muted">
-                  Archiviert – Prüfung ab {formatGermanDate(item.retentionReviewDueAt)}
+                  {describeRetentionStatus(item.retentionStatus)}
+                  <span className="block text-xs">
+                    Aktuelle Archivierung seit {formatGermanDate(item.archivedAt)} · Prüfung ab {formatGermanDate(item.retentionReviewDueAt)}
+                  </span>
                 </td>
                 <td className="px-4 py-3 text-right">
                   <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />
