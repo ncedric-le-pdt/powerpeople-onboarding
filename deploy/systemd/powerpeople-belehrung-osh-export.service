@@ -1,0 +1,26 @@
+# Triggers the Belehrungen OSH export job by calling the app's own internal Route Handler
+# (app/api/internal/belehrung-osh-export/run/route.ts) over the loopback interface only, never a public URL.
+# The app binds to 127.0.0.1:3000 and nginx never proxies /api/internal; the bearer secret is defense in depth.
+#
+# SAFE TO INSTALL WHILE ZVOOVE WRITES ARE OFF: without BELEHRUNGEN_OSH_EXPORT_ENABLED=true in the application's
+# environment the route answers {"enabled":false} and reads nothing from, and sends nothing to, zvoove. Turning
+# writes on is a separate, explicitly authorized step (docs/belehrungen-osh.md), never a side effect of this unit.
+#
+# Type=oneshot, started by powerpeople-belehrung-osh-export.timer. --fail turns an HTTP error (401/503/5xx) into
+# a failed unit visible in `systemctl status` / `journalctl`. --max-time bounds one run: the job handles at most
+# a small batch, sequentially, and a stuck call must not block the next scheduled run.
+#
+# BELEHRUNGEN_OSH_CRON_SECRET comes from the same .env.local the application loads (same value on both sides,
+# compared in constant time by the route).
+[Unit]
+Description=PowerPeople Belehrungen OSH export job trigger
+After=powerpeople-onboarding.service
+Requires=powerpeople-onboarding.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/home/cedric/powerpeople-onboarding/.env.local
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 170 \
+  --request POST \
+  --header "Authorization: Bearer ${BELEHRUNGEN_OSH_CRON_SECRET}" \
+  http://127.0.0.1:3000/api/internal/belehrung-osh-export/run

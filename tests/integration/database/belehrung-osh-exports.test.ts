@@ -101,6 +101,20 @@ describe.skipIf(!hasIsolatedTestEnvironment)("belehrung_osh_exports ledger (BEL-
     expect(await rowsFor(submissionId)).toHaveLength(2);
   });
 
+  test("the exported validity is the annual (12-month) renewal of the submission for BOTH trainings", async () => {
+    const { submissionId } = await submission();
+    await client.rpc("internal_belehrung_osh_enqueue");
+    const rows = await dbPool.query(
+      `select training, (valid_to = (valid_from + interval '12 months')::date) as annual
+         from public.belehrung_osh_exports where submission_id = $1 order by training`,
+      [submissionId],
+    );
+    expect(rows.rows).toEqual([
+      { training: "folgebelehrung", annual: true },
+      { training: "sicherheit", annual: true },
+    ]);
+  });
+
   test("a duplicate (submission, training) cannot be recorded, and the table is not directly writable", async () => {
     const { applicantId, submissionId } = await submission();
     await client.rpc("internal_belehrung_osh_enqueue");
