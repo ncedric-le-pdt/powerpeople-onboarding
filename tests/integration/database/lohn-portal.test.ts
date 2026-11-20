@@ -730,11 +730,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn portal — database layer", {
       // Office Aktualisierung: waiting for the applicant.
       const queue = () =>
         client.rpc("office_get_document_update_queue", { p_office_branch: "Mannheim" }).then(
-          (r) => expectRpcSuccess(r) as Array<{ applicant_id: string; needs_review: boolean; documents: Array<{ state: string; document_type: string }> }>,
+          (r) => expectRpcSuccess(r) as Array<{ applicant_id: string; needs_review: boolean; documents: Array<{ state: string; document_type: string; reason: string }> }>,
         );
       let entry = (await queue()).find((q) => q.applicant_id === applicantId);
       expect(entry?.needs_review).toBe(false);
-      expect(entry?.documents).toEqual([expect.objectContaining({ document_type: DOC_TYPE, state: "waiting" })]);
+      expect(entry?.documents.filter((d) => d.document_type === DOC_TYPE)).toEqual([expect.objectContaining({ document_type: DOC_TYPE, state: "waiting", reason: "rejected_by_lohn" })]);
 
       // The applicant uploads Y (prepare + replacement) — allowed only because X is Lohn-rejected.
       const y = await replaceDocument(applicantId, requirementId, x);

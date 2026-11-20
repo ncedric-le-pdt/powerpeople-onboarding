@@ -85,7 +85,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant archive and restore", ()
     return { applicantId, email, resourceId };
   }
 
-  const archive = async (applicantId: string, source = "auto_export") =>
+  // Most tests only need "an archived applicant", which is an Office decision (manual). The automatic
+  // source additionally needs a provably current export and is covered by the auto-archive suites.
+  const archive = async (applicantId: string, source = "manual") =>
     (await dbPool.query("select public.internal_archive_applicant($1, $2, null) as r", [applicantId, source])).rows[0].r as string;
 
   const restore = (applicantId: string, userId = officeUserId, branch = "Mannheim") =>
@@ -131,13 +133,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant archive and restore", ()
   test("archiving is idempotent, audited, and refused while an export is in flight or uncertain", async () => {
     const { applicantId } = await createImportedApplicant({ submitted: true });
     await dbPool.query("insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status) values ($1, 'p-1', 'pending')", [applicantId]);
-    expect(await archive(applicantId)).toBe("export_in_flight");
+    expect(await archive(applicantId, "auto_export")).toBe("export_in_flight");
     await dbPool.query("update public.applicant_zvoove_export_attempts set status = 'verification_failed', resolved_at = now() where applicant_id = $1", [applicantId]);
-    expect(await archive(applicantId)).toBe("export_in_flight");
+    expect(await archive(applicantId, "auto_export")).toBe("export_in_flight");
     await dbPool.query("update public.applicant_zvoove_export_attempts set status = 'success' where applicant_id = $1", [applicantId]);
 
-    expect(await archive(applicantId)).toBe("archived");
-    expect(await archive(applicantId)).toBe("already_archived");
+    expect(await archive(applicantId, "auto_export")).toBe("archived");
+    expect(await archive(applicantId, "auto_export")).toBe("already_archived");
     const events = await dbPool.query("select event_type, source from public.applicant_archive_events where applicant_id = $1", [applicantId]);
     expect(events.rows).toEqual([{ event_type: "archived", source: "auto_export" }]);
     expect((await dbPool.query("select public.internal_archive_applicant($1, 'auto_export', null) as r", [randomUUID()])).rows[0].r).toBe("not_found");
@@ -168,7 +170,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant archive and restore", ()
       branch: "Mannheim",
       operational_outcome: "active",
       exported: true,
-      archive_source: "auto_export",
+      archive_source: "manual",
       retention_status: "archived_waiting",
     });
     expect(new Date(row.exported_at as string).toISOString()).toBe("2026-11-18T10:00:00.000Z");
@@ -340,8 +342,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant archive and restore", ()
          has_function_privilege('anon', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as a,
          has_function_privilege('authenticated', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as b,
          has_function_privilege('service_role', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as c,
-         has_function_privilege('service_role', 'public.internal_archive_applicant(uuid,text,uuid)', 'execute') as d,
-         has_function_privilege('authenticated', 'public.internal_archive_applicant(uuid,text,uuid)', 'execute') as e,
+         has_function_privilege('service_role', 'public.internal_archive_applicant(uuid,text,uuid,text)', 'execute') as d,
+         has_function_privilege('authenticated', 'public.internal_archive_applicant(uuid,text,uuid,text)', 'execute') as e,
          has_table_privilege('service_role', 'public.applicant_archives', 'insert') as f,
          has_table_privilege('authenticated', 'public.applicant_archives', 'delete') as g`,
     );

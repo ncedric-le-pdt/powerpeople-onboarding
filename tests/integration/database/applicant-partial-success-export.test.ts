@@ -159,7 +159,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
 
   type Expect = {
     listed: boolean; // "Zuletzt exportiert" and automatic-archive eligibility move together
-    archive: "archived" | "export_in_flight";
+    archive: "archived" | "export_in_flight" | "export_not_current";
     manuell: "not_eligible" | "export_in_flight" | "set";
     nicht: "set" | "export_in_flight";
   };
@@ -188,7 +188,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
     ["both outstanding documents settled (one reconciled by Office first, as the unique settled-identity rule requires)", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed" }, { id: "B", status: "failed", manual: true }] }, { status: "success", scope: "documents_only", at: T(2), docs: [{ id: "A", status: "success" }, { id: "B", status: "success" }] }], { listed: true, archive: "archived", manuell: "not_eligible", nicht: "set" }],
     ["outstanding document reconciled manually by Office, then a documents_only success", [{ status: "partial_success", at: T(1), docs: [{ id: "A", status: "failed", manual: true }] }, { status: "success", scope: "documents_only", at: T(2) }], { listed: true, archive: "archived", manuell: "not_eligible", nicht: "set" }],
     // unchanged rules for the other states
-    ["failed only: not an export, manual completion stays available (unchanged)", [{ status: "failed", at: T(1) }], { listed: false, archive: "archived", manuell: "set", nicht: "set" }],
+    ["failed only: not an export, manual completion stays available (unchanged); an automatic archive has no proven export", [{ status: "failed", at: T(1) }], { listed: false, archive: "export_not_current", manuell: "set", nicht: "set" }],
     ["success -> verification_failed: unresolved (unchanged)", [{ status: "success", at: T(1) }, { status: "verification_failed", at: T(2) }], { listed: true, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
     ["success -> pending: in flight (unchanged)", [{ status: "success", at: T(1) }, { status: "pending", at: T(2) }], { listed: true, archive: "export_in_flight", manuell: "export_in_flight", nicht: "export_in_flight" }],
   ];
@@ -206,7 +206,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
       // an archive of an applicant without a completed export (failed only) is allowed by the archive function itself
       expect(await archive(a)).toBe("archived");
     } else {
-      expect(await archive(a)).toBe("export_in_flight");
+      expect(await archive(a)).toBe(expected.archive);
     }
 
     const m = await seed(attempts);

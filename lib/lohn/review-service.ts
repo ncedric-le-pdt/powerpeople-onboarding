@@ -54,6 +54,7 @@ export type LohnReviewListItem = {
   lastDocumentExportAt: string | null;
   newDocumentCount: number;
   activityAt: string | null;
+  personalnummer: string | null;
 };
 
 export type LohnReviewList = {
@@ -73,7 +74,18 @@ type ListRpcItem = {
   last_document_export_at: string | null;
   new_document_count: number;
   activity_at: string | null;
+  personalnummer?: string | null;
 };
+
+export const LOHN_SEARCH_MAX_LENGTH = 100;
+
+/** Normalizes the `search` URL param: first value, trimmed, whitespace collapsed, max 100 chars, empty -> null. */
+export function parseLohnSearch(raw: string | string[] | undefined): string | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string") return null;
+  const normalized = value.replace(/\s+/g, " ").trim().slice(0, LOHN_SEARCH_MAX_LENGTH).trim();
+  return normalized === "" ? null : normalized;
+}
 
 export function parseLohnListPage(raw: string | string[] | undefined): number {
   const value = Array.isArray(raw) ? raw[0] : raw;
@@ -108,6 +120,7 @@ export async function listLohnReviews(
   state: LohnReviewState,
   page: number,
   pageSize: number = LOHN_LIST_PAGE_SIZE,
+  search: string | null = null,
 ): Promise<LohnReviewList> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("lohn_list_reviews", {
@@ -115,6 +128,7 @@ export async function listLohnReviews(
     p_state: state,
     p_page: page,
     p_page_size: pageSize,
+    p_search: search,
   });
 
   if (error) {
@@ -137,6 +151,7 @@ export async function listLohnReviews(
     lastDocumentExportAt: item.last_document_export_at,
     newDocumentCount: item.new_document_count,
     activityAt: item.activity_at,
+    personalnummer: item.personalnummer ?? null,
   }));
 
   return { items, totalCount: Number(row.total_count), page, pageSize };

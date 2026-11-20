@@ -6,6 +6,7 @@ type LohnReviewPaginationProps = {
   page: number;
   totalCount: number;
   pageSize: number;
+  search?: string | null;
 };
 
 const buttonClassName =
@@ -13,7 +14,14 @@ const buttonClassName =
 const enabledClassName = "bg-white text-brand-charcoal ring-1 ring-inset ring-brand-border hover:bg-brand-bg-secondary";
 const disabledClassName = "bg-brand-bg-secondary text-brand-muted cursor-not-allowed";
 
-export function LohnReviewPagination({ basePath, page, totalCount, pageSize }: LohnReviewPaginationProps) {
+export function LohnReviewPagination({ basePath, page, totalCount, pageSize, search }: LohnReviewPaginationProps) {
+  const hrefFor = (target: number) => {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (target > 1) params.set("page", String(target));
+    const query = params.toString();
+    return query ? `${basePath}?${query}` : basePath;
+  };
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const hasPrevious = page > 1;
   const hasNext = page < totalPages;
@@ -26,7 +34,7 @@ export function LohnReviewPagination({ basePath, page, totalCount, pageSize }: L
       <div className="flex gap-2">
         {hasPrevious ? (
           <Link
-            href={page - 1 <= 1 ? basePath : `${basePath}?page=${page - 1}`}
+            href={hrefFor(page - 1)}
             className={clsx(buttonClassName, enabledClassName)}
           >
             Zurück
@@ -37,7 +45,7 @@ export function LohnReviewPagination({ basePath, page, totalCount, pageSize }: L
           </button>
         )}
         {hasNext ? (
-          <Link href={`${basePath}?page=${page + 1}`} className={clsx(buttonClassName, enabledClassName)}>
+          <Link href={hrefFor(page + 1)} className={clsx(buttonClassName, enabledClassName)}>
             Weiter
           </Link>
         ) : (

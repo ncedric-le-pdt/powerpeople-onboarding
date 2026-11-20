@@ -24,7 +24,7 @@ describe("getOfficeDocumentUpdateQueue", () => {
           needs_review: true,
           notification_failed: false,
           last_activity_at: "2026-11-05T10:00:00Z",
-          documents: [{ requirement_id: "req", document_type: "work_permit", state: "waiting", notification_failed: false, since: "2026-11-01T10:00:00Z" }],
+          documents: [{ requirement_id: "req", document_type: "work_permit", state: "waiting", reason: "requested", notification_failed: false, since: "2026-11-01T10:00:00Z" }],
           workflow_status: "missing_info_requested",
           information_responses: [{ request_id: "r1", answered_at: "2026-11-05T10:00:00Z" }],
         },
@@ -43,9 +43,10 @@ describe("getOfficeDocumentUpdateQueue", () => {
         needsReview: true,
         notificationFailed: false,
         lastActivityAt: "2026-11-05T10:00:00Z",
+        exported: false,
         manualWorkflowStatus: "missing_info_requested",
         informationResponses: [{ requestId: "r1", answeredAt: "2026-11-05T10:00:00Z" }],
-        documents: [{ requirementId: "req", documentType: "work_permit", state: "waiting", notificationFailed: false, since: "2026-11-01T10:00:00Z" }],
+        documents: [{ requirementId: "req", documentType: "work_permit", state: "waiting", reason: "requested", notificationFailed: false, since: "2026-11-01T10:00:00Z" }],
       },
     ]);
   });

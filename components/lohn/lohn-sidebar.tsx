@@ -15,7 +15,7 @@ type LohnNavItem = {
 const NAV_ITEMS: LohnNavItem[] = [
   { label: "Dashboard", href: "/lohn", icon: LayoutDashboard },
   { label: "Exportiert", href: "/lohn/exported", icon: PackageCheck },
-  { label: "Zuletzt", href: "/lohn/recent", icon: Clock },
+  { label: "Aktualisiert", href: "/lohn/recent", icon: Clock },
   { label: "Erledigt", href: "/lohn/completed", icon: CheckCheck },
 ];
 

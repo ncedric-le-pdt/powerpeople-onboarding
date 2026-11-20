@@ -33,7 +33,7 @@ test.describe("Office archive", () => {
     const kept = await createSyntheticApplicant(serviceClient, { email: `${marker}-k@example.invalid` });
     tracker.track(kept.applicantId);
     await saveValidPersonalData(serviceClient, kept.applicantId, { firstName: `${marker}Zoe`, lastName: "Aktiv" });
-    await dbPool.query("select public.internal_archive_applicant($1, 'auto_export', null)", [archived.applicantId]);
+    await dbPool.query("select public.internal_archive_applicant($1, 'manual', null)", [archived.applicantId]);
 
     await loginOffice(page);
     await page.goto(`/office/applicants?search=${marker}`);
