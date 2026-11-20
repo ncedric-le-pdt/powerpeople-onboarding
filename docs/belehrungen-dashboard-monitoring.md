@@ -1,7 +1,7 @@
 # Belehrungen dashboard & monitoring
 
 Office: `/office/belehrungen`. Lohn (read-only): `/lohn/belehrungen`. Migration:
-`20261120150000_belehrungen_dashboard_monitoring.sql`.
+`20261120170000_belehrungen_dashboard_monitoring.sql`.
 
 ## Exportiert
 

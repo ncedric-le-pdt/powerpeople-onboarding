@@ -25,7 +25,7 @@ import {
 
 // Row-level data comes exclusively from the SECURITY DEFINER,
 // service_role-only RPCs of 20261102090000_belehrungen_module_foundation.sql
-// and 20261120150000_belehrungen_dashboard_monitoring.sql; each
+// and 20261120170000_belehrungen_dashboard_monitoring.sql; each
 // re-enforces the branch scope itself. Like every other Office service, a
 // failed summary or card-list load throws a generic Error for
 // app/office/error.tsx — it is never turned into zero counts or an
