@@ -470,13 +470,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       const id = await submitted();
       expectRpcSuccess(await archive(id));
       await enableHandoff();
-      await setArchivedAt(id, 29);
-      expect((await handoff([id])).evaluated).toBe(0);
-      await setArchivedAt(id, 30);
-      const first = await handoff([id]);
+      // Exact instants instead of "now": the boundary must not depend on the client clock (millisecond
+      // truncation) racing the database clock.
+      const archivedAt = new Date("2098-03-01T10:00:00Z");
+      const day = 24 * 3600 * 1000;
+      await dbPool.query("update public.applicant_archives set archived_at = $2 where applicant_id = $1", [id, archivedAt]);
+      expect((await handoff([id], new Date(archivedAt.getTime() + 30 * day - 1000))).evaluated).toBe(0);
+      const atBoundary = new Date(archivedAt.getTime() + 30 * day);
+      const first = await handoff([id], atBoundary);
       expect(first).toMatchObject({ mode: "handoff", handed_off: 1 });
-      expect((await handoff([id])).handed_off).toBe(0);
-      expect((await handoff([id])).handed_off).toBe(0);
+      expect((await handoff([id], atBoundary)).handed_off).toBe(0);
+      expect((await handoff([id], atBoundary)).handed_off).toBe(0);
       expect(await handoffs(id)).toHaveLength(1);
       expect((await handoffs(id))[0].status).toBe("ready_for_review");
       expect(await isArchived(id)).toBe(true); // handoff deletes and changes nothing else
