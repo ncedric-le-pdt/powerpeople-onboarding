@@ -47,3 +47,8 @@ per run.
 4. `update applicant_lifecycle_settings set value='true' where key='auto_archive_enabled'` (job timer from TASK3 runbook).
 5. Optionally `retention_handoff_enabled='true'` and schedule `internal_run_applicant_retention_handoff`.
 6. Deletion stays disabled; it needs its own design and approval.
+
+## Operator notes
+
+- `export_archive_days` (from the earlier automatic-archive migration) is no longer read. The inactivity window is `office_inactivity_archive_days` (default 5). Change that one; editing `export_archive_days` has no effect.
+- An attempt that ended `failed` after an older successful export does not block automatic archiving (unchanged earlier rule, pinned by `applicant-auto-archive.test.ts`). Pending, `verification_failed` and unresolved `partial_success` attempts do block it, at selection and again inside `internal_archive_applicant`. Decide whether a later `failed` attempt should also block before enabling `auto_archive_enabled`.

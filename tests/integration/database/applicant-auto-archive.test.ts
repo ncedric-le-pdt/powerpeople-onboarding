@@ -161,6 +161,95 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     expect(await isArchived(id)).toBe(true);
   });
 
+  test("a verification_failed export after an old success blocks the job until a later success resolves it", async () => {
+    await setEnabled(true);
+    const id = await applicant();
+    await attempt(id, "success", EXPORT);
+    await attempt(id, "verification_failed", "2098-11-19T08:00:00Z");
+    const blocked = await run(AT_BOUNDARY);
+    expect(await isArchived(id)).toBe(false);
+    expect(blocked.skipped_in_flight).toBe(1);
+    expect(blocked.archived).toBe(0);
+
+    // a later success resolves the uncertainty; the clock restarts from that export
+    await attempt(id, "success", "2098-11-24T10:00:00Z");
+    await run("2098-11-29T09:59:59Z");
+    expect(await isArchived(id)).toBe(false);
+    await run("2098-11-29T10:00:00Z");
+    expect(await isArchived(id)).toBe(true);
+  });
+
+  test("a success without a resolved_at is not a completed export: it never makes an applicant due", async () => {
+    await setEnabled(true);
+    const id = await applicant();
+    await attempt(id, "success", null);
+    const result = await run("2099-06-01T10:00:00Z");
+    expect(result.evaluated).toBe(0);
+    expect(await isArchived(id)).toBe(false);
+  });
+
+  test("an export attempt that is being created concurrently cannot be overtaken by the archive job", async () => {
+    await setEnabled(true);
+    const id = await applicant();
+    await attempt(id, "success", EXPORT);
+
+    // The exporter's uncommitted 'pending' insert holds a key-share lock on the applicant row
+    // (the foreign key), so the job's FOR UPDATE SKIP LOCKED skips the applicant instead of archiving it.
+    const exporter = await dbPool.connect();
+    try {
+      await exporter.query("begin");
+      await exporter.query(
+        "insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, created_at) values ($1, 'p-1', 'pending', now())",
+        [id],
+      );
+      const during = await run(AT_BOUNDARY);
+      expect(during.archived).toBe(0);
+      expect(during.skipped_other).toBe(1);
+      expect(await isArchived(id)).toBe(false);
+      await exporter.query("commit");
+    } catch (error) {
+      await exporter.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      exporter.release();
+    }
+
+    // Once the attempt is committed it is an in-flight export and the authoritative archive step refuses.
+    const after = await run(AT_BOUNDARY);
+    expect(after.archived).toBe(0);
+    expect(after.skipped_in_flight).toBe(1);
+    expect(await isArchived(id)).toBe(false);
+  });
+
+  test("while the archive decision is in progress an exporter cannot slip a new attempt in between check and insert", async () => {
+    const id = await applicant();
+    await attempt(id, "success", EXPORT);
+    const archiver = await dbPool.connect();
+    const exporter = await dbPool.connect();
+    try {
+      await archiver.query("begin");
+      const archived = await archiver.query("select public.internal_archive_applicant($1, 'auto_export', null, null) as r", [id]);
+      expect(archived.rows[0].r).toBe("archived");
+
+      // The attempt insert needs a key-share lock on the applicant row that the archiver holds FOR UPDATE.
+      // The short lock_timeout is the probe: a blocked insert proves the two decisions are serialized.
+      await exporter.query("begin");
+      await exporter.query("set local lock_timeout = '300ms'");
+      await expect(
+        exporter.query(
+          "insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, created_at) values ($1, 'p-1', 'pending', now())",
+          [id],
+        ),
+      ).rejects.toMatchObject({ code: "55P03" });
+      await exporter.query("rollback");
+    } finally {
+      await archiver.query("rollback").catch(() => undefined);
+      archiver.release();
+      exporter.release();
+    }
+    expect(await isArchived(id)).toBe(false);
+  });
+
   test("a restored applicant is not archived again until 5 full days after the restore, then starts a new period", async () => {
     await setEnabled(true);
     const id = await applicant();
