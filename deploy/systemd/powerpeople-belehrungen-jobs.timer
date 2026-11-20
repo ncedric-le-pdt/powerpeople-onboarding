@@ -1,16 +1,16 @@
 # Schedules powerpeople-belehrungen-jobs.service (see that file).
 #
-# Every 15 minutes on a fixed wall-clock grid. Reminders and renewals are measured in days, so
-# latency of a quarter hour is irrelevant; the short interval only lets a rate-limited or
-# interrupted run continue soon. The database makes every send idempotent (durable request key,
+# Every 10 minutes on a fixed wall-clock grid (:00, :10, :20, ...). The same run sends the automatic initial
+# invitation e-mails (an applicant waits for the link, so the grid is kept short), reminders and renewals; the
+# short interval also lets a rate-limited or interrupted run continue soon. The database makes every send idempotent (durable request key,
 # one claimed send per invitation), so a short interval cannot cause duplicates or a retry storm.
 #
 # Persistent=true: after downtime, one run happens shortly after the timer is next started.
 [Unit]
-Description=Run the PowerPeople Belehrungen reminders and renewal job every 15 minutes
+Description=Run the PowerPeople Belehrungen invitation, reminders and renewal job every 10 minutes
 
 [Timer]
-OnCalendar=*:0/15
+OnCalendar=*:0/10
 Persistent=true
 
 [Install]

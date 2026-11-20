@@ -10,7 +10,7 @@ describe("Belehrungen jobs units", () => {
   const timer = read("powerpeople-belehrungen-jobs.timer");
 
   test("the timer fires on a fixed grid and is persistent", () => {
-    expect(timer).toMatch(/^OnCalendar=\*:0\/15$/m);
+    expect(timer).toMatch(/^OnCalendar=\*:0\/10$/m);
     expect(timer).toMatch(/^Persistent=true$/m);
     expect(timer).toMatch(/^WantedBy=timers\.target$/m);
   });
@@ -33,5 +33,7 @@ describe("Belehrungen jobs units", () => {
     expect(readme).toContain("BELEHRUNGEN_JOBS_CRON_SECRET");
     expect(readme).toContain("renewal_interval_reviewed_at");
     expect(readme).toContain("enable --now powerpeople-belehrungen-jobs.timer");
+    expect(readme).toContain("OnCalendar=*:0/10");
+    expect(readme).toContain("daemon-reload");
   });
 });

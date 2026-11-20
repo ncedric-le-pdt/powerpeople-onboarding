@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock } = vi.hoisted(() => ({
+const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, exportMock } = vi.hoisted(() => ({
+  exportMock: vi.fn(),
   completionMock: vi.fn(),
   stateMock: vi.fn(),
   progressMock: vi.fn(),
@@ -26,12 +27,14 @@ vi.mock("@/lib/office/belehrungen-service", () => ({
   getOfficeBelehrungProgress: progressMock,
 }));
 vi.mock("@/lib/belehrungen/completion/service", () => ({ getOfficeCompletionDocument: completionMock }));
+vi.mock("@/lib/zvoove/outbound/completion-export-rpc", () => ({ getOfficeCompletionExport: exportMock }));
 vi.mock("@/lib/office/belehrung-osh-status", () => ({ getOfficeBelehrungOshStatus: oshMock }));
 vi.mock("@/lib/office/belehrung-invitation-service", () => ({ getBelehrungInvitationState: stateMock }));
 vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
   getInvitationTargetsAction: vi.fn(),
   sendInvitationsAction: vi.fn(),
   correctInvitationEmailAction: vi.fn(),
+  retryBelehrungCompletionExportAction: vi.fn(),
 }));
 vi.mock("@/lib/belehrungen/config", () => ({ resolveBelehrungenSendMode: () => "preview" }));
 vi.mock("@/lib/office/session", () => ({ resolveOfficeBranch: resolveMock }));
@@ -50,7 +53,8 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, exportMock].forEach((mock) => mock.mockClear());
+  exportMock.mockResolvedValue(null);
   progressMock.mockResolvedValue(null);
   completionMock.mockResolvedValue(null);
   oshMock.mockResolvedValue([]);
@@ -209,6 +213,60 @@ describe("Belehrungen employee page", () => {
     ]);
     await renderEmployee(APPLICANT_ID);
     expect(screen.getByTestId("osh-status-sicherheit")).toHaveTextContent("Wartet auf Mitarbeiter-Anlage in zvoove");
+  });
+
+  describe("Belehrungsnachweis transfer to zvoove", () => {
+    const BASE = { blockReason: null, lastErrorCode: null, attempts: 0, lastAttemptAt: null, exportedAt: null, canRetry: false };
+    const employee = { applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null };
+
+    test("shows nothing before an export row exists", async () => {
+      employeeMock.mockResolvedValue(employee);
+      await renderEmployee(APPLICANT_ID);
+      expect(exportMock).toHaveBeenCalledWith(APPLICANT_ID, "Mannheim");
+      expect(screen.queryByTestId("belehrungen-completion-export-status")).not.toBeInTheDocument();
+    });
+
+    test.each([
+      ["pending", "Ausstehend"],
+      ["in_flight", "Wird übertragen"],
+      ["exported", "Erfolgreich übertragen"],
+      ["blocked_employee", "Nicht übertragen – Mitarbeiter:in"],
+      ["blocked_identity", "Identitätsprüfung fehlgeschlagen"],
+      ["failed", "Übertragung fehlgeschlagen"],
+    ])("shows %s as '%s' next to the completed Belehrung", async (status, label) => {
+      employeeMock.mockResolvedValue(employee);
+      completionMock.mockResolvedValue({ state: "finalized", submittedAt: "2026-11-10T14:30:00Z", generatedAt: "2026-11-10T14:31:00Z", byteSize: 10, attemptCount: 1, errorCode: null, leaseExpired: false });
+      exportMock.mockResolvedValue({ ...BASE, status, blockReason: status === "blocked_employee" ? "employee_converted" : status === "blocked_identity" ? "identity_mismatch" : null });
+      await renderEmployee(APPLICANT_ID);
+      expect(screen.getByTestId("completion-export-status")).toHaveTextContent(label);
+      // The PDF itself stays reachable whatever the transfer says.
+      expect(screen.getByRole("link", { name: "Öffnen" })).toBeInTheDocument();
+    });
+
+    test("an employee block explains itself in German and offers no retry", async () => {
+      employeeMock.mockResolvedValue(employee);
+      exportMock.mockResolvedValue({ ...BASE, status: "blocked_employee", blockReason: "employee_converted", canRetry: false });
+      await renderEmployee(APPLICANT_ID);
+      expect(screen.getByTestId("completion-export-detail")).toHaveTextContent("Die Person wird bereits als Mitarbeiter:in geführt");
+      expect(screen.queryByRole("button", { name: "Übertragung erneut versuchen" })).not.toBeInTheDocument();
+    });
+
+    test("a retryable failure shows the retry action, the last attempt and a closed reason, never raw details", async () => {
+      employeeMock.mockResolvedValue(employee);
+      exportMock.mockResolvedValue({ ...BASE, status: "failed", lastErrorCode: "zvoove_read_failed", attempts: 2, lastAttemptAt: "2026-11-20T10:00:00Z", canRetry: true });
+      await renderEmployee(APPLICANT_ID);
+      expect(screen.getByRole("button", { name: "Übertragung erneut versuchen" })).toBeInTheDocument();
+      expect(screen.getByTestId("completion-export-detail")).toHaveTextContent("zvoove war nicht erreichbar");
+      expect(screen.getByText(/Letzter Versuch/)).toBeInTheDocument();
+      expect(screen.getByTestId("belehrungen-completion-export-status").textContent).not.toMatch(/zvoove_read_failed/);
+    });
+
+    test("shows the successful transfer time", async () => {
+      employeeMock.mockResolvedValue(employee);
+      exportMock.mockResolvedValue({ ...BASE, status: "exported", exportedAt: "2026-11-20T10:05:00Z" });
+      await renderEmployee(APPLICANT_ID);
+      expect(screen.getByText(/Übertragen am/)).toBeInTheDocument();
+    });
   });
 
   test("shows no OSH section before any submission", async () => {

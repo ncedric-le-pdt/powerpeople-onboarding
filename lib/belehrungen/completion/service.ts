@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { enqueueCompletionExport } from "@/lib/zvoove/outbound/completion-export-rpc";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Branch } from "@/lib/data/branches";
 import {
@@ -236,6 +237,10 @@ export async function generateCompletionDocument(
       await failAttempt(documentId, claimToken, "finalize_failed");
       return { status: "failed", errorCode: "finalize_failed" };
     }
+    // BEL-CX: the finalized document is queued for the zvoove export in the same breath (idempotent, one row
+    // per document). A failure here changes nothing for the applicant or the document: the export job's sweep
+    // queues any finalized document that has no row.
+    await enqueueCompletionExport(documentId).catch(() => undefined);
     return { status: "finalized", documentId };
   } catch (error) {
     console.error("belehrung_completion_unexpected", { name: error instanceof Error ? error.name : "UNKNOWN" });

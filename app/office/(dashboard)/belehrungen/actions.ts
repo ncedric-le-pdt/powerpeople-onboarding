@@ -3,6 +3,9 @@
 import { z } from "zod";
 import { verifyOfficeSession } from "@/lib/office/session";
 import { retryOfficeCompletionGeneration, type CompletionRetryResult } from "@/lib/belehrungen/completion/service";
+import { after } from "next/server";
+import { retryOfficeCompletionExportRow } from "@/lib/zvoove/outbound/completion-export-rpc";
+import { runCompletionExportJob } from "@/lib/zvoove/outbound/completion-export-service";
 import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
 import {
   BELEHRUNGEN_BULK_MAX,
@@ -281,4 +284,30 @@ export async function retryBelehrungCompletionAction(applicantId: string): Promi
   if (!parsed.success) return { success: false, error: GENERIC_ERROR };
 
   return retryOfficeCompletionGeneration(parsed.data, session.branch);
+}
+
+/**
+ * Office retry of the zvoove transfer of the Belehrungsnachweis. Only a technical failure or a failed identity
+ * check can be re-queued (decided in the database, branch-checked there). It does not bypass anything: the
+ * worker repeats the full identity verification, the authoritative completion identity check and the remote
+ * duplicate check, and an uncertain earlier upload is never re-sent.
+ */
+export async function retryBelehrungCompletionExportAction(applicantId: string): Promise<{ success: true } | { success: false; error: string }> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) return { success: false, error: NOT_AUTHORIZED };
+
+  const parsed = uuidSchema.safeParse(applicantId);
+  if (!parsed.success) return { success: false, error: GENERIC_ERROR };
+
+  const result = await retryOfficeCompletionExportRow(parsed.data, session.branch);
+  if (result === "error") return { success: false, error: GENERIC_ERROR };
+  if (result === "not_retryable") return { success: false, error: "Für diesen Status ist keine erneute Übertragung möglich." };
+  try {
+    after(async () => {
+      await runCompletionExportJob({ limit: 3, budgetMs: 170_000 }).catch(() => undefined);
+    });
+  } catch {
+    // The durable export job picks the row up.
+  }
+  return { success: true };
 }

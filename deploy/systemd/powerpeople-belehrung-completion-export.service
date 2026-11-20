@@ -1,0 +1,23 @@
+# Triggers the Belehrungsnachweis export recovery job by calling the app's own internal Route Handler
+# (app/api/internal/belehrung-completion-export/run/route.ts) over the loopback interface only - never a public
+# URL. nginx never proxies this path; the bearer-secret check inside the route is defense-in-depth.
+#
+# Type=oneshot, triggered by powerpeople-belehrung-completion-export.timer, never enabled on its own.
+# --fail makes curl exit non-zero on an HTTP error status. --max-time covers one run: the route stops starting
+# new rows when too little time is left, so a slow run never blocks the next tick.
+#
+# BELEHRUNG_COMPLETION_EXPORT_CRON_SECRET is read from the same .env.local the application loads. The job is
+# a no-op unless ZVOOVE_COMPLETION_EXPORT_ENABLED=true is set there too. Not a zvoove reader: it never
+# discovers or imports anything (the zvoove discovery timer stays the only one that does).
+[Unit]
+Description=PowerPeople Belehrungsnachweis zvoove export job trigger
+After=powerpeople-onboarding.service
+Requires=powerpeople-onboarding.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/home/cedric/powerpeople-onboarding/.env.local
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 290 \
+  --request POST \
+  --header "Authorization: Bearer ${BELEHRUNG_COMPLETION_EXPORT_CRON_SECRET}" \
+  http://127.0.0.1:3000/api/internal/belehrung-completion-export/run
