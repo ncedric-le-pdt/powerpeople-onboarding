@@ -15,7 +15,7 @@ const OUTCOME_LABELS: Record<ArchivedApplicantItem["operationalOutcome"], string
 /** Archive list: name and identifier on the left, Wiederherstellen at the opposite (right) end. */
 export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
+    <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[1100px] text-left text-sm">
         <thead className="bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>

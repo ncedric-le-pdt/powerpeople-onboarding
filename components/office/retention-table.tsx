@@ -13,7 +13,7 @@ import { describeReviewStatus } from "@/lib/office/archive-labels";
  */
 export function RetentionTable({ items }: { items: ArchivedApplicantItem[] }) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
+    <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[960px] text-left text-sm">
         <thead className="bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
