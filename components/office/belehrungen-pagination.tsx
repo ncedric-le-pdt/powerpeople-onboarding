@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { clsx } from "clsx";
-import { buildBelehrungenHref, type BelehrungenView } from "@/lib/office/belehrungen-types";
+import { buildBelehrungenHref, OFFICE_BELEHRUNGEN_PATH, type BelehrungenAnyView } from "@/lib/office/belehrungen-types";
 
 type BelehrungenPaginationProps = {
-  view: BelehrungenView;
+  view: BelehrungenAnyView;
   page: number;
   totalCount: number;
   pageSize: number;
+  /** Section the links point at: Office by default, /lohn/belehrungen for Lohn. */
+  basePath?: string;
 };
 
 const buttonClassName =
@@ -17,7 +19,7 @@ const disabledClassName = "bg-brand-bg-secondary text-brand-muted cursor-not-all
 // Same server-rendered pattern as ExportHistoryPagination, but links are
 // built with buildBelehrungenHref so the `view` param is preserved
 // alongside `page`.
-export function BelehrungenPagination({ view, page, totalCount, pageSize }: BelehrungenPaginationProps) {
+export function BelehrungenPagination({ view, page, totalCount, pageSize, basePath = OFFICE_BELEHRUNGEN_PATH }: BelehrungenPaginationProps) {
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const hasPrevious = page > 1;
   const hasNext = page < totalPages;
@@ -29,7 +31,7 @@ export function BelehrungenPagination({ view, page, totalCount, pageSize }: Bele
       </p>
       <div className="flex gap-2">
         {hasPrevious ? (
-          <Link href={buildBelehrungenHref(view, page - 1)} className={clsx(buttonClassName, enabledClassName)}>
+          <Link href={buildBelehrungenHref(view, page - 1, basePath)} className={clsx(buttonClassName, enabledClassName)}>
             Zurück
           </Link>
         ) : (
@@ -38,7 +40,7 @@ export function BelehrungenPagination({ view, page, totalCount, pageSize }: Bele
           </button>
         )}
         {hasNext ? (
-          <Link href={buildBelehrungenHref(view, page + 1)} className={clsx(buttonClassName, enabledClassName)}>
+          <Link href={buildBelehrungenHref(view, page + 1, basePath)} className={clsx(buttonClassName, enabledClassName)}>
             Weiter
           </Link>
         ) : (

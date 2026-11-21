@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   buildBelehrungenHref,
+  parseBelehrungenAnyView,
   parseBelehrungenPage,
   parseBelehrungenView,
 } from "@/lib/office/belehrungen-types";
@@ -25,6 +26,23 @@ describe("parseBelehrungenPage", () => {
 
   test.each([undefined, "", "0", "-1", "1.5", "abc", "01", "9999999", ["2", "3"]])("falls back to 1 for %j", (raw) => {
     expect(parseBelehrungenPage(raw as string | string[] | undefined)).toBe(1);
+  });
+});
+
+describe("monitoring views", () => {
+  test("parseBelehrungenAnyView accepts the monitoring tabs, parseBelehrungenView still does not", () => {
+    expect(parseBelehrungenAnyView("osh_fehler")).toBe("osh_fehler");
+    expect(parseBelehrungenAnyView("einladungen")).toBe("einladungen");
+    expect(parseBelehrungenAnyView("wartet_auf_mitarbeiter")).toBe("wartet_auf_mitarbeiter");
+    expect(parseBelehrungenAnyView("evil")).toBe("exportiert");
+    expect(parseBelehrungenAnyView(["osh_fehler"])).toBe("exportiert");
+    expect(parseBelehrungenView("osh_fehler")).toBe("exportiert");
+  });
+
+  test("hrefs honour the section base path (Lohn vs Office)", () => {
+    expect(buildBelehrungenHref("osh_fehler", 2, "/lohn/belehrungen")).toBe("/lohn/belehrungen?view=osh_fehler&page=2");
+    expect(buildBelehrungenHref("exportiert", 1, "/lohn/belehrungen")).toBe("/lohn/belehrungen");
+    expect(buildBelehrungenHref("einladungen")).toBe("/office/belehrungen?view=einladungen");
   });
 });
 

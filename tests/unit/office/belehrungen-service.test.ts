@@ -3,6 +3,9 @@ import {
   getOfficeBelehrungEmployee,
   getOfficeBelehrungenCounts,
   listAutomaticInvitationExceptions,
+  listOfficeBelehrungInvitations,
+  listOfficeBelehrungOshProblems,
+  listOfficeBelehrungWaiting,
   listOfficeBelehrungen,
 } from "@/lib/office/belehrungen-service";
 
@@ -22,15 +25,18 @@ beforeEach(() => {
 describe("getOfficeBelehrungenCounts", () => {
   test("maps the summary row (bigint counts arrive as strings) and scopes the RPC to the branch", async () => {
     rpcMock.mockResolvedValue({
-      data: [{ count_exportiert: "12", count_geschickt: 3, count_noch_offen: 0, count_abgegeben: "7" }],
+      data: [
+        {
+          count_exportiert: "12", count_geschickt: 3, count_noch_offen: 0, count_abgegeben: "7",
+          count_einladungen: "20", count_wartet_auf_mitarbeiter: 1, count_osh_fehler: "2",
+        },
+      ],
       error: null,
     });
 
     await expect(getOfficeBelehrungenCounts("Mannheim")).resolves.toEqual({
-      exportiert: 12,
-      geschickt: 3,
-      noch_offen: 0,
-      abgegeben: 7,
+      counts: { exportiert: 12, geschickt: 3, noch_offen: 0, abgegeben: 7 },
+      monitor: { einladungen: 20, wartet_auf_mitarbeiter: 1, osh_fehler: 2 },
     });
     expect(rpcMock).toHaveBeenCalledWith("office_get_belehrungen_summary", { p_office_branch: "Mannheim" });
   });
@@ -157,5 +163,25 @@ describe("listAutomaticInvitationExceptions", () => {
     await expect(listAutomaticInvitationExceptions("user-1", "Mannheim")).rejects.toThrow("Failed to list automatic Belehrung exceptions");
     rpcMock.mockResolvedValue({ data: { not: "an array" }, error: null });
     await expect(listAutomaticInvitationExceptions("user-1", "Mannheim")).rejects.toThrow("Failed to list automatic Belehrung exceptions");
+  });
+});
+
+describe("Office monitoring tab loaders", () => {
+  test.each([
+    ["einladungen", listOfficeBelehrungInvitations],
+    ["wartet_auf_mitarbeiter", listOfficeBelehrungWaiting],
+    ["osh_fehler", listOfficeBelehrungOshProblems],
+  ] as const)("%s: scoped to branch, view and page; ok and explicit error state", async (view, load) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    rpcMock.mockResolvedValue({ data: [{ items: [], total_count: "0" }], error: null });
+    await expect(load("Mannheim", 4)).resolves.toEqual({ status: "ok", result: { items: [], totalCount: 0, page: 4, pageSize: 25 } });
+    expect(rpcMock).toHaveBeenCalledWith("office_list_belehrungen", {
+      p_view: view, p_page: 4, p_page_size: 25, p_office_branch: "Mannheim",
+    });
+
+    rpcMock.mockResolvedValue({ data: null, error: { code: "XX000" } });
+    await expect(load("Mannheim", 1)).resolves.toEqual({ status: "error" });
+    rpcMock.mockResolvedValue({ data: [], error: null });
+    await expect(load("Mannheim", 1)).resolves.toEqual({ status: "error" });
   });
 });

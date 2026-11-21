@@ -1268,7 +1268,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen employee portal (B3)",
           ).map(([k, v]) => [k, Number(v)]),
         );
       const e = await invitedEmployee();
-      expect(await counts()).toMatchObject({ count_exportiert: 1, count_geschickt: 1, count_noch_offen: 0, count_abgegeben: 0 });
+      // Invited = the invitation was accepted: no longer awaiting a first invitation, so not under Exportiert.
+      expect(await counts()).toMatchObject({ count_exportiert: 0, count_geschickt: 1, count_noch_offen: 0, count_abgegeben: 0 });
 
       await watch(e.session, "sicherheit");
       expect(await counts()).toMatchObject({ count_geschickt: 0, count_noch_offen: 1, count_abgegeben: 0 });
