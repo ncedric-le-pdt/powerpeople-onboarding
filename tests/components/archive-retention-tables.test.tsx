@@ -155,11 +155,13 @@ describe("Löschprüfung table", () => {
     expect(row).not.toHaveTextContent("Keine Prüfung erforderlich");
   });
 
-  test("offers no deletion of any kind, only the existing restore", () => {
+  test("the only deletion control is the permanently disabled Löschen button; restore is the only working action", () => {
     render(<DeletionReviewTable items={[READY]} />);
-    expect(screen.queryByRole("button", { name: /lösch/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/endgültig/i)).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Anna Muster wiederherstellen" })).toBeInTheDocument();
+    const del = screen.getByRole("button", { name: /Löschen/ });
+    expect(del).toBeDisabled();
+    expect(screen.queryByText(/endgültig gelöscht/i)).not.toBeInTheDocument();
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(within(row).getAllByRole("button")).toHaveLength(1);
+    expect(within(row).getByRole("button", { name: "Anna Muster wiederherstellen" })).toBeInTheDocument();
   });
 });

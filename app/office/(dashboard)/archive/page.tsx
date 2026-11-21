@@ -57,8 +57,8 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
       {deletionReview ? (
         <p role="note" className="rounded-xl border border-brand-border bg-white px-4 py-3 text-sm text-brand-muted">
           Löschprüfung zeigt archivierte Personen, deren Aufbewahrungsprüfung bereit ist: keine offenen Unterlagen oder
-          Anfragen, keine aktive Sperre, kein offener Export. Das ist Prüfmaterial und keine Freigabe zur Löschung; hier
-          gibt es keine Löschfunktion und es wird nichts automatisch gelöscht.
+          Anfragen, keine aktive Sperre, kein offener Export. Das ist Prüfmaterial und keine Freigabe zur Löschung. Die
+          Auswahl dient nur der Vorbereitung; Löschen ist noch nicht verfügbar und es wird nichts automatisch gelöscht.
         </p>
       ) : null}
 
