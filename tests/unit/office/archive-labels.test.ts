@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { describeArchiveSource, describeOpenIssue, describeReviewStatus, describeRetentionStatus } from "@/lib/office/archive-labels";
+import { describeArchiveSource, describeHandoffStatus, describeOpenIssue, describeReviewStatus, describeRetentionStatus } from "@/lib/office/archive-labels";
 
 describe("archive labels", () => {
   test("explains why a record is archived", () => {
@@ -32,5 +32,13 @@ describe("archive labels", () => {
       "Informationsanfrage beantwortet, Office-Aktion offen",
     );
     expect(describeOpenIssue({ source: "document", documentType: null, reason: "review" }, label)).toBe("Dokument hochgeladen, Prüfung offen");
+  });
+
+  test("labels the handoff status and never calls it a deletion release", () => {
+    expect(describeHandoffStatus("ready_for_review")).toBe("Bereit zur Löschprüfung");
+    expect(describeHandoffStatus("blocked_hold")).toBe("Gesperrt (Sperre aktiv)");
+    expect(describeHandoffStatus("blocked_export")).toBe("Zurückgestellt (Export offen)");
+    expect(describeHandoffStatus(null)).toBe("Noch nicht übergeben");
+    expect(describeHandoffStatus("ready_for_review")).not.toMatch(/freigegeben|löschen/i);
   });
 });

@@ -17,6 +17,13 @@ describe("archive list params", () => {
     expect(parseArchiveListParams({ outcome: "DROP", page: "-4", view: "x" })).toEqual({ search: null, outcome: null, page: 1, view: "archive" });
   });
 
+  test("the deletion-review view is selected only by the exact value", () => {
+    expect(parseArchiveListParams({ view: "deletion_review" }).view).toBe("deletion_review");
+    expect(parseArchiveListParams({ view: "Deletion_Review" }).view).toBe("archive");
+    expect(parseArchiveListParams({ view: "delete" }).view).toBe("archive");
+    expect(buildArchiveHref({ search: null, outcome: null, page: 2, view: "deletion_review" })).toBe("/office/archive?view=deletion_review&page=2");
+  });
+
   test("the retention view is selected only by the exact value", () => {
     expect(parseArchiveListParams({ view: "retention" }).view).toBe("retention");
     expect(parseArchiveListParams({ view: ["retention", "archive"] }).view).toBe("retention");

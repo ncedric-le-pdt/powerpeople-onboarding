@@ -8,17 +8,19 @@ type ArchiveCountBoxesProps = {
 };
 
 /**
- * The two count boxes of the Archive page. Plain links (no client state): Archiv shows the full table,
- * Retention the subset that reached the retention threshold with an unresolved issue. The counts come from
- * the same database scope as the tables, with the same search / outcome filter.
+ * The three count boxes of the Archive page. Plain links (no client state): Archiv shows the full table,
+ * Retention the subset that reached the retention threshold with an unresolved issue, Löschprüfung the subset
+ * whose handoff is ready for review with nothing unresolved and no hold. The counts come from the same
+ * database scope as the tables, with the same search / outcome filter. None of the boxes deletes anything.
  */
 export function ArchiveCountBoxes({ overview, params }: ArchiveCountBoxesProps) {
   const boxes: { view: ArchiveView; label: string; count: number; hint: string }[] = [
     { view: "archive", label: "Archiv", count: overview.archiveTotal, hint: "Alle archivierten Bewerber:innen" },
     { view: "retention", label: "Retention", count: overview.retentionTotal, hint: "Prüfung nach 30 Tagen offen" },
+    { view: "deletion_review", label: "Löschprüfung", count: overview.deletionReviewTotal, hint: "Bereit zur Prüfung, keine offenen Punkte" },
   ];
   return (
-    <div className="grid gap-4 sm:grid-cols-2" role="navigation" aria-label="Archivansicht">
+    <div className="grid gap-4 sm:grid-cols-3" role="navigation" aria-label="Archivansicht">
       {boxes.map((box) => {
         const active = params.view === box.view;
         return (

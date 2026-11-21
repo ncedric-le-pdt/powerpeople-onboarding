@@ -71,3 +71,15 @@ Additive on top of the migration above; all three lifecycle flags stay `false`.
 **Restore / reactivation** closes the review of that period (`closed_by_restore`) and releases only its system hold; nothing is deleted. A later archive is a new period with a new 30-day clock.
 
 **Deletion gate** (`internal_retention_deletion_gate`) now also fails closed with `retention_review_open` for any outstanding review, live, even if the job never created a review or hold. No deletion function exists.
+
+## Package 1c: Löschprüfung box (migration `20261123090000_archive_deletion_review_view.sql`)
+
+Functions only, no table or column changes; all three lifecycle flags stay `false`. Adds a third Archive box next to Archiv and Retention: `?view=deletion_review`.
+
+**Löschprüfung** = archived applicants whose retention handoff of the CURRENT archive period is `ready_for_review` AND who, at read time, have no unresolved issue (documents or answered information requests), no active hold (legal or system) and no export in flight. Retention and Löschprüfung are subsets of Archiv and never overlap (Retention needs an unresolved issue, Löschprüfung forbids one). Branch-scoped, same search/outcome filter as the other boxes; the box and the table read one scope (`internal_archive_scope`).
+
+**`ready_for_review` is review material, never a release to delete.** There is no delete action, API or schedule in this view; the deletion gate is unchanged and still needs `retention_deletion_enabled` (off), a handoff, no hold and no export in flight.
+
+**How handoffs are generated and kept fresh.** Only the retention job (flag `retention_handoff_enabled`) writes handoffs, one per applicant and archive period, so with the job off the box is empty. Before this change the persisted status was refreshed out of a blocked state but never into one, so a hold or issue appearing after `ready_for_review` left a stale "ready". Now: (1) the box re-validates every condition live on each read and cannot show a stale applicant, and (2) the job refreshes the persisted status in both directions.
+
+**Decision recorded:** an applicant whose Retention review was closed by Office while documents are still missing is NOT in Löschprüfung (unresolved issues remain). It stays in Archiv only until the issues are resolved.

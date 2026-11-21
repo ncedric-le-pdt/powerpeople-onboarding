@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/card";
 import { ArchiveTable } from "@/components/office/archive-table";
 import { ArchiveCountBoxes } from "@/components/office/archive-count-boxes";
 import { RetentionTable } from "@/components/office/retention-table";
+import { DeletionReviewTable } from "@/components/office/deletion-review-table";
 import {
   ARCHIVE_PAGE_SIZE,
   buildArchiveHref,
@@ -38,6 +39,7 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
     getArchiveOverview(session.branch, { search: params.search, outcome: params.outcome }),
   ]);
   const retention = params.view === "retention";
+  const deletionReview = params.view === "deletion_review";
   const totalPages = Math.max(1, Math.ceil(result.totalCount / ARCHIVE_PAGE_SIZE));
   const filtered = params.search !== null || params.outcome !== null;
 
@@ -52,8 +54,16 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
 
       <ArchiveCountBoxes overview={overview} params={params} />
 
+      {deletionReview ? (
+        <p role="note" className="rounded-xl border border-brand-border bg-white px-4 py-3 text-sm text-brand-muted">
+          Löschprüfung zeigt archivierte Personen, deren Aufbewahrungsprüfung bereit ist: keine offenen Unterlagen oder
+          Anfragen, keine aktive Sperre, kein offener Export. Das ist Prüfmaterial und keine Freigabe zur Löschung; hier
+          gibt es keine Löschfunktion und es wird nichts automatisch gelöscht.
+        </p>
+      ) : null}
+
       <form method="get" action="/office/archive" role="search" className="flex flex-col gap-3 sm:flex-row sm:items-end">
-        {retention ? <input type="hidden" name="view" value="retention" /> : null}
+        {params.view !== "archive" ? <input type="hidden" name="view" value={params.view} /> : null}
         <label className="flex flex-1 flex-col gap-1 text-sm font-medium text-brand-charcoal">
           Suche
           <input
@@ -88,19 +98,33 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
       {result.items.length === 0 ? (
         <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
           <h2 className="text-base font-semibold text-brand-charcoal">
-            {filtered ? "Keine Ergebnisse" : retention ? "Keine offenen Aufbewahrungsprüfungen" : "Das Archiv ist leer"}
+            {filtered
+              ? "Keine Ergebnisse"
+              : deletionReview
+                ? "Nichts zur Löschprüfung bereit"
+                : retention
+                  ? "Keine offenen Aufbewahrungsprüfungen"
+                  : "Das Archiv ist leer"}
           </h2>
           <p className="max-w-sm text-sm text-brand-muted">
             {filtered
               ? "Keine archivierten Bewerber:innen entsprechen der Suche oder dem Filter."
-              : retention
-                ? "Niemand hat nach 30 Tagen im Archiv noch offene Unterlagen oder Anfragen."
-                : "Archivierte Bewerber:innen erscheinen hier."}
+              : deletionReview
+                ? "Noch niemand hat eine bereite Aufbewahrungsübergabe ohne offene Punkte und ohne Sperre."
+                : retention
+                  ? "Niemand hat nach 30 Tagen im Archiv noch offene Unterlagen oder Anfragen."
+                  : "Archivierte Bewerber:innen erscheinen hier."}
           </p>
         </Card>
       ) : (
         <>
-          {retention ? <RetentionTable items={result.items} /> : <ArchiveTable items={result.items} />}
+          {deletionReview ? (
+            <DeletionReviewTable items={result.items} />
+          ) : retention ? (
+            <RetentionTable items={result.items} />
+          ) : (
+            <ArchiveTable items={result.items} />
+          )}
           <nav aria-label="Seiten" className="flex items-center justify-between text-sm text-brand-muted">
             <span>
               Seite {params.page} von {totalPages} · {result.totalCount} {result.totalCount === 1 ? "Eintrag" : "Einträge"}
