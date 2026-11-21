@@ -47,11 +47,49 @@ describe("verification", () => {
     expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "deferred" });
   });
 
-  test("a verified employee is the target", async () => {
-    getLink.mockResolvedValue({ ...LINK, resourceType: "employee" });
+  test("a verified employee with an external payroll number is the target without a second read", async () => {
+    getLink.mockResolvedValue({ ...LINK, resourceType: "employee", personalnummerSource: "external_payroll_employee_number" });
     core.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "55", changed: false });
     expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
     expect(employeeCore).not.toHaveBeenCalled();
+  });
+
+  describe("link already corrected to 'employee' but its Personalnummer still comes from the candidate id", () => {
+    beforeEach(() => {
+      getLink.mockResolvedValue({ ...LINK, resourceType: "employee" });
+      core.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "55", changed: false });
+    });
+
+    test("correct payroll number -> employee target (the independent read happened)", async () => {
+      employeeCore.mockResolvedValue({ success: true, identity: { id: 55, externalPayrollEmployeeNumber: 55 } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
+      expect(employeeCore).toHaveBeenCalledWith("55");
+    });
+
+    test("missing payroll number -> blocked, no write target", async () => {
+      employeeCore.mockResolvedValue({ success: true, identity: { id: 55, externalPayrollEmployeeNumber: null } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "blocked", reason: "identity_unverified" });
+      employeeCore.mockResolvedValue({ success: true, identity: { id: 55 } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "blocked", reason: "identity_unverified" });
+    });
+
+    test("mismatched payroll number -> blocked, no write target", async () => {
+      employeeCore.mockResolvedValue({ success: true, identity: { id: 55, externalPayrollEmployeeNumber: 56 } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "blocked", reason: "identity_mismatch" });
+    });
+
+    test("temporary read failure -> unavailable (retried), vanished record -> blocked", async () => {
+      employeeCore.mockResolvedValueOnce({ success: false, error: { code: "timeout" } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "unavailable" });
+      employeeCore.mockResolvedValueOnce({ success: false, error: { code: "not_found" } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "blocked", reason: "identity_unresolvable" });
+    });
+
+    test("ambiguous identity from the first verification still blocks and never reaches the payroll read", async () => {
+      core.mockResolvedValue({ resolved: false, errorCode: "zvoove_identity_reconciliation_required" });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "blocked", reason: "identity_unresolvable" });
+      expect(employeeCore).not.toHaveBeenCalled();
+    });
   });
 
   describe("candidate converted to employee (cached type still 'candidate')", () => {

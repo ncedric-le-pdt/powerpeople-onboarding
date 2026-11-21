@@ -75,12 +75,12 @@ export async function resolveVerifiedEmployee(applicantId: string): Promise<Veri
 
   if (identity.resourceType !== "employee") return { kind: "deferred" };
 
-  // A candidate that became an employee, with a Personalnummer taken from the candidate id: the same-id match
-  // above only proves the link still points at the id it was created with. It does not prove the employee record
-  // at that id belongs to this person, so the employee's OWN, independent payroll number must confirm it. Absent
-  // = unverified, different = mismatch; either way nothing is written.
-  const converted = link.resourceType === "candidate";
-  if (converted && link.personalnummerSource === "candidate_id") {
+  // An employee reached through a Personalnummer taken from the candidate id (a converted candidate, OR a link that
+  // an Office export has since corrected to "employee" while keeping that provenance): the same-id match above only
+  // proves the link still points at the id it was created with. It does not prove the employee record at that id
+  // belongs to this person, so the employee's OWN, independent payroll number must confirm it. Absent = unverified,
+  // different = mismatch; either way nothing is written. The cached resource type never relaxes this.
+  if (link.personalnummerSource === "candidate_id") {
     const live = await getZvooveEmployeeIdentityCore(identity.resourceId);
     if (!live.success) {
       if (live.error.code !== "not_found") return { kind: "unavailable" };
