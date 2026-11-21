@@ -560,18 +560,24 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen dashboard & monitoring
       const { applicantId } = await exportedApplicant({ resourceType: "employee", resourceId: "100006887" });
       await submittedWithOsh(applicantId, "failed");
 
-      // This branch does not contain Package 3's migration: the column is absent and the field is null.
+      // The field is null here whether Package 3's column is absent (this monitor reads it through the row's
+      // JSON form) or present but unset (once Package 3's migration is applied).
+      const { rows: existedBefore } = await dbPool.query(
+        `select 1 from information_schema.columns where table_schema = 'public' and table_name = 'belehrung_osh_exports' and column_name = 'block_reason'`,
+      );
       const before = await list("osh_fehler");
       expect(before.items.find((i) => i.applicant_id === applicantId)!.block_reason).toBeNull();
 
-      // Reproduce Package 3's column inside a transaction that always rolls back.
+      // Reproduce Package 3's column (a no-op once its migration is applied) inside a transaction that always rolls back.
       const conn = await dbPool.connect();
       try {
         await conn.query("begin");
         await conn.query("set local lock_timeout = '5s'");
-        await conn.query("alter table public.belehrung_osh_exports add column block_reason text");
+        await conn.query("alter table public.belehrung_osh_exports add column if not exists block_reason text");
+        // Package 3's migration pairs the reason with blocked_at (check block_pair): set both, as it does.
+        await conn.query("alter table public.belehrung_osh_exports add column if not exists blocked_at timestamptz");
         await conn.query(
-          `update public.belehrung_osh_exports set block_reason = 'identity_unverified' where applicant_id = $1 and training = 'sicherheit'`,
+          `update public.belehrung_osh_exports set block_reason = 'identity_unverified', blocked_at = now() where applicant_id = $1 and training = 'sicherheit'`,
           [applicantId],
         );
         const { rows } = await conn.query(
@@ -601,7 +607,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen dashboard & monitoring
       const { rows: left } = await dbPool.query(
         `select 1 from information_schema.columns where table_schema = 'public' and table_name = 'belehrung_osh_exports' and column_name = 'block_reason'`,
       );
-      expect(left).toHaveLength(0);
+      // The transaction leaves no trace: the column exists afterwards only if it existed before.
+      expect(left).toHaveLength(existedBefore.length);
     });
 
     test("a blocked export is listed once as 'blocked' (never as failed), counted, and not shown as waiting for the employee", async () => {
@@ -625,10 +632,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen dashboard & monitoring
       try {
         await conn.query("begin");
         await conn.query("set local lock_timeout = '5s'");
-        await conn.query("alter table public.belehrung_osh_exports add column block_reason text");
+        await conn.query("alter table public.belehrung_osh_exports add column if not exists block_reason text");
+        // Package 3's migration pairs the reason with blocked_at (check block_pair): set both, as it does.
+        await conn.query("alter table public.belehrung_osh_exports add column if not exists blocked_at timestamptz");
         await conn.query(
           `update public.belehrung_osh_exports set block_reason = case applicant_id
-               when $1 then 'identity_unverified' when $2 then 'identity_mismatch' when $3 then 'identity_unresolvable' else 'identity_unverified' end
+               when $1 then 'identity_unverified' when $2 then 'identity_mismatch' when $3 then 'identity_unresolvable' else 'identity_unverified' end,
+               blocked_at = now()
            where (training = 'sicherheit' or applicant_id = $3) and applicant_id = any($4::uuid[])`,
           [pendingBlocked.applicantId, failedBlocked.applicantId, candidateBlocked.applicantId,
             [pendingBlocked.applicantId, failedBlocked.applicantId, candidateBlocked.applicantId, foreign.applicantId]],

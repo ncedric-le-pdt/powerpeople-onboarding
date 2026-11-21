@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { runCompletionRecovery } from "@/lib/belehrungen/completion/service";
 import { runCompletionExportJob } from "@/lib/zvoove/outbound/completion-export-service";
 import { readPortalSessionHash } from "@/lib/belehrungen/portal-session";
+import { runBelehrungOshExport } from "@/lib/zvoove/outbound/osh-export-service";
 import {
   createPortalVideoUrls,
   getPortalStageQuestions,
@@ -105,6 +106,10 @@ export async function submitBelehrungenAction(confirmed: boolean): Promise<Actio
         // ZVOOVE_COMPLETION_EXPORT_ENABLED is off; the applicant's result never depends on it, and the
         // durable export job picks up anything this run does not finish.
         await runCompletionExportJob({ limit: 3, budgetMs: 170_000 }).catch(() => undefined);
+        // The OSH dates of the new submission follow in the same background task: one small, bounded,
+        // claim-fenced run over the durable ledger (the job queues the row itself). Anything it does not finish
+        // (zvoove down, person still a candidate) is picked up by the five-minute OSH timer.
+        await runBelehrungOshExport({ attemptLimit: 5, examineLimit: 10, budgetMs: 30_000 }).catch(() => undefined);
       });
     } catch {
       console.error("belehrung_completion_not_scheduled");

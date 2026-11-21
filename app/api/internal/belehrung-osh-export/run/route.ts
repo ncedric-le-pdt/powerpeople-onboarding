@@ -33,5 +33,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const summary = await runBelehrungOshExport();
+  // Counters only (no ids, names or dates): enough to see in the journal that the job works and how far it got.
+  console.info("belehrung_osh_export_run", summary);
   return Response.json(summary);
 }
