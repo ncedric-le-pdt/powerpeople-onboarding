@@ -26,8 +26,8 @@ describe("Belehrungen OSH export systemd units", () => {
     expect(route).toContain("process.env.BELEHRUNGEN_OSH_CRON_SECRET");
   });
 
-  test("the timer runs every 5 minutes with catch-up, and is the only thing the install enables", () => {
-    expect(timer).toContain("OnCalendar=*:0/5");
+  test("the timer runs every 10 minutes with catch-up, and is the only thing the install enables", () => {
+    expect(timer).toContain("OnCalendar=*:0/10");
     expect(timer).toContain("Persistent=true");
     expect(timer).toContain("WantedBy=timers.target");
   });

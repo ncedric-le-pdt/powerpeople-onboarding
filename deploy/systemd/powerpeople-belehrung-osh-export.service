@@ -19,7 +19,7 @@ Requires=powerpeople-onboarding.service
 
 [Service]
 Type=oneshot
-# A run is cut off by curl after 170 s; this is the outer bound (the next timer start is 5 minutes later).
+# A run is cut off by curl after 170 s; this is the outer bound (the next timer start is 10 minutes later).
 TimeoutStartSec=200
 EnvironmentFile=/home/cedric/powerpeople-onboarding/.env.local
 ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 170 \

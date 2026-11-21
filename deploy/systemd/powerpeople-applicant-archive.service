@@ -6,7 +6,8 @@
 # Type=oneshot: runs to completion and exits. Triggered on a schedule by the companion
 # powerpeople-applicant-archive.timer, never enabled on its own.
 #
-# The job archives applicants 10 calendar days after a successful export. It is OFF by default:
+# The job archives an applicant once the latest export still covers their data (export currency) and there has been
+# no Office activity for 5 calendar days (setting office_inactivity_archive_days). It is OFF by default:
 # until auto_archive_enabled is switched on in the database it only evaluates and reports counts.
 #
 # --fail makes curl exit non-zero on an HTTP error status (401/503/5xx), so a bad response shows up

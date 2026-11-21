@@ -119,10 +119,10 @@ people who maintain the employee records which key their Folgebelehrung actually
 ## Scheduler
 
 `deploy/systemd/powerpeople-belehrung-osh-export.{service,timer}`, installed by hand (see
-`deploy/systemd/README-belehrung-osh-export.md`): every **5 minutes** it POSTs to the loopback route with
+`deploy/systemd/README-belehrung-osh-export.md`): every **10 minutes** it POSTs to the loopback route with
 `BELEHRUNGEN_OSH_CRON_SECRET`. Installing it does not enable writes; with the gate off it answers
 `{"enabled":false}`. It is not part of the zvoove discovery scheduler. Five minutes is a recurring fallback, not
-a promise that every export finishes within five minutes.
+a promise that every export finishes within ten minutes.
 
 ### What one run does
 
@@ -199,7 +199,7 @@ independently read back by this repository's author (`osh-mapping.mjs status`, r
 
 Established by the latest investigation:
 
-- `BELEHRUNGEN_OSH_EXPORT_ENABLED` is enabled and the timer runs every 15 minutes (the version-controlled unit now says 5 minutes; the installed unit changes only when the new file is installed on the server).
+- `BELEHRUNGEN_OSH_EXPORT_ENABLED` is enabled and the timer runs every 15 minutes (the version-controlled unit now says 10 minutes, the owner's target after the Package 3 rollout; the installed unit changes only when the new file is installed on the server).
 - Two mappings are approved and none was revoked: Sicherheit -> safety / 4, Folgebelehrung -> health / 2.1
   (approved 2026-11-19, audit events recorded). This was read back from production.
 - The job has completed six POST exports with HTTP 201 across three employees. The job only ever POSTs
