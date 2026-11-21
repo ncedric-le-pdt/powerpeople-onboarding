@@ -3,44 +3,35 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { Branch } from "@/lib/data/branches";
 import {
   BELEHRUNGEN_PAGE_SIZE,
-  type BelehrungenCounts,
+  type BelehrungInvitationRow,
+  type BelehrungMonitorListResult,
+  type BelehrungMonitorLoad,
+  type BelehrungOshProblemRow,
+  type BelehrungWaitingRow,
+  type BelehrungenDashboardCounts,
   type BelehrungenView,
   type OfficeBelehrungEmployee,
   type OfficeBelehrungProgress,
-  type OfficeBelehrungListItem,
   type OfficeBelehrungListResult,
 } from "@/lib/office/belehrungen-types";
+import { loadMonitorView } from "@/lib/belehrungen/dashboard-load";
+import {
+  mapClassicList,
+  mapInvitationList,
+  mapOshProblemList,
+  mapSummaryRows,
+  mapWaitingList,
+} from "@/lib/belehrungen/dashboard-mapping";
 
-// Row-level data comes exclusively from the three SECURITY DEFINER,
-// service_role-only RPCs added in 20261102090000_belehrungen_module_
-// foundation.sql; each re-enforces the branch scope itself. Like every
-// other Office service, a failed load throws a generic Error for
+// Row-level data comes exclusively from the SECURITY DEFINER,
+// service_role-only RPCs of 20261102090000_belehrungen_module_foundation.sql
+// and 20261120170000_belehrungen_dashboard_monitoring.sql; each
+// re-enforces the branch scope itself. Like every other Office service, a
+// failed summary or card-list load throws a generic Error for
 // app/office/error.tsx — it is never turned into zero counts or an
-// empty list, which would look like "nothing exported".
-
-type SummaryRow = {
-  count_exportiert: number | string;
-  count_geschickt: number | string;
-  count_noch_offen: number | string;
-  count_abgegeben: number | string;
-};
-
-type ListRpcItem = {
-  applicant_id: string;
-  first_name: string | null;
-  last_name: string | null;
-  personalnummer: string;
-  exported_at: string;
-  cycle_status: OfficeBelehrungListItem["cycleStatus"];
-  invited_at: string | null;
-  folgebelehrung_completed_at: string | null;
-  sicherheitsbelehrung_completed_at: string | null;
-  submitted_at: string | null;
-  next_renewal_due_on: string | null;
-  is_historical: boolean;
-};
-
-type ListRow = { items: ListRpcItem[]; total_count: number | string };
+// empty list, which would look like "nothing exported". The three
+// monitoring tabs return an explicit { status: "error" } instead, so the
+// page can show the error in place and keep the cards usable.
 
 type EmployeeRow = {
   applicant_id: string;
@@ -51,25 +42,19 @@ type EmployeeRow = {
   phone: string | null;
 };
 
-export async function getOfficeBelehrungenCounts(officeBranch: Branch): Promise<BelehrungenCounts> {
+export async function getOfficeBelehrungenCounts(officeBranch: Branch): Promise<BelehrungenDashboardCounts> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("office_get_belehrungen_summary", {
     p_office_branch: officeBranch,
   });
 
-  const rows = data as SummaryRow[] | null;
-  const row = rows?.length === 1 ? rows[0] : undefined;
-  if (error || !row) {
+  try {
+    if (error) throw new Error("rpc error");
+    return mapSummaryRows(data);
+  } catch {
     console.error("Failed to load Belehrungen summary", { code: error?.code ?? "UNEXPECTED_RESPONSE_SHAPE" });
     throw new Error("Failed to load Belehrungen summary");
   }
-
-  return {
-    exportiert: Number(row.count_exportiert),
-    geschickt: Number(row.count_geschickt),
-    noch_offen: Number(row.count_noch_offen),
-    abgegeben: Number(row.count_abgegeben),
-  };
 }
 
 export async function listOfficeBelehrungen(
@@ -85,32 +70,48 @@ export async function listOfficeBelehrungen(
     p_office_branch: officeBranch,
   });
 
-  const rows = data as ListRow[] | null;
-  const row = rows?.length === 1 ? rows[0] : undefined;
-  if (error || !row || !Array.isArray(row.items) || row.total_count == null) {
+  try {
+    if (error) throw new Error("rpc error");
+    return mapClassicList(data, page);
+  } catch {
     console.error("Failed to list Belehrungen", { code: error?.code ?? "UNEXPECTED_RESPONSE_SHAPE" });
     throw new Error("Failed to list Belehrungen");
   }
+}
 
-  return {
-    items: row.items.map((item) => ({
-      applicantId: item.applicant_id,
-      firstName: item.first_name,
-      lastName: item.last_name,
-      personalnummer: item.personalnummer,
-      exportedAt: item.exported_at,
-      cycleStatus: item.cycle_status,
-      invitedAt: item.invited_at,
-      folgebelehrungCompletedAt: item.folgebelehrung_completed_at,
-      sicherheitsbelehrungCompletedAt: item.sicherheitsbelehrung_completed_at,
-      submittedAt: item.submitted_at,
-      nextRenewalDueOn: item.next_renewal_due_on,
-      isHistorical: item.is_historical !== false,
-    })),
-    totalCount: Number(row.total_count),
-    page,
-    pageSize: BELEHRUNGEN_PAGE_SIZE,
-  };
+function listMonitor<T>(
+  officeBranch: Branch,
+  view: "einladungen" | "wartet_auf_mitarbeiter" | "osh_fehler",
+  page: number,
+  map: (data: unknown, page: number) => BelehrungMonitorListResult<T>,
+): Promise<BelehrungMonitorLoad<T>> {
+  const supabase = createAdminClient();
+  return loadMonitorView(
+    view,
+    () =>
+      supabase.rpc("office_list_belehrungen", {
+        p_view: view,
+        p_page: page,
+        p_page_size: BELEHRUNGEN_PAGE_SIZE,
+        p_office_branch: officeBranch,
+      }),
+    (data) => map(data, page),
+  );
+}
+
+/** Einladungen tab. Read-only; a failed load is `{ status: "error" }`, never an empty list. */
+export function listOfficeBelehrungInvitations(officeBranch: Branch, page: number): Promise<BelehrungMonitorLoad<BelehrungInvitationRow>> {
+  return listMonitor(officeBranch, "einladungen", page, mapInvitationList);
+}
+
+/** Wartet-auf-Mitarbeiter tab. Read-only; a failed load is `{ status: "error" }`. */
+export function listOfficeBelehrungWaiting(officeBranch: Branch, page: number): Promise<BelehrungMonitorLoad<BelehrungWaitingRow>> {
+  return listMonitor(officeBranch, "wartet_auf_mitarbeiter", page, mapWaitingList);
+}
+
+/** OSH-Fehler tab. Read-only; a failed load is `{ status: "error" }`. */
+export function listOfficeBelehrungOshProblems(officeBranch: Branch, page: number): Promise<BelehrungMonitorLoad<BelehrungOshProblemRow>> {
+  return listMonitor(officeBranch, "osh_fehler", page, mapOshProblemList);
 }
 
 /**

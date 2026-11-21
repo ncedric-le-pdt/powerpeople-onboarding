@@ -113,10 +113,18 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
         </Card>
       )}
 
-      {oshStatus.length > 0 && (
+      {oshStatus === null ? (
         <Card>
-          <BelehrungenOshStatus items={oshStatus} />
+          <p role="alert" className="text-sm text-red-600" data-testid="belehrungen-osh-status-error">
+            Der Übertragungsstatus an zvoove konnte nicht geladen werden. Bitte laden Sie die Seite neu.
+          </p>
         </Card>
+      ) : (
+        oshStatus.length > 0 && (
+          <Card>
+            <BelehrungenOshStatus items={oshStatus} />
+          </Card>
+        )
       )}
 
       <Card>

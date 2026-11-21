@@ -4,6 +4,17 @@
 export const BELEHRUNGEN_VIEWS = ["exportiert", "geschickt", "noch_offen", "abgegeben"] as const;
 export type BelehrungenView = (typeof BELEHRUNGEN_VIEWS)[number];
 
+/** Read-only monitoring tabs next to the four cards (Einladungen, Wartet auf Mitarbeiter, OSH-Fehler). */
+export const BELEHRUNGEN_MONITOR_VIEWS = ["einladungen", "wartet_auf_mitarbeiter", "osh_fehler"] as const;
+export type BelehrungenMonitorView = (typeof BELEHRUNGEN_MONITOR_VIEWS)[number];
+
+export const BELEHRUNGEN_ALL_VIEWS = [...BELEHRUNGEN_VIEWS, ...BELEHRUNGEN_MONITOR_VIEWS] as const;
+export type BelehrungenAnyView = BelehrungenView | BelehrungenMonitorView;
+
+export function isMonitorView(view: BelehrungenAnyView): view is BelehrungenMonitorView {
+  return (BELEHRUNGEN_MONITOR_VIEWS as readonly string[]).includes(view);
+}
+
 export const DEFAULT_BELEHRUNGEN_VIEW: BelehrungenView = "exportiert";
 export const BELEHRUNGEN_PAGE_SIZE = 25;
 
@@ -33,12 +44,44 @@ export const BELEHRUNGEN_VIEW_EMPTY_STATES: Record<BelehrungenView, { title: str
   },
 };
 
+export const BELEHRUNGEN_MONITOR_LABELS: Record<BelehrungenMonitorView, string> = {
+  einladungen: "Einladungen",
+  wartet_auf_mitarbeiter: "Wartet auf Mitarbeiter",
+  osh_fehler: "OSH-Fehler",
+};
+
+export const BELEHRUNGEN_MONITOR_EMPTY_STATES: Record<BelehrungenMonitorView, { title: string; description: string }> = {
+  einladungen: {
+    title: "Noch keine Einladung versendet",
+    description: "Hier erscheint jede Einladung zur Belehrung mit Versandstatus, sobald ein Versand versucht wurde.",
+  },
+  wartet_auf_mitarbeiter: {
+    title: "Niemand wartet auf die Mitarbeiter-Anlage",
+    description:
+      "Hier erscheinen Bewerber, die ihre Belehrungen abgegeben haben, deren Übertragung an zvoove aber auf die Anlage als Mitarbeiter wartet.",
+  },
+  osh_fehler: {
+    title: "Keine OSH-Fehler",
+    description:
+      "Hier erscheinen fehlgeschlagene Übertragungen, Datensätze zur manuellen Prüfung sowie fehlende oder ungültige Zuordnungen.",
+  },
+};
+
 export type BelehrungenCounts = Record<BelehrungenView, number>;
+export type BelehrungenMonitorCounts = Record<BelehrungenMonitorView, number>;
+export type BelehrungenDashboardCounts = { counts: BelehrungenCounts; monitor: BelehrungenMonitorCounts };
 
 /** Unknown, repeated or malformed `?view=` values fall back to the default view. */
 export function parseBelehrungenView(raw: string | string[] | undefined): BelehrungenView {
   return typeof raw === "string" && (BELEHRUNGEN_VIEWS as readonly string[]).includes(raw)
     ? (raw as BelehrungenView)
+    : DEFAULT_BELEHRUNGEN_VIEW;
+}
+
+/** Like parseBelehrungenView, but also accepts the three monitoring tabs. */
+export function parseBelehrungenAnyView(raw: string | string[] | undefined): BelehrungenAnyView {
+  return typeof raw === "string" && (BELEHRUNGEN_ALL_VIEWS as readonly string[]).includes(raw)
+    ? (raw as BelehrungenAnyView)
     : DEFAULT_BELEHRUNGEN_VIEW;
 }
 
@@ -50,12 +93,19 @@ export function parseBelehrungenPage(raw: string | string[] | undefined): number
   return Number(raw);
 }
 
-export function buildBelehrungenHref(view: BelehrungenView, page: number = 1): string {
+export const OFFICE_BELEHRUNGEN_PATH = "/office/belehrungen";
+export const LOHN_BELEHRUNGEN_PATH = "/lohn/belehrungen";
+
+export function buildBelehrungenHref(
+  view: BelehrungenAnyView,
+  page: number = 1,
+  basePath: string = OFFICE_BELEHRUNGEN_PATH,
+): string {
   const params = new URLSearchParams();
   if (view !== DEFAULT_BELEHRUNGEN_VIEW) params.set("view", view);
   if (page > 1) params.set("page", String(page));
   const query = params.toString();
-  return query ? `/office/belehrungen?${query}` : "/office/belehrungen";
+  return query ? `${basePath}?${query}` : basePath;
 }
 
 export type OfficeBelehrungListItem = {
@@ -110,3 +160,91 @@ export type OfficeBelehrungProgress = {
   confirmationTextVersion: string | null;
   stages: OfficeBelehrungStageProgress[];
 };
+
+/** Closed vocabulary of the stored invitation status. */
+export type BelehrungInvitationState = "pending" | "sent" | "failed" | "revoked";
+export type BelehrungSendStatus = "claimed" | "sent" | "failed" | "unknown";
+
+/** One row of the Einladungen tab: one invitation with its latest send. No email address, no token. */
+export type BelehrungInvitationRow = {
+  invitationId: string;
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  personalnummer: string;
+  origin: "manual" | "automatic";
+  invitationState: BelehrungInvitationState;
+  attemptedAt: string;
+  /** Set once the email provider accepted the message (or Office confirmed delivery after an unknown send). */
+  sentAt: string | null;
+  revokedAt: string | null;
+  cycleNumber: number;
+  sendKind: "initial" | "resend" | "reminder" | null;
+  sendStatus: BelehrungSendStatus | null;
+  /** A send that stays 'sent' because Office confirmed delivery by hand — not a provider acceptance. */
+  sendResolved: boolean;
+  errorCode: string | null;
+};
+
+export type OshTraining = "sicherheit" | "folgebelehrung";
+export type OshLedgerStatus = "pending" | "in_flight" | "exported" | "failed" | "reconciliation_required";
+
+export type BelehrungWaitingReason = "candidate_not_converted" | "employee_not_resolved";
+
+/** One row of the Wartet-auf-Mitarbeiter tab: one applicant, all of their pending OSH records. */
+export type BelehrungWaitingRow = {
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  personalnummer: string;
+  completedAt: string | null;
+  reason: BelehrungWaitingReason;
+  trainings: { training: OshTraining; status: OshLedgerStatus; validFrom: string; validTo: string }[];
+};
+
+export type BelehrungOshProblemReason =
+  | "reconciliation_required"
+  | "identity_changed"
+  | "mapping_missing"
+  | "mapping_invalid"
+  | "blocked"
+  | "export_failed";
+
+/** One row of the OSH-Fehler tab: one OSH export record that needs attention. Read-only. */
+export type BelehrungOshProblemRow = {
+  exportId: string;
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  personalnummer: string;
+  training: OshTraining;
+  status: OshLedgerStatus;
+  reason: BelehrungOshProblemReason;
+  errorCode: string | null;
+  attempts: number;
+  /** The employee id of the last attempt no longer matches the applicant's current zvoove link. */
+  identityMismatch: boolean;
+  /**
+   * Package 3's stored reason why a waiting record is not being written (a closed vocabulary), or null. Kept as
+   * a plain string on purpose: an unknown value must still render (generic fallback), never fail the load.
+   */
+  blockReason: string | null;
+  completedAt: string | null;
+  validFrom: string;
+  validTo: string;
+};
+
+export type BelehrungMonitorListResult<T> = {
+  items: T[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+};
+
+/**
+ * Result of a monitoring-tab loader. A failed load is an explicit error state — never an empty list, which
+ * would read as "no problems".
+ */
+export type BelehrungMonitorLoad<T> =
+  | { status: "ok"; result: BelehrungMonitorListResult<T> }
+  | { status: "error" };

@@ -3,8 +3,11 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
-const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, exportMock } = vi.hoisted(() => ({
+const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, exportMock, invitationsMock, waitingMock, oshProblemsMock } = vi.hoisted(() => ({
   exportMock: vi.fn(),
+  invitationsMock: vi.fn(),
+  waitingMock: vi.fn(),
+  oshProblemsMock: vi.fn(),
   completionMock: vi.fn(),
   stateMock: vi.fn(),
   progressMock: vi.fn(),
@@ -22,6 +25,9 @@ const { countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoun
 vi.mock("@/lib/office/belehrungen-service", () => ({
   getOfficeBelehrungenCounts: countsMock,
   listOfficeBelehrungen: listMock,
+  listOfficeBelehrungInvitations: invitationsMock,
+  listOfficeBelehrungWaiting: waitingMock,
+  listOfficeBelehrungOshProblems: oshProblemsMock,
   listAutomaticInvitationExceptions: exceptionsMock,
   getOfficeBelehrungEmployee: employeeMock,
   getOfficeBelehrungProgress: progressMock,
@@ -44,7 +50,10 @@ import OfficeBelehrungenPage from "@/app/office/(dashboard)/belehrungen/page";
 import OfficeBelehrungEmployeePage from "@/app/office/(dashboard)/belehrungen/[applicantId]/page";
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
-const COUNTS = { exportiert: 2, geschickt: 0, noch_offen: 0, abgegeben: 0 };
+const COUNTS = {
+  counts: { exportiert: 2, geschickt: 0, noch_offen: 0, abgegeben: 0 },
+  monitor: { einladungen: 4, wartet_auf_mitarbeiter: 1, osh_fehler: 3 },
+};
 
 async function renderList(searchParams: Record<string, string | string[]> = {}) {
   const element = (await OfficeBelehrungenPage({ searchParams: Promise.resolve(searchParams) })) as ReactElement | null;
@@ -53,7 +62,7 @@ async function renderList(searchParams: Record<string, string | string[]> = {}) 
 }
 
 beforeEach(() => {
-  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, exportMock].forEach((mock) => mock.mockClear());
+  [countsMock, listMock, exceptionsMock, employeeMock, resolveMock, notFoundMock, stateMock, progressMock, oshMock, completionMock, exportMock, invitationsMock, waitingMock, oshProblemsMock].forEach((mock) => mock.mockClear());
   exportMock.mockResolvedValue(null);
   progressMock.mockResolvedValue(null);
   completionMock.mockResolvedValue(null);
@@ -324,5 +333,255 @@ describe("Belehrungen employee page", () => {
   test("an unknown / other-branch / not-exported employee (service returns null) is a 404", async () => {
     employeeMock.mockResolvedValue(null);
     await expect(renderEmployee(APPLICANT_ID)).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+});
+
+describe("Belehrungen monitoring tabs (Office)", () => {
+  const INVITATION_ROW = {
+    invitationId: "inv-1",
+    applicantId: APPLICANT_ID,
+    firstName: "Erika",
+    lastName: "Muster",
+    personalnummer: "100234",
+    origin: "manual",
+    invitationState: "sent",
+    attemptedAt: "2026-11-20T10:00:00Z",
+    sentAt: "2026-11-20T10:00:05Z",
+    revokedAt: null,
+    cycleNumber: 1,
+    sendKind: "initial",
+    sendStatus: "sent",
+    sendResolved: false,
+    errorCode: null,
+  };
+  const ok = <T,>(items: T[], totalCount = items.length, page = 1) => ({
+    status: "ok" as const,
+    result: { items, totalCount, page, pageSize: 25 },
+  });
+
+  test("shows the three monitoring tabs with their counts next to the four cards", async () => {
+    listMock.mockResolvedValue({ items: [], totalCount: 0, page: 1, pageSize: 25 });
+    await renderList();
+
+    const nav = screen.getByRole("navigation", { name: "Überwachung" });
+    expect(within(nav).getByRole("link", { name: /Einladungen/ })).toHaveTextContent("4");
+    expect(within(nav).getByRole("link", { name: /Wartet auf Mitarbeiter/ })).toHaveTextContent("1");
+    expect(within(nav).getByRole("link", { name: /OSH-Fehler/ })).toHaveTextContent("3");
+    expect(within(nav).getByRole("link", { name: /Einladungen/ })).toHaveAttribute("href", "/office/belehrungen?view=einladungen");
+  });
+
+  test("Einladungen: origin, send date and provider status; acceptance is never called delivery", async () => {
+    invitationsMock.mockResolvedValue(
+      ok([
+        INVITATION_ROW,
+        { ...INVITATION_ROW, invitationId: "inv-2", origin: "automatic", invitationState: "failed", sentAt: null, sendStatus: "failed", errorCode: "MISSING_API_KEY_CONFIG" },
+        { ...INVITATION_ROW, invitationId: "inv-3", invitationState: "pending", sentAt: null, sendStatus: "unknown", errorCode: "claim_expired" },
+      ]),
+    );
+    await renderList({ view: "einladungen" });
+
+    expect(invitationsMock).toHaveBeenCalledWith("Mannheim", 1);
+    expect(listMock).not.toHaveBeenCalled();
+    const rows = screen.getAllByTestId("monitor-row");
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]).getByTestId("provider-status")).toHaveTextContent("Vom E-Mail-Anbieter angenommen (Zustellung nicht bestätigt)");
+    expect(within(rows[0]).getByText("Manuell")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("Automatisch")).toBeInTheDocument();
+    expect(within(rows[1]).getByText(/Systemkonfiguration unvollständig \(E-Mail-Dienst\)/)).toBeInTheDocument();
+    expect(within(rows[2]).getByTestId("provider-status")).toHaveTextContent("Ausgang unklar");
+    // No claim of delivery anywhere for a provider acceptance.
+    expect(within(rows[0]).queryByText(/^Zugestellt/i)).not.toBeInTheDocument();
+    expect(within(rows[0]).getByRole("link", { name: "Erika Muster" })).toHaveAttribute("href", `/office/belehrungen/${APPLICANT_ID}`);
+  });
+
+  test("Wartet auf Mitarbeiter: completion date, trainings with OSH status and the reason for waiting", async () => {
+    waitingMock.mockResolvedValue(
+      ok([
+        {
+          applicantId: APPLICANT_ID,
+          firstName: "Erika",
+          lastName: "Muster",
+          personalnummer: "100234",
+          completedAt: "2026-11-19T09:00:00Z",
+          reason: "candidate_not_converted",
+          trainings: [
+            { training: "folgebelehrung", status: "pending", validFrom: "2026-11-19", validTo: "2027-11-19" },
+            { training: "sicherheit", status: "pending", validFrom: "2026-11-18", validTo: "2027-11-18" },
+          ],
+        },
+      ]),
+    );
+    await renderList({ view: "wartet_auf_mitarbeiter" });
+
+    expect(waitingMock).toHaveBeenCalledWith("Mannheim", 1);
+    const row = screen.getByTestId("monitor-row");
+    expect(within(row).getByText(/Sicherheitsbelehrung:/)).toBeInTheDocument();
+    expect(within(row).getByText(/Folgebelehrung Infektionsschutz:/)).toBeInTheDocument();
+    expect(within(row).getAllByText("Ausstehend")).toHaveLength(2);
+    expect(within(row).getByText(/noch als Bewerber geführt/)).toBeInTheDocument();
+  });
+
+  test("OSH-Fehler: actionable explanations, an identity marker, and no retry or write controls", async () => {
+    oshProblemsMock.mockResolvedValue(
+      ok([
+        {
+          exportId: "e1", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+          training: "sicherheit", status: "reconciliation_required", reason: "reconciliation_required",
+          errorCode: "duplicate_remote_records", attempts: 1, identityMismatch: false, blockReason: null, completedAt: "2026-11-19T09:00:00Z",
+          validFrom: "2026-11-18", validTo: "2027-11-18",
+        },
+        {
+          exportId: "e2", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+          training: "folgebelehrung", status: "failed", reason: "export_failed",
+          errorCode: "preread_http_404", attempts: 2, identityMismatch: false, blockReason: null, completedAt: "2026-11-19T09:00:00Z",
+          validFrom: "2026-11-19", validTo: "2027-11-19",
+        },
+        {
+          exportId: "e3", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+          training: "sicherheit", status: "pending", reason: "mapping_missing",
+          errorCode: null, attempts: 0, identityMismatch: false, blockReason: null, completedAt: null, validFrom: "2026-11-18", validTo: "2027-11-18",
+        },
+      ]),
+    );
+    await renderList({ view: "osh_fehler" });
+
+    const rows = screen.getAllByTestId("monitor-row");
+    expect(within(rows[0]).getByText("Manuelle Prüfung in zvoove erforderlich")).toBeInTheDocument();
+    expect(within(rows[0]).getByText(/mehrere identische Einträge/)).toBeInTheDocument();
+    expect(within(rows[1]).getByText("Identität")).toBeInTheDocument();
+    expect(within(rows[1]).getByText(/kennt die gespeicherte Mitarbeiter-ID nicht/)).toBeInTheDocument();
+    expect(within(rows[2]).getByText("Keine OSH-Zuordnung freigegeben")).toBeInTheDocument();
+
+    const section = screen.getByRole("region", { name: "OSH-Fehler" });
+    // Only the (disabled) pagination placeholders are buttons; there is no actionable control.
+    expect(within(section).queryAllByRole("button").filter((b) => !(b as HTMLButtonElement).disabled)).toHaveLength(0);
+    expect(within(section).queryAllByRole("checkbox")).toHaveLength(0);
+    expect(within(section).queryByText(/erneut senden|Retry|Wiederholen/i)).not.toBeInTheDocument();
+  });
+
+  test("OSH-Fehler: a blocked record is 'Gesperrt', separate from 'Übertragung fehlgeschlagen', with its German reason and no raw code", async () => {
+    const base = {
+      applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+      training: "sicherheit" as const, attempts: 2, identityMismatch: false, completedAt: null,
+      validFrom: "2026-11-18", validTo: "2027-11-18",
+    };
+    oshProblemsMock.mockResolvedValue(
+      ok([
+        { ...base, exportId: "g1", status: "pending", reason: "blocked", errorCode: null, blockReason: "identity_name_match_unconfirmed" },
+        { ...base, exportId: "g2", status: "failed", reason: "blocked", errorCode: "post_http_404", blockReason: "identity_unresolvable" },
+        { ...base, exportId: "g3", status: "failed", reason: "export_failed", errorCode: "post_http_500", blockReason: null },
+        { ...base, exportId: "g4", status: "pending", reason: "blocked", errorCode: null, blockReason: "a_future_reason" },
+      ]),
+    );
+    await renderList({ view: "osh_fehler" });
+
+    const rows = screen.getAllByTestId("monitor-row");
+    expect(rows).toHaveLength(4);
+    expect(rows.map((r) => r.getAttribute("data-reason"))).toEqual(["blocked", "blocked", "export_failed", "blocked"]);
+    expect(within(rows[0]).getByText("Gesperrt")).toBeInTheDocument();
+    expect(within(rows[0]).getByTestId("osh-block-reason")).toHaveTextContent(/Nur der Name stimmt überein/);
+    expect(within(rows[0]).getByText("Identität")).toBeInTheDocument();
+    // blocked AND failed: shown once, as Gesperrt, never also as failed.
+    expect(within(rows[1]).getByText("Gesperrt")).toBeInTheDocument();
+    expect(within(rows[1]).queryByText("Übertragung fehlgeschlagen")).toBeNull();
+    expect(within(rows[1]).queryByText("Fehlgeschlagen")).toBeNull();
+    expect(within(rows[1]).getByTestId("osh-block-reason")).toHaveTextContent(/nicht gefunden/);
+    // a plain failure keeps its own wording and has no block sentence.
+    expect(within(rows[2]).getByText("Übertragung fehlgeschlagen")).toBeInTheDocument();
+    expect(within(rows[2]).queryByText("Gesperrt")).toBeNull();
+    expect(within(rows[2]).queryByTestId("osh-block-reason")).toBeNull();
+    // an unknown block reason still reads as a block, with the safe fallback.
+    expect(within(rows[3]).getByText("Gesperrt")).toBeInTheDocument();
+    expect(within(rows[3]).getByTestId("osh-block-reason")).toHaveTextContent(/Der Grund ist hier nicht bekannt/);
+    const text = screen.getByRole("region", { name: "OSH-Fehler" }).textContent ?? "";
+    for (const raw of ["identity_name_match_unconfirmed", "identity_unresolvable", "a_future_reason", "post_http_404", "post_http_500"]) {
+      expect(text).not.toContain(raw);
+    }
+  });
+
+  test("Wartet auf Mitarbeiter: states that the employee status is the last synchronised one", async () => {
+    waitingMock.mockResolvedValue(
+      ok([
+        {
+          applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+          completedAt: "2026-11-19T09:00:00Z", reason: "candidate_not_converted",
+          trainings: [{ training: "sicherheit", status: "pending", validFrom: "2026-11-18", validTo: "2027-11-18" }],
+        },
+      ]),
+    );
+    await renderList({ view: "wartet_auf_mitarbeiter" });
+    expect(screen.getByTestId("monitor-note")).toHaveTextContent("Mitarbeiterstatus laut letzter zvoove-Synchronisierung.");
+  });
+
+  test("OSH-Fehler: a Package 3 block reason is a German sentence; unknown reasons fall back; raw codes never show", async () => {
+    const base = {
+      applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+      training: "sicherheit" as const, attempts: 1, identityMismatch: false, completedAt: null,
+      validFrom: "2026-11-18", validTo: "2027-11-18",
+    };
+    oshProblemsMock.mockResolvedValue(
+      ok([
+        { ...base, exportId: "b1", status: "failed", reason: "export_failed", errorCode: "post_http_500", blockReason: "identity_mismatch" },
+        { ...base, exportId: "b2", status: "failed", reason: "export_failed", errorCode: "something_unmapped", blockReason: "brand_new_reason" },
+        { ...base, exportId: "b3", status: "failed", reason: "export_failed", errorCode: "something_unmapped", blockReason: null },
+      ]),
+    );
+    await renderList({ view: "osh_fehler" });
+
+    const rows = screen.getAllByTestId("monitor-row");
+    expect(within(rows[0]).getByTestId("osh-block-reason")).toHaveTextContent(/Personalnummer in zvoove passt nicht/);
+    expect(within(rows[0]).getByText("Identität")).toBeInTheDocument();
+    expect(within(rows[1]).getByTestId("osh-block-reason")).toHaveTextContent(/Der Grund ist hier nicht bekannt/);
+    expect(within(rows[2]).queryByTestId("osh-block-reason")).toBeNull();
+    const text = screen.getByRole("region", { name: "OSH-Fehler" }).textContent ?? "";
+    for (const raw of ["identity_mismatch", "brand_new_reason", "something_unmapped", "post_http_500"]) {
+      expect(text).not.toContain(raw);
+    }
+  });
+
+  test.each([
+    ["einladungen", () => invitationsMock, "Einladungen"],
+    ["wartet_auf_mitarbeiter", () => waitingMock, "Wartet auf Mitarbeiter"],
+    ["osh_fehler", () => oshProblemsMock, "OSH-Fehler"],
+  ])("%s: a failed loader renders an explicit error state, never an empty list", async (view, mock, label) => {
+    mock().mockResolvedValue({ status: "error" });
+    await renderList({ view });
+
+    const error = screen.getByTestId("monitor-error");
+    expect(within(error).getByRole("alert")).toHaveTextContent(`${label} konnte nicht geladen werden`);
+    expect(error).toHaveTextContent("kein leeres Ergebnis");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Keine OSH-Fehler$|^Noch keine Einladung versendet$|^Niemand wartet/)).not.toBeInTheDocument();
+    // The cards and tabs stay usable.
+    expect(screen.getByRole("link", { name: /Exportiert/ })).toBeInTheDocument();
+  });
+
+  test.each([
+    ["einladungen", () => invitationsMock, "Noch keine Einladung versendet"],
+    ["wartet_auf_mitarbeiter", () => waitingMock, "Niemand wartet auf die Mitarbeiter-Anlage"],
+    ["osh_fehler", () => oshProblemsMock, "Keine OSH-Fehler"],
+  ])("%s shows its empty state when there are no rows", async (view, mock, title) => {
+    mock().mockResolvedValue(ok([]));
+    await renderList({ view });
+    expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  test("pagination keeps the monitoring view in its links", async () => {
+    invitationsMock.mockResolvedValue(ok([INVITATION_ROW], 60, 2));
+    await renderList({ view: "einladungen", page: "2" });
+
+    expect(invitationsMock).toHaveBeenCalledWith("Mannheim", 2);
+    expect(screen.getByRole("link", { name: "Zurück" })).toHaveAttribute("href", "/office/belehrungen?view=einladungen");
+    expect(screen.getByRole("link", { name: "Weiter" })).toHaveAttribute("href", "/office/belehrungen?view=einladungen&page=3");
+  });
+
+  test("the employee page shows an error, not an empty section, when the OSH status cannot be loaded", async () => {
+    employeeMock.mockResolvedValue({ applicantId: APPLICANT_ID, firstName: "E", lastName: "M", personalnummer: "1", email: null, phone: null });
+    oshMock.mockResolvedValue(null);
+    const element = (await OfficeBelehrungEmployeePage({ params: Promise.resolve({ applicantId: APPLICANT_ID }) })) as ReactElement;
+    render(element);
+    expect(screen.getByTestId("belehrungen-osh-status-error")).toHaveTextContent("konnte nicht geladen werden");
+    expect(screen.queryByTestId("belehrungen-osh-status")).not.toBeInTheDocument();
   });
 });
