@@ -360,14 +360,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen module foundation (B1)
       ["invited", "geschickt"],
       ["in_progress", "noch_offen"],
       ["submitted", "abgegeben"],
-    ] as const)("a current cycle in status '%s' is counted and listed under %s only", async (status, view) => {
+    ] as const)("a current cycle in status '%s' is counted and listed under %s only, and no longer under Exportiert", async (status, view) => {
       const { applicantId } = await confirmedExportedApplicant();
       const before = await counts();
       await insertCycle(applicantId, { status });
 
       const after = await counts();
       expect(after[view]).toBe(before[view] + 1);
-      expect(after.exportiert).toBe(before.exportiert);
+      // Exportiert = awaiting the first provider-accepted invitation: a cycle past 'pending' leaves it.
+      expect(after.exportiert).toBe(before.exportiert - 1);
       for (const other of ["geschickt", "noch_offen", "abgegeben"] as const) {
         if (other !== view) expect(after[other]).toBe(before[other]);
       }

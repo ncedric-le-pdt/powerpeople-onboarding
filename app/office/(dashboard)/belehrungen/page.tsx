@@ -5,12 +5,23 @@ import { BelehrungenCards } from "@/components/office/belehrungen-cards";
 import { BelehrungenAutomaticExceptions } from "@/components/office/belehrungen-automatic-exceptions";
 import { BelehrungenEmployeeTable } from "@/components/office/belehrungen-employee-table";
 import { BelehrungenPagination } from "@/components/office/belehrungen-pagination";
-import { getOfficeBelehrungenCounts, listAutomaticInvitationExceptions, listOfficeBelehrungen } from "@/lib/office/belehrungen-service";
+import { BelehrungenMonitorTabs } from "@/components/belehrungen/monitor-tabs";
+import { InvitationsSection, OshProblemsSection, WaitingSection } from "@/components/belehrungen/monitor-tables";
+import {
+  getOfficeBelehrungenCounts,
+  listAutomaticInvitationExceptions,
+  listOfficeBelehrungInvitations,
+  listOfficeBelehrungOshProblems,
+  listOfficeBelehrungWaiting,
+  listOfficeBelehrungen,
+} from "@/lib/office/belehrungen-service";
 import {
   BELEHRUNGEN_VIEW_EMPTY_STATES,
   BELEHRUNGEN_VIEW_LABELS,
+  OFFICE_BELEHRUNGEN_PATH,
+  isMonitorView,
+  parseBelehrungenAnyView,
   parseBelehrungenPage,
-  parseBelehrungenView,
 } from "@/lib/office/belehrungen-types";
 import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
 import { resolveOfficeBranch } from "@/lib/office/session";
@@ -27,8 +38,11 @@ type OfficeBelehrungenPageProps = {
 // Office access; this resolves only the authorized user's branch (see
 // resolveOfficeBranch()). `?view=` and `?page=` are never trusted raw —
 // both are normalized to safe defaults first. A thrown infrastructure
-// failure is deliberately left uncaught for app/office/error.tsx: a
-// failed load must never render as a quiet "0 / empty" dashboard.
+// failure of the summary or a card list is deliberately left uncaught for
+// app/office/error.tsx: a failed load must never render as a quiet
+// "0 / empty" dashboard. The three monitoring tabs (Einladungen, Wartet
+// auf Mitarbeiter, OSH-Fehler) are read-only and show an explicit error
+// state in place when their own loader fails.
 export default async function OfficeBelehrungenPage({ searchParams }: OfficeBelehrungenPageProps) {
   const session = await resolveOfficeBranch();
   if (!session.valid) {
@@ -36,16 +50,18 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
   }
 
   const params = await searchParams;
-  const view = parseBelehrungenView(params.view);
+  const view = parseBelehrungenAnyView(params.view);
   const page = parseBelehrungenPage(params.page);
 
-  const [counts, list, exceptions] = await Promise.all([
+  const [dashboardCounts, exceptions] = await Promise.all([
     getOfficeBelehrungenCounts(session.branch),
-    listOfficeBelehrungen(session.branch, view, page),
     listAutomaticInvitationExceptions(session.userId, session.branch),
   ]);
 
-  const emptyState = BELEHRUNGEN_VIEW_EMPTY_STATES[view];
+  // Plain async helpers, not async components: the page resolves everything before returning its tree.
+  const body = isMonitorView(view)
+    ? await MonitorView({ branch: session.branch, view, page })
+    : await CardView({ branch: session.branch, view, page });
 
   return (
     <div className="flex flex-col gap-6">
@@ -57,24 +73,62 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
         </Link>
       </div>
 
-      <BelehrungenCards counts={counts} activeView={view} />
+      <BelehrungenCards counts={dashboardCounts.counts} activeView={view} />
+      <BelehrungenMonitorTabs counts={dashboardCounts.monitor} activeView={view} basePath={OFFICE_BELEHRUNGEN_PATH} />
 
       <BelehrungenAutomaticExceptions exceptions={exceptions} />
 
-      <section aria-label={BELEHRUNGEN_VIEW_LABELS[view]} className="flex flex-col gap-3">
-        <h2 className="text-base font-semibold text-brand-charcoal">{BELEHRUNGEN_VIEW_LABELS[view]}</h2>
-        {list.totalCount === 0 ? (
-          <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
-            <h3 className="text-base font-semibold text-brand-charcoal">{emptyState.title}</h3>
-            <p className="max-w-sm text-sm text-brand-muted">{emptyState.description}</p>
-          </Card>
-        ) : (
-          <Card className="overflow-hidden p-0">
-            <BelehrungenEmployeeTable view={view} items={list.items} sendMode={resolveBelehrungenSendMode()} />
-            <BelehrungenPagination view={view} page={list.page} totalCount={list.totalCount} pageSize={list.pageSize} />
-          </Card>
-        )}
-      </section>
+      {body}
     </div>
   );
+}
+
+async function CardView({
+  branch,
+  view,
+  page,
+}: {
+  branch: Parameters<typeof listOfficeBelehrungen>[0];
+  view: Parameters<typeof listOfficeBelehrungen>[1];
+  page: number;
+}) {
+  const list = await listOfficeBelehrungen(branch, view, page);
+  const emptyState = BELEHRUNGEN_VIEW_EMPTY_STATES[view];
+
+  return (
+    <section aria-label={BELEHRUNGEN_VIEW_LABELS[view]} className="flex flex-col gap-3">
+      <h2 className="text-base font-semibold text-brand-charcoal">{BELEHRUNGEN_VIEW_LABELS[view]}</h2>
+      {list.totalCount === 0 ? (
+        <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
+          <h3 className="text-base font-semibold text-brand-charcoal">{emptyState.title}</h3>
+          <p className="max-w-sm text-sm text-brand-muted">{emptyState.description}</p>
+        </Card>
+      ) : (
+        <Card className="overflow-hidden p-0">
+          <BelehrungenEmployeeTable view={view} items={list.items} sendMode={resolveBelehrungenSendMode()} />
+          <BelehrungenPagination view={view} page={list.page} totalCount={list.totalCount} pageSize={list.pageSize} />
+        </Card>
+      )}
+    </section>
+  );
+}
+
+async function MonitorView({
+  branch,
+  view,
+  page,
+}: {
+  branch: Parameters<typeof listOfficeBelehrungen>[0];
+  view: "einladungen" | "wartet_auf_mitarbeiter" | "osh_fehler";
+  page: number;
+}) {
+  const common = { basePath: OFFICE_BELEHRUNGEN_PATH, detailBasePath: OFFICE_BELEHRUNGEN_PATH, view } as const;
+  switch (view) {
+    case "einladungen":
+      return <InvitationsSection {...common} view="einladungen" load={await listOfficeBelehrungInvitations(branch, page)} />;
+    case "wartet_auf_mitarbeiter":
+      return <WaitingSection {...common} view="wartet_auf_mitarbeiter" load={await listOfficeBelehrungWaiting(branch, page)} />;
+    case "osh_fehler":
+      return <OshProblemsSection {...common} view="osh_fehler" load={await listOfficeBelehrungOshProblems(branch, page)} />;
+  }
 }

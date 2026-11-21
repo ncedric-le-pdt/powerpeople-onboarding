@@ -127,16 +127,24 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
         </Card>
       )}
 
-      {oshStatus.length > 0 && (
+      {oshStatus === null ? (
         <Card>
-          <BelehrungenOshStatus items={oshStatus} />
-          {oshManualRows.length > 0 && (
-            <div className="mt-4 border-t border-brand-border pt-4">
-              <h3 className="mb-2 text-sm font-semibold text-brand-charcoal">Jetzt übertragen</h3>
-              <BelehrungenOshManualPanel rows={oshManualRows} preselect />
-            </div>
-          )}
+          <p role="alert" className="text-sm text-red-600" data-testid="belehrungen-osh-status-error">
+            Der Übertragungsstatus an zvoove konnte nicht geladen werden. Bitte laden Sie die Seite neu.
+          </p>
         </Card>
+      ) : (
+        oshStatus.length > 0 && (
+          <Card>
+            <BelehrungenOshStatus items={oshStatus} />
+            {oshManualRows.length > 0 && (
+              <div className="mt-4 border-t border-brand-border pt-4">
+                <h3 className="mb-2 text-sm font-semibold text-brand-charcoal">Jetzt übertragen</h3>
+                <BelehrungenOshManualPanel rows={oshManualRows} preselect />
+              </div>
+            )}
+          </Card>
+        )
       )}
 
       <Card>
