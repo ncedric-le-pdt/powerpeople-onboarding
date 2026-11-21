@@ -97,9 +97,23 @@ async function seedVerifiedPlayback(dbPool: Pool, applicantId: string, stage: st
   );
 }
 
+/**
+ * Reports play and the end to the player the way the browser would.
+ *
+ * The player re-fetches its signed URL after a media error (components/belehrungen/video-player.tsx) and keys the
+ * <video> on that URL, so the element is replaced whenever the new URL differs. The fixture video is not decodable,
+ * so this happens in every run, depending on whether the new signed URL differs from the old one (it carries a
+ * per-second timestamp). A Locator resolves its element first and runs the function later: in that gap the element
+ * could be replaced, the events went to a detached node and React ignores events from an unmounted element, so no
+ * start/end request was ever sent (CI diagnostics: the node was detached in every failing attempt, connected in every
+ * passing one). Resolve and dispatch in one page task instead: the element in the document at that moment is the one
+ * React has mounted, and its handlers run synchronously, so a replacement afterwards cannot lose the events.
+ */
 async function dispatchPlayAndEnd(page: Page) {
   await expect(page.locator("video")).toHaveCount(1);
-  await page.locator("video").evaluate((video) => {
+  await page.evaluate(() => {
+    const video = document.querySelector("video");
+    if (!video) throw new Error("no <video> element to report playback to");
     video.dispatchEvent(new Event("play"));
     video.dispatchEvent(new Event("ended"));
   });
