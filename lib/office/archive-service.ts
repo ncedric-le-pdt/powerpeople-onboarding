@@ -6,7 +6,7 @@ export const ARCHIVE_PAGE_SIZE = 25;
 
 export type ArchiveOutcomeFilter = "active" | "nicht_angetreten" | "manuell_erledigt";
 
-export type ArchiveView = "archive" | "retention";
+export type ArchiveView = "archive" | "retention" | "deletion_review";
 
 /** One unresolved item (document issue or answered information request) of an archived applicant. */
 export type ArchiveOpenIssue = {
@@ -52,6 +52,10 @@ export type ArchivedApplicantItem = {
   reactivationCount: number;
   lastReactivationType: "restored" | "reactivated" | null;
   daysArchived: number;
+  /** Persisted retention handoff of the current archive period (ready_for_review | blocked_hold | blocked_export) or null. */
+  handoffStatus: string | null;
+  handoffAssessedAt: string | null;
+  activeHolds: number;
   openIssues: ArchiveOpenIssue[];
   /** Review of the CURRENT archive period: open (also live, before the job persisted it) | resolved | none. */
   reviewStatus: RetentionReviewStatus;
@@ -80,7 +84,8 @@ export function parseArchiveListParams(raw: Record<string, string | string[] | u
   const outcomeRaw = first(raw.outcome);
   const outcome = outcomeRaw && OUTCOMES.includes(outcomeRaw) ? (outcomeRaw as ArchiveOutcomeFilter) : null;
   const pageRaw = Number.parseInt(first(raw.page) ?? "", 10);
-  const view: ArchiveView = first(raw.view) === "retention" ? "retention" : "archive";
+  const viewRaw = first(raw.view);
+  const view: ArchiveView = viewRaw === "retention" || viewRaw === "deletion_review" ? viewRaw : "archive";
   return { search, outcome, page: Number.isInteger(pageRaw) && pageRaw >= 1 ? pageRaw : 1, view };
 }
 
@@ -89,7 +94,7 @@ export function buildArchiveHref(params: ArchiveListParams, overrides: Partial<A
   const q = new URLSearchParams();
   if (next.search) q.set("search", next.search);
   if (next.outcome) q.set("outcome", next.outcome);
-  if (next.view === "retention") q.set("view", "retention");
+  if (next.view !== "archive") q.set("view", next.view);
   if (next.page > 1) q.set("page", String(next.page));
   const s = q.toString();
   return s ? `/office/archive?${s}` : "/office/archive";
@@ -115,6 +120,9 @@ type ListRow = {
     reactivation_count: number;
     last_reactivation_type: "restored" | "reactivated" | null;
     days_archived: number;
+    handoff_status: string | null;
+    handoff_assessed_at: string | null;
+    active_holds: number | string | null;
     open_issues: {
       source: ArchiveOpenIssue["source"];
       document_type: string | null;
@@ -181,6 +189,9 @@ export async function listArchivedApplicants(
       reactivationCount: Number(i.reactivation_count ?? 0),
       lastReactivationType: i.last_reactivation_type ?? null,
       daysArchived: Number(i.days_archived ?? 0),
+      handoffStatus: i.handoff_status ?? null,
+      handoffAssessedAt: i.handoff_assessed_at ?? null,
+      activeHolds: Number(i.active_holds ?? 0),
       openIssues: (i.open_issues ?? []).map((o) => ({
         source: o.source,
         documentType: o.document_type ?? null,
@@ -282,10 +293,10 @@ export async function archiveApplicant(
   return outcome;
 }
 
-export type ArchiveOverview = { archiveTotal: number; retentionTotal: number };
+export type ArchiveOverview = { archiveTotal: number; retentionTotal: number; deletionReviewTotal: number };
 
 /**
- * The two Archive count boxes. Same database scope as the tables, so a box equals the number of rows its
+ * The three Archive count boxes (Archiv, Retention, Löschprüfung). Same database scope as the tables, so a box equals the number of rows its
  * table lists for the same search / outcome filter. Called without filters it is the sidebar badge source.
  */
 export async function getArchiveOverview(
@@ -302,12 +313,18 @@ export async function getArchiveOverview(
     console.error("Failed to load archive overview", { code: error.code ?? "UNKNOWN" });
     throw new Error("Failed to load archive overview");
   }
-  const row = (data as { archive_total: number | string; retention_total: number | string }[] | null)?.[0];
+  const row = (
+    data as { archive_total: number | string; retention_total: number | string; deletion_review_total: number | string }[] | null
+  )?.[0];
   if (!row) {
     console.error("Failed to load archive overview", { code: "UNEXPECTED_RESPONSE_SHAPE" });
     throw new Error("Failed to load archive overview");
   }
-  return { archiveTotal: Number(row.archive_total), retentionTotal: Number(row.retention_total) };
+  return {
+    archiveTotal: Number(row.archive_total),
+    retentionTotal: Number(row.retention_total),
+    deletionReviewTotal: Number(row.deletion_review_total),
+  };
 }
 
 export type ResolveRetentionReviewResult = "resolved" | "already_resolved" | "not_outstanding" | "not_archived" | "not_found";

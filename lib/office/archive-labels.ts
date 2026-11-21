@@ -48,3 +48,14 @@ export function describeOpenIssue(
   if (issue.source === "information_request") return `Informationsanfrage ${reason}`;
   return `${issue.documentType ? documentLabel(issue.documentType) : "Dokument"} ${reason}`;
 }
+
+const HANDOFF_STATUS_LABELS: Record<string, string> = {
+  ready_for_review: "Bereit zur Löschprüfung",
+  blocked_hold: "Gesperrt (Sperre aktiv)",
+  blocked_export: "Zurückgestellt (Export offen)",
+};
+
+/** Status of the retention handoff. "Bereit zur Löschprüfung" is review material, never a deletion release. */
+export function describeHandoffStatus(status: string | null): string {
+  return status ? (HANDOFF_STATUS_LABELS[status] ?? status) : "Noch nicht übergeben";
+}
