@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import { describe, expect, test, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { ArchiveTable } from "@/components/office/archive-table";
+import { RetentionTable } from "@/components/office/retention-table";
+import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
+vi.mock("@/app/office/(dashboard)/archive/actions", () => ({
+  restoreApplicantAction: vi.fn(),
+  resolveRetentionReviewAction: vi.fn(),
+}));
+
+const BASE: ArchivedApplicantItem = {
+  applicantId: "11111111-1111-1111-1111-111111111111",
+  firstName: "Anna",
+  lastName: "Muster",
+  email: "anna@example.invalid",
+  branch: "Mannheim",
+  personalnummer: "100123",
+  operationalOutcome: "active",
+  exported: true,
+  exportedAt: "2026-10-01T10:00:00Z",
+  archivedAt: "2026-10-10T10:00:00Z",
+  archiveSource: "auto_export",
+  retentionReviewDueAt: "2026-11-09T10:00:00Z",
+  retentionStatus: "due",
+  retentionHandedOffAt: null,
+  archiveReason: null,
+  reactivationCount: 0,
+  lastReactivationType: null,
+  daysArchived: 41,
+  openIssues: [
+    { source: "document", documentType: "infection_protection_instruction", state: "missing", reason: "missing", since: null },
+    { source: "information_request", documentType: null, state: "answered", reason: "answered_unresolved", since: null },
+  ],
+  reviewStatus: "open",
+  reviewHistory: [],
+};
+
+describe("Archiv table", () => {
+  test("shows days in archive, whether documents are open, the review status and Wiederherstellen", () => {
+    render(<ArchiveTable items={[BASE]} />);
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(row).toHaveTextContent("41 Tage im Archiv");
+    expect(row).toHaveTextContent("Infektionsschutz");
+    expect(row).toHaveTextContent("Informationsanfrage beantwortet");
+    expect(row).toHaveTextContent("Prüfung offen");
+    expect(within(row).getByRole("button", { name: "Anna Muster wiederherstellen" })).toBeInTheDocument();
+  });
+
+  test("an applicant without open items says so and shows no review", () => {
+    render(<ArchiveTable items={[{ ...BASE, openIssues: [], reviewStatus: "none", daysArchived: 1 }]} />);
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(row).toHaveTextContent("Keine offenen Unterlagen");
+    expect(row).toHaveTextContent("1 Tag im Archiv");
+    expect(row).not.toHaveTextContent("Prüfung offen");
+  });
+
+  test("completed reviews are inspectable from the history, with actor, note and what was open", () => {
+    render(
+      <ArchiveTable
+        items={[
+          {
+            ...BASE,
+            reviewStatus: "resolved",
+            reviewHistory: [
+              {
+                periodArchivedAt: "2026-10-10T10:00:00Z",
+                status: "resolved",
+                openedAt: "2026-11-09T10:00:00Z",
+                resolvedAt: "2026-11-12T09:00:00Z",
+                resolutionKind: "office",
+                resolvedByName: "Erika Office",
+                note: "Dokument nicht mehr nötig",
+                issues: [{ source: "document", documentType: "infection_protection_instruction", reason: "missing" }],
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(row).toHaveTextContent("Abgeschlossene Prüfungen (1)");
+    expect(row).toHaveTextContent("Erika Office");
+    expect(row).toHaveTextContent("Dokument nicht mehr nötig");
+    expect(row).toHaveTextContent("Offen waren");
+  });
+});
+
+describe("Retention table", () => {
+  test("lists archive date, days archived, missing items, review status and both Office actions", () => {
+    render(<RetentionTable items={[BASE]} />);
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(row).toHaveTextContent("41");
+    expect(row).toHaveTextContent("Infektionsschutz");
+    expect(row).toHaveTextContent("Informationsanfrage");
+    expect(row).toHaveTextContent("Prüfung offen");
+    expect(within(row).getByRole("button", { name: "Prüfung für Anna Muster abschließen" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Anna Muster wiederherstellen" })).toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111?from=archive");
+  });
+});
