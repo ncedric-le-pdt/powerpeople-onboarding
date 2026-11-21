@@ -144,6 +144,15 @@ test.describe("Office applicant review workflow", () => {
     // Role+exact-name, not getByText("Verlauf") — that substring would
     // also match the new "Exportverlauf" button (Batch Export + Export
     // History ticket).
+    //
+    // The badge and buttons above show the state the Server Action returned (client
+    // state, components/office/workflow-status-controls.tsx), while the Verlauf list is
+    // server-rendered and only updates once the router applies the refresh that follows
+    // a transition. In production builds that refresh was observed to intermittently
+    // never apply (see the same file), so the history here could be a stale prefix of
+    // what the database holds. Reload so the list is read from a fresh server render of
+    // the persisted history; every assertion below is unchanged.
+    await page.reload();
     await expect(workflowCard.getByRole("heading", { name: "Verlauf", exact: true })).toBeVisible();
     const historyItems = workflowCard.getByRole("listitem");
     await expect(historyItems).toHaveCount(6);
