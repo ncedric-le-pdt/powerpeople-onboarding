@@ -6,6 +6,32 @@ export const ARCHIVE_PAGE_SIZE = 25;
 
 export type ArchiveOutcomeFilter = "active" | "nicht_angetreten" | "manuell_erledigt";
 
+export type ArchiveView = "archive" | "retention";
+
+/** One unresolved item (document issue or answered information request) of an archived applicant. */
+export type ArchiveOpenIssue = {
+  source: "document" | "information_request";
+  documentType: string | null;
+  state: string;
+  reason: string;
+  since: string | null;
+};
+
+export type RetentionReviewStatus = "none" | "open" | "resolved" | "closed_by_restore";
+
+/** A closed retention review (history), including reviews of earlier archive periods. */
+export type RetentionReviewHistoryItem = {
+  periodArchivedAt: string;
+  status: "resolved" | "closed_by_restore";
+  openedAt: string;
+  resolvedAt: string | null;
+  resolutionKind: "office" | "system" | null;
+  resolvedByName: string | null;
+  note: string | null;
+  /** What was unresolved when the review was opened / closed. */
+  issues: { source: "document" | "information_request"; documentType: string | null; reason: string }[];
+};
+
 export type ArchivedApplicantItem = {
   applicantId: string;
   firstName: string | null;
@@ -25,12 +51,18 @@ export type ArchivedApplicantItem = {
   archiveReason: string | null;
   reactivationCount: number;
   lastReactivationType: "restored" | "reactivated" | null;
+  daysArchived: number;
+  openIssues: ArchiveOpenIssue[];
+  /** Review of the CURRENT archive period: open (also live, before the job persisted it) | resolved | none. */
+  reviewStatus: RetentionReviewStatus;
+  reviewHistory: RetentionReviewHistoryItem[];
 };
 
 export type ArchiveListParams = {
   search: string | null;
   outcome: ArchiveOutcomeFilter | null;
   page: number;
+  view: ArchiveView;
 };
 
 export type ArchiveState = {
@@ -48,7 +80,8 @@ export function parseArchiveListParams(raw: Record<string, string | string[] | u
   const outcomeRaw = first(raw.outcome);
   const outcome = outcomeRaw && OUTCOMES.includes(outcomeRaw) ? (outcomeRaw as ArchiveOutcomeFilter) : null;
   const pageRaw = Number.parseInt(first(raw.page) ?? "", 10);
-  return { search, outcome, page: Number.isInteger(pageRaw) && pageRaw >= 1 ? pageRaw : 1 };
+  const view: ArchiveView = first(raw.view) === "retention" ? "retention" : "archive";
+  return { search, outcome, page: Number.isInteger(pageRaw) && pageRaw >= 1 ? pageRaw : 1, view };
 }
 
 export function buildArchiveHref(params: ArchiveListParams, overrides: Partial<ArchiveListParams> = {}): string {
@@ -56,6 +89,7 @@ export function buildArchiveHref(params: ArchiveListParams, overrides: Partial<A
   const q = new URLSearchParams();
   if (next.search) q.set("search", next.search);
   if (next.outcome) q.set("outcome", next.outcome);
+  if (next.view === "retention") q.set("view", "retention");
   if (next.page > 1) q.set("page", String(next.page));
   const s = q.toString();
   return s ? `/office/archive?${s}` : "/office/archive";
@@ -80,6 +114,25 @@ type ListRow = {
     archive_reason: string | null;
     reactivation_count: number;
     last_reactivation_type: "restored" | "reactivated" | null;
+    days_archived: number;
+    open_issues: {
+      source: ArchiveOpenIssue["source"];
+      document_type: string | null;
+      state: string;
+      reason: string;
+      since: string | null;
+    }[];
+    review_status: RetentionReviewStatus;
+    review_history: {
+      period_archived_at: string;
+      status: RetentionReviewHistoryItem["status"];
+      opened_at: string;
+      resolved_at: string | null;
+      resolution_kind: "office" | "system" | null;
+      resolved_by_name: string | null;
+      note: string | null;
+      issues: { source: ArchiveOpenIssue["source"]; document_type: string | null; reason: string }[] | null;
+    }[];
   }[];
   total_count: number | string;
 };
@@ -96,6 +149,7 @@ export async function listArchivedApplicants(
     p_page: params.page,
     p_page_size: ARCHIVE_PAGE_SIZE,
     p_office_branch: officeBranch,
+    p_view: params.view,
   });
   if (error) {
     console.error("Failed to list archived applicants", { code: error.code ?? "UNKNOWN" });
@@ -126,6 +180,25 @@ export async function listArchivedApplicants(
       archiveReason: i.archive_reason ?? null,
       reactivationCount: Number(i.reactivation_count ?? 0),
       lastReactivationType: i.last_reactivation_type ?? null,
+      daysArchived: Number(i.days_archived ?? 0),
+      openIssues: (i.open_issues ?? []).map((o) => ({
+        source: o.source,
+        documentType: o.document_type ?? null,
+        state: o.state,
+        reason: o.reason,
+        since: o.since ?? null,
+      })),
+      reviewStatus: i.review_status ?? "none",
+      reviewHistory: (i.review_history ?? []).map((r) => ({
+        periodArchivedAt: r.period_archived_at,
+        status: r.status,
+        openedAt: r.opened_at,
+        resolvedAt: r.resolved_at ?? null,
+        resolutionKind: r.resolution_kind ?? null,
+        resolvedByName: r.resolved_by_name ?? null,
+        note: r.note ?? null,
+        issues: (r.issues ?? []).map((o) => ({ source: o.source, documentType: o.document_type ?? null, reason: o.reason })),
+      })),
     })),
     totalCount: Number(row.total_count),
   };
@@ -205,6 +278,65 @@ export async function archiveApplicant(
   if (outcome !== "archived" && outcome !== "already_archived" && outcome !== "export_in_flight") {
     console.error("Failed to archive applicant", { code: "UNEXPECTED_RESPONSE_SHAPE" });
     throw new Error("Failed to archive applicant");
+  }
+  return outcome;
+}
+
+export type ArchiveOverview = { archiveTotal: number; retentionTotal: number };
+
+/**
+ * The two Archive count boxes. Same database scope as the tables, so a box equals the number of rows its
+ * table lists for the same search / outcome filter. Called without filters it is the sidebar badge source.
+ */
+export async function getArchiveOverview(
+  officeBranch: Branch,
+  filters: { search: string | null; outcome: ArchiveOutcomeFilter | null } = { search: null, outcome: null },
+): Promise<ArchiveOverview> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_get_archive_overview", {
+    p_office_branch: officeBranch,
+    p_search: filters.search,
+    p_operational_outcome: filters.outcome,
+  });
+  if (error) {
+    console.error("Failed to load archive overview", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to load archive overview");
+  }
+  const row = (data as { archive_total: number | string; retention_total: number | string }[] | null)?.[0];
+  if (!row) {
+    console.error("Failed to load archive overview", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to load archive overview");
+  }
+  return { archiveTotal: Number(row.archive_total), retentionTotal: Number(row.retention_total) };
+}
+
+export type ResolveRetentionReviewResult = "resolved" | "already_resolved" | "not_outstanding" | "not_archived" | "not_found";
+
+export const RETENTION_NOTE_MAX_LENGTH = 500;
+
+/** "Prüfung abschließen": an explicit recorded Office decision. Never authorizes deletion. */
+export async function resolveRetentionReview(
+  applicantId: string,
+  officeUserId: string,
+  officeBranch: Branch,
+  note: string,
+): Promise<ResolveRetentionReviewResult> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_resolve_retention_review", {
+    p_applicant_id: applicantId,
+    p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
+    p_note: note,
+  });
+  if (error) {
+    if (error.code === "P0002") return "not_found";
+    console.error("Failed to resolve retention review", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to resolve retention review");
+  }
+  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
+  if (outcome !== "resolved" && outcome !== "already_resolved" && outcome !== "not_outstanding" && outcome !== "not_archived") {
+    console.error("Failed to resolve retention review", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to resolve retention review");
   }
   return outcome;
 }

@@ -460,6 +460,18 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   // ------------------------------------------------------------ retention
 
   describe("retention handoff after 30 uninterrupted archive days", () => {
+    // These tests are about the 30-day mechanics, so the applicant has nothing unresolved: every
+    // requirement is waived ("Nicht erforderlich"). Unresolved applicants have their own suite
+    // (archive-retention-review.test.ts), where the retention review and its hold apply.
+    async function settled(): Promise<string> {
+      const id = await submitted();
+      await dbPool.query(
+        `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id)
+         select r.id, r.applicant_id from public.applicant_document_requirements r where r.applicant_id = $1`,
+        [id],
+      );
+      return id;
+    }
     async function enableHandoff() {
       await dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'retention_handoff_enabled'");
     }
@@ -478,7 +490,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       (await dbPool.query("select status, period_closed_at, period_archived_at from public.applicant_retention_handoffs where applicant_id = $1 order by period_archived_at", [id])).rows;
 
     test("29 days: not eligible; 30 days: one handoff; reruns never duplicate", async () => {
-      const id = await submitted();
+      const id = await settled();
       expectRpcSuccess(await archive(id));
       await enableHandoff();
       // Exact instants instead of "now": the boundary must not depend on the client clock (millisecond
@@ -498,7 +510,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
     });
 
     test("it only evaluates while disabled", async () => {
-      const id = await submitted();
+      const id = await settled();
       expectRpcSuccess(await archive(id));
       await setArchivedAt(id, 45);
       const r = await handoff([id]);
@@ -507,7 +519,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
     });
 
     test("reactivation closes the period; a new archive period starts its own 30 days and is never combined", async () => {
-      const id = await submitted();
+      const id = await settled();
       expectRpcSuccess(await archive(id));
       await enableHandoff();
       await setArchivedAt(id, 40);
@@ -524,7 +536,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
     });
 
     test("a legal hold blocks the handoff status and the deletion gate; deletion stays unauthorized by default", async () => {
-      const id = await submitted();
+      const id = await settled();
       expectRpcSuccess(await archive(id));
       await enableHandoff();
       const gate = async () => (expectRpcSuccess(await client.rpc("internal_retention_deletion_gate", { p_applicant_id: id })) as { permitted: boolean; reason: string }[])[0];
