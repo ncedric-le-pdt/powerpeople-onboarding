@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { Card } from "@/components/ui/card";
 import { BelehrungenCards } from "@/components/office/belehrungen-cards";
@@ -67,6 +68,9 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
       <div>
         <h1 className="text-xl font-semibold text-brand-charcoal">Belehrungen</h1>
         <p className="mt-1 text-sm text-brand-muted">Stand der Belehrungen exportierter Mitarbeiter.</p>
+        <Link href="/office/belehrungen/zvoove-uebertragung" className="mt-1 inline-block text-sm font-medium text-brand-pink hover:text-brand-pink-hover">
+          Übertragung an zvoove prüfen
+        </Link>
       </div>
 
       <BelehrungenCards counts={dashboardCounts.counts} activeView={view} />

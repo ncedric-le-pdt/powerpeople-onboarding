@@ -11,6 +11,10 @@ import { getOfficeCompletionDocument } from "@/lib/belehrungen/completion/servic
 import { BelehrungenCompletionExportStatus } from "@/components/office/belehrungen-completion-export-status";
 import { getOfficeCompletionExport } from "@/lib/zvoove/outbound/completion-export-rpc";
 import { BelehrungenOshStatus } from "@/components/office/belehrungen-osh-status";
+import { BelehrungenOshManualPanel } from "@/components/office/belehrungen-osh-manual-panel";
+import { BLOCK_REASON_LABELS, MANUAL_OSH_TRAINING_LABELS } from "@/lib/office/belehrung-osh-manual-types";
+import { deriveOshDisplayStatus, OSH_DISPLAY_LABELS } from "@/lib/office/belehrung-osh-status-labels";
+import { listOfficeOshExports } from "@/lib/zvoove/outbound/osh-export-rpc";
 import { getOfficeBelehrungOshStatus } from "@/lib/office/belehrung-osh-status";
 import { BelehrungenProgressCard } from "@/components/office/belehrungen-progress-card";
 import { getOfficeBelehrungEmployee, getOfficeBelehrungProgress } from "@/lib/office/belehrungen-service";
@@ -57,6 +61,16 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
   const completionExport = await getOfficeCompletionExport(applicantId, session.branch);
 
   const oshStatus = await getOfficeBelehrungOshStatus(applicantId);
+  // This employee's records that still need attention (branch-scoped by the database function).
+  const oshOpen = await listOfficeOshExports(session.branch);
+  const oshManualRows = (oshOpen === "error" ? [] : oshOpen)
+    .filter((r) => r.applicantId === applicantId)
+    .map((r) => ({
+      exportId: r.exportId,
+      training: MANUAL_OSH_TRAINING_LABELS[r.training],
+      statusLabel: OSH_DISPLAY_LABELS[deriveOshDisplayStatus(r.status, r.zvooveResourceType)],
+      detail: r.blockReason ? BLOCK_REASON_LABELS[r.blockReason] : null,
+    }));
 
   const rows: { label: string; value: string | null }[] = [
     { label: "Name", value: formatApplicantName(employee.firstName, employee.lastName) },
@@ -123,6 +137,12 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
         oshStatus.length > 0 && (
           <Card>
             <BelehrungenOshStatus items={oshStatus} />
+            {oshManualRows.length > 0 && (
+              <div className="mt-4 border-t border-brand-border pt-4">
+                <h3 className="mb-2 text-sm font-semibold text-brand-charcoal">Jetzt übertragen</h3>
+                <BelehrungenOshManualPanel rows={oshManualRows} preselect />
+              </div>
+            )}
           </Card>
         )
       )}

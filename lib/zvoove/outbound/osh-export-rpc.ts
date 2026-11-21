@@ -20,6 +20,7 @@ export type OshExportRow = {
   zvooveEmployeeId: string | null;
   zvooveOshId: number | null;
   attempts: number;
+  blockReason: string | null;
 };
 
 type LedgerRow = {
@@ -34,10 +35,11 @@ type LedgerRow = {
   zvoove_employee_id: string | null;
   zvoove_osh_id: number | null;
   attempts: number;
+  block_reason: string | null;
 };
 
 const COLUMNS =
-  "id, applicant_id, training, valid_from, valid_to, status, osh_type, osh_key, zvoove_employee_id, zvoove_osh_id, attempts";
+  "id, applicant_id, training, valid_from, valid_to, status, osh_type, osh_key, zvoove_employee_id, zvoove_osh_id, attempts, block_reason";
 
 function mapRow(r: LedgerRow): OshExportRow {
   return {
@@ -52,6 +54,7 @@ function mapRow(r: LedgerRow): OshExportRow {
     zvooveEmployeeId: r.zvoove_employee_id,
     zvooveOshId: r.zvoove_osh_id,
     attempts: r.attempts,
+    blockReason: r.block_reason,
   };
 }
 
@@ -207,4 +210,101 @@ export async function failOshExport(input: {
     return false;
   }
   return true;
+}
+
+
+// ---- PR C: persistent identity-block reason and the Office manual controls (migration 20261120150000) ----
+
+export type OshBlockReason = "identity_mismatch" | "identity_unverified" | "identity_name_match_unconfirmed" | "identity_unresolvable";
+
+/** Records why a waiting row is not written (closed reason, no personal data). Never throws. */
+export async function noteOshBlock(exportId: string, reason: OshBlockReason): Promise<void> {
+  const { error } = await createAdminClient().rpc("internal_belehrung_osh_note_block", { p_export_id: exportId, p_reason: reason });
+  if (error) console.error("internal_belehrung_osh_note_block_failed", { code: error.code ?? "UNKNOWN" });
+}
+
+export async function clearOshBlock(exportId: string): Promise<void> {
+  const { error } = await createAdminClient().rpc("internal_belehrung_osh_clear_block", { p_export_id: exportId });
+  if (error) console.error("internal_belehrung_osh_clear_block_failed", { code: error.code ?? "UNKNOWN" });
+}
+
+/** Ledger rows by id (service role). Authorization is done separately, by branch. */
+export async function listOshExportsByIds(ids: string[]): Promise<OshExportRow[] | "error"> {
+  if (ids.length === 0) return [];
+  const { data, error } = await createAdminClient().from("belehrung_osh_exports").select(COLUMNS).in("id", ids);
+  if (error) {
+    console.error("list_osh_exports_by_ids_failed", { code: error.code ?? "UNKNOWN" });
+    return "error";
+  }
+  return ((data ?? []) as LedgerRow[]).map(mapRow);
+}
+
+/** The subset of the given ledger ids that belongs to the branch (via its confirmed exports). */
+export async function authorizeOshExportIds(branch: string, ids: string[]): Promise<Set<string> | "error"> {
+  const { data, error } = await createAdminClient().rpc("office_authorize_belehrung_osh_exports", { p_office_branch: branch, p_export_ids: ids });
+  if (error) {
+    console.error("office_authorize_osh_exports_failed", { code: error.code ?? "UNKNOWN" });
+    return "error";
+  }
+  return new Set(((data ?? []) as { export_id: string }[]).map((r) => r.export_id));
+}
+
+export type OshManualAction = "export" | "reconcile";
+
+export async function recordOshManualEvent(input: {
+  batchId: string;
+  exportId: string;
+  branch: string;
+  actorOfficeUserId: string;
+  action: OshManualAction;
+  outcome: string;
+}): Promise<boolean> {
+  const { error } = await createAdminClient().rpc("internal_belehrung_osh_record_manual_event", {
+    p_batch_id: input.batchId,
+    p_export_id: input.exportId,
+    p_branch: input.branch,
+    p_actor_office_user_id: input.actorOfficeUserId,
+    p_action: input.action,
+    p_outcome: input.outcome,
+  });
+  if (error) {
+    console.error("internal_belehrung_osh_record_manual_event_failed", { code: error.code ?? "UNKNOWN" });
+    return false;
+  }
+  return true;
+}
+
+export type OfficeOshListRow = {
+  exportId: string;
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  personalnummer: string;
+  training: BelehrungTraining;
+  status: OshExportStatus;
+  validFrom: string;
+  validTo: string;
+  attempts: number;
+  lastErrorCode: string | null;
+  blockReason: OshBlockReason | null;
+  zvooveResourceType: "candidate" | "employee" | null;
+};
+
+export async function listOfficeOshExports(branch: string): Promise<OfficeOshListRow[] | "error"> {
+  const { data, error } = await createAdminClient().rpc("office_list_belehrung_osh_exports", { p_office_branch: branch });
+  if (error) {
+    console.error("office_list_osh_exports_failed", { code: error.code ?? "UNKNOWN" });
+    return "error";
+  }
+  type Row = {
+    export_id: string; applicant_id: string; first_name: string | null; last_name: string | null; personalnummer: string;
+    training: string; status: string; valid_from: string; valid_to: string; attempts: number;
+    last_error_code: string | null; block_reason: string | null; zvoove_resource_type: string | null;
+  };
+  return ((data ?? []) as Row[]).map((r) => ({
+    exportId: r.export_id, applicantId: r.applicant_id, firstName: r.first_name, lastName: r.last_name,
+    personalnummer: r.personalnummer, training: r.training as BelehrungTraining, status: r.status as OshExportStatus,
+    validFrom: r.valid_from, validTo: r.valid_to, attempts: r.attempts, lastErrorCode: r.last_error_code,
+    blockReason: r.block_reason as OshBlockReason | null, zvooveResourceType: r.zvoove_resource_type as OfficeOshListRow["zvooveResourceType"],
+  }));
 }
