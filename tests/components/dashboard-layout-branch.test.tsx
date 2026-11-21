@@ -4,12 +4,16 @@ import { render, screen } from "@testing-library/react";
 
 const verifyOfficeSession = vi.fn();
 const verifyLohnSession = vi.fn();
+const getArchiveOverview = vi.fn();
 const redirect = vi.fn((url: string) => {
   throw new Error(`REDIRECT:${url}`);
 });
 
 vi.mock("@/lib/office/session", () => ({
   verifyOfficeSession: () => verifyOfficeSession(),
+}));
+vi.mock("@/lib/office/archive-service", () => ({
+  getArchiveOverview: (...args: unknown[]) => getArchiveOverview(...args),
 }));
 vi.mock("@/lib/lohn/session", () => ({
   verifyLohnSession: () => verifyLohnSession(),
@@ -38,6 +42,7 @@ const session = (branch: string) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getArchiveOverview.mockResolvedValue({ archiveTotal: 10, retentionTotal: 0 });
 });
 
 describe("Office layout", () => {
@@ -56,6 +61,30 @@ describe("Office layout", () => {
     await expect(
       OfficeDashboardLayout({ children: <p>content</p> }),
     ).rejects.toThrow("REDIRECT:/office/login");
+    expect(getArchiveOverview).not.toHaveBeenCalled();
+  });
+
+  test("shows the outstanding retention reviews of the session's branch as a badge on Archiv", async () => {
+    verifyOfficeSession.mockResolvedValue(session("Hannover"));
+    getArchiveOverview.mockResolvedValue({ archiveTotal: 12, retentionTotal: 3 });
+    render(await OfficeDashboardLayout({ children: <p>content</p> }));
+    expect(getArchiveOverview).toHaveBeenCalledTimes(1);
+    expect(getArchiveOverview).toHaveBeenCalledWith("Hannover");
+    expect(screen.getByTestId("archive-retention-badge")).toHaveTextContent("3");
+  });
+
+  test("no badge when nothing is outstanding", async () => {
+    verifyOfficeSession.mockResolvedValue(session("Mannheim"));
+    render(await OfficeDashboardLayout({ children: <p>content</p> }));
+    expect(screen.queryByTestId("archive-retention-badge")).not.toBeInTheDocument();
+  });
+
+  test("a failing badge lookup never takes the Office area down", async () => {
+    verifyOfficeSession.mockResolvedValue(session("Mannheim"));
+    getArchiveOverview.mockRejectedValue(new Error("rpc down"));
+    render(await OfficeDashboardLayout({ children: <p>content</p> }));
+    expect(screen.getByText("content")).toBeInTheDocument();
+    expect(screen.queryByTestId("archive-retention-badge")).not.toBeInTheDocument();
   });
 });
 
