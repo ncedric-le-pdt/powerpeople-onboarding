@@ -574,8 +574,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen dashboard & monitoring
         await conn.query("begin");
         await conn.query("set local lock_timeout = '5s'");
         await conn.query("alter table public.belehrung_osh_exports add column if not exists block_reason text");
+        // Package 3's migration pairs the reason with blocked_at (check block_pair): set both, as it does.
+        await conn.query("alter table public.belehrung_osh_exports add column if not exists blocked_at timestamptz");
         await conn.query(
-          `update public.belehrung_osh_exports set block_reason = 'identity_unverified' where applicant_id = $1 and training = 'sicherheit'`,
+          `update public.belehrung_osh_exports set block_reason = 'identity_unverified', blocked_at = now() where applicant_id = $1 and training = 'sicherheit'`,
           [applicantId],
         );
         const { rows } = await conn.query(
@@ -631,9 +633,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen dashboard & monitoring
         await conn.query("begin");
         await conn.query("set local lock_timeout = '5s'");
         await conn.query("alter table public.belehrung_osh_exports add column if not exists block_reason text");
+        // Package 3's migration pairs the reason with blocked_at (check block_pair): set both, as it does.
+        await conn.query("alter table public.belehrung_osh_exports add column if not exists blocked_at timestamptz");
         await conn.query(
           `update public.belehrung_osh_exports set block_reason = case applicant_id
-               when $1 then 'identity_unverified' when $2 then 'identity_mismatch' when $3 then 'identity_unresolvable' else 'identity_unverified' end
+               when $1 then 'identity_unverified' when $2 then 'identity_mismatch' when $3 then 'identity_unresolvable' else 'identity_unverified' end,
+               blocked_at = now()
            where (training = 'sicherheit' or applicant_id = $3) and applicant_id = any($4::uuid[])`,
           [pendingBlocked.applicantId, failedBlocked.applicantId, candidateBlocked.applicantId,
             [pendingBlocked.applicantId, failedBlocked.applicantId, candidateBlocked.applicantId, foreign.applicantId]],
