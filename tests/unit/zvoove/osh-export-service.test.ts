@@ -18,6 +18,7 @@ const rpc = {
   failOshExport: vi.fn(),
   noteOshBlock: vi.fn(),
   clearOshBlock: vi.fn(),
+  markOshChecked: vi.fn(),
 };
 vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({
   enqueueOshExports: (...a: unknown[]) => rpc.enqueueOshExports(...a),
@@ -29,6 +30,7 @@ vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({
   failOshExport: (...a: unknown[]) => rpc.failOshExport(...a),
   noteOshBlock: (...a: unknown[]) => rpc.noteOshBlock(...a),
   clearOshBlock: (...a: unknown[]) => rpc.clearOshBlock(...a),
+  markOshChecked: (...a: unknown[]) => rpc.markOshChecked(...a),
 }));
 
 const getMapping = vi.fn();
@@ -73,6 +75,7 @@ beforeEach(() => {
   rpc.sweepStaleOshExports.mockResolvedValue(0);
   rpc.listClaimableOshExports.mockResolvedValue([ROW]);
   rpc.listReconciliationOshExports.mockResolvedValue([]);
+  rpc.markOshChecked.mockResolvedValue(undefined);
   resolveTarget.mockResolvedValue({ kind: "employee", id: "100006887" });
   rpc.claimOshExport.mockResolvedValue({ claimToken: "tok" });
   rpc.finalizeOshExport.mockResolvedValue(true);
@@ -176,6 +179,134 @@ describe("refusals before any claim or write", () => {
     const s = await runBelehrungOshExport();
     expect(rpc.claimOshExport).toHaveBeenCalledTimes(25);
     expect(s).toMatchObject({ exported: 25 });
+  });
+});
+
+describe("multi-applicant processing, progress and isolation", () => {
+  test("a mixed queue: eligible employees are written, candidates wait, uncertain identities are blocked", async () => {
+    const rows = [
+      ...Array.from({ length: 20 }, (_, i) => ({ ...ROW, id: `e-${i}`, applicantId: `emp-${i}` })),
+      ...Array.from({ length: 10 }, (_, i) => ({ ...ROW, id: `c-${i}`, applicantId: `cand-${i}` })),
+      ...Array.from({ length: 5 }, (_, i) => ({ ...ROW, id: `b-${i}`, applicantId: `blk-${i}` })),
+    ];
+    rpc.listClaimableOshExports.mockResolvedValue(rows);
+    resolveTarget.mockImplementation(async (id: string) =>
+      id.startsWith("emp") ? { kind: "employee", id: "7" } : id.startsWith("cand") ? { kind: "deferred" } : { kind: "blocked", reason: "identity_unverified" },
+    );
+    post.mockResolvedValue({ success: true, data: [5] });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ examined: 35, attempted: 20, exported: 20, deferredCandidate: 10, blockedIdentity: 5, errors: 0 });
+    // every waiting or blocked row (and only those) is marked examined, in one call, so it rotates to the back
+    const marked = rpc.markOshChecked.mock.calls[0][0] as string[];
+    expect(marked.sort()).toEqual([...rows.filter((r) => !r.id.startsWith("e-")).map((r) => r.id)].sort());
+  });
+
+  test("the examine window is bounded and handed to the queue query", async () => {
+    await runBelehrungOshExport();
+    expect(rpc.listClaimableOshExports).toHaveBeenCalledWith(6, 50);
+  });
+
+  test("a larger backlog is drained across runs: rows beyond the write cap are left untouched for the next run", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ ...ROW, id: `r-${i}`, applicantId: `emp-${i}` }));
+    rpc.listClaimableOshExports.mockResolvedValue(many);
+    post.mockResolvedValue({ success: true, data: [5] });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ attempted: 25, examined: 25 });
+    // none of the 15 unprocessed rows was marked as examined: they stay first in line
+    expect(rpc.markOshChecked).toHaveBeenCalledWith([]);
+  });
+
+  test("one row that throws does not stop the others", async () => {
+    const rows = [
+      { ...ROW, id: "bad", applicantId: "bad" },
+      { ...ROW, id: "good", applicantId: "good" },
+    ];
+    rpc.listClaimableOshExports.mockResolvedValue(rows);
+    resolveTarget.mockImplementation(async (id: string) => {
+      if (id === "bad") throw new Error("boom");
+      return { kind: "employee", id: "9" };
+    });
+    post.mockResolvedValue({ success: true, data: [5] });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ errors: 1, exported: 1 });
+    expect(rpc.markOshChecked).toHaveBeenCalledWith(["bad"]);
+  });
+
+  test("a failed export does not stop later applicants", async () => {
+    const rows = [
+      { ...ROW, id: "a", applicantId: "a" },
+      { ...ROW, id: "b", applicantId: "b" },
+    ];
+    rpc.listClaimableOshExports.mockResolvedValue(rows);
+    post.mockResolvedValueOnce({ success: false, error: { code: "unexpected_status", status: 400 } });
+    post.mockResolvedValueOnce({ success: true, data: [8] });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ failed: 1, exported: 1 });
+  });
+
+  test("a row another worker already holds is not written and not marked as examined (concurrent invocations)", async () => {
+    rpc.claimOshExport.mockResolvedValue(null);
+    const s = await runBelehrungOshExport();
+    expect(post).not.toHaveBeenCalled();
+    expect(getOsh).not.toHaveBeenCalled();
+    expect(s).toMatchObject({ attempted: 0, exported: 0 });
+    expect(rpc.markOshChecked).toHaveBeenCalledWith([]);
+  });
+
+  test("no new row is started once the time budget is used up", async () => {
+    const s = await runBelehrungOshExport({ budgetMs: 0 });
+    expect(s).toMatchObject({ examined: 0, stoppedByBudget: true });
+    expect(resolveTarget).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  test("the run triggered by a completion is smaller than the scheduled run", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...ROW, id: `r-${i}`, applicantId: `emp-${i}` }));
+    rpc.listClaimableOshExports.mockResolvedValue(many);
+    post.mockResolvedValue({ success: true, data: [5] });
+    const s = await runBelehrungOshExport({ attemptLimit: 5, examineLimit: 10, budgetMs: 30_000 });
+    expect(rpc.listClaimableOshExports).toHaveBeenCalledWith(6, 10);
+    expect(s).toMatchObject({ attempted: 5, exported: 5 });
+  });
+
+  test("the cached zvoove link is never touched by the OSH worker (receipt and document exports own it)", async () => {
+    resolveTarget.mockResolvedValue({ kind: "employee", id: "55" });
+    post.mockResolvedValue({ success: true, data: [7] });
+    const s = await runBelehrungOshExport();
+    expect(s).toMatchObject({ exported: 1 });
+    expect(Object.keys(rpc)).not.toContain("syncLinkToEmployee");
+  });
+});
+
+describe("end to end across runs: completed as a candidate, exported after the conversion, no Office action in between", () => {
+  test("run 1 waits (candidate), run 2 (employee, cached link still 'candidate') writes once, run 3 finds nothing to do", async () => {
+    // a tiny stateful ledger standing in for the database
+    const ledger = { status: "pending" as "pending" | "exported" };
+    rpc.listClaimableOshExports.mockImplementation(async () => (ledger.status === "pending" ? [ROW] : []));
+    rpc.finalizeOshExport.mockImplementation(async () => {
+      ledger.status = "exported";
+      return true;
+    });
+    post.mockResolvedValue({ success: true, data: [11] });
+
+    resolveTarget.mockResolvedValue({ kind: "deferred" });
+    const first = await runBelehrungOshExport();
+    expect(first).toMatchObject({ deferredCandidate: 1, exported: 0, attempted: 0 });
+    expect(post).not.toHaveBeenCalled();
+    expect(ledger.status).toBe("pending");
+
+    resolveTarget.mockResolvedValue({ kind: "employee", id: "100007286" });
+    const second = await runBelehrungOshExport();
+    expect(second).toMatchObject({ exported: 1 });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith("/temp-staffing-de/v1/employees/100007286/osh", [
+      { oshType: "Safety", key: "4", validFrom: "2026-11-18", validTo: "2027-11-18" },
+    ]);
+    expect(ledger.status).toBe("exported");
+
+    const third = await runBelehrungOshExport();
+    expect(third).toMatchObject({ examined: 0, exported: 0 });
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });
 

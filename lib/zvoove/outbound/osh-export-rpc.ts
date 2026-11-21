@@ -71,12 +71,23 @@ export const enqueueOshExports = () => count("internal_belehrung_osh_enqueue", {
 export const sweepStaleOshExports = (staleMinutes: number) =>
   count("internal_belehrung_osh_sweep_stale", { p_stale_minutes: staleMinutes });
 
-/** Rows the job may work on now: pending, or failed with attempts left. */
-export async function listClaimableOshExports(maxAttempts: number, limit: number): Promise<OshExportRow[] | "error"> {
+/**
+ * Rows the job may examine now: pending, or failed with attempts left whose backoff (next_attempt_at) has passed.
+ * Fair rotation: rows not yet examined come first, then the least recently examined, then the oldest. A waiting
+ * row that was examined therefore moves behind the rest, so it cannot starve rows further back in the queue.
+ */
+export async function listClaimableOshExports(
+  maxAttempts: number,
+  limit: number,
+  now: Date = new Date(),
+): Promise<OshExportRow[] | "error"> {
   const { data, error } = await createAdminClient()
     .from("belehrung_osh_exports")
     .select(COLUMNS)
-    .or(`status.eq.pending,and(status.eq.failed,attempts.lt.${maxAttempts})`)
+    .or(
+      `status.eq.pending,and(status.eq.failed,attempts.lt.${maxAttempts},or(next_attempt_at.is.null,next_attempt_at.lte.${now.toISOString()}))`,
+    )
+    .order("last_checked_at", { ascending: true, nullsFirst: true })
     .order("created_at", { ascending: true })
     .limit(limit);
   if (error) {
@@ -84,6 +95,13 @@ export async function listClaimableOshExports(maxAttempts: number, limit: number
     return "error";
   }
   return ((data ?? []) as LedgerRow[]).map(mapRow);
+}
+
+/** Records that these waiting rows were examined (no write attempted), for the fair rotation. Never throws. */
+export async function markOshChecked(exportIds: string[]): Promise<void> {
+  if (exportIds.length === 0) return;
+  const { error } = await createAdminClient().rpc("internal_belehrung_osh_mark_checked", { p_export_ids: exportIds });
+  if (error) console.error("internal_belehrung_osh_mark_checked_failed", { code: error.code ?? "UNKNOWN" });
 }
 
 export async function listReconciliationOshExports(limit: number): Promise<OshExportRow[] | "error"> {

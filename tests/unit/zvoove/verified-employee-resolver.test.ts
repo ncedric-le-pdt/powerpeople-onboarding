@@ -7,13 +7,15 @@ const getLink = vi.fn();
 vi.mock("@/lib/zvoove/outbound/osh-export-rpc", () => ({ getApplicantZvooveIdentityLink: (...a: unknown[]) => getLink(...a) }));
 const core = vi.fn();
 vi.mock("@/lib/zvoove/outbound/personalnummer-identity-resolver", () => ({ resolvePersonalnummerIdentityCore: (...a: unknown[]) => core(...a) }));
+const employeeCore = vi.fn();
+vi.mock("@/lib/zvoove/outbound/full-fetch", () => ({ getZvooveEmployeeIdentityCore: (...a: unknown[]) => employeeCore(...a) }));
 const logFailure = vi.fn();
 vi.mock("@/lib/zvoove/outbound/identity-read-diagnostic", () => ({ logIdentityReadFailure: (...a: unknown[]) => logFailure(...a) }));
 
 const LINK = { personalnummer: "55", personalnummerSource: "candidate_id", resourceType: "candidate", resourceId: "55" };
 
 beforeEach(() => {
-  [getLink, core, logFailure].forEach((m) => m.mockReset());
+  [getLink, core, logFailure, employeeCore].forEach((m) => m.mockReset());
   getLink.mockResolvedValue(LINK);
 });
 
@@ -46,13 +48,43 @@ describe("verification", () => {
   });
 
   test("a verified employee is the target", async () => {
+    getLink.mockResolvedValue({ ...LINK, resourceType: "employee" });
     core.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "55", changed: false });
     expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
+    expect(employeeCore).not.toHaveBeenCalled();
   });
 
-  test("candidate converted to employee: the same-id fallback result is accepted only because it was verified", async () => {
-    core.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "55", changed: true });
-    expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
+  describe("candidate converted to employee (cached type still 'candidate')", () => {
+    beforeEach(() => core.mockResolvedValue({ resolved: true, resourceType: "employee", resourceId: "55", changed: true }));
+
+    test("accepted only when the employee's OWN payroll number independently confirms the Personalnummer", async () => {
+      employeeCore.mockResolvedValue({ success: true, identity: { id: 55, externalPayrollEmployeeNumber: 55 } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
+      expect(employeeCore).toHaveBeenCalledWith("55");
+    });
+
+    test("matching ids alone are not enough: no payroll number -> blocked as unverified", async () => {
+      employeeCore.mockResolvedValue({ success: true, identity: { id: 55, externalPayrollEmployeeNumber: null } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "blocked", reason: "identity_unverified" });
+    });
+
+    test("a different payroll number -> blocked as mismatch", async () => {
+      employeeCore.mockResolvedValue({ success: true, identity: { id: 55, externalPayrollEmployeeNumber: 56 } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "blocked", reason: "identity_mismatch" });
+    });
+
+    test("the confirming read fails transiently -> unavailable (retried), vanished -> blocked", async () => {
+      employeeCore.mockResolvedValueOnce({ success: false, error: { code: "timeout" } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "unavailable" });
+      employeeCore.mockResolvedValueOnce({ success: false, error: { code: "not_found" } });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "blocked", reason: "identity_unresolvable" });
+    });
+
+    test("the stricter check does not apply to a link whose Personalnummer is an external payroll number (already independent)", async () => {
+      getLink.mockResolvedValue({ ...LINK, personalnummerSource: "external_payroll_employee_number" });
+      expect(await resolveVerifiedEmployee("a")).toEqual({ kind: "employee", id: "55" });
+      expect(employeeCore).not.toHaveBeenCalled();
+    });
   });
 
   test("a cached 'employee' link is verified too (never trusted blindly)", async () => {
