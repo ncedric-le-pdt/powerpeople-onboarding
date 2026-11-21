@@ -1,16 +1,16 @@
-# Schedules powerpeople-belehrung-osh-export.service every 5 minutes on a fixed wall-clock grid.
-# Five minutes is a recurring fallback and the way a candidate who later becomes an employee is picked up, not a
-# guarantee that every export finishes within five minutes (the completion also triggers one bounded run at once).
+# Schedules powerpeople-belehrung-osh-export.service every 10 minutes on a fixed wall-clock grid.
+# Ten minutes is a recurring fallback and the way a candidate who later becomes an employee is picked up, not a
+# guarantee that every export finishes within ten minutes (the completion also triggers one bounded run at once).
 # It is safe because one run is bounded (at most 25 write attempts, 50 rows examined, no new row after 100 s, the
 # HTTP call is cut off after 170 s), overlap is impossible in two ways (systemd starts one instance of a oneshot
 # unit at a time, and the database claim hands a row to one worker only), and a failed export is never retried
 # faster by a shorter interval: the database state machine (backoff, bounded attempts, never re-sending an
 # uncertain write) decides, not this schedule. Persistent=true runs one catch-up after downtime.
 [Unit]
-Description=Run the PowerPeople Belehrungen OSH export job every 5 minutes
+Description=Run the PowerPeople Belehrungen OSH export job every 10 minutes
 
 [Timer]
-OnCalendar=*:0/5
+OnCalendar=*:0/10
 Persistent=true
 
 [Install]

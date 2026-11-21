@@ -1,15 +1,17 @@
 # Automatic applicant archive - production install
 
-Applicants are archived 10 calendar days (Europe/Berlin date) after their latest successful direct
-zvoove export. Archiving only hides the applicant from the active Office views; nothing is deleted.
-Office can restore an applicant from the Archiv page. A restored applicant is not archived again
-until 10 calendar days after the restore.
+Applicants are archived automatically when (1) their latest successful direct zvoove export still covers their
+current data and (2) there has been no Office activity for 5 calendar days after the later of that export and
+their last Office activity (Europe/Berlin date). Missing documents alone do not block it. Archiving only hides the
+applicant from the active Office views; nothing is deleted. Office can restore an applicant from the Archiv page;
+a restore counts as Office activity, so a restored applicant is not archived again until 5 calendar days after it.
+See `docs/package-1-office-lifecycle.md` for the full rules.
 
 The job never archives an applicant with a pending or uncertain export, and every archive and
 restore is recorded in `applicant_archive_events`.
 
-Prerequisite: migration `20261120120000_applicant_auto_archive.sql` (and the archive migration it
-builds on) applied to the production database, and the application deployed and restarted.
+Prerequisite: migrations `20261120120000_applicant_auto_archive.sql` and `20261121090000_office_activity_archive_lifecycle.sql` (and the archive migration they
+build on) applied to the production database, and the application deployed and restarted.
 
 ## The job is OFF by default
 
@@ -29,8 +31,8 @@ Enable only after that review and explicit approval (database owner only; no API
 update public.applicant_lifecycle_settings set value = 'true', updated_at = now() where key = 'auto_archive_enabled';
 ```
 
-Switch it off again by setting the value back to `'false'`. The interval is `export_archive_days` in
-the same table (default 10).
+Switch it off again by setting the value back to `'false'`. The inactivity window is `office_inactivity_archive_days` in
+the same table (default 5). The older `export_archive_days` key is no longer read; editing it has no effect.
 
 ## One-time setup
 
