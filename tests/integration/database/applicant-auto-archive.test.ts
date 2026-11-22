@@ -50,6 +50,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     applicantIds.push(applicantId);
     expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" }));
     await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() where id = $1", [applicantId]);
+    // These tests are about export and inactivity timing. Unresolved document work blocks automatic archiving
+    // (20261124090000), so the fixture has none: every requirement is waived (Nicht erforderlich).
+    await dbPool.query(
+      `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id)
+       select r.id, r.applicant_id from public.applicant_document_requirements r where r.applicant_id = $1
+       on conflict do nothing`,
+      [applicantId],
+    );
     return applicantId;
   }
 

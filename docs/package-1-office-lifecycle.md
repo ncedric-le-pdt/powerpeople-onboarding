@@ -58,7 +58,7 @@ per run.
 
 Additive on top of the migration above; all three lifecycle flags stay `false`.
 
-**Automatic archiving is unchanged**: missing documents or open Office issues never block it (the export-currency and 5×24h rules still apply).
+**Automatic archiving is blocked by unresolved Office work** (migration `20261124090000`): an applicant with an open document issue (`internal_office_open_issues`), an information request still awaiting or answered but not resolved, or the Aktualisierung workflow status `missing_info_requested`/`supplied` is not due until Office resolves it (`internal_applicant_has_open_office_work`). The export-currency and 5×24h rules, the batch limit and the job body are unchanged. The historical preview reports it as `excluded_open_work`.
 
 **Archive page.** Two count boxes, plain links (`?view=archive` default, `?view=retention`): *Archiv* counts every archived applicant, *Retention* those whose CURRENT archive period reached the threshold (`retention_handoff_days`, default 30, counted from `applicant_archives.archived_at`, never the submission date) and who still have an unresolved issue. Retention is a subset of Archiv, not separate storage. Boxes, tables and the sidebar badge read one database scope (`internal_archive_scope`), branch-scoped, with the same search/outcome filter, so a count always equals its table. No polling: the sidebar badge is read once per request.
 

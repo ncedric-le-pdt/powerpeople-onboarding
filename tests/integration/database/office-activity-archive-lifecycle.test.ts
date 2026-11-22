@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
@@ -454,6 +455,157 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       if (!attempted || attempted.rowCount === 0) return; // schema forbids this state: nothing ambiguous can exist
       expect((await dbPool.query("select public.internal_office_activity_ambiguous($1) a", [id])).rows[0].a).toBe(true);
       expect((await runAuto([id], new Date())).archived).toBe(0);
+    });
+  });
+
+  describe("automatic archive is blocked by unresolved Office work (20261124090000)", () => {
+    /** An exported applicant whose export is current and whose last activity is 30 days old: due on inactivity alone. */
+    async function quietExported(): Promise<string> {
+      const id = await exported();
+      await ageExport(id, 30);
+      await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '31 days', verified_at = now() - interval '31 days' where applicant_id = $1", [id]);
+      await dbPool.query("delete from public.applicant_office_activity_events where applicant_id = $1", [id]);
+      return id;
+    }
+
+    const due = async (id: string, now = "now()") =>
+      ((await dbPool.query(`select count(*)::int n from public.internal_applicants_due_for_auto_archive(${now}, 5, array[$1]::uuid[])`, [id])).rows[0].n as number) === 1;
+
+    /** A required document that was never uploaded (permits apply once the applicant is non-EU), without touching export currency. */
+    async function addMissingDocumentIssue(id: string) {
+      const c = await dbPool.connect();
+      try {
+        await c.query("set session_replication_role = replica");
+        await c.query("update public.applicant_profiles set is_eu_citizen = false where applicant_id = $1", [id]);
+      } finally {
+        await c.query("reset session_replication_role").catch(() => undefined);
+        c.release();
+      }
+      expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: id }));
+    }
+
+    async function addInformationRequest(id: string, state: "awaiting" | "answered" | "resolved") {
+      const answered = state !== "awaiting";
+      const { rows } = await dbPool.query(
+        `insert into public.applicant_information_requests
+           (applicant_id, message, recipient_email, request_key, token_hash, token_expires_at, delivery_status, sent_at, answer, answered_at, resolved_at)
+         values ($1, 'Bitte um Auskunft', 'x@example.invalid', $2, $3, now() + interval '30 days', 'sent', now() - interval '20 days',
+                 $4, $5, $6)
+         returning id`,
+        [
+          id,
+          `key-${id}-${state}`,
+          randomBytes(32).toString("hex"),
+          answered ? "Antwort" : null,
+          answered ? new Date(Date.now() - 20 * DAY) : null,
+          state === "resolved" ? new Date(Date.now() - 19 * DAY) : null,
+        ],
+      );
+      return rows[0].id as string;
+    }
+
+    test("baseline: a quiet exported applicant without open work is due and is archived", async () => {
+      const id = await quietExported();
+      expect(await entry(id)).toBeUndefined();
+      expect(await due(id)).toBe(true);
+      expect((await runAuto([id], new Date())).archived).toBe(1);
+      expect(await isArchived(id)).toBe(true);
+    });
+
+    test("an unresolved document issue blocks automatic archiving; resolving it makes the applicant due again", async () => {
+      const id = await quietExported();
+      await addMissingDocumentIssue(id);
+      expect((await entry(id))?.documents.length).toBeGreaterThan(0);
+      expect(await due(id)).toBe(false);
+      expect((await runAuto([id], new Date())).archived).toBe(0);
+      expect(await isArchived(id)).toBe(false);
+
+      // Nicht erforderlich on every open document: the canonical issue logic sees no issue any more.
+      await dbPool.query(
+        `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id)
+         select r.id, r.applicant_id from public.applicant_document_requirements r
+          where r.applicant_id = $1 and r.document_type in ('residence_permit', 'work_permit')
+         on conflict do nothing`,
+        [id],
+      );
+      expect(await entry(id)).toBeUndefined();
+      expect(await due(id)).toBe(true);
+    });
+
+    test("an information request awaiting an answer blocks; so does an answered one Office has not resolved; a resolved one does not", async () => {
+      const awaiting = await quietExported();
+      const answered = await quietExported();
+      const resolved = await quietExported();
+      await addInformationRequest(awaiting, "awaiting");
+      const answeredId = await addInformationRequest(answered, "answered");
+      await addInformationRequest(resolved, "resolved");
+
+      expect(await due(awaiting)).toBe(false);
+      expect(await due(answered)).toBe(false);
+      expect(await due(resolved)).toBe(true);
+      expect((await runAuto([awaiting, answered, resolved], new Date())).archived).toBe(1);
+      expect(await isArchived(resolved)).toBe(true);
+      expect(await isArchived(awaiting)).toBe(false);
+      expect(await isArchived(answered)).toBe(false);
+
+      // Office resolves the answered request: due again.
+      await dbPool.query("update public.applicant_information_requests set resolved_at = now() where id = $1", [answeredId]);
+      expect(await due(answered)).toBe(true);
+    });
+
+    test("the five-day inactivity rule is unchanged: with no open work an applicant is due only after 5 quiet days", async () => {
+      const id = await quietExported();
+      await requestDocument(id); // Office activity now; the clock restarts
+      expect(await due(id, "now() + interval '4 days'")).toBe(false);
+      expect(await due(id, "now() + interval '5 days 1 minute'")).toBe(true);
+    });
+
+    test("blocked applicants are exactly those still shown by the Aktualisierung queue or holding an open request", async () => {
+      const clean = await quietExported();
+      const withIssue = await quietExported();
+      await addMissingDocumentIssue(withIssue);
+      const withRequest = await quietExported();
+      await addInformationRequest(withRequest, "answered");
+
+      const blocked = async (id: string) =>
+        (await dbPool.query("select public.internal_applicant_has_open_office_work($1) b", [id])).rows[0].b as boolean;
+      expect(await blocked(clean)).toBe(false);
+      expect(await blocked(withIssue)).toBe(true);
+      expect(await blocked(withRequest)).toBe(true);
+      // Parity with the queue: whatever the queue lists for an active applicant is blocked here.
+      for (const q of await queue()) {
+        if (q.applicant_id === withIssue || q.applicant_id === withRequest) expect(await blocked(q.applicant_id)).toBe(true);
+      }
+      expect((await entry(clean))).toBeUndefined();
+    });
+
+    test("the preview reports the same rule: open work is excluded, eligible means archivable, recent activity keeps its meaning", async () => {
+      const ok = await quietExported();
+      const issue = await quietExported();
+      await addMissingDocumentIssue(issue);
+      const request = await quietExported();
+      await addInformationRequest(request, "awaiting");
+      const recent = await exported();
+
+      const preview = expectRpcSuccess(
+        await client.rpc("internal_office_lifecycle_preview", { p_applicant_ids: [ok, issue, request, recent] }),
+      ) as Record<string, number>;
+      expect(preview).toMatchObject({
+        exported: 4,
+        eligible: 1,
+        excluded_open_work: 2,
+        excluded_recent_activity: 1,
+        eligible_with_unresolved_document_issues: 0,
+        inactivity_days: 5,
+      });
+      // The preview's eligible set equals what the job would archive.
+      expect((await runAuto([ok, issue, request, recent], new Date())).archived).toBe(1);
+    });
+
+    test("retention handoff and deletion stay disabled and the batch limit is unchanged", async () => {
+      const settings = (await dbPool.query("select key, value from public.applicant_lifecycle_settings where key in ('retention_handoff_enabled', 'retention_deletion_enabled', 'auto_archive_enabled')")).rows;
+      for (const row of settings) expect(row.value).toBe("false");
+      await expect(client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 501 })).resolves.toMatchObject({ error: expect.objectContaining({ code: "P0004" }) });
     });
   });
 
