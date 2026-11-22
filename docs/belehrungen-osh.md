@@ -169,6 +169,15 @@ automatic attempts (about 10 hours). After that it stays `failed`, is shown as e
 retry it (manual controls). An uncertain outcome is never retried: it becomes `reconciliation_required` and
 resolves only when exactly one identical record exists in zvoove.
 
+**Record identity is by attributes, never by id.** zvoove's OSH record `id` is not unique: the Safety records of
+different employees all report `id` 1 (verified read-only in production, 2026-11-21), and nothing guarantees a new
+record a new id. After an ambiguous POST the worker therefore re-reads the verified employee's OSH records for the
+period's own date and looks for an EXACT record (same type, key, validFrom and validTo). Because the pre-write read
+proved that no exact and no same-slot record existed, exactly one exact record afterwards is the export (its id is
+only stored). Several exact records, a same-slot record with another validTo, no exact record after the bounded
+read-backs, or a failing read-back all end at `reconciliation_required`. The reconciliation only reads; it can never
+send a second POST. Implementation: `reconcileOshAfterAmbiguousWrite` in `lib/zvoove/outbound/osh-export-service.ts`.
+
 ### Immediate processing
 
 Right after a completion the portal action starts one small, bounded run (5 write attempts, 10 rows, 30 s) after
