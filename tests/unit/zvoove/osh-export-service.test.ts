@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   buildOshBody,
   isExactOshMatch,
+  reconcileOshAfterAmbiguousWrite,
   oshRequestFingerprint,
   runBelehrungOshExport,
 } from "@/lib/zvoove/outbound/osh-export-service";
@@ -45,12 +46,6 @@ vi.mock("@/lib/zvoove/outbound/verified-employee-resolver", () => ({ resolveVeri
 const post = vi.fn();
 vi.mock("@/lib/zvoove/http-client", () => ({ zvoovePostJson: (...a: unknown[]) => post(...a) }));
 
-vi.mock("@/lib/zvoove/outbound/ambiguous-write", () => ({
-  reconcileAmbiguousWrite: (input: { before: { id: number }[]; listCurrent: () => Promise<unknown>; verify: (i: unknown) => Promise<boolean>; identityOf: (i: { id: number }) => number }) =>
-    reconcileMock(input),
-}));
-const reconcileMock = vi.fn();
-
 const ROW = {
   id: "exp-1",
   applicantId: "app-1",
@@ -70,7 +65,7 @@ const EXACT = { oshType: "Safety", id: 99, key: "4", validFrom: "2026-11-18", va
 beforeEach(() => {
   vi.stubEnv("BELEHRUNGEN_OSH_EXPORT_ENABLED", "true");
   Object.values(rpc).forEach((m) => m.mockReset());
-  [getMapping, getOsh, resolveTarget, post, reconcileMock].forEach((m) => m.mockReset());
+  [getMapping, getOsh, resolveTarget, post].forEach((m) => m.mockReset());
   rpc.enqueueOshExports.mockResolvedValue(1);
   rpc.sweepStaleOshExports.mockResolvedValue(0);
   rpc.listClaimableOshExports.mockResolvedValue([ROW]);
@@ -384,34 +379,124 @@ describe("export", () => {
 });
 
 describe("ambiguous write", () => {
-  test("timeout reconciled by an exact new record -> exported with that id, no second POST", async () => {
-    post.mockResolvedValue({ success: false, error: { code: "timeout" } });
-    reconcileMock.mockResolvedValue({ outcome: "success", identity: 77 });
-    const s = await runBelehrungOshExport();
+  // The service waits between read-backs; fake timers keep the tests instant.
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const run = async () => {
+    const pending = runBelehrungOshExport();
+    await vi.runAllTimersAsync();
+    return pending;
+  };
+  const AMBIGUOUS = { success: false, error: { code: "timeout" } };
+
+  test("timeout followed by a successful read-back -> exported with the id zvoove reports, no second POST", async () => {
+    post.mockResolvedValue(AMBIGUOUS);
+    getOsh.mockResolvedValueOnce({ success: true, records: [] }).mockResolvedValue({ success: true, records: [{ ...EXACT, id: 77 }] });
+    const s = await run();
     expect(post).toHaveBeenCalledTimes(1);
     expect(rpc.finalizeOshExport).toHaveBeenCalledWith({ exportId: "exp-1", claimToken: "tok", zvooveOshId: 77 });
     expect(s).toMatchObject({ exported: 1 });
   });
 
-  test("timeout not confirmed -> reconciliation_required, never failed, never re-sent", async () => {
-    post.mockResolvedValue({ success: false, error: { code: "server_error", status: 500 } });
-    reconcileMock.mockResolvedValue({ outcome: "reconciliation_required" });
-    const s = await runBelehrungOshExport();
+  test("the read-back is scoped to the verified employee and the period's own date", async () => {
+    post.mockResolvedValue(AMBIGUOUS);
+    getOsh.mockResolvedValue({ success: true, records: [EXACT] });
+    await run();
+    for (const call of getOsh.mock.calls) expect(call).toEqual(["100006887", "2026-11-18"]);
+  });
+
+  test("a new Safety record that reuses an id already present (id 1) is still recognised by its attributes", async () => {
+    post.mockResolvedValue(AMBIGUOUS);
+    const old = { oshType: "Safety", id: 1, key: "4", validFrom: "2025-11-18", validTo: "2026-11-30" };
+    getOsh
+      .mockResolvedValueOnce({ success: true, records: [old] })
+      .mockResolvedValue({ success: true, records: [old, { ...EXACT, id: 1 }] });
+    const s = await run();
+    expect(rpc.finalizeOshExport).toHaveBeenCalledWith({ exportId: "exp-1", claimToken: "tok", zvooveOshId: 1 });
+    expect(s).toMatchObject({ exported: 1 });
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  test("an unrelated record (other key, other employee period) is never adopted as proof", async () => {
+    post.mockResolvedValue(AMBIGUOUS);
+    getOsh.mockResolvedValue({
+      success: true,
+      records: [
+        { ...EXACT, id: 1, key: "5" },
+        { ...EXACT, id: 1, oshType: "Health" },
+        { ...EXACT, id: 1, validFrom: "2026-11-19" },
+      ],
+    });
+    const s = await run();
+    expect(rpc.finalizeOshExport).not.toHaveBeenCalled();
     expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", errorCode: "ambiguous_write" }));
     expect(s).toMatchObject({ reconciliationRequired: 1, failed: 0 });
   });
 
-  test("the reconciliation verifier accepts only an exact match", async () => {
-    post.mockResolvedValue({ success: false, error: { code: "network_error" } });
-    reconcileMock.mockImplementation(async (input) => {
-      expect(await input.verify({ ...EXACT, validTo: "2030-01-01" })).toBe(false);
-      expect(await input.verify({ ...EXACT, key: "5" })).toBe(false);
-      expect(await input.verify(EXACT)).toBe(true);
-      return { outcome: "reconciliation_required" };
+  test("timeout with no identifiable record after the rechecks -> reconciliation_required, never failed, never re-sent", async () => {
+    post.mockResolvedValue({ success: false, error: { code: "server_error", status: 500 } });
+    const s = await run();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(getOsh.mock.calls.length).toBe(1 + 4); // one pre-read, then the bounded read-backs
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required", errorCode: "ambiguous_write" }));
+    expect(s).toMatchObject({ reconciliationRequired: 1, failed: 0 });
+  });
+
+  test("several identical records appear -> reconciliation_required, not adopted", async () => {
+    post.mockResolvedValue(AMBIGUOUS);
+    getOsh.mockResolvedValueOnce({ success: true, records: [] }).mockResolvedValue({ success: true, records: [EXACT, { ...EXACT, id: 100 }] });
+    await run();
+    expect(rpc.finalizeOshExport).not.toHaveBeenCalled();
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required" }));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  test("same slot with another validTo appears -> conflict, not adopted", async () => {
+    post.mockResolvedValue(AMBIGUOUS);
+    getOsh.mockResolvedValueOnce({ success: true, records: [] }).mockResolvedValue({ success: true, records: [{ ...EXACT, validTo: "2030-01-01" }] });
+    await run();
+    expect(rpc.finalizeOshExport).not.toHaveBeenCalled();
+    expect(rpc.failOshExport).toHaveBeenCalledWith(expect.objectContaining({ status: "reconciliation_required" }));
+  });
+
+  test("the read-back API fails -> reconciliation_required, no further read, no second POST", async () => {
+    post.mockResolvedValue(AMBIGUOUS);
+    getOsh.mockResolvedValueOnce({ success: true, records: [] }).mockResolvedValue({ success: false, error: { code: "timeout" } });
+    const s = await run();
+    expect(getOsh).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(s).toMatchObject({ reconciliationRequired: 1, failed: 0 });
+  });
+
+  test("a stale claim at finalize is not an export and never causes another POST", async () => {
+    post.mockResolvedValue(AMBIGUOUS);
+    getOsh.mockResolvedValueOnce({ success: true, records: [] }).mockResolvedValue({ success: true, records: [EXACT] });
+    rpc.finalizeOshExport.mockResolvedValue(false);
+    const s = await run();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(s).toMatchObject({ exported: 0, skippedOther: 1 });
+  });
+
+  test("two employees whose Safety records both have id 1 are reconciled independently", async () => {
+    getOsh.mockReset();
+    getOsh.mockImplementation(async (employeeId: string) => ({
+      success: true,
+      records: employeeId === "A" ? [{ ...EXACT, id: 1 }] : [{ ...EXACT, id: 1, validTo: "2030-01-01" }],
+    }));
+    expect(await reconcileOshAfterAmbiguousWrite("A", buildOshBody("safety", "4", "2026-11-18", "2027-11-18"), { delayMs: 0 })).toEqual({ outcome: "success", id: 1 });
+    expect(await reconcileOshAfterAmbiguousWrite("B", buildOshBody("safety", "4", "2026-11-18", "2027-11-18"), { delayMs: 0 })).toMatchObject({
+      outcome: "reconciliation_required",
+      reason: "conflicting_remote_record",
     });
-    await runBelehrungOshExport();
-    expect(reconcileMock).toHaveBeenCalled();
+  });
+
+  test("repeating the reconciliation is idempotent: the same read-back always gives the same answer and writes nothing", async () => {
+    getOsh.mockResolvedValue({ success: true, records: [{ ...EXACT, id: 1 }] });
+    const body = buildOshBody("safety", "4", "2026-11-18", "2027-11-18");
+    const first = await reconcileOshAfterAmbiguousWrite("100006887", body, { delayMs: 0 });
+    const second = await reconcileOshAfterAmbiguousWrite("100006887", body, { delayMs: 0 });
+    expect(first).toEqual(second);
+    expect(post).not.toHaveBeenCalled();
   });
 });
 

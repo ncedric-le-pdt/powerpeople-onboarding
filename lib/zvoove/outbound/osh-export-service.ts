@@ -4,7 +4,6 @@ import { isAmbiguousZvooveError, type ZvooveError } from "../errors";
 import { zvoovePostJson } from "../http-client";
 import { getZvooveEmployeeOsh } from "../osh-service";
 import { toZvooveOshType, type OshType, type ZvooveEmployeeOshRecord } from "../schemas/osh";
-import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { isBelehrungOshExportEnabled } from "./osh-export-gate";
 import {
   claimOshExport,
@@ -91,6 +90,50 @@ function sameSlot(record: ZvooveEmployeeOshRecord, body: OshExportBody): boolean
 /** Exact match: same type, key, validFrom AND validTo. */
 export function isExactOshMatch(record: ZvooveEmployeeOshRecord, body: OshExportBody): boolean {
   return sameSlot(record, body) && day(record.validTo) === body.validTo;
+}
+
+export type OshReconcileResult =
+  | { outcome: "success"; id: number }
+  | { outcome: "reconciliation_required"; reason: "relist_failed" | "duplicate_remote_records" | "conflicting_remote_record" | "not_found_after_rechecks" };
+
+/**
+ * Reconciles ONE ambiguous POST (timeout / network error / 5xx: zvoove may or may not have stored the record).
+ *
+ * zvoove's OSH record id is NOT a usable identity: it is not unique across employees (Safety records of
+ * different employees all report id 1) and nothing guarantees that a new record gets a new id. So the written
+ * record is recognised by what it says, never by "an id that was not there before":
+ *   - always scoped to the verified target employee and to the period's own date (validOn = validFrom);
+ *   - EXACT = same type, key, validFrom AND validTo.
+ * The caller proved before the POST that this employee held no exact and no same-slot record. An exact record
+ * seen now is therefore the record this write created (or an identical one, which is equally proof of the
+ * export, exactly as the pre-write adoption already treats it). The id is only read back to store it.
+ *
+ *   exactly one exact record          -> success (adopt it)
+ *   several exact records             -> reconciliation_required (duplicate; a person decides)
+ *   same slot, different validTo      -> reconciliation_required (conflict; never adopted)
+ *   nothing exact after the rechecks  -> reconciliation_required (zero is NOT proof that nothing was stored)
+ *   the read-back itself fails        -> reconciliation_required
+ * It only reads; it can never send a second POST.
+ */
+export async function reconcileOshAfterAmbiguousWrite(
+  employeeId: string,
+  body: OshExportBody,
+  options: { maxRechecks?: number; delayMs?: number } = {},
+): Promise<OshReconcileResult> {
+  const maxRechecks = options.maxRechecks ?? 3;
+  const delayMs = options.delayMs ?? 2000;
+  for (let attempt = 0; attempt <= maxRechecks; attempt += 1) {
+    if (attempt > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    const current = await getZvooveEmployeeOsh(employeeId, body.validFrom);
+    if (!current.success) return { outcome: "reconciliation_required", reason: "relist_failed" };
+    const exact = current.records.filter((r) => isExactOshMatch(r, body));
+    if (exact.length === 1) return { outcome: "success", id: exact[0].id };
+    if (exact.length > 1) return { outcome: "reconciliation_required", reason: "duplicate_remote_records" };
+    if (current.records.some((r) => sameSlot(r, body))) {
+      return { outcome: "reconciliation_required", reason: "conflicting_remote_record" };
+    }
+  }
+  return { outcome: "reconciliation_required", reason: "not_found_after_rechecks" };
 }
 
 export type OshExportSummary =
@@ -256,18 +299,9 @@ export async function exportOshRow(row: OshExportRow, summary: RunSummary, optio
     return { attempted: true, outcome };
   }
 
-  const reconciled = await reconcileAmbiguousWrite<ZvooveEmployeeOshRecord, number>({
-    before: before.records,
-    keyOf: (r) => String(r.id),
-    listCurrent: async () => {
-      const current = await getZvooveEmployeeOsh(target.id, body.validFrom);
-      return current.success ? current.records : null;
-    },
-    verify: async (r) => isExactOshMatch(r, body),
-    identityOf: (r) => r.id,
-  });
+  const reconciled = await reconcileOshAfterAmbiguousWrite(target.id, body);
   if (reconciled.outcome === "success") {
-    await finalize(reconciled.identity, false);
+    await finalize(reconciled.id, false);
   } else {
     await fail("reconciliation_required", "ambiguous_write");
   }
