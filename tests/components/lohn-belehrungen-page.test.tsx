@@ -48,24 +48,39 @@ beforeEach(() => {
 });
 
 describe("Lohn Belehrungen page (read-only)", () => {
-  test("shows all six sections with Lohn links and the session user's id as the only scope", async () => {
+  test("shows exactly three status cards (Geschickt, Offen, Abgegeben), no Exportiert card, and the session user's id as the only scope", async () => {
     listMock.mockResolvedValue({ items: [], totalCount: 0, page: 1, pageSize: 25 });
     await renderPage();
 
     expect(countsMock).toHaveBeenCalledWith("lohn-user-1");
-    expect(listMock).toHaveBeenCalledWith("lohn-user-1", "exportiert", 1);
-    for (const label of ["Exportiert", "Geschickt", "Noch offen", "Abgegeben"]) {
+    // The default view is Geschickt; the exported directory is never requested from Lohn.
+    expect(listMock).toHaveBeenCalledWith("lohn-user-1", "geschickt", 1);
+    expect(listMock).not.toHaveBeenCalledWith("lohn-user-1", "exportiert", expect.anything());
+    for (const label of ["Geschickt", "Offen", "Abgegeben"]) {
       expect(screen.getByRole("link", { name: new RegExp(`^\\d+\\s*${label}$`) })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("link", { name: /Exportiert/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Noch offen")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^\d+\s*Offen$/ })).toHaveAttribute("href", "/lohn/belehrungen?view=noch_offen");
+    expect(screen.getByRole("link", { name: /^\d+\s*Geschickt$/ })).toHaveAttribute("href", "/lohn/belehrungen?view=geschickt");
+    expect(screen.getByRole("link", { name: /^\d+\s*Geschickt$/ })).toHaveAttribute("aria-current", "page");
+
     const nav = screen.getByRole("navigation", { name: "Überwachung" });
-    for (const label of ["Einladungen", "Wartet auf Mitarbeiter", "OSH-Fehler"]) {
+    for (const label of ["Einladungen", "Wartet auf Mitarbeiter Status", "Übertragungsfehler"]) {
       expect(within(nav).getByRole("link", { name: new RegExp(label) })).toBeInTheDocument();
     }
-    expect(screen.getByRole("link", { name: /Geschickt/ })).toHaveAttribute("href", "/lohn/belehrungen?view=geschickt");
-    expect(within(nav).getByRole("link", { name: /OSH-Fehler/ })).toHaveAttribute("href", "/lohn/belehrungen?view=osh_fehler");
+    expect(screen.queryByText(/OSH-Fehler/)).not.toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: /Übertragungsfehler/ })).toHaveAttribute("href", "/lohn/belehrungen?view=osh_fehler");
   });
 
-  test("employee lists carry no actions: no checkboxes, no send button, no links to Office", async () => {
+  test("?view=exportiert on Lohn falls back to Geschickt and never lists exported employees", async () => {
+    listMock.mockResolvedValue({ items: [], totalCount: 0, page: 1, pageSize: 25 });
+    await renderPage({ view: "exportiert" });
+    expect(listMock).toHaveBeenCalledWith("lohn-user-1", "geschickt", 1);
+    expect(listMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("employee lists carry no actions: no checkboxes, no send button; names link to the Lohn applicant page only", async () => {
     listMock.mockResolvedValue({
       items: [
         {
@@ -84,13 +99,14 @@ describe("Lohn Belehrungen page (read-only)", () => {
     expect(actionButtons()).toHaveLength(0);
     const hrefs = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
     expect(hrefs.some((h) => h?.startsWith("/office"))).toBe(false);
+    expect(screen.getByRole("link", { name: "Erika Muster" })).toHaveAttribute("href", `/lohn/applicants/${APPLICANT_ID}`);
   });
 
   test.each([
     ["einladungen", () => invitationsMock],
     ["wartet_auf_mitarbeiter", () => waitingMock],
     ["osh_fehler", () => oshMock],
-  ])("%s: names are plain text, there are no buttons, and pagination stays under /lohn", async (view, mock) => {
+  ])("%s: names link to the Lohn applicant page, there are no buttons, and pagination stays under /lohn", async (view, mock) => {
     const row =
       view === "einladungen"
         ? { invitationId: "i1", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "1", origin: "manual", invitationState: "sent", attemptedAt: "2026-11-20T10:00:00Z", sentAt: "2026-11-20T10:00:00Z", revokedAt: null, cycleNumber: 1, sendKind: "initial", sendStatus: "sent", sendResolved: false, errorCode: null }
@@ -101,7 +117,7 @@ describe("Lohn Belehrungen page (read-only)", () => {
     await renderPage({ view });
 
     expect(screen.getByText("Erika Muster")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Erika Muster" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Erika Muster" })).toHaveAttribute("href", `/lohn/applicants/${APPLICANT_ID}`);
     expect(actionButtons()).toHaveLength(0);
     expect(screen.getByRole("link", { name: "Weiter" })).toHaveAttribute("href", `/lohn/belehrungen?view=${view}&page=2`);
   });
@@ -109,7 +125,7 @@ describe("Lohn Belehrungen page (read-only)", () => {
   test("a failed monitoring loader is an explicit error state in place", async () => {
     oshMock.mockResolvedValue({ status: "error" });
     await renderPage({ view: "osh_fehler" });
-    expect(within(screen.getByTestId("monitor-error")).getByRole("alert")).toHaveTextContent("OSH-Fehler konnte nicht geladen werden");
+    expect(within(screen.getByTestId("monitor-error")).getByRole("alert")).toHaveTextContent("Übertragungsfehler konnte nicht geladen werden");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
@@ -131,5 +147,15 @@ describe("Lohn sidebar", () => {
     expect(screen.getByRole("link", { name: "Belehrungen" })).toHaveAttribute("href", "/lohn/belehrungen");
     expect(screen.getByRole("link", { name: "Belehrungen" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+  });
+
+  test("Belehrungen sits in its own BELEHRUNGEN section like Office; all other entries stay in the main navigation", () => {
+    render(<LohnSidebar isOpen onClose={() => {}} />);
+    const group = screen.getByTestId("sidebar-belehrungen-group");
+    expect(within(group).getByText("BELEHRUNGEN")).toBeInTheDocument();
+    expect(within(group).getAllByRole("link").map((a) => a.textContent)).toEqual(["Belehrungen"]);
+    expect(group.className).toContain("mt-[189px]");
+    const main = screen.getAllByRole("navigation").find((n) => n !== group) as HTMLElement;
+    expect(within(main).getAllByRole("link").map((a) => a.textContent)).toEqual(["Dashboard", "Exportiert", "Aktualisiert", "Erledigt"]);
   });
 });

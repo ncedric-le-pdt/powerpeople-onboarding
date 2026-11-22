@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { BelehrungenView, OfficeBelehrungListItem } from "@/lib/office/belehrungen-types";
 
@@ -10,9 +11,18 @@ const DATE_COLUMN: Record<BelehrungenView, { header: string; pick: (item: Office
 
 /**
  * Display-only employee table for the Lohn Belehrungen section: name, Personalnummer and one view-specific
- * date. No checkboxes, no send button, no links to Office pages: Lohn only reads.
+ * date. No checkboxes, no send button, no links to Office pages: Lohn only reads. Names link to the permitted Lohn detail page.
  */
-export function BelehrungenReadOnlyTable({ view, items }: { view: BelehrungenView; items: OfficeBelehrungListItem[] }) {
+export function BelehrungenReadOnlyTable({
+  view,
+  items,
+  detailBasePath,
+}: {
+  view: BelehrungenView;
+  items: OfficeBelehrungListItem[];
+  /** When set, the name links to `${detailBasePath}/${applicantId}` (Lohn: /lohn/applicants). */
+  detailBasePath?: string;
+}) {
   const dateColumn = DATE_COLUMN[view];
   return (
     <div className="overflow-x-auto">
@@ -28,7 +38,13 @@ export function BelehrungenReadOnlyTable({ view, items }: { view: BelehrungenVie
           {items.map((item) => (
             <tr key={item.applicantId} data-testid="readonly-row">
               <td className="px-4 py-3 font-medium text-brand-charcoal sm:px-5">
-                {formatApplicantName(item.firstName, item.lastName)}
+                {detailBasePath ? (
+                  <Link href={`${detailBasePath}/${item.applicantId}`} className="hover:text-brand-pink">
+                    {formatApplicantName(item.firstName, item.lastName)}
+                  </Link>
+                ) : (
+                  formatApplicantName(item.firstName, item.lastName)
+                )}
                 {item.isHistorical && (
                   <span
                     className="ml-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900"

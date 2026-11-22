@@ -41,7 +41,7 @@ type OfficeBelehrungenPageProps = {
 // failure of the summary or a card list is deliberately left uncaught for
 // app/office/error.tsx: a failed load must never render as a quiet
 // "0 / empty" dashboard. The three monitoring tabs (Einladungen, Wartet
-// auf Mitarbeiter, OSH-Fehler) are read-only and show an explicit error
+// auf Mitarbeiter Status, Übertragungsfehler) are read-only and show an explicit error
 // state in place when their own loader fails.
 export default async function OfficeBelehrungenPage({ searchParams }: OfficeBelehrungenPageProps) {
   const session = await resolveOfficeBranch();

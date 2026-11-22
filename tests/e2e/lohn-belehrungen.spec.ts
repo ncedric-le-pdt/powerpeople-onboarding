@@ -57,22 +57,27 @@ test.describe("Lohn Belehrungen", () => {
     await page.getByRole("link", { name: "Belehrungen", exact: true }).click();
     await expect(page).toHaveURL(/\/lohn\/belehrungen$/);
     await expect(page.getByRole("heading", { name: "Belehrungen", level: 1 })).toBeVisible();
-    for (const label of ["Exportiert", "Geschickt", "Noch offen", "Abgegeben"]) {
+    for (const label of ["Geschickt", "Offen", "Abgegeben"]) {
       await expect(page.getByRole("link", { name: new RegExp(`^\\d+\\s*${label}$`) })).toBeVisible();
     }
+    // Lohn has no Exportiert card and no exported-employee directory.
+    await expect(page.getByRole("link", { name: /^\d+\s*Exportiert$/ })).toHaveCount(0);
     const nav = page.getByRole("navigation", { name: "Überwachung" });
-    for (const label of ["Einladungen", "Wartet auf Mitarbeiter", "OSH-Fehler"]) {
+    for (const label of ["Einladungen", "Wartet auf Mitarbeiter Status", "Übertragungsfehler"]) {
       await expect(nav.getByRole("link", { name: new RegExp(label) })).toBeVisible();
     }
 
-    // Exportiert: only the applicant still awaiting an accepted invitation, display only.
-    await expect(page.getByText(open.personalnummer)).toBeVisible();
-    await expect(page.getByText(accepted.personalnummer)).toHaveCount(0);
+    // Default view is Geschickt: the applicant still awaiting an invitation (exported only) is not listed.
+    await expect(page.getByText(accepted.personalnummer)).toBeVisible();
+    await expect(page.getByText(open.personalnummer)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Belehrung senden" })).toHaveCount(0);
     await expect(page.getByRole("checkbox")).toHaveCount(0);
+    // The name links to the Lohn applicant page of exactly that applicant.
+    expect(await page.locator('main a[href^="/lohn/applicants/"]').count()).toBeGreaterThan(0);
 
-    await page.goto("/lohn/belehrungen?view=geschickt");
-    await expect(page.getByText(accepted.personalnummer)).toBeVisible();
+    // ?view=exportiert is not a Lohn view: it falls back to Geschickt.
+    await page.goto("/lohn/belehrungen?view=exportiert");
+    await expect(page.getByText(open.personalnummer)).toHaveCount(0);
 
     await page.goto("/lohn/belehrungen?view=einladungen");
     await expect(page.getByTestId("monitor-row").filter({ hasText: accepted.personalnummer })).toContainText("Vom E-Mail-Anbieter angenommen");
@@ -94,7 +99,7 @@ test.describe("Lohn Belehrungen", () => {
     const mannheimOpen = await seedDashboardApplicant(serviceClient, dbPool, tracker, { branch: "Mannheim", zvooveOfficeId: MANNHEIM_OFFICE, state: "exportiert" });
     await loginLohn(page, otherBranchEmail);
 
-    for (const view of ["exportiert", "einladungen", "wartet_auf_mitarbeiter", "osh_fehler"]) {
+    for (const view of ["geschickt", "einladungen", "wartet_auf_mitarbeiter", "osh_fehler"]) {
       await page.goto(`/lohn/belehrungen?view=${view}`);
       await expect(page.getByRole("heading", { name: "Belehrungen", level: 1 })).toBeVisible();
       await expect(page.getByText(mannheim.personalnummer)).toHaveCount(0);

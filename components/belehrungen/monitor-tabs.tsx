@@ -15,7 +15,7 @@ type BelehrungenMonitorTabsProps = {
 };
 
 /**
- * The three read-only monitoring tabs (Einladungen / Wartet auf Mitarbeiter / OSH-Fehler) next to the four
+ * The three read-only monitoring tabs (Einladungen / Wartet auf Mitarbeiter Status / Übertragungsfehler) next to the
  * cards. Shared by Office and Lohn; the section path decides where the links point.
  */
 export function BelehrungenMonitorTabs({ counts, activeView, basePath }: BelehrungenMonitorTabsProps) {

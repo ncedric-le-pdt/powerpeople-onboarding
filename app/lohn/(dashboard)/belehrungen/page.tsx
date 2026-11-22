@@ -15,12 +15,15 @@ import {
 import { resolveLohnUser } from "@/lib/lohn/session";
 import {
   BELEHRUNGEN_VIEW_EMPTY_STATES,
-  BELEHRUNGEN_VIEW_LABELS,
   LOHN_BELEHRUNGEN_PATH,
+  LOHN_BELEHRUNGEN_VIEWS,
+  LOHN_BELEHRUNGEN_VIEW_LABELS,
   isMonitorView,
-  parseBelehrungenAnyView,
   parseBelehrungenPage,
+  parseLohnBelehrungenView,
 } from "@/lib/office/belehrungen-types";
+
+const LOHN_APPLICANT_PATH = "/lohn/applicants";
 
 export const metadata: Metadata = {
   title: "Belehrungen | PowerPeople Lohn",
@@ -41,7 +44,7 @@ export default async function LohnBelehrungenPage({ searchParams }: PageProps) {
   }
 
   const params = await searchParams;
-  const view = parseBelehrungenAnyView(params.view);
+  const view = parseLohnBelehrungenView(params.view);
   const page = parseBelehrungenPage(params.page);
   const dashboardCounts = await getLohnBelehrungenCounts(user.userId);
   // Plain async helpers, not async components: the page resolves everything before returning its tree.
@@ -54,11 +57,17 @@ export default async function LohnBelehrungenPage({ searchParams }: PageProps) {
       <div>
         <h1 className="text-xl font-semibold text-brand-charcoal">Belehrungen</h1>
         <p className="mt-1 text-sm text-brand-muted">
-          Stand der Belehrungen exportierter Mitarbeiter Ihres Standorts (nur Ansicht).
+          Stand der Belehrungen Ihres Standorts: geschickt, offen und abgegeben (nur Ansicht).
         </p>
       </div>
 
-      <BelehrungenCards counts={dashboardCounts.counts} activeView={view} basePath={LOHN_BELEHRUNGEN_PATH} />
+      <BelehrungenCards
+        counts={dashboardCounts.counts}
+        activeView={view}
+        basePath={LOHN_BELEHRUNGEN_PATH}
+        views={LOHN_BELEHRUNGEN_VIEWS}
+        labels={LOHN_BELEHRUNGEN_VIEW_LABELS}
+      />
       <BelehrungenMonitorTabs counts={dashboardCounts.monitor} activeView={view} basePath={LOHN_BELEHRUNGEN_PATH} />
 
       {body}
@@ -78,8 +87,8 @@ async function LohnCardView({
   const list = await listLohnBelehrungen(userId, view, page);
   const emptyState = BELEHRUNGEN_VIEW_EMPTY_STATES[view];
   return (
-    <section aria-label={BELEHRUNGEN_VIEW_LABELS[view]} className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold text-brand-charcoal">{BELEHRUNGEN_VIEW_LABELS[view]}</h2>
+    <section aria-label={LOHN_BELEHRUNGEN_VIEW_LABELS[view]} className="flex flex-col gap-3">
+      <h2 className="text-base font-semibold text-brand-charcoal">{LOHN_BELEHRUNGEN_VIEW_LABELS[view]}</h2>
       {list.totalCount === 0 ? (
         <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
           <h3 className="text-base font-semibold text-brand-charcoal">{emptyState.title}</h3>
@@ -87,7 +96,7 @@ async function LohnCardView({
         </Card>
       ) : (
         <Card className="overflow-hidden p-0">
-          <BelehrungenReadOnlyTable view={view} items={list.items} />
+          <BelehrungenReadOnlyTable view={view} items={list.items} detailBasePath={LOHN_APPLICANT_PATH} />
           <BelehrungenPagination
             view={view}
             page={list.page}
@@ -110,8 +119,8 @@ async function LohnMonitorView({
   view: "einladungen" | "wartet_auf_mitarbeiter" | "osh_fehler";
   page: number;
 }) {
-  // No detailBasePath: Lohn has no Belehrungen detail pages, names stay plain text.
-  const common = { basePath: LOHN_BELEHRUNGEN_PATH } as const;
+  // Names link to the Lohn applicant page, which re-checks branch and Lohn access itself.
+  const common = { basePath: LOHN_BELEHRUNGEN_PATH, detailBasePath: LOHN_APPLICANT_PATH } as const;
   switch (view) {
     case "einladungen":
       return <InvitationsSection {...common} view="einladungen" load={await listLohnBelehrungInvitations(userId, page)} />;

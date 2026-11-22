@@ -4,7 +4,7 @@
 export const BELEHRUNGEN_VIEWS = ["exportiert", "geschickt", "noch_offen", "abgegeben"] as const;
 export type BelehrungenView = (typeof BELEHRUNGEN_VIEWS)[number];
 
-/** Read-only monitoring tabs next to the four cards (Einladungen, Wartet auf Mitarbeiter, OSH-Fehler). */
+/** Read-only monitoring tabs next to the cards (Einladungen, Wartet auf Mitarbeiter Status, Übertragungsfehler). */
 export const BELEHRUNGEN_MONITOR_VIEWS = ["einladungen", "wartet_auf_mitarbeiter", "osh_fehler"] as const;
 export type BelehrungenMonitorView = (typeof BELEHRUNGEN_MONITOR_VIEWS)[number];
 
@@ -17,6 +17,23 @@ export function isMonitorView(view: BelehrungenAnyView): view is BelehrungenMoni
 
 export const DEFAULT_BELEHRUNGEN_VIEW: BelehrungenView = "exportiert";
 export const BELEHRUNGEN_PAGE_SIZE = 25;
+
+/** Lohn shows the workflow statuses only: no Exportiert card or list (the exported directory stays in Office). */
+export const LOHN_BELEHRUNGEN_VIEWS = ["geschickt", "noch_offen", "abgegeben"] as const satisfies readonly BelehrungenView[];
+export const LOHN_DEFAULT_BELEHRUNGEN_VIEW: BelehrungenView = "geschickt";
+/** Lohn card captions; the database status `noch_offen` is unchanged, only its Lohn label is "Offen". */
+export const LOHN_BELEHRUNGEN_VIEW_LABELS: Record<BelehrungenView, string> = {
+  exportiert: "Exportiert",
+  geschickt: "Geschickt",
+  noch_offen: "Offen",
+  abgegeben: "Abgegeben",
+};
+
+/** Lohn variant of parseBelehrungenAnyView: a missing or `exportiert` view falls back to Geschickt. */
+export function parseLohnBelehrungenView(raw: string | string[] | undefined): BelehrungenAnyView {
+  const view = parseBelehrungenAnyView(raw);
+  return view === "exportiert" ? LOHN_DEFAULT_BELEHRUNGEN_VIEW : view;
+}
 
 export const BELEHRUNGEN_VIEW_LABELS: Record<BelehrungenView, string> = {
   exportiert: "Exportiert",
@@ -46,8 +63,8 @@ export const BELEHRUNGEN_VIEW_EMPTY_STATES: Record<BelehrungenView, { title: str
 
 export const BELEHRUNGEN_MONITOR_LABELS: Record<BelehrungenMonitorView, string> = {
   einladungen: "Einladungen",
-  wartet_auf_mitarbeiter: "Wartet auf Mitarbeiter",
-  osh_fehler: "OSH-Fehler",
+  wartet_auf_mitarbeiter: "Wartet auf Mitarbeiter Status",
+  osh_fehler: "Übertragungsfehler",
 };
 
 export const BELEHRUNGEN_MONITOR_EMPTY_STATES: Record<BelehrungenMonitorView, { title: string; description: string }> = {
@@ -61,7 +78,7 @@ export const BELEHRUNGEN_MONITOR_EMPTY_STATES: Record<BelehrungenMonitorView, { 
       "Hier erscheinen Bewerber, die ihre Belehrungen abgegeben haben, deren Übertragung an zvoove aber auf die Anlage als Mitarbeiter wartet.",
   },
   osh_fehler: {
-    title: "Keine OSH-Fehler",
+    title: "Keine Übertragungsfehler",
     description:
       "Hier erscheinen fehlgeschlagene Übertragungen, Datensätze zur manuellen Prüfung sowie fehlende oder ungültige Zuordnungen.",
   },

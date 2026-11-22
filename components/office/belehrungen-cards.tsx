@@ -6,6 +6,7 @@ import {
   buildBelehrungenHref,
   OFFICE_BELEHRUNGEN_PATH,
   type BelehrungenAnyView,
+  type BelehrungenView,
   type BelehrungenCounts,
 } from "@/lib/office/belehrungen-types";
 
@@ -13,6 +14,9 @@ type BelehrungenCardsProps = {
   counts: BelehrungenCounts;
   activeView: BelehrungenAnyView;
   basePath?: string;
+  /** Which cards to show; Office shows all four, Lohn the three workflow statuses. */
+  views?: readonly BelehrungenView[];
+  labels?: Record<BelehrungenView, string>;
 };
 
 /**
@@ -22,10 +26,10 @@ type BelehrungenCardsProps = {
  * marked with aria-current. Counts are real, database-backed numbers
  * passed in by the page (a zero is a valid count and still renders).
  */
-export function BelehrungenCards({ counts, activeView, basePath = OFFICE_BELEHRUNGEN_PATH }: BelehrungenCardsProps) {
+export function BelehrungenCards({ counts, activeView, basePath = OFFICE_BELEHRUNGEN_PATH, views = BELEHRUNGEN_VIEWS, labels = BELEHRUNGEN_VIEW_LABELS }: BelehrungenCardsProps) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-      {BELEHRUNGEN_VIEWS.map((view) => (
+    <div className={clsx("grid gap-3 sm:gap-4", views.length === 3 ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-2 lg:grid-cols-4")}>
+      {views.map((view) => (
         <Link
           key={view}
           href={buildBelehrungenHref(view, 1, basePath)}
@@ -36,7 +40,7 @@ export function BelehrungenCards({ counts, activeView, basePath = OFFICE_BELEHRU
           )}
         >
           <span className="text-2xl font-bold text-brand-charcoal">{counts[view]}</span>
-          <span className="text-sm text-brand-muted">{BELEHRUNGEN_VIEW_LABELS[view]}</span>
+          <span className="text-sm text-brand-muted">{labels[view]}</span>
         </Link>
       ))}
     </div>

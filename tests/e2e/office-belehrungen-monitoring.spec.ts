@@ -77,7 +77,7 @@ test.describe("Office Belehrungen dashboard & monitoring", () => {
     await expect(reconRow).toContainText("Manuelle Prüfung in zvoove erforderlich");
     await expect(reconRow).toContainText("mehrere identische Einträge");
     // No retry / write controls anywhere in the section.
-    const section = page.getByRole("region", { name: "OSH-Fehler" });
+    const section = page.getByRole("region", { name: "Übertragungsfehler" });
     await expect(section.getByRole("button", { name: /erneut|Retry|Senden|Speichern/i })).toHaveCount(0);
     await expect(section.getByRole("checkbox")).toHaveCount(0);
   });
@@ -86,12 +86,12 @@ test.describe("Office Belehrungen dashboard & monitoring", () => {
     await loginOffice(page);
     await page.goto("/office/belehrungen");
     const nav = page.getByRole("navigation", { name: "Überwachung" });
-    for (const label of ["Einladungen", "Wartet auf Mitarbeiter", "OSH-Fehler"]) {
+    for (const label of ["Einladungen", "Wartet auf Mitarbeiter Status", "Übertragungsfehler"]) {
       await expect(nav.getByRole("link", { name: new RegExp(`^${label}\\s*\\d+$`) })).toBeVisible();
     }
-    await nav.getByRole("link", { name: /OSH-Fehler/ }).click();
+    await nav.getByRole("link", { name: /Übertragungsfehler/ }).click();
     await expect(page).toHaveURL(/view=osh_fehler/);
-    await expect(page.getByRole("link", { name: /OSH-Fehler/ })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("link", { name: /Übertragungsfehler/ })).toHaveAttribute("aria-current", "page");
 
     await page.goto("/office/belehrungen?view=evil&page=-1");
     await expect(page.getByRole("heading", { name: "Exportiert", level: 2 })).toBeVisible();

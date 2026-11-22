@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DocumentUpdatesList } from "@/components/office/document-updates-list";
 import type { OfficeDocumentUpdateItem } from "@/lib/office/dashboard-service";
 
-const { completeMock, refreshMock } = vi.hoisted(() => ({ completeMock: vi.fn(), refreshMock: vi.fn() }));
+const { completeMock, notRequiredMock, refreshMock } = vi.hoisted(() => ({ completeMock: vi.fn(), notRequiredMock: vi.fn(), refreshMock: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: refreshMock }) }));
 vi.mock("@/app/office/(dashboard)/applicants/[applicantId]/actions", () => ({
   completeDocumentRequirementAction: completeMock,
+  markDocumentNotRequiredAction: notRequiredMock,
 }));
 
 beforeEach(() => {
   completeMock.mockReset();
+  notRequiredMock.mockReset();
   refreshMock.mockReset();
 });
 
@@ -221,5 +223,83 @@ describe("DocumentUpdatesList reasons", () => {
     expect(screen.getByText("Fehlt")).toBeInTheDocument();
     expect(screen.getByText("Noch nicht hochgeladen")).toBeInTheDocument();
     expect(screen.getByText("Von Lohn abgelehnt, Ersatz fehlt")).toBeInTheDocument();
+  });
+});
+
+describe("DocumentUpdatesList per-document actions", () => {
+  const MIXED: OfficeDocumentUpdateItem = {
+    ...ITEM,
+    exported: true,
+    documents: [
+      { requirementId: "r-missing", documentType: "work_permit", state: "missing", reason: "missing", notificationFailed: false, since: null },
+      { requirementId: "r-waiting", documentType: "school_certificate", state: "waiting", reason: "requested", notificationFailed: false, since: null },
+      { requirementId: "r-review", documentType: "health_insurance_card", state: "submitted", reason: "review", notificationFailed: false, since: "2026-10-01T10:00:00Z" },
+    ],
+  };
+  const OTHER_ID = "22222222-2222-2222-2222-222222222222";
+  const OTHER: OfficeDocumentUpdateItem = {
+    ...MIXED,
+    applicantId: OTHER_ID,
+    firstName: "Bernd",
+    lastName: "Beispiel",
+    exported: false,
+    documents: [{ requirementId: "r-other", documentType: "work_permit", state: "missing", reason: "missing", notificationFailed: false, since: null }],
+  };
+
+  test("missing: only Nicht erforderlich; waiting: Erledigt and Nicht erforderlich; submitted (awaiting review): neither", () => {
+    render(<DocumentUpdatesList items={[MIXED]} />);
+    expect(screen.getByRole("button", { name: "Arbeitserlaubnis als nicht erforderlich markieren" })).toHaveTextContent("Nicht erforderlich");
+    expect(screen.queryByRole("button", { name: "Arbeitserlaubnis als erledigt markieren" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Schulbescheinigung als nicht erforderlich markieren" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Krankenversicherung.*(erledigt|nicht erforderlich)/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+  });
+
+  test("Nicht erforderlich acts on exactly the selected applicant and document, asks first, and refreshes", async () => {
+    notRequiredMock.mockResolvedValue({ success: true });
+    const user = userEvent.setup();
+    render(<DocumentUpdatesList items={[MIXED, OTHER]} />);
+
+    const otherRow = screen.getByText("Bernd Beispiel").closest("li") as HTMLElement;
+    await user.click(within(otherRow).getByRole("button", { name: "Arbeitserlaubnis als nicht erforderlich markieren" }));
+    expect(notRequiredMock).not.toHaveBeenCalled();
+    await user.click(within(otherRow).getByRole("button", { name: "Bestätigen" }));
+
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    expect(notRequiredMock).toHaveBeenCalledTimes(1);
+    expect(notRequiredMock).toHaveBeenCalledWith(OTHER_ID, "r-other");
+    expect(completeMock).not.toHaveBeenCalled();
+  });
+
+  test("a refused Nicht erforderlich shows the error and does not refresh", async () => {
+    notRequiredMock.mockResolvedValue({ success: false, error: "Dieses Dokument wurde nicht gefunden." });
+    const user = userEvent.setup();
+    render(<DocumentUpdatesList items={[OTHER]} />);
+
+    await user.click(screen.getByRole("button", { name: "Arbeitserlaubnis als nicht erforderlich markieren" }));
+    await user.click(screen.getByRole("button", { name: "Bestätigen" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("nicht gefunden");
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
+  test("Erledigt on a waiting document of an exported applicant completes only that requirement", async () => {
+    completeMock.mockResolvedValue({ success: true });
+    const user = userEvent.setup();
+    render(<DocumentUpdatesList items={[MIXED, OTHER]} />);
+
+    await user.click(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" }));
+    await user.click(screen.getByRole("button", { name: "Bestätigen" }));
+
+    await waitFor(() => expect(completeMock).toHaveBeenCalledWith(ID, "r-waiting"));
+    expect(completeMock).toHaveBeenCalledTimes(1);
+    expect(notRequiredMock).not.toHaveBeenCalled();
+  });
+
+  test("nothing is completed or waived without a click", () => {
+    render(<DocumentUpdatesList items={[MIXED, OTHER]} />);
+    expect(completeMock).not.toHaveBeenCalled();
+    expect(notRequiredMock).not.toHaveBeenCalled();
   });
 });
