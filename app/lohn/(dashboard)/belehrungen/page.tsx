@@ -23,7 +23,7 @@ import {
   parseLohnBelehrungenView,
 } from "@/lib/office/belehrungen-types";
 
-const LOHN_APPLICANT_PATH = "/lohn/applicants";
+const LOHN_APPLICANT_PATH = "/lohn/belehrungen";
 
 export const metadata: Metadata = {
   title: "Belehrungen | PowerPeople Lohn",
@@ -119,7 +119,7 @@ async function LohnMonitorView({
   view: "einladungen" | "wartet_auf_mitarbeiter" | "osh_fehler";
   page: number;
 }) {
-  // Names link to the Lohn applicant page, which re-checks branch and Lohn access itself.
+  // Names link to the read-only Lohn Belehrungen detail page, which exists for every listed employee.
   const common = { basePath: LOHN_BELEHRUNGEN_PATH, detailBasePath: LOHN_APPLICANT_PATH } as const;
   switch (view) {
     case "einladungen":

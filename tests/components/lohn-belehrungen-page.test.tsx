@@ -80,7 +80,7 @@ describe("Lohn Belehrungen page (read-only)", () => {
     expect(listMock).toHaveBeenCalledTimes(1);
   });
 
-  test("employee lists carry no actions: no checkboxes, no send button; names link to the Lohn applicant page only", async () => {
+  test("employee lists carry no actions: no checkboxes, no send button; names link to the Lohn Belehrungen detail page only", async () => {
     listMock.mockResolvedValue({
       items: [
         {
@@ -99,14 +99,14 @@ describe("Lohn Belehrungen page (read-only)", () => {
     expect(actionButtons()).toHaveLength(0);
     const hrefs = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
     expect(hrefs.some((h) => h?.startsWith("/office"))).toBe(false);
-    expect(screen.getByRole("link", { name: "Erika Muster" })).toHaveAttribute("href", `/lohn/applicants/${APPLICANT_ID}`);
+    expect(screen.getByRole("link", { name: "Erika Muster" })).toHaveAttribute("href", `/lohn/belehrungen/${APPLICANT_ID}`);
   });
 
   test.each([
     ["einladungen", () => invitationsMock],
     ["wartet_auf_mitarbeiter", () => waitingMock],
     ["osh_fehler", () => oshMock],
-  ])("%s: names link to the Lohn applicant page, there are no buttons, and pagination stays under /lohn", async (view, mock) => {
+  ])("%s: names link to the Lohn Belehrungen detail page, there are no buttons, and pagination stays under /lohn", async (view, mock) => {
     const row =
       view === "einladungen"
         ? { invitationId: "i1", applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "1", origin: "manual", invitationState: "sent", attemptedAt: "2026-11-20T10:00:00Z", sentAt: "2026-11-20T10:00:00Z", revokedAt: null, cycleNumber: 1, sendKind: "initial", sendStatus: "sent", sendResolved: false, errorCode: null }
@@ -117,7 +117,7 @@ describe("Lohn Belehrungen page (read-only)", () => {
     await renderPage({ view });
 
     expect(screen.getByText("Erika Muster")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Erika Muster" })).toHaveAttribute("href", `/lohn/applicants/${APPLICANT_ID}`);
+    expect(screen.getByRole("link", { name: "Erika Muster" })).toHaveAttribute("href", `/lohn/belehrungen/${APPLICANT_ID}`);
     expect(actionButtons()).toHaveLength(0);
     expect(screen.getByRole("link", { name: "Weiter" })).toHaveAttribute("href", `/lohn/belehrungen?view=${view}&page=2`);
   });

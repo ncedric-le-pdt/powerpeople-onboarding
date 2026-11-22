@@ -72,8 +72,11 @@ test.describe("Lohn Belehrungen", () => {
     await expect(page.getByText(open.personalnummer)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Belehrung senden" })).toHaveCount(0);
     await expect(page.getByRole("checkbox")).toHaveCount(0);
-    // The name links to the Lohn applicant page of exactly that applicant.
-    expect(await page.locator('main a[href^="/lohn/applicants/"]').count()).toBeGreaterThan(0);
+    // The name links to the read-only Lohn detail page of exactly that employee, which opens (no 404).
+    await expect(page.locator(`main a[href="/lohn/belehrungen/${accepted.applicantId}"]`)).toBeVisible();
+    await page.goto(`/lohn/belehrungen/${accepted.applicantId}`);
+    await expect(page.getByTestId("employee-fields")).toContainText(accepted.personalnummer);
+    await page.goBack();
 
     // ?view=exportiert is not a Lohn view: it falls back to Geschickt.
     await page.goto("/lohn/belehrungen?view=exportiert");
