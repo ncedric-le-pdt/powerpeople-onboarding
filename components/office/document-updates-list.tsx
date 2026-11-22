@@ -2,6 +2,7 @@ import { clsx } from "clsx";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { DocumentCompleteButton } from "@/components/office/document-complete-button";
+import { DocumentNotRequiredButton } from "@/components/office/document-not-required-button";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime, OFFICE_WORKFLOW_STATUS_LABELS } from "@/lib/office/applicant-labels";
 import type { OfficeDocumentUpdateItem, OfficeDocumentUpdateReason, OfficeDocumentUpdateState } from "@/lib/office/dashboard-service";
@@ -135,13 +136,24 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
                         E-Mail fehlgeschlagen
                       </span>
                     ) : null}
-                    {doc.state === "waiting" ? (
-                      <span className="relative z-10">
-                      <DocumentCompleteButton
-                        applicantId={item.applicantId}
-                        requirementId={doc.requirementId}
-                        documentLabel={documentLabel(doc.documentType)}
-                      />
+                    {/* Actions apply to this applicant and this requirement only. "Nicht erforderlich": any open
+                        issue that is not a freshly uploaded document awaiting review (missing or waiting).
+                        "Erledigt": only a requested/rejected Nachreichung (waiting); the database refuses it
+                        for a document that was never requested. Neither is ever applied automatically. */}
+                    {doc.state === "missing" || doc.state === "waiting" ? (
+                      <span className="relative z-10 flex flex-wrap items-start gap-2" data-testid="document-actions">
+                        {doc.state === "waiting" ? (
+                          <DocumentCompleteButton
+                            applicantId={item.applicantId}
+                            requirementId={doc.requirementId}
+                            documentLabel={documentLabel(doc.documentType)}
+                          />
+                        ) : null}
+                        <DocumentNotRequiredButton
+                          applicantId={item.applicantId}
+                          requirementId={doc.requirementId}
+                          documentLabel={documentLabel(doc.documentType)}
+                        />
                       </span>
                     ) : null}
                   </li>

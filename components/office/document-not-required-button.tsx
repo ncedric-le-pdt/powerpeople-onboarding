@@ -7,6 +7,8 @@ import { markDocumentNotRequiredAction } from "@/app/office/(dashboard)/applican
 type DocumentNotRequiredButtonProps = {
   applicantId: string;
   requirementId: string;
+  /** Distinguishes several buttons in one list (Aktualisierung queue); the detail page omits it. */
+  documentLabel?: string;
 };
 
 /**
@@ -14,7 +16,7 @@ type DocumentNotRequiredButtonProps = {
  * confirmation (the decision is not reversible from here). Changes no
  * document; it only stops reminders for this requirement.
  */
-export function DocumentNotRequiredButton({ applicantId, requirementId }: DocumentNotRequiredButtonProps) {
+export function DocumentNotRequiredButton({ applicantId, requirementId, documentLabel }: DocumentNotRequiredButtonProps) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
@@ -44,6 +46,7 @@ export function DocumentNotRequiredButton({ applicantId, requirementId }: Docume
       <button
         type="button"
         onClick={() => setConfirming(true)}
+        aria-label={documentLabel ? `${documentLabel} als nicht erforderlich markieren` : undefined}
         className="rounded-md border border-brand-border bg-brand-bg-secondary px-2.5 py-1 text-sm font-medium text-brand-muted outline-none transition hover:bg-brand-border/60 hover:text-brand-charcoal focus-visible:ring-2 focus-visible:ring-brand-muted focus-visible:ring-offset-1"
       >
         Nicht erforderlich

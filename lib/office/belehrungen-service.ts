@@ -109,7 +109,7 @@ export function listOfficeBelehrungWaiting(officeBranch: Branch, page: number): 
   return listMonitor(officeBranch, "wartet_auf_mitarbeiter", page, mapWaitingList);
 }
 
-/** OSH-Fehler tab. Read-only; a failed load is `{ status: "error" }`. */
+/** Übertragungsfehler tab (view `osh_fehler`). Read-only; a failed load is `{ status: "error" }`. */
 export function listOfficeBelehrungOshProblems(officeBranch: Branch, page: number): Promise<BelehrungMonitorLoad<BelehrungOshProblemRow>> {
   return listMonitor(officeBranch, "osh_fehler", page, mapOshProblemList);
 }

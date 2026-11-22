@@ -27,19 +27,26 @@ const DATE_COLUMN: Record<BelehrungenView, { header: string; pick: (item: Office
  * detail page), Personalnummer and one view-specific date. Deliberately
  * no email/phone here — those appear on the detail page only.
  *
- * The whole row is clickable through a "stretched link": the name link
- * is the row's only interactive element for navigation and its ::after
- * overlay covers the <tr> (which is `relative`). That keeps the table
- * semantic, keeps one real focusable link for keyboard users, and needs
- * no onClick handler, so nothing can double-navigate or bubble. The
- * checkbox cell is lifted above the overlay (`relative z-10`), so
- * clicking a checkbox never navigates.
+ * The whole row is clickable through a row-level onClick (router.push to
+ * that row's own applicantId), the same pattern as ApplicantTable. The
+ * earlier "stretched link" (`::after` overlay inside a `relative <tr>`)
+ * relied on the <tr> being the containing block of an absolutely
+ * positioned descendant, which browsers do not resolve consistently for
+ * table rows: the overlay then escapes its row and every click lands on
+ * one fixed row's link, so every employee opened the same detail page.
+ * The name stays a real <a> for keyboard and screen-reader users; clicks
+ * that originate in a link, checkbox or button never trigger row
+ * navigation.
  *
  * The Exportiert view is selectable (checkbox per row plus select-all
  * on the current page). "Belehrung senden" opens the review dialog for
  * the selection (single or bulk, at most BELEHRUNGEN_BULK_MAX); nothing
  * is sent without the confirmation step in that dialog.
  */
+function isInteractiveElement(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest("a, button, input, label, select, textarea") !== null;
+}
+
 export function BelehrungenEmployeeTable({ view, items, sendMode }: BelehrungenEmployeeTableProps) {
   const router = useRouter();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -144,10 +151,16 @@ export function BelehrungenEmployeeTable({ view, items, sendMode }: BelehrungenE
               return (
                 <tr
                   key={item.applicantId}
-                  className="relative cursor-pointer transition hover:bg-brand-bg-secondary/60 focus-within:bg-brand-bg-secondary/60"
+                  data-testid="belehrung-row"
+                  data-applicant-id={item.applicantId}
+                  onClick={(event) => {
+                    if (isInteractiveElement(event.target)) return;
+                    router.push(`/office/belehrungen/${item.applicantId}`);
+                  }}
+                  className="cursor-pointer transition hover:bg-brand-bg-secondary/60 focus-within:bg-brand-bg-secondary/60"
                 >
                   {selectable && (
-                    <td className="relative z-10 px-4 py-3 sm:px-5">
+                    <td className="px-4 py-3 sm:px-5">
                       <input
                         type="checkbox"
                         aria-label={`${name} auswählen`}
@@ -160,7 +173,7 @@ export function BelehrungenEmployeeTable({ view, items, sendMode }: BelehrungenE
                   <td className="px-4 py-3 sm:px-5">
                     <Link
                       href={`/office/belehrungen/${item.applicantId}`}
-                      className="font-medium text-brand-charcoal outline-none after:absolute after:inset-0 hover:text-brand-pink focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
+                      className="font-medium text-brand-charcoal outline-none hover:text-brand-pink focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-2"
                     >
                       {name}
                     </Link>

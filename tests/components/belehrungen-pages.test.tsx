@@ -407,8 +407,8 @@ describe("Belehrungen monitoring tabs (Office)", () => {
 
     const nav = screen.getByRole("navigation", { name: "Überwachung" });
     expect(within(nav).getByRole("link", { name: /Einladungen/ })).toHaveTextContent("4");
-    expect(within(nav).getByRole("link", { name: /Wartet auf Mitarbeiter/ })).toHaveTextContent("1");
-    expect(within(nav).getByRole("link", { name: /OSH-Fehler/ })).toHaveTextContent("3");
+    expect(within(nav).getByRole("link", { name: /Wartet auf Mitarbeiter Status/ })).toHaveTextContent("1");
+    expect(within(nav).getByRole("link", { name: /Übertragungsfehler/ })).toHaveTextContent("3");
     expect(within(nav).getByRole("link", { name: /Einladungen/ })).toHaveAttribute("href", "/office/belehrungen?view=einladungen");
   });
 
@@ -494,7 +494,7 @@ describe("Belehrungen monitoring tabs (Office)", () => {
     expect(within(rows[1]).getByText(/kennt die gespeicherte Mitarbeiter-ID nicht/)).toBeInTheDocument();
     expect(within(rows[2]).getByText("Keine OSH-Zuordnung freigegeben")).toBeInTheDocument();
 
-    const section = screen.getByRole("region", { name: "OSH-Fehler" });
+    const section = screen.getByRole("region", { name: "Übertragungsfehler" });
     // Only the (disabled) pagination placeholders are buttons; there is no actionable control.
     expect(within(section).queryAllByRole("button").filter((b) => !(b as HTMLButtonElement).disabled)).toHaveLength(0);
     expect(within(section).queryAllByRole("checkbox")).toHaveLength(0);
@@ -535,7 +535,7 @@ describe("Belehrungen monitoring tabs (Office)", () => {
     // an unknown block reason still reads as a block, with the safe fallback.
     expect(within(rows[3]).getByText("Gesperrt")).toBeInTheDocument();
     expect(within(rows[3]).getByTestId("osh-block-reason")).toHaveTextContent(/Der Grund ist hier nicht bekannt/);
-    const text = screen.getByRole("region", { name: "OSH-Fehler" }).textContent ?? "";
+    const text = screen.getByRole("region", { name: "Übertragungsfehler" }).textContent ?? "";
     for (const raw of ["identity_name_match_unconfirmed", "identity_unresolvable", "a_future_reason", "post_http_404", "post_http_500"]) {
       expect(text).not.toContain(raw);
     }
@@ -575,7 +575,7 @@ describe("Belehrungen monitoring tabs (Office)", () => {
     expect(within(rows[0]).getByText("Identität")).toBeInTheDocument();
     expect(within(rows[1]).getByTestId("osh-block-reason")).toHaveTextContent(/Der Grund ist hier nicht bekannt/);
     expect(within(rows[2]).queryByTestId("osh-block-reason")).toBeNull();
-    const text = screen.getByRole("region", { name: "OSH-Fehler" }).textContent ?? "";
+    const text = screen.getByRole("region", { name: "Übertragungsfehler" }).textContent ?? "";
     for (const raw of ["identity_mismatch", "brand_new_reason", "something_unmapped", "post_http_500"]) {
       expect(text).not.toContain(raw);
     }
@@ -583,8 +583,8 @@ describe("Belehrungen monitoring tabs (Office)", () => {
 
   test.each([
     ["einladungen", () => invitationsMock, "Einladungen"],
-    ["wartet_auf_mitarbeiter", () => waitingMock, "Wartet auf Mitarbeiter"],
-    ["osh_fehler", () => oshProblemsMock, "OSH-Fehler"],
+    ["wartet_auf_mitarbeiter", () => waitingMock, "Wartet auf Mitarbeiter Status"],
+    ["osh_fehler", () => oshProblemsMock, "Übertragungsfehler"],
   ])("%s: a failed loader renders an explicit error state, never an empty list", async (view, mock, label) => {
     mock().mockResolvedValue({ status: "error" });
     await renderList({ view });
@@ -593,7 +593,7 @@ describe("Belehrungen monitoring tabs (Office)", () => {
     expect(within(error).getByRole("alert")).toHaveTextContent(`${label} konnte nicht geladen werden`);
     expect(error).toHaveTextContent("kein leeres Ergebnis");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Keine OSH-Fehler$|^Noch keine Einladung versendet$|^Niemand wartet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Keine Übertragungsfehler$|^Noch keine Einladung versendet$|^Niemand wartet/)).not.toBeInTheDocument();
     // The cards and tabs stay usable.
     expect(screen.getByRole("link", { name: /Exportiert/ })).toBeInTheDocument();
   });
@@ -601,7 +601,7 @@ describe("Belehrungen monitoring tabs (Office)", () => {
   test.each([
     ["einladungen", () => invitationsMock, "Noch keine Einladung versendet"],
     ["wartet_auf_mitarbeiter", () => waitingMock, "Niemand wartet auf die Mitarbeiter-Anlage"],
-    ["osh_fehler", () => oshProblemsMock, "Keine OSH-Fehler"],
+    ["osh_fehler", () => oshProblemsMock, "Keine Übertragungsfehler"],
   ])("%s shows its empty state when there are no rows", async (view, mock, title) => {
     mock().mockResolvedValue(ok([]));
     await renderList({ view });

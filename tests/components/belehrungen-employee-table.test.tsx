@@ -2,7 +2,8 @@
 import { describe, expect, test, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+const { pushMock } = vi.hoisted(() => ({ pushMock: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: pushMock }) }));
 vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
   getInvitationTargetsAction: vi.fn(),
   sendInvitationsAction: vi.fn(),
@@ -93,18 +94,16 @@ describe("BelehrungenEmployeeTable", () => {
   describe("full-row navigation", () => {
     const SECOND = { ...ITEM, applicantId: "22222222-2222-2222-2222-222222222222", firstName: "Max", lastName: "Mustermann" };
 
-    test("each row is a relative, pointer, hover-highlighted row whose single link stretches over the whole row", () => {
+    test("each row is a pointer, hover-highlighted row with one real link and a row-level click handler (no overlay)", () => {
       render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM, SECOND]} />);
 
       const row = screen.getByRole("link", { name: "Erika Muster" }).closest("tr")!;
-      expect(row.className).toMatch(/\brelative\b/);
+      expect(row.className).not.toMatch(/\brelative\b/);
       expect(row.className).toContain("cursor-pointer");
       expect(row.className).toContain("hover:bg-brand-bg-secondary/60");
 
       const links = within(row).getAllByRole("link");
       expect(links).toHaveLength(1);
-      expect(links[0].className).toContain("after:absolute");
-      expect(links[0].className).toContain("after:inset-0");
       expect(links[0]).toHaveAttribute("href", `/office/belehrungen/${ITEM.applicantId}`);
     });
 
@@ -118,14 +117,12 @@ describe("BelehrungenEmployeeTable", () => {
       expect(screen.getAllByRole("cell").length).toBeGreaterThanOrEqual(4);
     });
 
-    test("the row checkbox sits above the stretched link and outside it, so clicking it selects without following the link", async () => {
+    test("the row checkbox sits outside the link, so clicking it selects without following the link", async () => {
       const user = userEvent.setup();
       render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM]} />);
 
       const checkbox = screen.getByRole("checkbox", { name: "Erika Muster auswählen" });
       const link = screen.getByRole("link", { name: "Erika Muster" });
-      expect(checkbox.closest("td")!.className).toMatch(/\bz-10\b/);
-      expect(checkbox.closest("td")!.className).toMatch(/\brelative\b/);
       expect(link.contains(checkbox)).toBe(false);
 
       const clicks: Event[] = [];
@@ -176,7 +173,7 @@ describe("BelehrungenEmployeeTable", () => {
       render(<BelehrungenEmployeeTable sendMode="preview" view="abgegeben" items={[ITEM]} />);
 
       const link = screen.getByRole("link", { name: "Erika Muster" });
-      expect(link.className).toContain("after:inset-0");
+      expect(link.className).not.toMatch(/after:/);
       expect(link.closest("tr")!.className).toContain("cursor-pointer");
     });
   });
@@ -218,5 +215,44 @@ describe("BelehrungenEmployeeTable (historical paper employees)", () => {
     expect(screen.getByTestId("selection-summary")).toHaveTextContent("1 ausgewählt");
     expect(screen.getByRole("checkbox", { name: "Hanna Historisch auswählen" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Neu Zwei auswählen" })).toBeChecked();
+  });
+
+  test("each row navigates to its own employee: three distinct employees, no fixed or fallback id", async () => {
+    const user = userEvent.setup();
+    const ids = ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"];
+    const items = [
+      { ...ITEM, applicantId: ids[0], firstName: "Marie", lastName: "Funk" },
+      { ...ITEM, applicantId: ids[1], firstName: "Erika", lastName: "Muster" },
+      { ...ITEM, applicantId: ids[2], firstName: "Max", lastName: "Mustermann" },
+    ];
+    render(<BelehrungenEmployeeTable sendMode="preview" view="geschickt" items={items} />);
+
+    // Every row's link carries that row's id, and no row shares a destination with another.
+    const hrefs = items.map((i) => screen.getByRole("link", { name: `${i.firstName} ${i.lastName}` }).getAttribute("href"));
+    expect(hrefs).toEqual(ids.map((id) => `/office/belehrungen/${id}`));
+
+    // Clicking anywhere in a row (here its Personalnummer cell) opens exactly that row's employee.
+    for (const [index, id] of ids.entries()) {
+      pushMock.mockClear();
+      const row = screen.getAllByTestId("belehrung-row")[index];
+      expect(row).toHaveAttribute("data-applicant-id", id);
+      await user.click(within(row).getByText("100234"));
+      expect(pushMock).toHaveBeenCalledTimes(1);
+      expect(pushMock).toHaveBeenCalledWith(`/office/belehrungen/${id}`);
+    }
+  });
+
+  test("no overlay pseudo-element is attached to the name links (it escaped its row and hijacked every click)", () => {
+    render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM]} />);
+    expect(screen.getByRole("link", { name: "Erika Muster" }).className).not.toMatch(/after:/);
+    expect(screen.getByTestId("belehrung-row").className).not.toMatch(/\brelative\b/);
+  });
+
+  test("clicking a checkbox selects the row without navigating", async () => {
+    const user = userEvent.setup();
+    pushMock.mockClear();
+    render(<BelehrungenEmployeeTable sendMode="preview" view="exportiert" items={[ITEM]} />);
+    await user.click(screen.getByRole("checkbox", { name: "Erika Muster auswählen" }));
+    expect(pushMock).not.toHaveBeenCalled();
   });
 });
