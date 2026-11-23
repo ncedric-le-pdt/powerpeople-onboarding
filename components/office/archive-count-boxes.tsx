@@ -16,7 +16,7 @@ type ArchiveCountBoxesProps = {
 export function ArchiveCountBoxes({ overview, params }: ArchiveCountBoxesProps) {
   const boxes: { view: ArchiveView; label: string; count: number; hint: string }[] = [
     { view: "archive", label: "Archiv", count: overview.archiveTotal, hint: "Alle archivierten Bewerber:innen" },
-    { view: "retention", label: "Retention", count: overview.retentionTotal, hint: "Prüfung nach 30 Tagen offen" },
+    { view: "retention", label: "Aufbewahrung", count: overview.retentionTotal, hint: "Prüfung nach 30 Tagen offen" },
     { view: "deletion_review", label: "Löschprüfung", count: overview.deletionReviewTotal, hint: "Bereit zur Prüfung, keine offenen Punkte" },
   ];
   return (
