@@ -85,7 +85,7 @@ export function ResolveRetentionReviewButton({ applicantId, applicantName }: Res
             Aufbewahrungsprüfung abschließen?
           </h2>
           <p className="text-sm text-brand-muted">
-            Die Person bleibt im Archiv und verschwindet aus der Retention-Liste. Ihre Entscheidung wird mit Namen,
+            Die Person bleibt im Archiv und verschwindet aus der Aufbewahrungsliste. Ihre Entscheidung wird mit Namen,
             Zeitpunkt und Begründung protokolliert, auch wenn Unterlagen weiterhin fehlen. Die Prüfungssperre dieser
             Prüfung wird aufgehoben; rechtliche Sperren bleiben bestehen. Es wird nichts gelöscht und der Abschluss
             ist keine Freigabe zur Löschung.

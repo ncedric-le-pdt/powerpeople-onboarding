@@ -20,6 +20,13 @@ describe("ArchiveCountBoxes", () => {
     expect(screen.getByTestId("archive-box-retention")).toHaveAttribute("href", "/office/archive?view=retention");
   });
 
+  test("the middle box is labelled in German (Aufbewahrung); the internal view key stays 'retention'", () => {
+    render(<ArchiveCountBoxes overview={{ archiveTotal: 1, retentionTotal: 2, deletionReviewTotal: 3 }} params={base} />);
+    expect(screen.getByTestId("archive-box-retention")).toHaveTextContent("Aufbewahrung");
+    expect(document.body.textContent).not.toMatch(/Retention/);
+    expect(screen.getByTestId("archive-box-retention")).toHaveAttribute("href", "/office/archive?view=retention");
+  });
+
   test("marks the selected view and keeps search and outcome when switching, restarting at page 1", () => {
     render(
       <ArchiveCountBoxes
