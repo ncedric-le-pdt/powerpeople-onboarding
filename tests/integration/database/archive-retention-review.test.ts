@@ -40,7 +40,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
   });
 
   afterEach(async () => {
-    await dbPool.query("update public.applicant_lifecycle_settings set value = 'false' where key in ('auto_archive_enabled', 'retention_handoff_enabled', 'retention_deletion_enabled')");
+    await dbPool.query("update public.applicant_lifecycle_settings set value = 'false' where key in ('auto_archive_enabled', 'retention_handoff_enabled', 'retention_deletion_enabled', 'lifecycle_routing_enabled')");
     await tracker.cleanup(client, dbPool);
   });
 
@@ -81,10 +81,23 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
     expectRpcSuccess(await archive(id));
     await setArchivedAt(id, days);
   };
-  const setArchivedAt = (id: string, days: number) =>
-    dbPool.query("update public.applicant_archives set archived_at = now() - ($2::numeric * interval '1 day') where applicant_id = $1", [id, days]);
+  // The archive period of `days` days means the applicant was inactive for days + 5 (5 days before archiving), so
+  // inactive_since moves with archived_at, and the routing job (flag on) places the applicant in its stage.
+  const setArchivedAt = async (id: string, days: number) => {
+    await dbPool.query(
+      `update public.applicant_archives
+       set archived_at = now() - ($2::numeric * interval '1 day'), inactive_since = now() - (($2::numeric + 5) * interval '1 day')
+       where applicant_id = $1`,
+      [id, days],
+    );
+    await routeNow([id]);
+  };
+  const routeNow = async (ids: string[]) => {
+    await dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'lifecycle_routing_enabled'");
+    return expectRpcSuccess(await client.rpc("internal_run_applicant_lifecycle_routing", { p_batch_size: 100, p_applicant_ids: ids }));
+  };
 
-  async function list(view: "archive" | "retention", opts: { search?: string | null; outcome?: string | null; branch?: string; page?: number } = {}) {
+  async function list(view: "archive" | "retention" | "deletion_review", opts: { search?: string | null; outcome?: string | null; branch?: string; page?: number } = {}) {
     const row = (
       expectRpcSuccess(
         await client.rpc("office_list_archived_applicants", {
@@ -136,7 +149,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
   // -------------------------------------------------------------- threshold
 
   describe("the 30-day threshold and what counts as unresolved", () => {
-    test("the threshold is the archive period, never the submission date; unresolved documents do not block archiving", async () => {
+    test("the threshold is 35 days of inactivity (5 + 30), never the submission date; unresolved documents do not block archiving", async () => {
       const longAgo = await submitted();
       await dbPool.query("update public.applicants set submitted_at = now() - interval '400 days' where id = $1", [longAgo]);
       expectRpcSuccess(await archive(longAgo)); // archived just now: missing documents never prevent archiving
@@ -150,7 +163,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       expect(retention.ids).not.toContain(longAgo);
       expect(retention.ids).not.toContain(early);
       const archiv = await list("archive");
-      expect(archiv.ids).toEqual(expect.arrayContaining([longAgo, early, due]));
+      expect(archiv.ids).toEqual(expect.arrayContaining([longAgo, early]));
+      expect(archiv.ids).not.toContain(due); // one canonical location: the applicant is in Aufbewahrung, not in Archiv
     });
 
     test("every kind of unresolved document counts: missing, requested, rejected, awaiting review", async () => {
@@ -162,16 +176,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       expect(item.review_status).toBe("open");
     });
 
-    test("nothing unresolved (all waived) is never in Retention, however long archived", async () => {
+    test("nothing unresolved (all waived) is never in Aufbewahrung, however long archived: it goes to Löschprüfung", async () => {
       const id = await submitted();
       await waiveAll(id);
       await archivedFor(id, 90);
       expect((await list("retention")).ids).not.toContain(id);
-      expect((await list("archive")).ids).toContain(id);
-      expect((await list("archive")).items.find((i) => i.applicant_id === id)!.open_issues).toEqual([]);
+      expect((await list("archive")).ids).not.toContain(id);
+      expect((await list("deletion_review")).items.find((i) => i.applicant_id === id)!.open_issues).toEqual([]);
     });
 
-    test("an In-Nachreichung workflow status alone is not an unresolved issue", async () => {
+    test("an In-Nachreichung workflow status is open Office work (it is in Aktualisierung), so the applicant is in Aufbewahrung", async () => {
       const id = await submitted();
       await waiveAll(id);
       await dbPool.query(
@@ -180,7 +194,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
         [id],
       );
       await archivedFor(id, 60);
-      expect((await list("retention")).ids).not.toContain(id);
+      expect((await list("retention")).ids).toContain(id);
     });
 
     test("an answered information request that still needs Office action counts; a resolved one does not", async () => {
@@ -196,14 +210,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       expect(item.open_issues).toEqual([expect.objectContaining({ source: "information_request", reason: "answered_unresolved" })]);
 
       await dbPool.query("update public.applicant_information_requests set resolved_at = now() where id = $1", [request.rows[0].id]);
+      await routeNow([id]); // issue resolved: the destination is re-evaluated
       expect((await list("retention")).ids).not.toContain(id);
+      expect((await list("deletion_review")).ids).toContain(id);
     });
   });
 
   // ------------------------------------------------------------- counts
 
   describe("the two count boxes and the two tables read one scope", () => {
-    test("each box equals the rows of its table; Retention is a subset of Archiv", async () => {
+    test("each box equals the rows of its table; Archiv and Aufbewahrung never overlap", async () => {
       const complete = await submitted();
       await waiveAll(complete);
       await archivedFor(complete, 40);
@@ -215,10 +231,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       const [archiv, retention, counts] = [await list("archive"), await list("retention"), await overview()];
       expect(counts.archive).toBe(archiv.total);
       expect(counts.retention).toBe(retention.total);
-      for (const id of retention.ids) expect(archiv.ids).toContain(id);
-      expect(archiv.ids).toEqual(expect.arrayContaining([complete, incomplete, recent]));
+      for (const id of retention.ids) expect(archiv.ids).not.toContain(id);
+      expect(archiv.ids).toContain(recent);
       expect(retention.ids).toContain(incomplete);
       expect(retention.ids).not.toContain(complete);
+      expect((await list("deletion_review")).ids).toContain(complete);
       expect(retention.ids).not.toContain(recent);
     });
 
@@ -232,11 +249,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       await archivedFor(other, 45);
 
       const counts = await overview({ search: marker });
-      expect(counts).toEqual({ archive: 2, retention: 2 });
-      expect((await list("archive", { search: marker })).total).toBe(2);
+      expect(counts).toEqual({ archive: 0, retention: 2 });
+      expect((await list("archive", { search: marker })).total).toBe(0);
       expect((await list("retention", { search: marker })).total).toBe(2);
       const filtered = await overview({ search: `${marker}Anna` });
-      expect(filtered).toEqual({ archive: 1, retention: 1 });
+      expect(filtered).toEqual({ archive: 0, retention: 1 });
       expect(await overview({ search: marker, outcome: "nicht_angetreten" })).toEqual({ archive: 0, retention: 0 });
     });
 
@@ -291,7 +308,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
     test("days archived come from the archive timestamp", async () => {
       const id = await submitted();
       await archivedFor(id, 33.5);
-      const item = (await list("archive")).items.find((i) => i.applicant_id === id)!;
+      const item = (await list("retention")).items.find((i) => i.applicant_id === id)!;
       expect(item.days_archived).toBe(33);
     });
   });
@@ -299,7 +316,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
   // ----------------------------------------------------- live read vs job
 
   describe("live visibility before the job, persisted review and hold after", () => {
-    test("a newly eligible case is visible without any job, flag or persisted record", async () => {
+    test("a case routed to Aufbewahrung is visible without the handoff job, its flag or any persisted review", async () => {
       const id = await submitted();
       await archivedFor(id, 31);
       expect((await list("retention")).ids).toContain(id);
@@ -357,7 +374,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       const rows = await holds(id);
       expect(rows.find((h) => h.kind === "retention_review")!.released_at).not.toBeNull();
       expect(rows.find((h) => h.kind === "legal")!.released_at).toBeNull();
-      expect((await list("retention")).ids).not.toContain(id);
+      await routeNow([id]);
+      // the legal hold is a retention obligation: Aufbewahrung, not Löschprüfung
+      expect((await list("retention")).ids).toContain(id);
+      expect((await list("deletion_review")).ids).not.toContain(id);
     });
   });
 
@@ -377,7 +397,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       expect((await list("retention")).ids).toContain(id);
     });
 
-    test("records actor, time and note; the applicant stays in Archiv and leaves Retention, also when documents are still missing", async () => {
+    test("records actor, time and note; the applicant stays in Aufbewahrung while documents are still missing", async () => {
       const id = await submitted();
       await archivedFor(id, 40);
       const before = await overview();
@@ -388,15 +408,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       expect(review.resolved_at).toBeInstanceOf(Date);
       expect(review.issues_snapshot).toEqual([expect.objectContaining({ document_type: "infection_protection_instruction" })]);
 
-      const archiv = await list("archive");
+      const archiv = await list("retention");
       const row = archiv.items.find((i) => i.applicant_id === id)!;
-      expect(row.open_issues).toHaveLength(1); // still missing, still shown in Archiv
+      expect(row.open_issues).toHaveLength(1); // still missing, still shown in Aufbewahrung
       expect(row.review_status).toBe("resolved");
       expect(row.review_history).toEqual([expect.objectContaining({ status: "resolved", note: "Dokument wird nicht mehr benötigt", resolution_kind: "office" })]);
-      expect((await list("retention")).ids).not.toContain(id);
+      expect((await list("retention")).ids).toContain(id); // the review is a recorded decision, not a move
       const after = await overview();
       expect(after.archive).toBe(before.archive);
-      expect(after.retention).toBe(before.retention - 1);
+      expect(after.retention).toBe(before.retention);
     });
 
     test("is idempotent and concurrent completions record exactly once", async () => {
@@ -449,6 +469,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       await handoff([id]); // re-assesses the handoff now that the hold is released
       const handoffRow = (await dbPool.query("select status from public.applicant_retention_handoffs where applicant_id = $1", [id])).rows;
       expect(handoffRow).toEqual([{ status: "ready_for_review" }]);
+      // the document is still missing: the review is closed but the applicant is not in Löschprüfung
+      expect(await gate(id)).toEqual({ permitted: false, reason: "not_in_deletion_review" });
+      await waiveAll(id);
+      await routeNow([id]);
       expect(await gate(id)).toEqual({ permitted: false, reason: "deletion_not_authorized" });
       // a legal hold still blocks after the review is closed
       await dbPool.query("insert into public.applicant_retention_holds (applicant_id, reason) values ($1, 'Rechtsstreit')", [id]);
@@ -491,21 +515,18 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
       expect(all[1].status).toBe("open");
       expect(new Date(all[1].period_archived_at).getTime()).toBeGreaterThan(new Date(all[0].period_archived_at).getTime());
       expect((await holds(id)).filter((h) => h.kind === "retention_review")).toHaveLength(2);
-      expect((await list("archive")).items.find((i) => i.applicant_id === id)!.review_history).toEqual([
+      expect((await list("retention")).items.find((i) => i.applicant_id === id)!.review_history).toEqual([
         expect.objectContaining({ status: "closed_by_restore" }),
       ]);
     });
 
-    test("reactivation by Office activity closes the review the same way", async () => {
+    test("reactivation by the applicant closes the review the same way", async () => {
       const id = await submitted();
       await archivedFor(id, 40);
       await enableHandoff();
       await handoff([id]);
-      await dbPool.query(
-        `insert into public.applicant_document_reminders (applicant_id, sent_by, reminder_type, status, recipient_email, missing_document_types, source)
-         values ($1, $2, 'office_missing_documents_request', 'sent', 'x@example.invalid', array['infection_protection_instruction'], 'office')`,
-        [id, officeUserId],
-      );
+      // an applicant-originated event (document upload) reactivates; Office-side work does not
+      await dbPool.query("select public.internal_record_office_activity($1, 'document_uploaded')", [id]);
       expect(await isArchived(id)).toBe(false);
       expect((await reviews(id))[0].status).toBe("closed_by_restore");
       expect((await holds(id)).every((h) => h.released_at !== null)).toBe(true);
@@ -514,7 +535,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
 
   // -------------------------------------------- unchanged archive rules
 
-  test("missing documents block automatic archiving; once resolved the 5-day inactivity rule applies (20261124090000)", async () => {
+  test("missing documents do not block automatic archiving: the 5-day inactivity rule applies, and the inactivity start is stored", async () => {
     const id = await submitted();
     await dbPool.query(
       `insert into public.applicant_zvoove_export_attempts
@@ -525,24 +546,25 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
     await dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'auto_archive_enabled'");
     const run = (days: number) =>
       client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 100, p_now: new Date(Date.now() + days * DAY).toISOString(), p_applicant_ids: [id] });
-    // The missing document blocks, however long the applicant has been quiet.
-    expect((expectRpcSuccess(await run(30)) as { archived: number }[])[0].archived).toBe(0);
-    expect(await isArchived(id)).toBe(false);
-    // Office resolves it (Nicht erforderlich): the unchanged 5-day rule applies.
-    await waiveAll(id);
+    // The document is still missing, but five days of inactivity are what counts.
     expect((expectRpcSuccess(await run(4.9)) as { archived: number }[])[0].archived).toBe(0);
+    expect(await isArchived(id)).toBe(false);
     expect((expectRpcSuccess(await run(5.1)) as { archived: number }[])[0].archived).toBe(1);
     expect(await isArchived(id)).toBe(true);
+    const row = (await dbPool.query("select lifecycle_stage, inactive_since, archived_at from public.applicant_archives where applicant_id = $1", [id])).rows[0];
+    expect(row.lifecycle_stage).toBe("archive");
+    expect(row.inactive_since).toBeInstanceOf(Date);
   });
 
   // ------------------------------------------------ flags and permissions
 
   test("all lifecycle flags are disabled and the new functions and tables are not reachable by API roles", async () => {
     const flags = await dbPool.query(
-      "select key, value from public.applicant_lifecycle_settings where key in ('auto_archive_enabled', 'retention_handoff_enabled', 'retention_deletion_enabled') order by key",
+      "select key, value from public.applicant_lifecycle_settings where key in ('auto_archive_enabled', 'retention_handoff_enabled', 'retention_deletion_enabled', 'lifecycle_routing_enabled') order by key",
     );
     expect(flags.rows).toEqual([
       { key: "auto_archive_enabled", value: "false" },
+      { key: "lifecycle_routing_enabled", value: "false" },
       { key: "retention_deletion_enabled", value: "false" },
       { key: "retention_handoff_enabled", value: "false" },
     ]);

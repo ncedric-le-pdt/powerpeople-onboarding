@@ -47,7 +47,8 @@ test.describe("Office archive Löschprüfung", () => {
         [applicant.applicantId],
       );
       await dbPool.query("select public.internal_archive_applicant($1, 'manual', null, 'E2E')", [applicant.applicantId]);
-      await dbPool.query("update public.applicant_archives set archived_at = now() - interval '40 days' where applicant_id = $1", [applicant.applicantId]);
+      await dbPool.query("update public.applicant_archives set archived_at = now() - interval '40 days', inactive_since = now() - interval '45 days' where applicant_id = $1", [applicant.applicantId]);
+      await dbPool.query("select public.internal_route_applicant_lifecycle($1)", [applicant.applicantId]);
       await dbPool.query(
         "insert into public.applicant_retention_handoffs (applicant_id, period_archived_at, status, assessment) select applicant_id, archived_at, 'ready_for_review', '{}'::jsonb from public.applicant_archives where applicant_id = $1",
         [applicant.applicantId],
@@ -61,7 +62,7 @@ test.describe("Office archive Löschprüfung", () => {
     await page.goto(`/office/archive?search=${marker}`);
 
     // three boxes, same scope as the tables
-    await expect(page.getByTestId("archive-box-archive-count")).toHaveText("2");
+    await expect(page.getByTestId("archive-box-archive-count")).toHaveText("0");
     await expect(page.getByTestId("archive-box-retention-count")).toHaveText("0");
     await expect(page.getByTestId("archive-box-deletion_review-count")).toHaveText("2");
     await expect(page.getByTestId("archive-box-deletion_review")).toContainText("Löschprüfung");
@@ -129,17 +130,17 @@ test.describe("Office archive Löschprüfung", () => {
     await expect(row.getByRole("button")).toHaveCount(1); // the row offers only the existing restore
     await expect(row.getByRole("button", { name: /wiederherstellen/ })).toBeVisible();
 
-    // it is a subset of Archiv and not in Retention
+    // one location only: neither in Aufbewahrung nor in Archiv
     await page.getByTestId("archive-box-retention").click();
     await expect(page.getByText(`${marker}A Pruefung`)).toHaveCount(0);
     await page.getByTestId("archive-box-archive").click();
-    await expect(page.getByRole("row", { name: new RegExp(`${marker}A Pruefung`) })).toBeVisible();
+    await expect(page.getByText(`${marker}A Pruefung`)).toHaveCount(0);
 
     // a legal hold appears: gone from Löschprüfung at once (live), still in Archiv; the other one remains
     await dbPool.query("insert into public.applicant_retention_holds (applicant_id, reason) values ($1, 'Rechtsstreit')", [firstId]);
     await page.goto(`/office/archive?search=${marker}&view=deletion_review`);
     await expect(page.getByTestId("archive-box-deletion_review-count")).toHaveText("1");
-    await expect(page.getByTestId("archive-box-archive-count")).toHaveText("2");
+    await expect(page.getByTestId("archive-box-retention-count")).toHaveText("1"); // the hold puts it in Aufbewahrung at once
     await expect(page.getByText(`${marker}A Pruefung`)).toHaveCount(0);
     await expect(page.getByRole("row", { name: new RegExp(`${marker}B Zweite`) })).toBeVisible();
     await expect(count).toHaveText("Keine Person ausgewählt"); // a fresh page starts without a selection

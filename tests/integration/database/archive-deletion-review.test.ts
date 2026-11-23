@@ -38,7 +38,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1c: Löschprüfung box", (
   });
 
   afterEach(async () => {
-    await dbPool.query("update public.applicant_lifecycle_settings set value = 'false' where key in ('auto_archive_enabled', 'retention_handoff_enabled', 'retention_deletion_enabled')");
+    await dbPool.query("update public.applicant_lifecycle_settings set value = 'false' where key in ('auto_archive_enabled', 'retention_handoff_enabled', 'retention_deletion_enabled', 'lifecycle_routing_enabled')");
     await tracker.cleanup(client, dbPool);
   });
 
@@ -74,7 +74,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1c: Löschprüfung box", (
     client.rpc("office_archive_applicant", { p_applicant_id: id, p_office_user_id: officeUserId, p_office_branch: "Mannheim", p_reason: "Test" });
   const archivedFor = async (id: string, days: number) => {
     expectRpcSuccess(await archive(id));
-    await dbPool.query("update public.applicant_archives set archived_at = now() - ($2::numeric * interval '1 day') where applicant_id = $1", [id, days]);
+    await dbPool.query(
+      `update public.applicant_archives
+       set archived_at = now() - ($2::numeric * interval '1 day'), inactive_since = now() - (($2::numeric + 5) * interval '1 day')
+       where applicant_id = $1`,
+      [id, days],
+    );
+    await routeNow([id]);
+  };
+  const routeNow = async (ids: string[]) => {
+    await dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'lifecycle_routing_enabled'");
+    return expectRpcSuccess(await client.rpc("internal_run_applicant_lifecycle_routing", { p_batch_size: 100, p_applicant_ids: ids }));
   };
   const enableHandoff = () => dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'retention_handoff_enabled'");
   const runJob = async (ids: string[]) =>
@@ -145,7 +155,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1c: Löschprüfung box", (
       expect(new Date(item.archived_at).getTime()).toBeLessThan(Date.now());
     });
 
-    test("the box, its table, Archiv and Retention agree; both subsets stay inside Archiv and never overlap", async () => {
+    test("the three boxes agree with their tables; each applicant has exactly one location", async () => {
       const marker = `Lp${randomUUID().slice(0, 6)}`;
       const lp = await ready(`${marker}A`);
       const withIssue = await submitted(`${marker}B`);
@@ -163,22 +173,24 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1c: Löschprüfung box", (
         await overview({ search: marker }),
       ];
       expect(counts).toEqual({ archive: archiv.total, retention: retention.total, deletion: deletion.total });
-      expect(deletion.ids).toEqual([lp]);
+      // Löschprüfung membership is the lifecycle stage (clean + 35 days), not the persisted handoff row
+      expect(deletion.ids.sort()).toEqual([lp, noHandoff].sort());
       expect(retention.ids).toEqual([withIssue]);
-      expect(archiv.ids).toEqual(expect.arrayContaining([lp, withIssue, noHandoff, recent]));
-      for (const id of [...retention.ids, ...deletion.ids]) expect(archiv.ids).toContain(id);
+      expect(archiv.ids).toEqual([recent]);
+      for (const id of [...retention.ids, ...deletion.ids]) expect(archiv.ids).not.toContain(id);
       expect(retention.ids.filter((id) => deletion.ids.includes(id))).toEqual([]);
-      expect(counts).toEqual({ archive: 4, retention: 1, deletion: 1 });
+      expect(counts).toEqual({ archive: 1, retention: 1, deletion: 2 });
     });
 
-    test("without a handoff (job off or not yet run) the box is empty, however clean the applicant", async () => {
+    test("a clean applicant is routed to Löschprüfung without a handoff row; the deletion gate still refuses", async () => {
       const id = await clean();
       await archivedFor(id, 60);
       const run = await runJob([id]); // flag off: evaluates only, writes nothing
       expect(run.mode).toBe("evaluate");
       expect(await handoffStatus(id)).toBeUndefined();
-      expect((await list("deletion_review")).ids).not.toContain(id);
+      expect((await list("deletion_review")).ids).toContain(id);
       expect((await list("retention")).ids).not.toContain(id);
+      expect(await gate(id)).toEqual({ permitted: false, reason: "deletion_not_authorized" });
     });
 
     test("an applicant with an unresolved issue is Retention, never Löschprüfung, even with a ready_for_review handoff row", async () => {
@@ -210,8 +222,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1c: Löschprüfung box", (
       await runJob([id]); // hold released: the handoff becomes ready_for_review
       expect(await handoffStatus(id)).toBe("ready_for_review");
       expect((await list("deletion_review")).ids).not.toContain(id); // the document is still missing
-      expect((await list("retention")).ids).not.toContain(id); // review closed
-      expect((await list("archive")).ids).toContain(id);
+      expect((await list("retention")).ids).toContain(id); // review closed, issue open: still Aufbewahrung
+      expect((await list("archive")).ids).not.toContain(id);
     });
   });
 
@@ -229,7 +241,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1c: Löschprüfung box", (
       await runJob([id]);
       expect(await handoffStatus(id)).toBe("blocked_hold");
       await dbPool.query("update public.applicant_retention_holds set released_at = now() where id = $1", [hold.rows[0].id]);
-      expect((await list("deletion_review")).ids).not.toContain(id); // status not refreshed yet: still not listed
+      expect((await list("deletion_review")).ids).toContain(id); // the box re-validates live: hold released, listed again
       await runJob([id]);
       expect(await handoffStatus(id)).toBe("ready_for_review");
       expect((await list("deletion_review")).ids).toContain(id);
@@ -275,8 +287,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1c: Löschprüfung box", (
       expect((await dbPool.query("select period_closed_at from public.applicant_retention_handoffs where applicant_id = $1", [id])).rows[0].period_closed_at).not.toBeNull();
 
       expect((await archive(id)).error).toBeNull();
-      await dbPool.query("update public.applicant_archives set archived_at = now() - interval '40 days' where applicant_id = $1", [id]);
-      expect((await list("deletion_review")).ids).not.toContain(id); // the old handoff belongs to the closed period
+      expect((await list("deletion_review")).ids).not.toContain(id); // a new period starts in Archiv
+      await dbPool.query(
+        "update public.applicant_archives set archived_at = now() - interval '40 days', inactive_since = now() - interval '45 days' where applicant_id = $1",
+        [id],
+      );
+      await routeNow([id]);
       await runJob([id]);
       expect((await list("deletion_review")).ids).toContain(id);
       expect(await handoffRows(id)).toHaveLength(2);
@@ -330,7 +346,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1c: Löschprüfung box", (
   // -------------------------------------------------------- compatibility
 
   test("the three-column overview and the old five-argument list call keep working; privileges are unchanged", async () => {
-    const id = await ready();
+    const id = await clean();
+    expect((await archive(id)).error).toBeNull();
     const counts = await overview();
     expect(Object.keys(counts).sort()).toEqual(["archive", "deletion", "retention"]);
     const rows = expectRpcSuccess(

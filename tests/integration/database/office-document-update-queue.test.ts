@@ -385,9 +385,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard Aktualisierung qu
 
   test("anon and authenticated roles cannot execute the queue RPC", async () => {
     const { rows } = await dbPool.query(
-      `select has_function_privilege('anon', 'public.office_get_document_update_queue(public.branch_enum)', 'execute') as a,
-              has_function_privilege('authenticated', 'public.office_get_document_update_queue(public.branch_enum)', 'execute') as u,
-              has_function_privilege('service_role', 'public.office_get_document_update_queue(public.branch_enum)', 'execute') as s`,
+      `select has_function_privilege('anon', 'public.office_get_document_update_queue(public.branch_enum, text)', 'execute') as a,
+              has_function_privilege('authenticated', 'public.office_get_document_update_queue(public.branch_enum, text)', 'execute') as u,
+              has_function_privilege('service_role', 'public.office_get_document_update_queue(public.branch_enum, text)', 'execute') as s`,
     );
     expect(rows[0]).toEqual({ a: false, u: false, s: true });
   });

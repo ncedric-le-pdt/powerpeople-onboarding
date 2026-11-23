@@ -23,6 +23,8 @@ type QueueRow = {
   applicant_id: string;
   needs_review: boolean;
   exported: boolean;
+  lifecycle_stage: string | null;
+  information_responses: unknown[];
   documents: { requirement_id: string; document_type: string; state: string; reason: string }[];
 };
 
@@ -126,6 +128,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   // day before it (otherwise the export would, correctly, not be current: data newer than the export).
   // Triggers are bypassed for this session only to backdate the fixture row.
   async function ageExport(id: string, daysAgo: number) {
+    // The clock starts at qualifying activity (submission, applicant upload): date it before the export too.
+    await dbPool.query("update public.applicants set submitted_at = now() - make_interval(days => $2 + 1) where id = $1", [id, daysAgo]);
+    await dbPool.query("update public.applicant_documents set uploaded_at = now() - make_interval(days => $2 + 1) where applicant_id = $1", [id, daysAgo]);
     await dbPool.query(
       "update public.applicant_zvoove_export_attempts set resolved_at = now() - make_interval(days => $2), created_at = now() - make_interval(days => $2) where applicant_id = $1",
       [id, daysAgo],
@@ -275,7 +280,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
 
       const events = await archiveEvents(id);
       expect(events).toEqual([{ event_type: "archived", source: "manual", reason: "Doppelt angelegt", trigger_event: null, actor: officeUserId }]);
-      expect(await entry(id)).toBeUndefined();
+      // Storage location and issue visibility are independent: the open issue stays in Aktualisierung, labelled Archiv.
+      expect(await entry(id)).toMatchObject({ lifecycle_stage: "archive" });
       expect((await dbPool.query("select count(*)::int n from public.applicant_document_requirements where applicant_id = $1", [id])).rows[0].n).toBe(docsBefore);
 
       const list = expectRpcSuccess(
@@ -348,12 +354,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       expect(types(await entry(id))).toEqual([`${DOC}:submitted:review`]);
     });
 
-    test("an Office document request, an Office review and a Lohn rejection reactivate; a Lohn approval does not", async () => {
+    test("Office-side work (request, review, Lohn decision) never reactivates an archived applicant; only the applicant does", async () => {
       const a = await submitted();
       expectRpcSuccess(await archive(a));
       await requestDocument(a);
-      expect(await isArchived(a)).toBe(false);
-      expect((await archiveEvents(a))[1].trigger_event).toBe("office_document_requested");
+      expect(await isArchived(a)).toBe(true);
+      expect((await archiveEvents(a)).map((e) => e.event_type)).toEqual(["archived"]);
 
       const b = await exported();
       const docId = (await dbPool.query("select id from public.applicant_documents where applicant_id = $1 and document_type = $2 and status = 'verified'", [b, DOC])).rows[0].id;
@@ -364,8 +370,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       );
       expect(await isArchived(b)).toBe(true); // Lohn approval resets the clock but never reactivates
       await dbPool.query("update public.lohn_document_checks set decision = 'rejected', rejection_reason = 'schlecht' where applicant_document_id = $1", [docId]);
-      expect(await isArchived(b)).toBe(false);
-      expect((await archiveEvents(b)).at(-1)?.trigger_event).toBe("lohn_document_rejected");
+      expect(await isArchived(b)).toBe(true); // a Lohn rejection creates an issue; the applicant stays in Archiv
     });
 
     test("only classified Office events exist; Belehrungen tables carry no activity trigger", async () => {
@@ -409,7 +414,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       expect(events[0]).toMatchObject({ event_type: "archived", source: "auto_export" });
     });
 
-    test("Office activity restarts the clock; an unexported applicant is never archived", async () => {
+    test("Office-side work does not restart the clock, applicant activity does; an unexported applicant is never archived", async () => {
       const id = await exported();
       await ageExport(id, 30);
       await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '31 days', verified_at = now() - interval '31 days' where applicant_id = $1", [id]);
@@ -418,8 +423,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       // Without fresh activity the 30-day-old export is due now.
       const quiet = await dbPool.query("select count(*)::int n from public.internal_applicants_due_for_auto_archive(now(), 5, array[$1]::uuid[])", [id]);
       expect(quiet.rows[0].n).toBe(1);
-      // Office requests a document: due again only 5 days after that.
+      // Office requests a document: routine Office-side work, the applicant stays due.
       await requestDocument(id);
+      const stillDue = await dbPool.query("select count(*)::int n from public.internal_applicants_due_for_auto_archive(now(), 5, array[$1]::uuid[])", [id]);
+      expect(stillDue.rows[0].n).toBe(1);
+      // The applicant answers (uploads): due again only 5 days after that.
+      await dbPool.query("select public.internal_record_office_activity($1, 'applicant_data_correction')", [id]);
       const soon = await dbPool.query("select count(*)::int n from public.internal_applicants_due_for_auto_archive(now() + interval '4 days', 5, array[$1]::uuid[])", [id]);
       const later = await dbPool.query("select count(*)::int n from public.internal_applicants_due_for_auto_archive(now() + interval '5 days 1 minute', 5, array[$1]::uuid[])", [id]);
       expect([soon.rows[0].n, later.rows[0].n]).toEqual([0, 1]);
@@ -446,7 +455,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       }
     });
 
-    test("ambiguous history (verified document without verified_at, no ledger) is not treated as inactivity", async () => {
+    test("a verified document without verified_at no longer matters: the clock is applicant activity only", async () => {
       const id = await exported();
       await ageExport(id, 30);
       await dbPool.query("update public.applicant_documents set uploaded_at = now() - interval '31 days' where applicant_id = $1", [id]);
@@ -454,7 +463,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       const attempted = await dbPool.query("update public.applicant_documents set verified_at = null where applicant_id = $1 and status = 'verified' returning id", [id]).catch(() => null);
       if (!attempted || attempted.rowCount === 0) return; // schema forbids this state: nothing ambiguous can exist
       expect((await dbPool.query("select public.internal_office_activity_ambiguous($1) a", [id])).rows[0].a).toBe(true);
-      expect((await runAuto([id], new Date())).archived).toBe(0);
+      expect((await runAuto([id], new Date())).archived).toBe(1);
     });
   });
 
@@ -512,13 +521,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       expect(await isArchived(id)).toBe(true);
     });
 
-    test("an unresolved document issue blocks automatic archiving; resolving it makes the applicant due again", async () => {
+    test("an unresolved document issue does not block automatic archiving; the issue stays in Aktualisierung after archiving", async () => {
       const id = await quietExported();
       await addMissingDocumentIssue(id);
       expect((await entry(id))?.documents.length).toBeGreaterThan(0);
-      expect(await due(id)).toBe(false);
-      expect((await runAuto([id], new Date())).archived).toBe(0);
-      expect(await isArchived(id)).toBe(false);
+      expect(await due(id)).toBe(true);
+      expect((await runAuto([id], new Date())).archived).toBe(1);
+      expect(await isArchived(id)).toBe(true);
+      expect((await entry(id))?.documents.length).toBeGreaterThan(0);
+      expect(await entry(id)).toMatchObject({ lifecycle_stage: "archive" });
 
       // Nicht erforderlich on every open document: the canonical issue logic sees no issue any more.
       await dbPool.query(
@@ -529,10 +540,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
         [id],
       );
       expect(await entry(id)).toBeUndefined();
-      expect(await due(id)).toBe(true);
     });
 
-    test("an information request awaiting an answer blocks; so does an answered one Office has not resolved; a resolved one does not", async () => {
+    test("an information request, awaiting or answered, does not block automatic archiving either", async () => {
       const awaiting = await quietExported();
       const answered = await quietExported();
       const resolved = await quietExported();
@@ -540,22 +550,21 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       const answeredId = await addInformationRequest(answered, "answered");
       await addInformationRequest(resolved, "resolved");
 
-      expect(await due(awaiting)).toBe(false);
-      expect(await due(answered)).toBe(false);
-      expect(await due(resolved)).toBe(true);
-      expect((await runAuto([awaiting, answered, resolved], new Date())).archived).toBe(1);
-      expect(await isArchived(resolved)).toBe(true);
-      expect(await isArchived(awaiting)).toBe(false);
-      expect(await isArchived(answered)).toBe(false);
-
-      // Office resolves the answered request: due again.
-      await dbPool.query("update public.applicant_information_requests set resolved_at = now() where id = $1", [answeredId]);
+      expect(await due(awaiting)).toBe(true);
       expect(await due(answered)).toBe(true);
+      expect(await due(resolved)).toBe(true);
+      expect((await runAuto([awaiting, answered, resolved], new Date())).archived).toBe(3);
+      // the answered request is still an open issue: Office sees it in Aktualisierung while archived
+      expect((await entry(answered))?.information_responses.length).toBe(1);
+      await dbPool.query("update public.applicant_information_requests set resolved_at = now() where id = $1", [answeredId]);
+      expect(await entry(answered)).toBeUndefined();
     });
 
-    test("the five-day inactivity rule is unchanged: with no open work an applicant is due only after 5 quiet days", async () => {
+    test("the five-day inactivity rule runs from the last applicant activity, not from Office work", async () => {
       const id = await quietExported();
-      await requestDocument(id); // Office activity now; the clock restarts
+      await requestDocument(id); // Office-side work: does not restart the clock
+      expect(await due(id, "now()")).toBe(true);
+      await dbPool.query("select public.internal_record_office_activity($1, 'applicant_data_correction')", [id]); // the applicant answers
       expect(await due(id, "now() + interval '4 days'")).toBe(false);
       expect(await due(id, "now() + interval '5 days 1 minute'")).toBe(true);
     });
@@ -592,14 +601,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       ) as Record<string, number>;
       expect(preview).toMatchObject({
         exported: 4,
-        eligible: 1,
-        excluded_open_work: 2,
+        eligible: 3,
         excluded_recent_activity: 1,
-        eligible_with_unresolved_document_issues: 0,
         inactivity_days: 5,
       });
       // The preview's eligible set equals what the job would archive.
-      expect((await runAuto([ok, issue, request, recent], new Date())).archived).toBe(1);
+      expect((await runAuto([ok, issue, request, recent], new Date())).archived).toBe(3);
     });
 
     test("retention handoff and deletion stay disabled and the batch limit is unchanged", async () => {
@@ -636,8 +643,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
         }[]
       )[0];
     }
-    const setArchivedAt = (id: string, daysAgo: number) =>
-      dbPool.query("update public.applicant_archives set archived_at = now() - make_interval(days => $2) where applicant_id = $1", [id, daysAgo]);
+    // The archive period of `daysAgo` days means 5 more days of earlier inactivity; routing places the stage.
+    const setArchivedAt = async (id: string, daysAgo: number) => {
+      await dbPool.query(
+        "update public.applicant_archives set archived_at = now() - make_interval(days => $2), inactive_since = now() - make_interval(days => $2 + 5) where applicant_id = $1",
+        [id, daysAgo],
+      );
+      await dbPool.query("select public.internal_route_applicant_lifecycle($1)", [id]);
+    };
     const handoffs = async (id: string) =>
       (await dbPool.query("select status, period_closed_at, period_archived_at from public.applicant_retention_handoffs where applicant_id = $1 order by period_archived_at", [id])).rows;
 
@@ -692,7 +705,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       expectRpcSuccess(await archive(id));
       await enableHandoff();
       const gate = async () => (expectRpcSuccess(await client.rpc("internal_retention_deletion_gate", { p_applicant_id: id })) as { permitted: boolean; reason: string }[])[0];
-      expect(await gate()).toEqual({ permitted: false, reason: "no_handoff" });
+      expect(await gate()).toEqual({ permitted: false, reason: "not_in_deletion_review" });
 
       await dbPool.query("insert into public.applicant_retention_holds (applicant_id, reason) values ($1, 'Rechtsstreit')", [id]);
       await setArchivedAt(id, 31);
@@ -704,6 +717,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       await handoff([id]); // re-assesses the same handoff, no duplicate
       expect(await handoffs(id)).toHaveLength(1);
       expect((await handoffs(id))[0].status).toBe("ready_for_review");
+      await dbPool.query("select public.internal_route_applicant_lifecycle($1)", [id]); // hold released: Löschprüfung
       expect(await gate()).toEqual({ permitted: false, reason: "deletion_not_authorized" });
     });
 
@@ -739,7 +753,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       already_archived: 1,
       excluded_recent_activity: 1,
       inactivity_days: 5,
-      ambiguous_activity: 0,
     });
     expect(await snapshot()).toEqual(before);
   });

@@ -307,6 +307,7 @@ describe("listOfficeExportActivity", () => {
       p_page: 1,
       p_page_size: 25,
       p_office_branch: "Mannheim",
+      p_search: null,
     });
   });
 
@@ -322,7 +323,7 @@ describe("listOfficeExportActivity", () => {
 
     await listOfficeExportActivity("Mannheim");
 
-    expect(rpcMock).toHaveBeenCalledWith("office_list_export_activity", { p_page: 1, p_page_size: 25, p_office_branch: "Mannheim" });
+    expect(rpcMock).toHaveBeenCalledWith("office_list_export_activity", { p_page: 1, p_page_size: 25, p_office_branch: "Mannheim", p_search: null });
   });
 
   test("an RPC error throws a generic error, never the raw backend detail", async () => {

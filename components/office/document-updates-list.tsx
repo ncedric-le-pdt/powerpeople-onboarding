@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { DocumentCompleteButton } from "@/components/office/document-complete-button";
 import { DocumentNotRequiredButton } from "@/components/office/document-not-required-button";
+import { HighlightedName } from "@/components/office/find-in-table";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime, OFFICE_WORKFLOW_STATUS_LABELS } from "@/lib/office/applicant-labels";
 import type { OfficeDocumentUpdateItem, OfficeDocumentUpdateReason, OfficeDocumentUpdateState } from "@/lib/office/dashboard-service";
@@ -13,6 +14,8 @@ type DocumentUpdatesListProps = {
   items: OfficeDocumentUpdateItem[];
   /** Current page of /office/updates, so the detail page can return to it. */
   page?: number;
+  /** Active search term: only changes the empty state. */
+  search?: string | null;
 };
 
 const STATE_LABELS: Record<OfficeDocumentUpdateState, string> = {
@@ -53,12 +56,16 @@ function documentLabel(documentType: string): string {
  * the detail page. Ordering comes from the database (review first, then failed
  * email, then newest).
  */
-export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProps) {
+export function DocumentUpdatesList({ items, page = 1, search = null }: DocumentUpdatesListProps) {
   if (items.length === 0) {
     return (
       <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
-        <h2 className="text-base font-semibold text-brand-charcoal">Keine Aktualisierungen</h2>
-        <p className="max-w-sm text-sm text-brand-muted">Aktuell fehlen keine Dokumente und es gibt keine offenen Nachreichungen.</p>
+        <h2 className="text-base font-semibold text-brand-charcoal">{search ? "Keine Ergebnisse" : "Keine Aktualisierungen"}</h2>
+        <p className="max-w-sm text-sm text-brand-muted">
+          {search
+            ? "Keine offene Aktualisierung passt zu dieser Suche."
+            : "Aktuell fehlen keine Dokumente und es gibt keine offenen Nachreichungen."}
+        </p>
       </Card>
     );
   }
@@ -74,13 +81,22 @@ export function DocumentUpdatesList({ items, page = 1 }: DocumentUpdatesListProp
         {items.map((item) => (
           <li
             key={item.applicantId}
+            data-record-id={item.applicantId}
             className="relative grid gap-2 px-4 py-3 transition hover:bg-brand-bg-secondary/60 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_11rem] sm:gap-4 sm:px-5"
           >
             <Link
               href={buildApplicantDetailHref(item.applicantId, { source: "updates", page })}
               className="font-medium text-brand-charcoal outline-none after:absolute after:inset-0 hover:underline focus-visible:underline"
             >
-              {formatApplicantName(item.firstName, item.lastName)}
+              <HighlightedName text={formatApplicantName(item.firstName, item.lastName)} />
+              {item.lifecycleStage ? (
+                <span
+                  data-testid="lifecycle-badge"
+                  className="ml-2 inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+                >
+                  {item.lifecycleStage === "archive" ? "Archiv" : item.lifecycleStage === "retention" ? "Aufbewahrung" : "Löschprüfung"}
+                </span>
+              ) : null}
               {item.exported ? (
                 <span className="ml-2 inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
                   Exportiert

@@ -143,6 +143,9 @@ export type OfficeApplicantDetail = {
   canMarkManuellErledigt?: boolean;
   /** Set while the applicant is archived (Archiv); null otherwise. */
   archivedAt?: string | null;
+  /** Canonical lifecycle location while archived: Archiv, Aufbewahrung or Löschprüfung. */
+  lifecycleStage?: "archive" | "retention" | "deletion_review" | null;
+  remainingArchiveDays?: number | null;
   archiveSource?: "auto_export" | "manual" | null;
   archiveReason?: string | null;
 };
@@ -493,6 +496,8 @@ export async function getOfficeApplicantDetail(
     detail: {
       ...mappedDetail,
       archivedAt: archiveState?.archivedAt ?? null,
+      lifecycleStage: archiveState?.lifecycleStage ?? null,
+      remainingArchiveDays: archiveState?.remainingArchiveDays ?? null,
       archiveSource: archiveState?.source ?? null,
       archiveReason: archiveState?.reason ?? null,
       operationalOutcome: operationalState.outcome,

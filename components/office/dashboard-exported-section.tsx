@@ -1,10 +1,12 @@
-import Link from "next/link";
+import { DashboardApplicantRow, type DashboardRowActions } from "@/components/office/dashboard-applicant-row";
 import { DashboardSection } from "@/components/office/dashboard-section";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { OfficeExportedItem } from "@/lib/office/dashboard-service";
 
 type DashboardExportedSectionProps = {
+  /** Per applicant: which outcome actions are applicable (from the database). */
+  actions?: Record<string, DashboardRowActions>;
   items: OfficeExportedItem[];
 };
 
@@ -15,7 +17,7 @@ type DashboardExportedSectionProps = {
  * stay available through the applicant list and the export history.
  * Same shell and row shape as DashboardExportReadySection.
  */
-export function DashboardExportedSection({ items }: DashboardExportedSectionProps) {
+export function DashboardExportedSection({ items, actions }: DashboardExportedSectionProps) {
   return (
     <DashboardSection
       title="Zuletzt exportiert"
@@ -23,16 +25,14 @@ export function DashboardExportedSection({ items }: DashboardExportedSectionProp
       isEmpty={items.length === 0}
     >
       {items.map((item, index) => (
-        <Link
+        <DashboardApplicantRow
           key={item.applicantId}
+          applicantId={item.applicantId}
+          name={formatApplicantName(item.firstName, item.lastName)}
           href={buildApplicantDetailHref(item.applicantId, { source: "dashboard-exported", position: index })}
-          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 outline-none transition hover:bg-brand-bg-secondary/60 focus-visible:bg-brand-bg-secondary/60 sm:px-5"
-        >
-          <span className="font-medium text-brand-charcoal">
-            {formatApplicantName(item.firstName, item.lastName)}
-          </span>
-          <span className="text-xs text-brand-muted">{formatGermanDateTime(item.exportedAt)}</span>
-        </Link>
+          meta={formatGermanDateTime(item.exportedAt)}
+          actions={actions?.[item.applicantId]}
+        />
       ))}
     </DashboardSection>
   );

@@ -9,6 +9,7 @@ import {
   type LohnReviewList,
   type LohnReviewState,
 } from "@/lib/lohn/review-service";
+import { FindScope } from "@/components/office/find-in-table";
 import { resolveLohnUser } from "@/lib/lohn/session";
 
 const PAGE_COPY: Record<LohnReviewState, { title: string; description: string; empty: string; path: string }> = {
@@ -80,6 +81,14 @@ export function LohnReviewListView({
         </p>
       ) : null}
 
+      <FindScope
+        source={`lohn-${state}`}
+        endpoint="/api/lohn/find"
+        basePath={copy.path}
+        page={result.page}
+        params={search ? { search } : {}}
+        placeholder="In der Liste finden (Name oder Personalnummer)"
+      >
       {result.totalCount === 0 ? (
         <Card className="flex min-h-[120px] flex-col items-center justify-center p-6 text-center text-sm text-brand-muted">
           {search ? <LohnNoSearchResults basePath={copy.path} search={search} /> : copy.empty}
@@ -98,6 +107,7 @@ export function LohnReviewListView({
           />
         </Card>
       )}
+      </FindScope>
     </div>
   );
 }

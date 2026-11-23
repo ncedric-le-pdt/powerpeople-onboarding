@@ -8,6 +8,7 @@ import {
   getOfficeDocumentUpdateQueue,
   listOfficeDashboardNewApplicants,
 } from "@/lib/office/dashboard-service";
+import { loadOperationalStates, operationalStateOrDefault } from "@/lib/office/operational-outcome-service";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -46,6 +47,18 @@ export default async function OfficeDashboardPage() {
     getOfficeDocumentUpdateQueue(session.branch),
   ]);
 
+  // Eligibility of the outcome actions comes from PostgreSQL, exactly as in the applicant list.
+  const states = await loadOperationalStates(
+    [...newApplicants, ...summary.exportReadyApplicants, ...summary.exportedApplicants].map((i) => i.applicantId),
+    session.branch,
+  );
+  const actions = Object.fromEntries(
+    [...states.keys()].map((id) => {
+      const state = operationalStateOrDefault(states, id);
+      return [id, { canMarkNichtAngetreten: state.canMarkNichtAngetreten, canMarkManuellErledigt: state.canMarkManuellErledigt }];
+    }),
+  );
+
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -54,9 +67,9 @@ export default async function OfficeDashboardPage() {
       </div>
 
       <DashboardKpiCards counts={summary.counts} aktualisierungCount={documentUpdates.length} />
-      <DashboardNewSection items={newApplicants} />
-      <DashboardExportReadySection items={summary.exportReadyApplicants} />
-      <DashboardExportedSection items={summary.exportedApplicants} />
+      <DashboardNewSection items={newApplicants} actions={actions} />
+      <DashboardExportReadySection items={summary.exportReadyApplicants} actions={actions} />
+      <DashboardExportedSection items={summary.exportedApplicants} actions={actions} />
     </div>
   );
 }

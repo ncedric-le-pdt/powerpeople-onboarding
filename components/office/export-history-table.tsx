@@ -3,6 +3,7 @@
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
+import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import { formatZvooveAttemptStatusLabel } from "@/lib/office/applicant-detail-labels";
 import type {
@@ -79,7 +80,7 @@ export function ExportHistoryTable({ items, page = 1 }: ExportHistoryTableProps)
   }
 
   return (
-    <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
+    <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[900px] text-left text-sm">
         <thead className="border-b border-brand-border bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
@@ -113,7 +114,7 @@ export function ExportHistoryTable({ items, page = 1 }: ExportHistoryTableProps)
 
             return (
               <Fragment key={rowKey}>
-                <tr className="hover:bg-brand-bg-secondary/60">
+                <tr data-record-id={item.entryId} className="hover:bg-brand-bg-secondary/60">
                   <td className="px-4 py-3 text-brand-muted">{formatGermanDateTime(item.occurredAt)}</td>
                   <td className="px-4 py-3 text-brand-charcoal">{item.kind === "zip" ? "ZIP-Export" : item.scope === "documents_only" ? "zvoove · Dokumente" : "zvoove · Bewerber"}</td>
                   <td className="px-4 py-3 font-medium text-brand-charcoal">
@@ -121,7 +122,7 @@ export function ExportHistoryTable({ items, page = 1 }: ExportHistoryTableProps)
                       href={buildApplicantDetailHref(item.applicantId, { source: "export-history", page })}
                       className="text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
                     >
-                      {applicantName}
+                      <HighlightedName text={applicantName} />
                     </Link>
                   </td>
                   <td className="px-4 py-3">

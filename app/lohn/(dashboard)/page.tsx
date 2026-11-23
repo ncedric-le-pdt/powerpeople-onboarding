@@ -11,6 +11,7 @@ import {
   LOHN_DASHBOARD_LIST_SIZE,
   parseLohnSearch,
 } from "@/lib/lohn/review-service";
+import { FindScope } from "@/components/office/find-in-table";
 import { resolveLohnUser } from "@/lib/lohn/session";
 
 export const metadata: Metadata = {
@@ -50,6 +51,7 @@ export default async function LohnDashboardPage({ searchParams }: PageProps) {
 
       <LohnSearchForm basePath="/lohn" search={search} />
 
+      <FindScope source="lohn-dashboard" endpoint="/api/lohn/find" basePath="/lohn" page={1} params={search ? { search } : {}} placeholder="In den angezeigten Listen finden">
       <DashboardSection
         title="Exportiert"
         emptyMessage={search ? `Keine Treffer für „${search}“.` : "Keine Bewerber:innen zur Prüfung."}
@@ -65,6 +67,7 @@ export default async function LohnDashboardPage({ searchParams }: PageProps) {
       >
         <LohnReviewRows items={completed.items} />
       </DashboardSection>
+      </FindScope>
       {counts.recent > 0 && (
         <Card className="p-4 text-sm text-brand-charcoal sm:p-5">
           {counts.recent === 1

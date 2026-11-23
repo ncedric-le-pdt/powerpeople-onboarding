@@ -33,3 +33,9 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* find-in-table: the active match row (set by FindScope by stable record id) */
+[data-find-active="true"] {
+  background-color: rgb(254 249 195 / 0.7);
+  box-shadow: inset 3px 0 0 0 rgb(234 179 8);
+}

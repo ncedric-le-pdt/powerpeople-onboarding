@@ -111,7 +111,7 @@ export async function resolveRetentionReviewAction(applicantId: string, note: st
     return { success: false, error: "Der Abschluss der Prüfung ist fehlgeschlagen. Bitte versuchen Sie es erneut." };
   }
   if (result === "resolved") {
-    return { success: true, message: "Prüfung abgeschlossen. Die Person bleibt im Archiv." };
+    return { success: true, message: "Prüfung abgeschlossen. Die Person bleibt in der Aufbewahrung, solange etwas offen ist." };
   }
   if (result === "already_resolved") {
     return { success: true, message: "Diese Prüfung ist bereits abgeschlossen." };

@@ -27,6 +27,7 @@ describe("getOfficeDocumentUpdateQueue", () => {
           documents: [{ requirement_id: "req", document_type: "work_permit", state: "waiting", reason: "requested", notification_failed: false, since: "2026-11-01T10:00:00Z" }],
           workflow_status: "missing_info_requested",
           information_responses: [{ request_id: "r1", answered_at: "2026-11-05T10:00:00Z" }],
+          lifecycle_stage: "archive",
         },
       ],
       error: null,
@@ -34,7 +35,7 @@ describe("getOfficeDocumentUpdateQueue", () => {
 
     const queue = await getOfficeDocumentUpdateQueue("Mannheim");
 
-    expect(rpcMock).toHaveBeenCalledWith("office_get_document_update_queue", { p_office_branch: "Mannheim" });
+    expect(rpcMock).toHaveBeenCalledWith("office_get_document_update_queue", { p_office_branch: "Mannheim", p_search: null });
     expect(queue).toEqual([
       {
         applicantId: ID,
@@ -44,6 +45,7 @@ describe("getOfficeDocumentUpdateQueue", () => {
         notificationFailed: false,
         lastActivityAt: "2026-11-05T10:00:00Z",
         exported: false,
+        lifecycleStage: "archive",
         manualWorkflowStatus: "missing_info_requested",
         informationResponses: [{ requestId: "r1", answeredAt: "2026-11-05T10:00:00Z" }],
         documents: [{ requirementId: "req", documentType: "work_permit", state: "waiting", reason: "requested", notificationFailed: false, since: "2026-11-01T10:00:00Z" }],

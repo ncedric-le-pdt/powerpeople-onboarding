@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
 import { ResolveRetentionReviewButton } from "@/components/office/resolve-retention-review-button";
-import { OpenIssuesList } from "@/components/office/archive-issue-cells";
+import { OpenIssuesList, ReviewHistory } from "@/components/office/archive-issue-cells";
+import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDate } from "@/lib/office/applicant-labels";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeReviewStatus } from "@/lib/office/archive-labels";
@@ -29,10 +30,10 @@ export function RetentionTable({ items }: { items: ArchivedApplicantItem[] }) {
           {items.map((item) => {
             const name = formatApplicantName(item.firstName, item.lastName);
             return (
-              <tr key={item.applicantId}>
+              <tr key={item.applicantId} data-record-id={item.applicantId}>
                 <td className="px-4 py-3 font-medium text-brand-charcoal">
                   <Link href={`/office/applicants/${item.applicantId}?from=archive`} className="hover:underline focus-visible:underline">
-                    {name}
+                    <HighlightedName text={name} />
                   </Link>
                   <span className="block text-xs font-normal text-brand-muted">{item.personalnummer ?? "–"} · {item.branch}</span>
                 </td>
@@ -41,7 +42,10 @@ export function RetentionTable({ items }: { items: ArchivedApplicantItem[] }) {
                 <td className="px-4 py-3">
                   <OpenIssuesList issues={item.openIssues} />
                 </td>
-                <td className="px-4 py-3 text-brand-muted">{describeReviewStatus(item.reviewStatus)}</td>
+                <td className="px-4 py-3 text-brand-muted">
+                  {describeReviewStatus(item.reviewStatus)}
+                  <ReviewHistory history={item.reviewHistory} />
+                </td>
                 <td className="px-4 py-3">
                   <span className="flex flex-col items-end gap-2">
                     <ResolveRetentionReviewButton applicantId={item.applicantId} applicantName={name} />
