@@ -3,7 +3,7 @@
 -- 20261121090000_office_activity_archive_lifecycle.sql is applied (it is not applied by this file):
 --   docker exec -i supabase-db psql -U postgres -v ON_ERROR_STOP=1 < historical-preview.sql
 select jsonb_pretty(public.internal_office_lifecycle_preview(now(), null));
--- Keys: exported, eligible, already_archived, excluded_recent_activity, excluded_export_in_flight,
+-- Keys: exported, eligible (applicants the job would archive), excluded_open_work (unresolved document issue or open information request; checked after the inactivity window), already_archived, excluded_recent_activity, excluded_export_in_flight,
 -- excluded_export_not_current (data changed after the last covering export, or not provable), ambiguous_activity, with_unresolved_document_issues, eligible_with_unresolved_document_issues,
 -- would_enter_retention_handoff, archived_total, inactivity_days, retention_days.
 select key, value from public.applicant_lifecycle_settings

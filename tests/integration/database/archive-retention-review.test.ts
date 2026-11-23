@@ -514,7 +514,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
 
   // -------------------------------------------- unchanged archive rules
 
-  test("missing documents never block automatic archiving after the export and 5 full days", async () => {
+  test("missing documents block automatic archiving; once resolved the 5-day inactivity rule applies (20261124090000)", async () => {
     const id = await submitted();
     await dbPool.query(
       `insert into public.applicant_zvoove_export_attempts
@@ -525,11 +525,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
     await dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'auto_archive_enabled'");
     const run = (days: number) =>
       client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 100, p_now: new Date(Date.now() + days * DAY).toISOString(), p_applicant_ids: [id] });
+    // The missing document blocks, however long the applicant has been quiet.
+    expect((expectRpcSuccess(await run(30)) as { archived: number }[])[0].archived).toBe(0);
+    expect(await isArchived(id)).toBe(false);
+    // Office resolves it (Nicht erforderlich): the unchanged 5-day rule applies.
+    await waiveAll(id);
     expect((expectRpcSuccess(await run(4.9)) as { archived: number }[])[0].archived).toBe(0);
     expect((expectRpcSuccess(await run(5.1)) as { archived: number }[])[0].archived).toBe(1);
     expect(await isArchived(id)).toBe(true);
-    // missing documents were present the whole time
-    expect((await list("archive")).items.find((i) => i.applicant_id === id)!.open_issues).toHaveLength(1);
   });
 
   // ------------------------------------------------ flags and permissions
