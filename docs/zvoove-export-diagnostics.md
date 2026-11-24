@@ -13,6 +13,7 @@ All fields are built from closed vocabularies or validated numbers and identifie
 | `zvoove_document_write_error` | A Kontakt create / file upload failed (429, 5xx, timeout, network error, other). `ambiguous` says whether the write may have landed. |
 | `zvoove_document_write_rejected` | Same, for HTTP 400 (established event name). |
 | `zvoove_reconciliation_summary` | An ambiguous write was reconciled: `outcome` confirmed / unresolved, and for unresolved a `reason` (below). |
+| `zvoove_document_list_folded` | A complete employee document list had more rows than files (one row per file and document group). Counts only: `rows`, `files`, `multiGroupFiles`. |
 | `zvoove_document_readback_unconfirmed` | The upload answered with a file identity but the stored content was not confirmed. |
 | `zvoove_presence_check_unknown` | A pre-retry or recovery presence check could not decide, with the underlying failure. |
 | `zvoove_document_export_failure` | Final non-success outcome of one document write (now also for employees). |
@@ -45,6 +46,20 @@ The authoritative contract is the OpenAPI spec available to the customer in the 
 - No idempotency or upload-status mechanism is known, so confirmation after an uncertain upload stays: list files, download, compare SHA-256 (`lib/zvoove/outbound/document-presence.ts`). A 504 is treated as "outcome unknown", as before.
 
 To close the gaps, check the Hub OpenAPI spec for: rate-limit section, `Retry-After`, trace headers, an idempotency header, document metadata or status endpoints, paging on the file lists.
+
+## The employee document list: rows, files and document groups
+
+`GET /v5/employees/{id}/documents` returns one row per file and document group. Observed 2026-11-24 on a converted employee: `totalRecords` 9 = nine rows, eight distinct `(contactId, contactDbId)` pairs; the two rows of the repeated pair differed only in `documentGroupId` and `documentGroupName`. `contactDbId` was one tenant-wide value, so `contactId` carried the file identity. That is observation, not a documented guarantee, and the code does not rely on it.
+
+`employee-document-list.ts` validates paging on raw rows (page echo, per-page row counts, `totalRecords`), then folds rows into files by the pair:
+
+| Repeated pair | Result |
+|---|---|
+| all fields except the three document-group fields equal, group memberships differ | one file, all memberships kept in memory (`groups`, never persisted, no export decision reads them) |
+| any other field differs (file name, createdAt, billing period, a field the code does not model) | `conflicting_duplicate`: the whole read fails |
+| identical including the group (the same row twice) | `duplicate_records`: the whole read fails |
+
+A failed read never returns partial data; before an upload that means no upload, after an uncertain upload `reconciliation_required`. Folding cannot confirm or release anything: a success still needs exactly one NEW pair whose downloaded content matches the SHA-256 that was sent, and an upload that shares a pair with an existing file shows as zero new files (`reconciliation_required`, no second upload).
 
 ## Investigating an uncertain upload without retrying
 

@@ -8,6 +8,7 @@ import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { readbackMatches } from "./document-readback";
 import {
   logDocumentExportOutcome,
+  logDocumentListFolded,
   logDocumentReadFailure,
   logDocumentWriteFailure,
   logReadbackUnconfirmed,
@@ -16,7 +17,7 @@ import {
 import type { DocumentFailureStage } from "./errors";
 import type { ListFailureSink, RemoteFileIdentity } from "./document-presence";
 import { uploadEmployeeFileResponseSchema } from "./schemas/employee-document";
-import { readAllEmployeeDocuments, type DocumentIdentity, type EmployeeDocumentListResult } from "./employee-document-list";
+import { readEmployeeDocumentListing, type DocumentIdentity, type EmployeeDocumentListResult } from "./employee-document-list";
 
 /**
  * Ticket T11 employee document adapter — direct file upload, no Kontakt
@@ -43,8 +44,21 @@ type EmployeeListResult = EmployeeDocumentListResult;
 // Complete, all-pages read (see employee-document-list.ts): zero-based paging, validated metadata, fail-closed. A
 // failed or inconsistent read is NEVER partial data: before an upload it means no upload, after an uncertain upload
 // it means reconciliation_required.
-async function listEmployeeDocumentsChecked(employeeResourceId: string): Promise<EmployeeListResult> {
-  return readAllEmployeeDocuments(employeeResourceId);
+async function listEmployeeDocumentsChecked(employeeResourceId: string, correlation?: DocumentLogCorrelation): Promise<EmployeeListResult> {
+  const result = await readEmployeeDocumentListing(employeeResourceId);
+  if (!result.ok) return result;
+  const { listing } = result;
+  // One row per file AND document group: say so (counts only) when a file occupies more than one row.
+  if (listing.rowCount !== listing.files.length + listing.uncomparableRowCount) {
+    logDocumentListFolded({
+      route: EMPLOYEE_ROUTE,
+      rows: listing.rowCount,
+      files: listing.files.length,
+      multiGroupFiles: listing.files.filter((file) => file.rows > 1).length,
+      correlation,
+    });
+  }
+  return { ok: true, data: listing.identities };
 }
 
 export async function listEmployeeDocuments(employeeResourceId: string, onFailure?: ListFailureSink): Promise<RemoteFileIdentity[] | null> {
@@ -129,7 +143,7 @@ async function exportDocumentToEmployeeUnlogged(params: EmployeeExportParams): P
   if (exceedsExportLimit(params.fileBuffer.length)) {
     return { outcome: "failed", failureStage: "precheck" };
   }
-  const beforeResult = await listEmployeeDocumentsChecked(params.employeeResourceId);
+  const beforeResult = await listEmployeeDocumentsChecked(params.employeeResourceId, params.correlation);
   if (!beforeResult.ok) {
     logDocumentReadFailure({ stage: "file_listing", route: EMPLOYEE_ROUTE, failure: beforeResult.failure, correlation: params.correlation });
     return { outcome: "failed", ...persistedListFailure(beforeResult.failure), failureStage: "file_listing" };

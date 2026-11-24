@@ -45,6 +45,26 @@ export function logDocumentWriteFailure(input: {
   });
 }
 
+/**
+ * A complete employee document list listed more rows than files (one row per file AND document group).
+ * Counts only: no identifier, file name or group name.
+ */
+export function logDocumentListFolded(input: {
+  route: string;
+  rows: number;
+  files: number;
+  multiGroupFiles: number;
+  correlation?: DocumentLogCorrelation;
+}): void {
+  emit("zvoove_document_list_folded", {
+    route: input.route,
+    rows: input.rows,
+    files: input.files,
+    multiGroupFiles: input.multiGroupFiles,
+    ...correlationFields(input.correlation),
+  });
+}
+
 /** A failed Zvoove READ during a document export (Kontakt lookup, file listing). Nothing was written. */
 export function logDocumentReadFailure(input: {
   stage: "contact_lookup" | "file_listing";
