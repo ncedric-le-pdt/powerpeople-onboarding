@@ -21,7 +21,12 @@ export type UploadEmployeeFileResponse = z.infer<typeof uploadEmployeeFileRespon
 // Only the identifier pair is modeled; every other field on
 // EmployeeDocumentsV5Response (fileName, billing period, document group,
 // etc.) is irrelevant to reconciliation and intentionally not read.
-const employeeDocumentEntrySchema = z.object({
+// Loose on purpose: only contactId/contactDbId are modelled, but every OTHER field of a row is kept (passed
+// through, never read by name) so that rows sharing a (contactId, contactDbId) pair can be compared in full by
+// the list reader: a repeated pair is merged only when all fields except the document-group fields are equal.
+// `documentGroupId` / `documentGroupDbId` / `documentGroupName` (nullable) say which group a row lists the file
+// under; the live list returns one row per file AND group (observed 2026-11-24: 9 rows, 8 distinct files).
+const employeeDocumentEntrySchema = z.looseObject({
   contactId: z.number().int().nullable().optional(),
   contactDbId: z.number().int().nullable().optional(),
 });

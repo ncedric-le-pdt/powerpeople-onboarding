@@ -13,7 +13,21 @@ export type ListIssue =
   | "metadata_inconsistent"
   | "count_mismatch"
   | "duplicate_records"
-  | "too_many_pages";
+  | "conflicting_duplicate"
+  | "too_many_pages"
+  | "uncomparable_records";
+
+/** The closed list-issue vocabulary, as persisted in applicant_zvoove_document_exports.failure_detail. */
+export const LIST_ISSUES: readonly ListIssue[] = [
+  "page_failed",
+  "invalid_page",
+  "metadata_inconsistent",
+  "count_mismatch",
+  "duplicate_records",
+  "conflicting_duplicate",
+  "too_many_pages",
+  "uncomparable_records",
+];
 
 export type ZvooveFailureFields = {
   errorCode: ZvooveErrorCode | "unknown";
@@ -65,6 +79,23 @@ export function failureFields(error: ZvooveError): ZvooveFailureFields {
   } catch {
     return { errorCode: "unknown" };
   }
+}
+
+/**
+ * What of a failed document-list read is kept in the export row: the closed error code, the HTTP status when
+ * there was one, and which list invariant broke (closed vocabulary). Never a message, body or identifier. An
+ * unreadable error ("unknown") is simply not recorded.
+ */
+export function persistedListFailure(failure: ZvooveFailureFields): {
+  errorCode?: ZvooveErrorCode;
+  errorHttpStatus?: number;
+  failureDetail?: ListIssue;
+} {
+  return {
+    ...(failure.errorCode !== "unknown" ? { errorCode: failure.errorCode } : {}),
+    ...(failure.httpStatus !== undefined ? { errorHttpStatus: failure.httpStatus } : {}),
+    ...(failure.listIssue !== undefined ? { failureDetail: failure.listIssue } : {}),
+  };
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

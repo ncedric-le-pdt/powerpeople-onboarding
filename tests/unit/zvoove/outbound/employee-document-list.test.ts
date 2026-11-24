@@ -8,13 +8,14 @@ import {
   EMPLOYEE_DOCUMENT_MAX_PAGES,
   EMPLOYEE_DOCUMENT_PAGE_SIZE,
   readAllEmployeeDocuments,
+  readEmployeeDocumentListing,
 } from "@/lib/zvoove/outbound/employee-document-list";
 
 const mockGet = vi.mocked(zvooveGet);
 const EMPLOYEE = "100006887";
 const SIZE = EMPLOYEE_DOCUMENT_PAGE_SIZE;
 
-type Rec = { contactId: number | null; contactDbId: number | null };
+type Rec = { contactId: number | null; contactDbId: number | null; [field: string]: unknown };
 const rec = (n: number): Rec => ({ contactId: n, contactDbId: 0 });
 const records = (count: number): Rec[] => Array.from({ length: count }, (_, i) => rec(i + 1));
 
@@ -206,5 +207,155 @@ describe("readAllEmployeeDocuments: fails closed, never partial", () => {
     const result = await readAllEmployeeDocuments(EMPLOYEE);
     expect(result.ok).toBe(false);
     expect("data" in result).toBe(false);
+  });
+});
+
+// --------------------------------------------------------------------------------------------------------------
+// Rows vs files. The live list returns one row per file AND document group (observed on a converted employee:
+// totalRecords 9, 9 rows, 8 distinct files; the two rows of the repeated pair differed only in documentGroupId and
+// documentGroupName). Paging is validated on raw rows; only afterwards are rows folded into files.
+// --------------------------------------------------------------------------------------------------------------
+describe("readEmployeeDocumentListing: document-group rows", () => {
+  const TENANT_DB = 1201125561;
+  /** A row shaped like the live response; `n` identifies the file, `group` the group membership. */
+  const row = (n: number, group: { id: number | null; name: string | null } = { id: null, name: null }, over: Record<string, unknown> = {}): Rec => ({
+    contactId: 1_900_000 + n,
+    contactDbId: TENANT_DB,
+    fileName: `file-${n}.pdf`,
+    employeeId: Number(EMPLOYEE),
+    createdAt: "2026-11-01T08:00:00Z",
+    billingMonth: null,
+    billingYear: null,
+    documentGroupId: group.id,
+    documentGroupDbId: group.id === null ? null : TENANT_DB,
+    documentGroupName: group.name,
+    ...over,
+  });
+  const failed = (issue: string, page: number) => ({
+    ok: false,
+    failure: expect.objectContaining({ errorCode: "invalid_response", listIssue: issue, listPage: page }),
+  });
+  const GROUP_A = { id: 11, name: "Group A" };
+  const GROUP_B = { id: 12, name: "Group B" };
+
+  /** Milli's observed shape: nine rows, eight distinct files; rows 0 and 1 are the same file in two groups. */
+  const NINE_ROWS: Rec[] = [row(1, GROUP_A), row(1, GROUP_B), row(2), row(3), row(4), row(5), row(6), row(7), row(8)];
+
+  test("the observed nine-row / eight-pair response is read as eight files; the repeated file keeps both groups", async () => {
+    serve(NINE_ROWS);
+    const result = await readEmployeeDocumentListing(EMPLOYEE);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.listing.rowCount).toBe(9);
+    expect(result.listing.files).toHaveLength(8);
+    expect(result.listing.identities).toHaveLength(8);
+    expect(result.listing.uncomparableRowCount).toBe(0);
+    expect(result.listing.files[0]).toMatchObject({ contactId: 1_900_001, contactDbId: TENANT_DB, rows: 2 });
+    expect(result.listing.files[0].groups).toEqual([
+      { id: 11, dbId: TENANT_DB, name: "Group A" },
+      { id: 12, dbId: TENANT_DB, name: "Group B" },
+    ]);
+    expect(result.listing.files.slice(1).every((f) => f.rows === 1)).toBe(true);
+    expect(requestedPages()).toEqual([0]);
+  });
+
+  test("the thin wrapper returns the same eight unique identities, in order of first appearance", async () => {
+    serve(NINE_ROWS);
+    const result = await readAllEmployeeDocuments(EMPLOYEE);
+    expect(result).toEqual({ ok: true, data: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ contactId: 1_900_000 + n, contactDbId: TENANT_DB })) });
+  });
+
+  test("a file with a group row and a no-group row keeps both memberships", async () => {
+    serve([row(1, GROUP_A), row(1), row(2)]);
+    const result = await readEmployeeDocumentListing(EMPLOYEE);
+    expect(result.ok && result.listing.files[0]).toMatchObject({ rows: 2 });
+    expect(result.ok && result.listing.files[0].groups).toHaveLength(2);
+  });
+
+  test("a file in three groups is one file with three memberships", async () => {
+    serve([row(1, GROUP_A), row(1, GROUP_B), row(1, { id: 13, name: "Group C" })]);
+    const result = await readEmployeeDocumentListing(EMPLOYEE);
+    expect(result.ok && result.listing.files).toHaveLength(1);
+    expect(result.ok && result.listing.files[0]).toMatchObject({ rows: 3 });
+  });
+
+  test("an absent group field and a null one are the same 'no group' (a no-group row differing only that way is still a duplicate)", async () => {
+    const withoutGroupFields = (r: Rec): Rec => {
+      const copy: Rec = { ...r };
+      delete copy.documentGroupId;
+      delete copy.documentGroupDbId;
+      delete copy.documentGroupName;
+      return copy;
+    };
+    serve([row(1, GROUP_A), withoutGroupFields(row(1))]); // absent == null: one group + one "no group": merged
+    const merged = await readEmployeeDocumentListing(EMPLOYEE);
+    expect(merged.ok && merged.listing.files).toHaveLength(1);
+
+    serve([withoutGroupFields(row(1)), row(1)]); // both "no group": the same row twice
+    expect(await readEmployeeDocumentListing(EMPLOYEE)).toEqual(failed("duplicate_records", 0));
+  });
+
+  test("rows of one file on both sides of a page boundary are merged across pages", async () => {
+    const all = [...Array.from({ length: 39 }, (_, i) => row(i + 1)), row(100, GROUP_A), row(100, GROUP_B)]; // rows 39 and 40 (page 0 | page 1)
+    serve(all);
+    const result = await readEmployeeDocumentListing(EMPLOYEE);
+    expect(result.ok && result.listing.rowCount).toBe(41);
+    expect(result.ok && result.listing.files).toHaveLength(40);
+    expect(requestedPages()).toEqual([0, 1]);
+  });
+
+  test.each([
+    ["the file name", { fileName: "other.pdf" }],
+    ["createdAt", { createdAt: "2026-11-02T08:00:00Z" }],
+    ["the billing period", { billingMonth: 3, billingYear: 2026 }],
+    ["a field the code does not model", { somethingNew: "x" }],
+    ["a non-group field being null on one row and absent on the other", { billingMonth: undefined }],
+  ])("a repeated pair that differs in %s is a conflicting duplicate, never merged", async (_name, over) => {
+    const second = row(1, GROUP_B, over);
+    if ("billingMonth" in over && over.billingMonth === undefined) delete (second as Record<string, unknown>).billingMonth;
+    serve([row(1, GROUP_A), second, row(2)]);
+    expect(await readEmployeeDocumentListing(EMPLOYEE)).toEqual(failed("conflicting_duplicate", 0));
+  });
+
+  test("a conflicting duplicate across pages is reported on the later page and returns no files", async () => {
+    const all = [...Array.from({ length: 40 }, (_, i) => row(i + 1)), row(5, GROUP_B, { fileName: "other.pdf" })];
+    serve(all);
+    const result = await readEmployeeDocumentListing(EMPLOYEE);
+    expect(result).toEqual(failed("conflicting_duplicate", 1));
+    expect("listing" in result).toBe(false);
+  });
+
+  test("the same row twice (same group) is a duplicate, even though a repeated pair with another group is not", async () => {
+    serve([row(1, GROUP_A), row(1, GROUP_A)]);
+    expect(await readEmployeeDocumentListing(EMPLOYEE)).toEqual(failed("duplicate_records", 0));
+    serve([row(1, GROUP_A), row(1, GROUP_B), row(1, GROUP_A)]);
+    expect(await readEmployeeDocumentListing(EMPLOYEE)).toEqual(failed("duplicate_records", 0));
+  });
+
+  test("raw-row paging validation is unchanged: totalRecords counts ROWS, so 9 rows announcing 8 records fail", async () => {
+    serve(NINE_ROWS, (page) => (page === 0 ? { meta: { totalRecords: 8 } } : undefined));
+    expect(await readEmployeeDocumentListing(EMPLOYEE)).toEqual(failed("count_mismatch", 0));
+    serve(NINE_ROWS, (page) => (page === 0 ? { data: NINE_ROWS.slice(0, 8) } : undefined)); // a short page, even though 8 files would be right
+    expect(await readEmployeeDocumentListing(EMPLOYEE)).toEqual(failed("count_mismatch", 0));
+  });
+
+  test("multi-page metadata checks still run on raw rows before any folding", async () => {
+    const all = [...Array.from({ length: 40 }, (_, i) => row(i + 1)), row(1, GROUP_B), row(2, GROUP_B)];
+    serve(all, (page) => (page === 1 ? { meta: { totalRecords: 43 } } : undefined));
+    expect(await readEmployeeDocumentListing(EMPLOYEE)).toEqual(failed("metadata_inconsistent", 1));
+  });
+
+  test("rows without a usable identity are counted as uncomparable and never matched", async () => {
+    serve([row(1), { ...row(2), contactId: null }, { ...row(3), contactDbId: null }]);
+    const result = await readEmployeeDocumentListing(EMPLOYEE);
+    expect(result.ok && result.listing.uncomparableRowCount).toBe(2);
+    expect(result.ok && result.listing.files).toHaveLength(1);
+    expect(result.ok && result.listing.rowCount).toBe(3);
+  });
+
+  test("the pair is the only identity used: files sharing a contactId but not the pair are separate files", async () => {
+    serve([row(1), { ...row(2), contactId: 1_900_001, contactDbId: TENANT_DB + 1 }]);
+    const result = await readEmployeeDocumentListing(EMPLOYEE);
+    expect(result.ok && result.listing.files).toHaveLength(2);
   });
 });

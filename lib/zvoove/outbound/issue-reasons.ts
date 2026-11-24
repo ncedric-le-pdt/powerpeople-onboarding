@@ -22,6 +22,11 @@ export function reasonForAdapterOutcome(adapterResult:
     // The zvoove connection or the Kontakt operator is not configured: the destination cannot be used.
     return { reason: "destination_not_configured", failureStage: adapterResult.failureStage };
   }
-  const rejected = adapterResult.errorHttpStatus !== undefined && DEFINITIVE_UPLOAD_REJECTIONS.has(adapterResult.errorHttpStatus);
+  // A 4xx on a READ (the document/Kontakt listing) is not an upload rejection; only a write stage can be one.
+  const rejected =
+    adapterResult.failureStage !== "file_listing" &&
+    adapterResult.failureStage !== "contact_lookup" &&
+    adapterResult.errorHttpStatus !== undefined &&
+    DEFINITIVE_UPLOAD_REJECTIONS.has(adapterResult.errorHttpStatus);
   return { reason: rejected ? "upload_rejected" : "upload_failed", failureStage: adapterResult.failureStage };
 }

@@ -102,7 +102,7 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
 
     const result = await exportDocumentToEmployee(FILE);
 
-    expect(result).toEqual({ outcome: "failed", failureStage: "file_listing" });
+    expect(result).toEqual({ outcome: "failed", errorCode: "server_error", errorHttpStatus: 500, failureDetail: "page_failed", failureStage: "file_listing" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
   });
 
@@ -183,18 +183,19 @@ describe("exportDocumentToEmployee — paged employee list (issue #151)", () => 
 
   test("the before-list failing on a later page fails the export BEFORE any upload (no blind upload on an incomplete list)", async () => {
     servePages({ list: many(47) }, (_call, page) => (page === 1 ? "fail" : undefined));
-    expect(await exportDocumentToEmployee(FILE)).toEqual({ outcome: "failed", failureStage: "file_listing" });
+    const result = await exportDocumentToEmployee(FILE);
+    expect(result).toMatchObject({ outcome: "failed", failureDetail: "page_failed", failureStage: "file_listing" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
   });
 
   test.each([
-    ["metadata that contradicts the data", (_c: number, page: number) => (page === 0 ? { meta: { totalRecords: 99, totalPages: 3 } } : undefined)],
-    ["a repeated record across pages", (_c: number, page: number) => (page === 1 ? { data: many(7, 5) } : undefined)],
-    ["a short first page", (_c: number, page: number) => (page === 0 ? { data: many(39) } : undefined)],
-    ["a wrong page echo", (_c: number, page: number) => (page === 1 ? { meta: { pageNumber: 0 } } : undefined)],
-  ])("an inconsistent before-list (%s) fails the export before any upload", async (_name, tweak) => {
+    ["metadata that contradicts the data", (_c: number, page: number) => (page === 0 ? { meta: { totalRecords: 99, totalPages: 3 } } : undefined), "metadata_inconsistent"],
+    ["a repeated record across pages", (_c: number, page: number) => (page === 1 ? { data: many(7, 5) } : undefined), "duplicate_records"],
+    ["a short first page", (_c: number, page: number) => (page === 0 ? { data: many(39) } : undefined), "count_mismatch"],
+    ["a wrong page echo", (_c: number, page: number) => (page === 1 ? { meta: { pageNumber: 0 } } : undefined), "metadata_inconsistent"],
+  ])("an inconsistent before-list (%s) fails the export before any upload, recording the list issue", async (_name, tweak, detail) => {
     servePages({ list: many(47) }, tweak);
-    expect(await exportDocumentToEmployee(FILE)).toEqual({ outcome: "failed", failureStage: "file_listing" });
+    expect(await exportDocumentToEmployee(FILE)).toEqual({ outcome: "failed", errorCode: "invalid_response", failureDetail: detail, failureStage: "file_listing" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
     expect(mockGetBinary).not.toHaveBeenCalled();
   });
@@ -315,5 +316,118 @@ describe("exportDocumentToEmployee — paged employee list (issue #151)", () => 
     expect(result.outcome).toBe("reconciliation_required"); // unresolved, never "success"
     expect(mockGetBinary).not.toHaveBeenCalled(); // nothing to verify: it has no identity to download
     expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+  });
+});
+
+// --------------------------------------------------------------------------------------------------------------
+// One row per file AND document group (observed on a converted employee: 9 rows, 8 files). Folding the rows into
+// files must never hide a new upload in a way that confirms or releases anything.
+// --------------------------------------------------------------------------------------------------------------
+describe("exportDocumentToEmployee — document-group rows and the before/after reconciliation", () => {
+  const TENANT_DB = 1201125561;
+  type Row = Record<string, unknown>;
+  const row = (n: number, group?: number): Row => ({
+    contactId: 1_900_000 + n,
+    contactDbId: TENANT_DB,
+    fileName: `f${n}.pdf`,
+    createdAt: "2026-11-01T08:00:00Z",
+    documentGroupId: group ?? null,
+    documentGroupName: group === undefined ? null : `group ${group}`,
+  });
+  const page = (rows: Row[]) => ({
+    success: true as const,
+    data: { metadata: { pageNumber: 0, pageSize: 40, totalPages: rows.length === 0 ? 0 : 1, totalRecords: rows.length }, data: rows },
+  });
+  /** Milli's observed shape: nine rows, eight files; rows 0 and 1 are the same file in two groups. */
+  const NINE: Row[] = [row(1, 11), row(1, 12), row(2), row(3), row(4), row(5), row(6), row(7), row(8)];
+  const NEW_ID = 1_900_099;
+
+  test("the nine-row list is accepted as a before-list, and an upload that lands under two groups is confirmed once its content matches", async () => {
+    mockGet.mockResolvedValueOnce(page(NINE)).mockResolvedValueOnce(page([...NINE, row(99, 11), row(99, 12)]));
+    mockPostMultipart.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+
+    const result = await exportDocumentToEmployee(FILE);
+
+    expect(result).toEqual({ outcome: "success", zvooveContactId: NEW_ID, zvooveContactDbId: TENANT_DB });
+    expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+    // Exactly one new file was downloaded and compared, never the two rows separately.
+    expect(mockGetBinary).toHaveBeenCalledTimes(1);
+  });
+
+  test("a new file under two groups whose content does NOT match is never a success", async () => {
+    mockGet.mockResolvedValueOnce(page(NINE)).mockResolvedValueOnce(page([...NINE, row(99, 11), row(99, 12)]));
+    mockPostMultipart.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("someone else's file") });
+
+    expect((await exportDocumentToEmployee(FILE)).outcome).toBe("reconciliation_required");
+  });
+
+  test("an upload that reuses an existing identity pair is not seen as new: reconciliation_required, never success, never a second upload", async () => {
+    mockGet.mockResolvedValue(page(NINE)); // before and every re-list: the same eight files
+    mockPostMultipart.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+
+    const result = await exportDocumentToEmployee(FILE);
+
+    expect(result).toMatchObject({ outcome: "reconciliation_required", failureStage: "file_upload" });
+    expect(mockPostMultipart).toHaveBeenCalledTimes(1);
+    expect(mockGetBinary).not.toHaveBeenCalled();
+  });
+
+  test("an existing file gaining a group row while the upload is uncertain adds no new file: reconciliation_required", async () => {
+    mockGet.mockResolvedValueOnce(page(NINE)).mockResolvedValue(page([...NINE, row(2, 13)]));
+    mockPostMultipart.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+
+    expect((await exportDocumentToEmployee(FILE)).outcome).toBe("reconciliation_required");
+    expect(mockGetBinary).not.toHaveBeenCalled();
+  });
+
+  test("a before-list with two different files sharing a pair fails before any upload and records the issue", async () => {
+    mockGet.mockResolvedValueOnce(page([row(1, 11), { ...row(1, 12), fileName: "different.pdf" }, row(2)]));
+
+    const result = await exportDocumentToEmployee(FILE);
+
+    expect(result).toEqual({ outcome: "failed", errorCode: "invalid_response", failureDetail: "conflicting_duplicate", failureStage: "file_listing" });
+    expect(mockPostMultipart).not.toHaveBeenCalled();
+  });
+
+  test("an uncertain upload whose re-list shows conflicting duplicates ends reconciliation_required", async () => {
+    mockGet.mockResolvedValueOnce(page(NINE)).mockResolvedValue(page([...NINE, row(99, 11), { ...row(99, 12), fileName: "x.pdf" }]));
+    mockPostMultipart.mockResolvedValue({ success: false, error: { code: "timeout" } });
+    mockGetBinary.mockResolvedValue({ success: true, data: FILE_BYTES });
+
+    expect((await exportDocumentToEmployee(FILE)).outcome).toBe("reconciliation_required");
+    expect(mockGetBinary).not.toHaveBeenCalled();
+  });
+
+  test("the unique-file identities are what the presence check compares: eight downloads for the nine-row list, none twice", async () => {
+    mockGet.mockResolvedValue(page(NINE));
+    mockGetBinary.mockResolvedValue({ success: true, data: Buffer.from("other") });
+
+    const result = await verifyRemoteDocumentPresence({
+      listFiles: (onFailure) => listEmployeeDocuments(EMPLOYEE_ID, onFailure),
+      expectedSha256: CHECKSUM,
+      expectedBytes: FILE_BYTES.length,
+    });
+
+    expect(result).toEqual({ outcome: "no_match", filesChecked: 8 });
+    const downloaded = mockGetBinary.mock.calls.map((call) => call[0]);
+    expect(new Set(downloaded).size).toBe(8);
+    expect(downloaded).toHaveLength(8);
+  });
+
+  test("a byte-identical file listed under two groups is found", async () => {
+    mockGet.mockResolvedValue(page(NINE));
+    mockGetBinary.mockImplementation(async (path: string) => ({ success: true as const, data: path.includes(`/${1_900_001}/`) ? FILE_BYTES : Buffer.from("other") }));
+
+    const result = await verifyRemoteDocumentPresence({
+      listFiles: (onFailure) => listEmployeeDocuments(EMPLOYEE_ID, onFailure),
+      expectedSha256: CHECKSUM,
+      expectedBytes: FILE_BYTES.length,
+    });
+
+    expect(result).toMatchObject({ outcome: "found", file: { contactId: 1_900_001, contactDbId: TENANT_DB }, matchingFiles: 1 });
   });
 });
