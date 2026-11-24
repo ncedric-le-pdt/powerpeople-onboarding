@@ -127,7 +127,7 @@ Lohn has the same three views at `/lohn/archive` (`view=retention`, `view=deleti
 `/lohn/archive/[applicantId]`, built from the shared components (`ArchiveListView`, the three tables with `readOnly`).
 
 - Data: `lohn_list_archived_applicants`, `lohn_get_archive_overview`, `lohn_get_archived_applicant_detail`
-  (migration `20261126090000_lohn_archive_views.sql`). They resolve the branch from `lohn_users` in the database and call
+  (migration `20261126100000_lohn_archive_views.sql`). They resolve the branch from `lohn_users` in the database and call
   the Office lifecycle functions; no table, stage, timer or flag changes. `internal_lohn_review_states` (Lohn work queues) is untouched.
 - Scope: all archived applicants of the Lohn user's branch, exported or not (same as Office).
 - Removed for Lohn: names of the Office staff in the review history (kind, time, note and the open issues stay), and IBAN,

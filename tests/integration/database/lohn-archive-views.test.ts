@@ -9,7 +9,7 @@ import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmai
 import { deleteTestLohnUser, ensureTestLohnUser, generateSyntheticLohnEmail } from "../../helpers/lohn-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 
-// Lohn Archiv (20261126090000_lohn_archive_views.sql): thin Lohn wrappers over the Office lifecycle functions.
+// Lohn Archiv (20261126100000_lohn_archive_views.sql): thin Lohn wrappers over the Office lifecycle functions.
 // Branch comes from lohn_users in the database; the data is the Office data; sensitive/staff-identifying fields are
 // removed; the Lohn work queues are untouched.
 
