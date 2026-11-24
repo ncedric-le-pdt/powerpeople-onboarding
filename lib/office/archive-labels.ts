@@ -51,6 +51,7 @@ const ISSUE_REASON_LABELS: Record<string, string> = {
   rejected_by_lohn: "von Lohn abgelehnt, Ersatz fehlt",
   review: "hochgeladen, Prüfung offen",
   answered_unresolved: "beantwortet, Office-Aktion offen",
+  awaiting_applicant: "wartet auf Antwort der Person",
 };
 
 /** One unresolved item as text: "<document> – <why>" or the answered information request. */

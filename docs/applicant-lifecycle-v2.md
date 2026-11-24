@@ -72,35 +72,50 @@ never taken from the request); Office find uses `GET /api/office/find` (Office s
 To add a table: a source in `find-sources.ts` (rows in display order, optionally `matchIds` when the table's search is
 richer than names), `data-record-id` on its rows, `HighlightedName` on the name and `FindScope` around the table.
 
-## Deployment (needs approval; nothing below has been run in production)
+## Deployment sequence (needs approval at each marked step; nothing below has been run in production)
 
-0. **Order: apply the migration first, then deploy the new build.** The previous build keeps working against the migrated
-   database (all changed RPC signatures only gained optional parameters, covered by tests); the new build needs the new
-   parameters.
-1. Apply the migration and deploy the app build. Effect on the first 03:30 timer run after that: `auto_archive_enabled`
-   is already `true`, so applicants previously blocked by open work are archived (this is the intended correction), with
-   `inactive_since` stored. Routing only evaluates.
-2. Read-only preview BEFORE step 1 can be run after the migration is applied on a copy, or in production after
-   step 1 as read-only SQL: `select public.internal_lifecycle_v2_preview();`
-3. Reconcile the already archived rows (manual, idempotent). Dry run first:
-   `select * from public.internal_reconcile_applicant_lifecycle(true);` then `(false)`.
-4. After review: `update public.applicant_lifecycle_settings set value='true' where key='lifecycle_routing_enabled';`
-5. Verify: counts per stage, `select job, mode, evaluated, routed, failed from applicant_lifecycle_job_runs order by started_at desc limit 10;`
-   and that Aktualisierung still lists the open issues of archived applicants.
+Why the order matters: the migration replaces `internal_applicants_due_for_auto_archive`, the function the ACTIVE archive
+timer (03:30 UTC) already calls. With `auto_archive_enabled = true` the next run after the migration would archive every
+applicant the corrected rule makes eligible. The migration therefore **refuses to run** while that setting is `true`
+(guard `lifecycle.ack_archive_rule_change`), so the safe order is enforced mechanically. The timer unit itself is never
+touched.
 
-Do not touch `retention_handoff_enabled` or `retention_deletion_enabled`.
+0. Pre-checks: PR merged and CI green; read-only preview (`docs/applicant-lifecycle-v2-preview.sql`) reviewed; choose a
+   window that does not overlap 03:30 UTC.
+1. **[approval]** `update public.applicant_lifecycle_settings set value='false', updated_at=now() where key='auto_archive_enabled';`
+   The timer keeps firing but only evaluates (records `evaluate` runs, archives nothing).
+2. **[approval]** Apply the migration. Immediately afterwards read the flags:
+   `select key,value from public.applicant_lifecycle_settings order by key;`
+   (`auto_archive_enabled`, `lifecycle_routing_enabled`, `retention_handoff_enabled`, `retention_deletion_enabled` all `false`).
+   Effects of the migration alone: Office-side events stop reactivating archived applicants; Aktualisierung also lists
+   archived applicants; new columns/functions exist; nothing is archived, moved or reconciled. The previous build keeps
+   working in this state (tested against the migrated schema).
+3. **[approval]** Deploy the new build and restart the service. Smoke test: Bewerber:innen, Aktualisierung (archived
+   applicants with open issues listed with their location), Archiv, Exportverlauf, Kommunikationsverlauf, Einladungen,
+   Lohn lists; find-in-table on each. Expected until routing is on: the Aufbewahrung and Löschprüfung boxes are empty
+   (the previous build derived them from the archive age; stages are only assigned by the routing job).
+4. Verify the timer path without acting: `sudo systemctl start powerpeople-applicant-archive.service`, then
+   `select job, mode, evaluated, archived, routed, failed from public.applicant_lifecycle_job_runs order by started_at desc limit 4;`
+   Expect `auto_archive evaluate` (the newly qualifying applicants counted, none archived) and `lifecycle_routing evaluate`.
+5. **[approval]** Reconciliation of the existing archive rows, dry run first:
+   `select * from public.internal_reconcile_applicant_lifecycle(true);` review, then `(false)`.
+   Idempotent: one `inactivity_credited` event per row, no archive row created or removed, stages untouched.
+6. **[approval]** Re-enable archiving: `update ... set value='true' where key='auto_archive_enabled';` The next run archives
+   the newly qualifying applicants (credited inactivity stored). They remain in Aktualisierung while an issue is open.
+7. **[approval]** Enable routing only after reviewing step 6: `update ... set value='true' where key='lifecycle_routing_enabled';`
+   Compare the box counts and `select lifecycle_stage, count(*) from public.applicant_archives group by 1;` with the preview.
+8. Never touch `retention_handoff_enabled` or `retention_deletion_enabled`.
 
-## Rollback
+## Recovery
 
-Application: redeploy the previous build; the extra columns are ignored by it, but the previous build's queue RPC call
-(`office_get_document_update_queue(branch)`) needs the old function, see below.
-Database (no data is lost; the new columns can stay):
-```sql
-update public.applicant_lifecycle_settings set value='false' where key='lifecycle_routing_enabled';
--- return routed applicants to the plain archive stage (history stays in applicant_archive_events)
-update public.applicant_archives set lifecycle_stage='archive', stage_changed_at=now() where lifecycle_stage<>'archive';
-```
-Restoring the old function bodies means re-running the `create or replace` statements of migrations
-`20261121090000`, `20261123090000` and `20261124090000` (note the changed signatures of
-`internal_archive_applicant`, `office_get_archive_states`, `office_get_document_update_queue`,
-`office_list_export_activity`, `office_list_document_reminder_history`). Prefer rolling forward.
+Prefer **rolling forward**: the new columns, events and functions are ignored by the previous build and dropping them
+would lose audit history. Safe levers, in order of impact:
+1. `lifecycle_routing_enabled = 'false'` stops stage moves; `auto_archive_enabled = 'false'` stops archiving.
+2. `docs/applicant-lifecycle-v2-rollback.sql` (tested, transactional): switches routing off, restores the Gate B eligibility
+   function and reactivation classification, and reports every routing move. It changes no stage, row or audit event unless
+   you set `lifecycle.rewind_since`; then it moves back **only** the rows whose first routing move of the current archive
+   period is at or after that time, with one `rollback` audit event each. There is deliberately no blanket reset of
+   Aufbewahrung / Löschprüfung rows: those applicants may have been legitimately placed (hold, open issue) and moving them
+   back would change what Office sees; rewind only the window you can account for.
+3. Redeploy the previous build (works against the migrated schema).
+Archive rows created by auto-archiving after the migration stay archived (restore them explicitly in Office if needed).

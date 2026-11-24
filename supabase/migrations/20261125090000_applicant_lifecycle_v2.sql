@@ -41,6 +41,26 @@
 --   no longer drives any lifecycle decision.
 
 -- =======================================================================
+-- 0) Deployment guard
+-- =======================================================================
+-- This migration replaces internal_applicants_due_for_auto_archive, the function the ACTIVE archive timer uses. With
+-- auto_archive_enabled = 'true' the next timer run would archive every applicant the corrected rule makes eligible
+-- (open Office work no longer blocks), possibly before the application, the preview and the reconciliation were
+-- checked. So the migration refuses to run while the timer can archive, unless the operator acknowledges it:
+--   either   update public.applicant_lifecycle_settings set value = 'false' where key = 'auto_archive_enabled';
+--   or       set the session variable  lifecycle.ack_archive_rule_change = 'yes'  for the migration session.
+-- A fresh database (CI, local reset) has the setting 'false' and is not affected.
+do $guard$
+begin
+  if coalesce((select s.value from public.applicant_lifecycle_settings s where s.key = 'auto_archive_enabled'), 'false') = 'true'
+     and coalesce(current_setting('lifecycle.ack_archive_rule_change', true), '') <> 'yes' then
+    raise exception 'applicant lifecycle v2: auto_archive_enabled is true. Set it to false before applying this migration (or acknowledge with lifecycle.ack_archive_rule_change = yes). See docs/applicant-lifecycle-v2.md.'
+      using errcode = 'P0001';
+  end if;
+end
+$guard$;
+
+-- =======================================================================
 -- 1) Settings, schema
 -- =======================================================================
 insert into public.applicant_lifecycle_settings (key, value) values
@@ -437,6 +457,55 @@ as $$
 $$;
 
 revoke all on function public.internal_applicant_has_open_office_work(uuid, boolean) from public, anon, authenticated, service_role;
+
+-- Open issues now include requests still awaiting the applicant (same function, same signature).
+create or replace function public.internal_office_open_issues(
+  p_applicant_ids uuid[],
+  p_include_archived boolean default true
+)
+returns table (
+  applicant_id uuid,
+  source text,
+  document_type text,
+  state text,
+  reason text,
+  since timestamptz,
+  request_id uuid
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select i.applicant_id, 'document'::text, i.document_type, i.state, i.reason, i.since, null::uuid
+  from (select b from unnest(enum_range(null::public.branch_enum)) b) br
+  cross join lateral public.internal_office_document_issue_rows(
+    br.b, coalesce(p_applicant_ids, '{}'::uuid[]), p_include_archived) i
+  union all
+  select r.applicant_id, 'information_request'::text, null::text, 'answered'::text, 'answered_unresolved'::text,
+         r.answered_at, r.id
+  from public.applicant_information_requests r
+  join public.applicants a on a.id = r.applicant_id
+  where r.applicant_id = any(coalesce(p_applicant_ids, '{}'::uuid[]))
+    and r.answered_at is not null
+    and r.resolved_at is null
+    and a.status = 'submitted'
+    and not exists (select 1 from public.applicant_operational_outcomes oo where oo.applicant_id = a.id)
+    and (p_include_archived or not exists (select 1 from public.applicant_archives ar where ar.applicant_id = a.id))
+  union all
+  -- an information request still waiting for the applicant's answer is open work too (it also keeps an applicant in
+  -- Aufbewahrung), so Archiv / Aufbewahrung rows show it; it is not an Aktualisierung entry (nothing for Office to do yet)
+  select r.applicant_id, 'information_request'::text, null::text, 'awaiting'::text, 'awaiting_applicant'::text,
+         r.created_at, r.id
+  from public.applicant_information_requests r
+  join public.applicants a on a.id = r.applicant_id
+  where r.applicant_id = any(coalesce(p_applicant_ids, '{}'::uuid[]))
+    and r.answered_at is null
+    and r.resolved_at is null
+    and a.status = 'submitted'
+    and not exists (select 1 from public.applicant_operational_outcomes oo where oo.applicant_id = a.id)
+    and (p_include_archived or not exists (select 1 from public.applicant_archives ar where ar.applicant_id = a.id));
+$$;
 
 -- =======================================================================
 -- 5) Destination and routing (Archiv -> Aufbewahrung | Löschprüfung)
