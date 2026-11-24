@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { DashboardNewSection } from "@/components/office/dashboard-new-section";
 import type { OfficeApplicantListItem } from "@/lib/office/applicants-list-service";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
+vi.mock("@/app/office/(dashboard)/applicants/actions", () => ({ setOperationalOutcomeAction: vi.fn() }));
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 

@@ -3,6 +3,11 @@ import { describe, expect, test, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/lohn",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
 vi.mock("@/lib/lohn/session", () => ({ resolveLohnUser: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({}) }));
 vi.mock("@/lib/office/document-review-service", () => ({ deliverRejectionNotification: vi.fn() }));

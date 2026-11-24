@@ -10,6 +10,7 @@ import {
   type RawApplicantListSearchParams,
 } from "@/lib/office/applicant-list-params";
 import { listOfficeApplicants } from "@/lib/office/applicants-list-service";
+import { FindScope } from "@/components/office/find-in-table";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -83,6 +84,22 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
 
       <ApplicantFilters current={params} />
 
+      <FindScope
+        source="applicants"
+        basePath="/office/applicants"
+        page={params.page}
+        params={{
+          ...(params.search ? { search: params.search } : {}),
+          ...(params.status ? { status: params.status } : {}),
+          ...(params.currentStatus ? { currentStatus: params.currentStatus } : {}),
+          ...(params.workflowStatus ? { workflowStatus: params.workflowStatus.join(",") } : {}),
+          ...(params.sortBy !== "last_activity" ? { sort: params.sortBy } : {}),
+          ...(params.sortDir !== "desc" ? { dir: params.sortDir } : {}),
+          ...(params.view === "history" ? { ansicht: "verlauf" } : {}),
+        }}
+        placeholder="In der Liste finden (Name, E-Mail, Personalnummer)"
+      >
+
       {result.items.length === 0 ? (
         <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
           {hasActiveFilters ? (
@@ -108,6 +125,7 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
           <ApplicantPagination current={params} totalCount={result.totalCount} pageSize={result.pageSize} />
         </>
       )}
+      </FindScope>
     </div>
   );
 }

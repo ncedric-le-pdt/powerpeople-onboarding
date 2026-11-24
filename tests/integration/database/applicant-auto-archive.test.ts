@@ -41,6 +41,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     await dbPool.end();
   });
 
+  // Export completed 2098-11-18T22:30Z -> eligible exactly 5 x 24h later.
+  const EXPORT = "2098-11-18T22:30:00Z";
+  const BEFORE_BOUNDARY = "2098-11-23T22:29:59Z";
+  const AT_BOUNDARY = "2098-11-23T22:30:00Z";
+
   async function setEnabled(enabled: boolean) {
     await dbPool.query("update public.applicant_lifecycle_settings set value = $1 where key = 'auto_archive_enabled'", [enabled ? "true" : "false"]);
   }
@@ -49,9 +54,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     const { applicantId } = await createSyntheticApplicant(client);
     applicantIds.push(applicantId);
     expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" }));
-    await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() where id = $1", [applicantId]);
-    // These tests are about export and inactivity timing. Unresolved document work blocks automatic archiving
-    // (20261124090000), so the fixture has none: every requirement is waived (Nicht erforderlich).
+    // The inactivity clock starts at the last QUALIFYING activity (here: the submission). The fixtures submit at the
+    // moment of their export, so the 5 days run from that instant. Exports themselves are not activity.
+    await dbPool.query("update public.applicants set status = 'submitted', submitted_at = $2 where id = $1", [applicantId, EXPORT]);
+    // Unresolved document work does not block automatic archiving; the fixture has none only to keep it simple.
     await dbPool.query(
       `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id)
        select r.id, r.applicant_id from public.applicant_document_requirements r where r.applicant_id = $1
@@ -96,10 +102,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
   const isArchived = async (id: string) =>
     ((await dbPool.query("select 1 from public.applicant_archives where applicant_id = $1", [id])).rowCount ?? 0) > 0;
 
-  // Export completed 2098-11-18T22:30Z -> eligible exactly 5 x 24h later.
-  const EXPORT = "2098-11-18T22:30:00Z";
-  const BEFORE_BOUNDARY = "2098-11-23T22:29:59Z";
-  const AT_BOUNDARY = "2098-11-23T22:30:00Z";
 
   test("is disabled by default: it only evaluates, archives nothing and records the run", async () => {
     const setting = await dbPool.query("select value from public.applicant_lifecycle_settings where key = 'auto_archive_enabled'");
@@ -148,14 +150,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     expect((await dbPool.query("select 1 from public.applicant_archive_events where applicant_id = $1", [id])).rowCount).toBe(1);
   });
 
-  test("uses the LATEST successful export: a later already_current moves the due date", async () => {
+  test("a later export (already_current) does not restart the clock: exports are not applicant activity", async () => {
     await setEnabled(true);
     const id = await applicant();
     await attempt(id, "success", EXPORT);
-    await attempt(id, "already_current", "2098-11-23T10:00:00Z"); // due 2098-11-28T10:00Z
-    await run("2098-11-28T09:00:00Z");
+    await attempt(id, "already_current", "2098-11-23T10:00:00Z"); // a re-export five days after submission
+    await run(BEFORE_BOUNDARY);
     expect(await isArchived(id)).toBe(false);
-    await run("2098-11-28T11:00:00Z");
+    await run(AT_BOUNDARY);
     expect(await isArchived(id)).toBe(true);
   });
 
@@ -193,11 +195,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     expect(blocked.skipped_in_flight).toBe(1);
     expect(blocked.archived).toBe(0);
 
-    // a later success resolves the uncertainty; the clock restarts from that export
+    // a later success resolves the uncertainty; the clock is NOT restarted by it (exports are not activity)
     await attempt(id, "success", "2098-11-24T10:00:00Z");
-    await run("2098-11-29T09:59:59Z");
-    expect(await isArchived(id)).toBe(false);
-    await run("2098-11-29T10:00:00Z");
+    await run("2098-11-24T10:00:00Z");
     expect(await isArchived(id)).toBe(true);
   });
 
@@ -289,6 +289,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
         [id, status, scope, resolved],
       );
     }
+    // Real-clock tests: the applicant submitted `daysAgo` days ago (the qualifying activity that starts the clock).
+    const submittedAgo = (id: string, daysAgo: number) =>
+      dbPool.query("update public.applicants set submitted_at = now() - ($2::numeric * interval '1 day') where id = $1", [id, daysAgo]);
     const changeData = (id: string) =>
       dbPool.query("update public.applicant_profiles set first_name = first_name || 'x' where applicant_id = $1", [id]);
     const currency = async (id: string) =>
@@ -301,6 +304,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     test("success followed by a redundant failed retry, data unchanged: still allowed", async () => {
       await setEnabled(true);
       const id = await applicant();
+      await submittedAgo(id, 0);
       await exportNow(id, "success");
       await exportNow(id, "failed");
       expect(await currency(id)).toBe("current");
@@ -352,9 +356,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
       expect(await autoRpc(id)).toBe("export_in_flight");
     });
 
-    test("a newer export that succeeds restarts the clock: the old success never makes the applicant immediately due", async () => {
+    test("a newer export that succeeds does not restart the clock; it only has to be current and resolved", async () => {
       await setEnabled(true);
       const id = await applicant();
+      await submittedAgo(id, 31);
       await backdateData(id, plus(-31));
       await attempt(id, "success", plus(-30)); // old, long overdue on its own
       await changeData(id); // data changed after it
@@ -363,11 +368,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
 
       await exportNow(id, "success"); // newer export completes and is verified (resolved)
       expect(await currency(id)).toBe("current");
-      expect(await dueNow(id, 4.9)).toBe(false);
-      expect((await run(plus(4.9))).archived).toBe(0);
-      expect(await isArchived(id)).toBe(false);
-      expect(await dueNow(id, 5.1)).toBe(true);
-      expect((await run(plus(5.1))).archived).toBe(1);
+      expect(await dueNow(id, 0.1)).toBe(true); // 31 quiet days: the export is no activity
+      expect((await run(plus(0.1))).archived).toBe(1);
     });
 
     test("manual reconciliation counts as Office activity, so resolving an old partial export restarts the clock", async () => {
@@ -430,6 +432,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     test("an export completing concurrently with the archive run: the run skips, then the new export decides", async () => {
       await setEnabled(true);
       const id = await applicant();
+      await submittedAgo(id, 31);
       await backdateData(id, plus(-31));
       await attempt(id, "success", plus(-30));
       await changeData(id); // stale: the old export does not cover this change
@@ -452,8 +455,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
       } finally {
         exporter.release();
       }
-      expect((await run(plus(4), 100, [id])).archived).toBe(0);
-      expect((await run(plus(6), 100, [id])).archived).toBe(1);
+      expect((await run(plus(4), 100, [id])).archived).toBe(1); // the new export is current; 31 quiet days
     });
 
     test("the direct archive RPC enforces the rule for the automatic source only; a manual archive stays an explicit Office decision", async () => {
@@ -477,6 +479,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     await setEnabled(true);
     const id = await applicant();
     await backdateData(id, "1999-12-31T10:00:00Z");
+    await dbPool.query("update public.applicants set submitted_at = '1999-12-31T10:00:00Z' where id = $1", [id]);
     await attempt(id, "success", "2000-01-01T10:00:00Z"); // long overdue
     await run("2000-02-01T10:00:00Z");
     expect(await isArchived(id)).toBe(true);
@@ -505,10 +508,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     await setEnabled(true);
     const ids = [await applicant(), await applicant(), await applicant()];
     for (const id of ids) await attempt(id, "success", "2097-01-01T10:00:00Z");
-    const first = await run("2097-06-01T10:00:00Z", 2);
+    const first = await run("2099-06-01T10:00:00Z", 2);
     expect(first.evaluated).toBeLessThanOrEqual(2);
     expect(first.archived).toBeLessThanOrEqual(2);
-    for (let n = 0; n < 6; n += 1) await run("2097-06-01T10:00:00Z", 2);
+    for (let n = 0; n < 6; n += 1) await run("2099-06-01T10:00:00Z", 2);
     for (const id of ids) expect(await isArchived(id)).toBe(true);
   });
 

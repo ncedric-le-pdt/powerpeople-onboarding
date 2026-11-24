@@ -6,6 +6,7 @@ import { InvitationPagination } from "@/components/office/invitation-pagination"
 import { InvitationTable } from "@/components/office/invitation-table";
 import { listOfficeInvitations } from "@/lib/office/invitations-service";
 import { parseOfficeInvitationListParams } from "@/lib/office/invitation-list-params";
+import { FindScope } from "@/components/office/find-in-table";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -48,6 +49,17 @@ export default async function OfficeInvitationsPage({ searchParams }: OfficeInvi
 
       <InvitationFilters key={`${params.search ?? ""}|${params.category ?? ""}|${params.view}`} current={params} />
 
+      <FindScope
+        source="invitations"
+        basePath="/office/invitations"
+        page={params.page}
+        params={{
+          ...(params.search ? { q: params.search } : {}),
+          ...(params.category ? { category: params.category } : {}),
+          ...(params.view !== "active" ? { view: params.view } : {}),
+        }}
+        placeholder="In der Liste finden (Name, E-Mail, Personalnr. oder zvoove-ID)"
+      >
       {result.totalCount === 0 ? (
         <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
           <h2 className="text-base font-semibold text-brand-charcoal">
@@ -65,6 +77,7 @@ export default async function OfficeInvitationsPage({ searchParams }: OfficeInvi
           <InvitationPagination current={params} totalCount={result.totalCount} pageSize={result.pageSize} />
         </>
       )}
+      </FindScope>
     </div>
     </InvitationNoticeProvider>
   );

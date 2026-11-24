@@ -168,6 +168,8 @@ export type OfficeDocumentUpdateItem = {
   manualWorkflowStatus: Extract<OfficeWorkflowStatus, "missing_info_requested" | "supplied"> | null;
   /** Applicant answers to Office information requests that Office has not resolved yet, newest first. */
   informationResponses: OfficeInformationResponseUpdate[];
+  /** Lifecycle location of the applicant: null = active (Bewerber:innen), otherwise archive | retention | deletion_review. */
+  lifecycleStage: "archive" | "retention" | "deletion_review" | null;
 };
 
 export type OfficeInformationResponseUpdate = {
@@ -193,6 +195,7 @@ type DocumentUpdateQueueRpcRow = {
   workflow_status: "missing_info_requested" | "supplied" | null;
   information_responses: { request_id: string; answered_at: string }[] | null;
   exported: boolean | null;
+  lifecycle_stage: "archive" | "retention" | "deletion_review" | null;
 };
 
 /**
@@ -204,10 +207,11 @@ type DocumentUpdateQueueRpcRow = {
  * workflow status. Throws a generic Error on any failure, like
  * getOfficeDashboardSummary — a broken queue must not look empty.
  */
-export async function getOfficeDocumentUpdateQueue(officeBranch: Branch): Promise<OfficeDocumentUpdateItem[]> {
+export async function getOfficeDocumentUpdateQueue(officeBranch: Branch, search: string | null = null): Promise<OfficeDocumentUpdateItem[]> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("office_get_document_update_queue", {
     p_office_branch: officeBranch,
+    p_search: search,
   });
 
   if (error) {
@@ -223,6 +227,7 @@ export async function getOfficeDocumentUpdateQueue(officeBranch: Branch): Promis
     notificationFailed: row.notification_failed,
     lastActivityAt: row.last_activity_at,
     exported: row.exported === true,
+    lifecycleStage: row.lifecycle_stage ?? null,
     manualWorkflowStatus: row.workflow_status,
     informationResponses: (row.information_responses ?? []).map((r) => ({
       requestId: r.request_id,

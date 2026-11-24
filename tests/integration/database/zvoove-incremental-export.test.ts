@@ -529,7 +529,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove incremental export — scop
       for (const signature of [
         "public.zvoove_export_finalize_attempt(uuid, text, text, text[], text, text)",
         "public.office_transition_applicant_workflow(uuid, text, uuid, text, public.branch_enum)",
-        "public.office_list_export_activity(integer, integer, public.branch_enum)",
+        "public.office_list_export_activity(integer, integer, public.branch_enum, text)",
         "public.office_get_zvoove_export_attempt(uuid, public.branch_enum)",
       ]) {
         for (const role of ["anon", "authenticated"]) {

@@ -29,15 +29,36 @@ describe("applicant archive cron route", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
-  test("runs the bounded job and answers counts only", async () => {
-    rpc.mockResolvedValue({
-      data: [{ run_id: "r", mode: "evaluate", evaluated: 3, archived: 0, skipped_in_flight: 1, skipped_other: 0, failed: 0 }],
-      error: null,
-    });
+  test("runs the bounded job, then the routing step, and answers counts only", async () => {
+    rpc.mockImplementation(async (name: string) =>
+      name === "internal_run_applicant_lifecycle_routing"
+        ? { data: [{ run_id: "r2", mode: "evaluate", evaluated: 2, routed: 0, skipped_in_flight: 0, skipped_other: 0, failed: 0 }], error: null }
+        : { data: [{ run_id: "r", mode: "evaluate", evaluated: 3, archived: 0, skipped_in_flight: 1, skipped_other: 0, failed: 0 }], error: null },
+    );
     const response = await POST(req("Bearer s3cret-value"));
     expect(response.status).toBe(200);
     expect(rpc).toHaveBeenCalledWith("internal_run_applicant_auto_archive", { p_batch_size: 100 });
-    expect(await response.json()).toEqual({ mode: "evaluate", evaluated: 3, archived: 0, skippedInFlight: 1, skippedOther: 0, failed: 0 });
+    expect(rpc).toHaveBeenCalledWith("internal_run_applicant_lifecycle_routing", { p_batch_size: 100 });
+    expect(await response.json()).toEqual({
+      routing: { mode: "evaluate", evaluated: 2, routed: 0, skippedInFlight: 0, skippedOther: 0, failed: 0 },
+      mode: "evaluate",
+      evaluated: 3,
+      archived: 0,
+      skippedInFlight: 1,
+      skippedOther: 0,
+      failed: 0,
+    });
+  });
+
+  test("a failing routing step never hides the archive result", async () => {
+    rpc.mockImplementation(async (name: string) =>
+      name === "internal_run_applicant_lifecycle_routing"
+        ? { data: null, error: { code: "XX000" } }
+        : { data: [{ run_id: "r", mode: "archive", evaluated: 1, archived: 1, skipped_in_flight: 0, skipped_other: 0, failed: 0 }], error: null },
+    );
+    const response = await POST(req("Bearer s3cret-value"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ routing: null, archived: 1 });
   });
 
   test("500 with a generic message when the database call fails", async () => {

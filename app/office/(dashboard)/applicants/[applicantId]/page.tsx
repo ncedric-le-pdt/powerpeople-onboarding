@@ -27,7 +27,7 @@ import { ApplicantSocialInsuranceSection } from "@/components/office/applicant-s
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
 import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
 import { ArchiveApplicantButton } from "@/components/office/archive-applicant-button";
-import { describeArchiveSource } from "@/lib/office/archive-labels";
+import { describeArchiveSource, describeLifecycleStage } from "@/lib/office/archive-labels";
 import { OperationalOutcomeControls } from "@/components/office/operational-outcome-controls";
 import { NotAttendedButton } from "@/components/office/not-attended-button";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
@@ -209,7 +209,8 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
         {detail.archivedAt && (
           <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-border bg-brand-bg-secondary px-4 py-3 text-sm text-brand-charcoal">
             <span>
-              Archiviert seit {formatGermanDateTime(detail.archivedAt)} ({describeArchiveSource(detail.archiveSource ?? null, detail.archiveReason ?? null)}). Alle Daten sind unverändert; es werden keine automatischen Nachrichten oder Exporte ausgelöst.
+              <strong data-testid="lifecycle-location">{describeLifecycleStage(detail.lifecycleStage)}</strong>
+              {" · "}Archiviert seit {formatGermanDateTime(detail.archivedAt)} ({describeArchiveSource(detail.archiveSource ?? null, detail.archiveReason ?? null)}). Alle Daten sind unverändert; es werden keine automatischen Nachrichten oder Exporte ausgelöst.
             </span>
             <RestoreApplicantButton
               variant="detail"

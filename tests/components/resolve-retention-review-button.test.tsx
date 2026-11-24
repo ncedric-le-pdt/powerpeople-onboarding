@@ -30,7 +30,7 @@ describe("ResolveRetentionReviewButton", () => {
   test("states that the person stays in Archiv and that this is no release for deletion", async () => {
     const user = userEvent.setup();
     await open(user);
-    expect(screen.getByText(/bleibt im Archiv/)).toBeInTheDocument();
+    expect(screen.getByText(/bleibt in der Aufbewahrung/)).toBeInTheDocument();
     expect(screen.getByText(/keine Freigabe zur Löschung/)).toBeInTheDocument();
   });
 

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { DocumentUpdatesList } from "@/components/office/document-updates-list";
+import { FindScope } from "@/components/office/find-in-table";
 import { ExportHistoryPagination } from "@/components/office/export-history-pagination";
 import { getOfficeDocumentUpdateQueue } from "@/lib/office/dashboard-service";
 import { parseExportHistoryPage } from "@/lib/office/export-history-service";
@@ -42,16 +43,18 @@ export default async function OfficeUpdatesPage({ searchParams }: OfficeUpdatesP
       <div>
         <h1 className="text-xl font-semibold text-brand-charcoal">Aktualisierung</h1>
         <p className="mt-1 text-sm text-brand-muted">
-          Bewerber:innen mit Dokumenten in Nachreichung, zur Prüfung nachgereichten Dokumenten oder Antworten auf Informationsanfragen.
+          Bewerber:innen mit Dokumenten in Nachreichung, zur Prüfung nachgereichten Dokumenten oder Antworten auf Informationsanfragen. Auch archivierte Personen erscheinen hier, solange etwas offen ist.
         </p>
       </div>
 
-      <div className="flex flex-col">
-        <DocumentUpdatesList items={items} page={page} />
-        {queue.length > 0 ? (
-          <ExportHistoryPagination page={page} totalCount={queue.length} pageSize={PAGE_SIZE} basePath="/office/updates" />
-        ) : null}
-      </div>
+      <FindScope source="updates" basePath="/office/updates" page={page} placeholder="Name der Person suchen">
+        <div className="flex flex-col">
+          <DocumentUpdatesList items={items} page={page} />
+          {queue.length > 0 ? (
+            <ExportHistoryPagination page={page} totalCount={queue.length} pageSize={PAGE_SIZE} basePath="/office/updates" />
+          ) : null}
+        </div>
+      </FindScope>
     </div>
   );
 }

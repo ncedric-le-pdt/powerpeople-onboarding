@@ -157,6 +157,7 @@ describe("listOfficeDocumentReminderHistory", () => {
       p_page: 1,
       p_page_size: 25,
       p_office_branch: "Mannheim",
+      p_search: null,
     });
   });
 
@@ -169,6 +170,7 @@ describe("listOfficeDocumentReminderHistory", () => {
       p_page: 1,
       p_page_size: 25,
       p_office_branch: "Mannheim",
+      p_search: null,
     });
   });
 

@@ -49,10 +49,12 @@ test.describe("Office archive", () => {
     }
     await expect(page.getByRole("heading", { name: "Archiv", exact: true })).toBeVisible();
 
-    await page.getByLabel("Suche").fill(marker);
-    await page.getByRole("button", { name: "Suchen" }).click();
+    // find-in-table: the Archiv keeps its rows; the first hit is selected, marked and in view
+    await page.getByTestId("find-input").fill(marker);
+    await expect(page.getByTestId("find-counter")).toHaveText("1 / 1");
     const row = page.getByRole("row", { name: new RegExp(`${marker}Anna Archiviert`) });
     await expect(row).toBeVisible();
+    await expect(row).toHaveAttribute("data-find-active", "true");
     await expect(page.getByText(`${marker}Zoe Aktiv`)).toHaveCount(0);
     await expect(row).toContainText("Nicht exportiert");
     await expect(row).toContainText("Mannheim");

@@ -6,7 +6,11 @@ import type { ReactElement } from "react";
 const { listMock, resolveMock } = vi.hoisted(() => ({ listMock: vi.fn(), resolveMock: vi.fn() }));
 vi.mock("@/lib/office/invitations-service", () => ({ listOfficeInvitations: listMock }));
 vi.mock("@/lib/office/session", () => ({ resolveOfficeBranch: resolveMock }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/office/invitations",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
 vi.mock("@/components/office/invitation-table", () => ({
   InvitationTable: ({ items }: { items: unknown[] }) => <div data-testid="table">{items.length} Zeilen</div>,
 }));

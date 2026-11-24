@@ -30,6 +30,7 @@ const ITEM: OfficeDocumentUpdateItem = {
   exported: false,
   manualWorkflowStatus: null,
   informationResponses: [],
+  lifecycleStage: null,
   documents: [
     { requirementId: "req-work", documentType: "work_permit", state: "submitted", reason: "review", notificationFailed: false, since: "2026-10-01T10:00:00Z" },
     { requirementId: "req-school", documentType: "school_certificate", state: "waiting", reason: "rejected_by_lohn", notificationFailed: true, since: "2026-09-30T10:00:00Z" },

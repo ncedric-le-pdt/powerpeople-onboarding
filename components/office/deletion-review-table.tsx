@@ -6,6 +6,7 @@ import { RestoreApplicantButton } from "@/components/office/restore-applicant-bu
 import { ReviewHistory } from "@/components/office/archive-issue-cells";
 import { BulkActionBar, type BulkAction } from "@/components/office/bulk-action-bar";
 import { useRowSelection } from "@/components/office/use-row-selection";
+import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeHandoffStatus } from "@/lib/office/archive-labels";
@@ -67,7 +68,7 @@ export function DeletionReviewTable({ items }: { items: ArchivedApplicantItem[] 
           {items.map((item) => {
             const name = formatApplicantName(item.firstName, item.lastName);
             return (
-              <tr key={item.applicantId} aria-selected={selection.isSelected(item.applicantId)} className={selection.isSelected(item.applicantId) ? "bg-brand-pink/5" : undefined}>
+              <tr key={item.applicantId} data-record-id={item.applicantId} aria-selected={selection.isSelected(item.applicantId)} className={selection.isSelected(item.applicantId) ? "bg-brand-pink/5" : undefined}>
                 <td className="w-10 px-4 py-3">
                   <input
                     type="checkbox"
@@ -80,7 +81,7 @@ export function DeletionReviewTable({ items }: { items: ArchivedApplicantItem[] 
                 </td>
                 <td className="px-4 py-3 font-medium text-brand-charcoal">
                   <Link href={`/office/applicants/${item.applicantId}?from=archive`} className="hover:underline focus-visible:underline">
-                    {name}
+                    <HighlightedName text={name} />
                   </Link>
                   <span className="block text-xs font-normal text-brand-muted">{item.personalnummer ?? "–"}</span>
                 </td>

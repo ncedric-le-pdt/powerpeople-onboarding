@@ -1,5 +1,19 @@
 /** Client-safe labels for the archive lifecycle (no server-only imports). */
 
+const STAGE_LABELS: Record<string, string> = { archive: "Archiv", retention: "Aufbewahrung", deletion_review: "Löschprüfung" };
+
+/** Name of the canonical lifecycle location (Archiv, Aufbewahrung, Löschprüfung). */
+export function describeLifecycleStage(stage: string | null | undefined): string {
+  return stage ? (STAGE_LABELS[stage] ?? "Archiv") : "Bewerber:innen";
+}
+
+/** Archive time left, e.g. "noch 15 Tage im Archiv"; past the archive period nothing is counted. */
+export function describeRemainingArchive(stage: string, remainingDays: number): string | null {
+  if (stage !== "archive") return null;
+  const whole = Math.ceil(remainingDays);
+  return whole === 1 ? "noch 1 Tag im Archiv" : `noch ${whole} Tage im Archiv`;
+}
+
 const RETENTION_LABELS: Record<string, string> = {
   archived_waiting: "Archiviert – Aufbewahrungsprüfung nach 30 Tagen",
   due: "Aufbewahrungsprüfung fällig",
@@ -37,6 +51,7 @@ const ISSUE_REASON_LABELS: Record<string, string> = {
   rejected_by_lohn: "von Lohn abgelehnt, Ersatz fehlt",
   review: "hochgeladen, Prüfung offen",
   answered_unresolved: "beantwortet, Office-Aktion offen",
+  awaiting_applicant: "wartet auf Antwort der Person",
 };
 
 /** One unresolved item as text: "<document> – <why>" or the answered information request. */

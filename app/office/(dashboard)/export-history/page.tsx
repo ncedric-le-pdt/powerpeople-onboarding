@@ -3,6 +3,7 @@ import { Card } from "@/components/ui/card";
 import { ExportHistoryTable } from "@/components/office/export-history-table";
 import { ExportHistoryPagination } from "@/components/office/export-history-pagination";
 import { listOfficeExportActivity, parseExportHistoryPage } from "@/lib/office/export-history-service";
+import { FindScope } from "@/components/office/find-in-table";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -51,6 +52,7 @@ export default async function OfficeExportHistoryPage({ searchParams }: OfficeEx
           ApplicantTable's own empty state makes via hasActiveFilters) —
           only a genuinely empty history (zero exports anywhere) gets
           the dedicated empty-state card. */}
+      <FindScope source="export" basePath="/office/export-history" page={result.page} placeholder="Name der Person suchen">
       {result.totalCount === 0 ? (
         <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
           <h2 className="text-base font-semibold text-brand-charcoal">Noch kein Export erstellt</h2>
@@ -64,6 +66,7 @@ export default async function OfficeExportHistoryPage({ searchParams }: OfficeEx
           <ExportHistoryPagination page={result.page} totalCount={result.totalCount} pageSize={result.pageSize} />
         </>
       )}
+      </FindScope>
     </div>
   );
 }

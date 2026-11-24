@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
+import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
-import { describeRetentionStatus } from "@/lib/office/archive-labels";
+import { describeRetentionStatus, describeRemainingArchive } from "@/lib/office/archive-labels";
 import { describeArchiveSource, describeReviewStatus } from "@/lib/office/archive-labels";
 import { OpenIssuesList, ReviewHistory } from "@/components/office/archive-issue-cells";
 
@@ -34,13 +35,13 @@ export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
           {items.map((item) => {
             const name = formatApplicantName(item.firstName, item.lastName);
             return (
-              <tr key={item.applicantId}>
+              <tr key={item.applicantId} data-record-id={item.applicantId}>
                 <td className="px-4 py-3 font-medium text-brand-charcoal">
                   <Link
                     href={`/office/applicants/${item.applicantId}?from=archive`}
                     className="hover:underline focus-visible:underline"
                   >
-                    {name}
+                    <HighlightedName text={name} />
                   </Link>
                 </td>
                 <td className="px-4 py-3 text-brand-muted">{item.personalnummer ?? "–"}</td>
@@ -54,6 +55,14 @@ export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
                   <span className="block text-xs">
                     {item.daysArchived === 1 ? "1 Tag im Archiv" : `${item.daysArchived} Tage im Archiv`}
                   </span>
+                  {item.creditedArchiveDays > 0 ? (
+                    <span className="block text-xs">{Math.floor(item.creditedArchiveDays)} Tage Inaktivität angerechnet</span>
+                  ) : null}
+                  {describeRemainingArchive(item.lifecycleStage, item.remainingArchiveDays) ? (
+                    <span className="block text-xs" data-testid="remaining-archive">
+                      {describeRemainingArchive(item.lifecycleStage, item.remainingArchiveDays)}
+                    </span>
+                  ) : null}
                   <span className="block text-xs">{describeArchiveSource(item.archiveSource, item.archiveReason)}</span>
                   {item.reactivationCount > 0 ? (
                     <span className="block text-xs">

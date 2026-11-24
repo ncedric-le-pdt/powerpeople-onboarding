@@ -175,7 +175,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant archive and restore", ()
     });
     expect(new Date(row.exported_at as string).toISOString()).toBe("2026-11-18T10:00:00.000Z");
     const archivedAt = new Date(row.archived_at as string).getTime();
-    expect(new Date(row.retention_review_due_at as string).getTime() - archivedAt).toBe(30 * 24 * 3600 * 1000);
+    expect(archivedAt).toBeGreaterThan(0);
+    // The due date is the inactivity start plus 35 days (5 + 30), not the archive time plus 30 days.
+    expect(new Date(row.retention_review_due_at as string).getTime() - new Date(row.inactive_since as string).getTime()).toBe(35 * 24 * 3600 * 1000);
     expect(row.personalnummer).toBe(resourceId);
   });
 
@@ -342,8 +344,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant archive and restore", ()
          has_function_privilege('anon', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as a,
          has_function_privilege('authenticated', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as b,
          has_function_privilege('service_role', 'public.office_restore_applicant(uuid,uuid,public.branch_enum)', 'execute') as c,
-         has_function_privilege('service_role', 'public.internal_archive_applicant(uuid,text,uuid,text)', 'execute') as d,
-         has_function_privilege('authenticated', 'public.internal_archive_applicant(uuid,text,uuid,text)', 'execute') as e,
+         has_function_privilege('service_role', 'public.internal_archive_applicant(uuid,text,uuid,text,timestamp with time zone)', 'execute') as d,
+         has_function_privilege('authenticated', 'public.internal_archive_applicant(uuid,text,uuid,text,timestamp with time zone)', 'execute') as e,
          has_table_privilege('service_role', 'public.applicant_archives', 'insert') as f,
          has_table_privilege('authenticated', 'public.applicant_archives', 'delete') as g`,
     );

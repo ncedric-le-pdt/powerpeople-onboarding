@@ -12,6 +12,7 @@ import {
   listArchivedApplicants,
   parseArchiveListParams,
 } from "@/lib/office/archive-service";
+import { FindScope } from "@/components/office/find-in-table";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -62,18 +63,9 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
         </p>
       ) : null}
 
-      <form method="get" action="/office/archive" role="search" className="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <form method="get" action="/office/archive" className="flex flex-col gap-3 sm:flex-row sm:items-end">
         {params.view !== "archive" ? <input type="hidden" name="view" value={params.view} /> : null}
-        <label className="flex flex-1 flex-col gap-1 text-sm font-medium text-brand-charcoal">
-          Suche
-          <input
-            type="search"
-            name="search"
-            defaultValue={params.search ?? ""}
-            placeholder="Name, E-Mail, Personalnummer oder ID"
-            className="rounded-lg border border-brand-border bg-white px-4 py-2.5 text-brand-charcoal outline-none focus:border-brand-pink focus:ring-2 focus:ring-brand-pink/30"
-          />
-        </label>
+        {params.search ? <input type="hidden" name="search" value={params.search} /> : null}
         <label className="flex flex-col gap-1 text-sm font-medium text-brand-charcoal">
           Ergebnis
           <select
@@ -91,10 +83,17 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
           type="submit"
           className="rounded-lg bg-brand-charcoal px-5 py-2.5 text-sm font-semibold text-white outline-none hover:bg-brand-charcoal/90 focus-visible:ring-2 focus-visible:ring-brand-charcoal focus-visible:ring-offset-2"
         >
-          Suchen
+          Filtern
         </button>
       </form>
 
+      <FindScope
+        source="archive"
+        basePath="/office/archive"
+        page={params.page}
+        params={{ view: params.view, ...(params.outcome ? { outcome: params.outcome } : {}) }}
+        placeholder="Name der Person suchen"
+      >
       {result.items.length === 0 ? (
         <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
           <h2 className="text-base font-semibold text-brand-charcoal">
@@ -144,6 +143,7 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
           </nav>
         </>
       )}
+      </FindScope>
     </div>
   );
 }

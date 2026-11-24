@@ -172,12 +172,14 @@ export async function listOfficeDocumentReminderHistory(
   officeBranch: Branch,
   page: number = DEFAULT_PAGE,
   pageSize: number = DEFAULT_PAGE_SIZE,
+  search: string | null = null,
 ): Promise<OfficeDocumentReminderHistoryListResult> {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("office_list_document_reminder_history", {
     p_page: page,
     p_page_size: pageSize,
     p_office_branch: officeBranch,
+    p_search: search,
   });
 
   if (error) {

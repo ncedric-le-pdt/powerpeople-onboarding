@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useInvitationNotice } from "@/components/office/invitation-notice";
+import { HighlightedName } from "@/components/office/find-in-table";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import {
@@ -168,7 +169,7 @@ export function InvitationTable({ items }: InvitationTableProps) {
 
   return (
     <>
-    <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
+    <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[1040px] text-left text-sm">
         <thead className="border-b border-brand-border bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
@@ -226,6 +227,7 @@ export function InvitationTable({ items }: InvitationTableProps) {
             return (
               <Fragment key={item.inboundCandidateId}>
                 <tr
+                  data-record-id={item.inboundCandidateId}
                   className={`align-top ${notRequired ? NOT_REQUIRED_ROW : "hover:bg-brand-bg-secondary/60"}`}
                   data-not-required={notRequired ? "true" : undefined}
                 >
@@ -238,7 +240,7 @@ export function InvitationTable({ items }: InvitationTableProps) {
                         href={buildApplicantDetailHref(item.applicantId, { source: "invitations", page: 1 })}
                         className="font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
                       >
-                        {formatApplicantName(item.firstName, item.lastName)}
+                        <HighlightedName text={formatApplicantName(item.firstName, item.lastName)} />
                       </Link>
                     ) : (
                       <span className="text-brand-muted">Name erst nach Import</span>

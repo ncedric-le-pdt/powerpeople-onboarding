@@ -431,19 +431,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
     test("no public/anon/authenticated execution — service_role only", async () => {
       for (const role of ["public", "anon", "authenticated"] as const) {
         const { rows } = await dbPool.query(
-          `select has_function_privilege('${role}', 'public.office_list_export_activity(integer, integer, public.branch_enum)', 'EXECUTE') as has_execute`,
+          `select has_function_privilege('${role}', 'public.office_list_export_activity(integer, integer, public.branch_enum, text)', 'EXECUTE') as has_execute`,
         );
         expect(rows[0].has_execute).toBe(false);
       }
       const { rows } = await dbPool.query(
-        "select has_function_privilege('service_role', 'public.office_list_export_activity(integer, integer, public.branch_enum)', 'EXECUTE') as has_execute",
+        "select has_function_privilege('service_role', 'public.office_list_export_activity(integer, integer, public.branch_enum, text)', 'EXECUTE') as has_execute",
       );
       expect(rows[0].has_execute).toBe(true);
     });
 
     test("SECURITY DEFINER with an empty, pinned search_path", async () => {
       const { rows } = await dbPool.query(
-        "select prosecdef, proconfig from pg_proc where oid = 'public.office_list_export_activity(integer, integer, public.branch_enum)'::regprocedure",
+        "select prosecdef, proconfig from pg_proc where oid = 'public.office_list_export_activity(integer, integer, public.branch_enum, text)'::regprocedure",
       );
       expect(rows[0].prosecdef).toBe(true);
       expect(rows[0].proconfig).toEqual(['search_path=""']);

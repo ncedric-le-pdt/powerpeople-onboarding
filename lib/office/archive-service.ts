@@ -43,6 +43,12 @@ export type ArchivedApplicantItem = {
   exported: boolean;
   exportedAt: string | null;
   archivedAt: string;
+  lifecycleStage: LifecycleStage;
+  inactivityDays: number;
+  /** Inactivity that preceded the archive and counts toward the archive period: max(0, inactivity - 5). */
+  creditedArchiveDays: number;
+  /** max(0, 35 - inactivity): days left in Archiv before Aufbewahrung or Löschprüfung. */
+  remainingArchiveDays: number;
   archiveSource: "auto_export" | "manual";
   retentionReviewDueAt: string;
   /** archived_waiting | due | handed_off | blocked_hold | blocked_export */
@@ -69,7 +75,14 @@ export type ArchiveListParams = {
   view: ArchiveView;
 };
 
+export type LifecycleStage = "archive" | "retention" | "deletion_review";
+
 export type ArchiveState = {
+  lifecycleStage: LifecycleStage;
+  /** Days of continuous inactivity counted from the stored inactivity start, and the archive time left (0 once past 35). */
+  inactivityDays: number;
+  creditedArchiveDays: number;
+  remainingArchiveDays: number;
   archivedAt: string;
   source: "auto_export" | "manual";
   reason: string | null;
@@ -112,6 +125,10 @@ type ListRow = {
     exported: boolean;
     exported_at: string | null;
     archived_at: string;
+    lifecycle_stage: LifecycleStage;
+    inactivity_days: number | string;
+    credited_archive_days: number | string;
+    remaining_archive_days: number | string;
     archive_source: ArchivedApplicantItem["archiveSource"];
     retention_review_due_at: string;
     retention_status: string;
@@ -181,6 +198,10 @@ export async function listArchivedApplicants(
       exported: i.exported,
       exportedAt: i.exported_at,
       archivedAt: i.archived_at,
+      lifecycleStage: i.lifecycle_stage,
+      inactivityDays: Number(i.inactivity_days ?? 0),
+      creditedArchiveDays: Number(i.credited_archive_days ?? 0),
+      remainingArchiveDays: Number(i.remaining_archive_days ?? 0),
       archiveSource: i.archive_source,
       retentionReviewDueAt: i.retention_review_due_at,
       retentionStatus: i.retention_status,
@@ -228,11 +249,25 @@ export async function getArchiveState(applicantId: string, officeBranch: Branch)
   }
   const row = (
     data as
-      | { archived_at: string; archive_source: ArchiveState["source"]; archive_reason: string | null; retention_status: string }[]
+      | {
+          archived_at: string;
+          archive_source: ArchiveState["source"];
+          archive_reason: string | null;
+          retention_status: string;
+          lifecycle_stage: LifecycleStage;
+          inactivity_days: number | string;
+          credited_archive_days: number | string;
+          remaining_archive_days: number | string;
+        }[]
       | null
   )?.[0];
   return row
-    ? { archivedAt: row.archived_at, source: row.archive_source, reason: row.archive_reason ?? null, retentionStatus: row.retention_status }
+    ? {
+        lifecycleStage: row.lifecycle_stage,
+        inactivityDays: Number(row.inactivity_days),
+        creditedArchiveDays: Number(row.credited_archive_days),
+        remainingArchiveDays: Number(row.remaining_archive_days),
+        archivedAt: row.archived_at, source: row.archive_source, reason: row.archive_reason ?? null, retentionStatus: row.retention_status }
     : null;
 }
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { HighlightedName } from "@/components/office/find-in-table";
 import Link from "next/link";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
 import { WorkflowStatusBadge } from "@/components/office/workflow-status-badge";
@@ -130,7 +131,7 @@ export function ApplicantTable({
   }
 
   return (
-    <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
+    <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[1000px] text-left text-sm">
         <thead className="border-b border-brand-border bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
@@ -175,6 +176,7 @@ export function ApplicantTable({
             return (
               <tr
                 key={item.applicantId}
+                data-record-id={item.applicantId}
                 onClick={handleRowClick(href)}
                 className="cursor-pointer hover:bg-brand-bg-secondary/60"
               >
@@ -197,7 +199,9 @@ export function ApplicantTable({
                     />
                   )}
                 </td>
-                <td className="px-4 py-3 font-medium text-brand-charcoal">{applicantName}</td>
+                <td className="px-4 py-3 font-medium text-brand-charcoal">
+                  <HighlightedName text={applicantName} />
+                </td>
                 <td className="px-4 py-3 text-brand-muted">{item.email}</td>
                 <td className="px-4 py-3">
                   <ApplicantStatusBadge status={item.status} notAttended={item.notAttended} />

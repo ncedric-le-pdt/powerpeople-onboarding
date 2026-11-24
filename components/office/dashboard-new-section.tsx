@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { DashboardApplicantRow, type DashboardRowActions } from "@/components/office/dashboard-applicant-row";
 import { DashboardSection } from "@/components/office/dashboard-section";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
@@ -6,6 +6,8 @@ import type { OfficeApplicantListItem } from "@/lib/office/applicants-list-servi
 
 type DashboardNewSectionProps = {
   /** Applicants at workflow status "new" only (see listOfficeDashboardNewApplicants). */
+  /** Per applicant: which outcome actions are applicable (from the database). */
+  actions?: Record<string, DashboardRowActions>;
   items: OfficeApplicantListItem[];
 };
 
@@ -15,7 +17,7 @@ type DashboardNewSectionProps = {
  * here; exported/export-ready/in-Nachreichung applicants have their own
  * sections, so no status badge is needed.
  */
-export function DashboardNewSection({ items }: DashboardNewSectionProps) {
+export function DashboardNewSection({ items, actions }: DashboardNewSectionProps) {
   return (
     <DashboardSection
       title="Neu eingereicht"
@@ -23,16 +25,14 @@ export function DashboardNewSection({ items }: DashboardNewSectionProps) {
       isEmpty={items.length === 0}
     >
       {items.map((item, index) => (
-        <Link
+        <DashboardApplicantRow
           key={item.applicantId}
+          applicantId={item.applicantId}
+          name={formatApplicantName(item.firstName, item.lastName)}
           href={buildApplicantDetailHref(item.applicantId, { source: "dashboard-new", position: index })}
-          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 outline-none transition hover:bg-brand-bg-secondary/60 focus-visible:bg-brand-bg-secondary/60 sm:px-5"
-        >
-          <span className="font-medium text-brand-charcoal">
-            {formatApplicantName(item.firstName, item.lastName)}
-          </span>
-          <span className="text-xs text-brand-muted">{formatGermanDateTime(item.lastActivityAt ?? item.createdAt)}</span>
-        </Link>
+          meta={formatGermanDateTime(item.lastActivityAt ?? item.createdAt)}
+          actions={actions?.[item.applicantId]}
+        />
       ))}
     </DashboardSection>
   );

@@ -2,7 +2,7 @@
 
 Applicants are archived automatically when (1) their latest successful direct zvoove export still covers their
 current data and (2) there has been no Office activity for 5 calendar days after the later of that export and
-their last Office activity (Europe/Berlin date). Unresolved Office work (an open document issue or an open information request) blocks it until Office resolves it. Archiving only hides the
+their last Office activity (Europe/Berlin date). Unresolved Office work no longer blocks archiving: the open issue stays in Aktualisierung while the applicant is stored in Archiv (see `docs/applicant-lifecycle-v2.md`). After the archive run the same timer call routes applicants past 35 days of inactivity to Aufbewahrung or Löschprüfung; that step only evaluates until `lifecycle_routing_enabled` is switched on. Archiving only hides the
 applicant from the active Office views; nothing is deleted. Office can restore an applicant from the Archiv page;
 a restore counts as Office activity, so a restored applicant is not archived again until 5 calendar days after it.
 See `docs/package-1-office-lifecycle.md` for the full rules.

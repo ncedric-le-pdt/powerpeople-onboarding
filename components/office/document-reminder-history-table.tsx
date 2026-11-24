@@ -1,3 +1,4 @@
+import { HighlightedName } from "@/components/office/find-in-table";
 import Link from "next/link";
 import { buildApplicantDetailHref } from "@/lib/office/applicant-navigation";
 import {
@@ -42,7 +43,7 @@ const STATUS_BADGE_CLASSNAMES: Record<OfficeDocumentReminderHistoryListItem["sta
  */
 export function DocumentReminderHistoryTable({ items, page = 1 }: DocumentReminderHistoryTableProps) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-brand-border bg-white">
+    <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[1100px] text-left text-sm">
         <thead className="border-b border-brand-border bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
@@ -73,7 +74,7 @@ export function DocumentReminderHistoryTable({ items, page = 1 }: DocumentRemind
           {items.map((item) => {
             const applicantName = formatApplicantName(item.firstName, item.lastName);
             return (
-              <tr key={item.reminderId} className="hover:bg-brand-bg-secondary/60">
+              <tr key={item.reminderId} data-record-id={item.reminderId} className="hover:bg-brand-bg-secondary/60">
                 <td className="whitespace-nowrap px-4 py-3 text-brand-muted">
                   {formatGermanDateTime(item.createdAt)}
                 </td>
@@ -82,7 +83,7 @@ export function DocumentReminderHistoryTable({ items, page = 1 }: DocumentRemind
                     href={buildApplicantDetailHref(item.applicantId, { source: "communication-history", page })}
                     className="text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
                   >
-                    {applicantName}
+                    <HighlightedName text={applicantName} />
                   </Link>
                 </td>
                 <td className="px-4 py-3 text-brand-muted">
