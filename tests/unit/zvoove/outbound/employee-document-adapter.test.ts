@@ -102,7 +102,7 @@ describe("exportDocumentToEmployee — direct upload, no Kontakt concept", () =>
 
     const result = await exportDocumentToEmployee(FILE);
 
-    expect(result).toEqual({ outcome: "failed", failureStage: "file_listing" });
+    expect(result).toEqual({ outcome: "failed", errorCode: "server_error", errorHttpStatus: 500, failureDetail: "page_failed", failureStage: "file_listing" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
   });
 
@@ -183,18 +183,19 @@ describe("exportDocumentToEmployee — paged employee list (issue #151)", () => 
 
   test("the before-list failing on a later page fails the export BEFORE any upload (no blind upload on an incomplete list)", async () => {
     servePages({ list: many(47) }, (_call, page) => (page === 1 ? "fail" : undefined));
-    expect(await exportDocumentToEmployee(FILE)).toEqual({ outcome: "failed", failureStage: "file_listing" });
+    const result = await exportDocumentToEmployee(FILE);
+    expect(result).toMatchObject({ outcome: "failed", failureDetail: "page_failed", failureStage: "file_listing" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
   });
 
   test.each([
-    ["metadata that contradicts the data", (_c: number, page: number) => (page === 0 ? { meta: { totalRecords: 99, totalPages: 3 } } : undefined)],
-    ["a repeated record across pages", (_c: number, page: number) => (page === 1 ? { data: many(7, 5) } : undefined)],
-    ["a short first page", (_c: number, page: number) => (page === 0 ? { data: many(39) } : undefined)],
-    ["a wrong page echo", (_c: number, page: number) => (page === 1 ? { meta: { pageNumber: 0 } } : undefined)],
-  ])("an inconsistent before-list (%s) fails the export before any upload", async (_name, tweak) => {
+    ["metadata that contradicts the data", (_c: number, page: number) => (page === 0 ? { meta: { totalRecords: 99, totalPages: 3 } } : undefined), "metadata_inconsistent"],
+    ["a repeated record across pages", (_c: number, page: number) => (page === 1 ? { data: many(7, 5) } : undefined), "duplicate_records"],
+    ["a short first page", (_c: number, page: number) => (page === 0 ? { data: many(39) } : undefined), "count_mismatch"],
+    ["a wrong page echo", (_c: number, page: number) => (page === 1 ? { meta: { pageNumber: 0 } } : undefined), "metadata_inconsistent"],
+  ])("an inconsistent before-list (%s) fails the export before any upload, recording the list issue", async (_name, tweak, detail) => {
     servePages({ list: many(47) }, tweak);
-    expect(await exportDocumentToEmployee(FILE)).toEqual({ outcome: "failed", failureStage: "file_listing" });
+    expect(await exportDocumentToEmployee(FILE)).toEqual({ outcome: "failed", errorCode: "invalid_response", failureDetail: detail, failureStage: "file_listing" });
     expect(mockPostMultipart).not.toHaveBeenCalled();
     expect(mockGetBinary).not.toHaveBeenCalled();
   });

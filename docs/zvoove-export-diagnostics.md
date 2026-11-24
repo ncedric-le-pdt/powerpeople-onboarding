@@ -23,6 +23,10 @@ Correlation: `correlationId` is the export attempt UUID (same as in `zvoove_iden
 
 Reconciliation `reason`: `relist_failed`, `zero_new_after_rechecks`, `multiple_new`, `checksum_mismatch`, `verify_unreadable`. Every one still ends at `reconciliation_required`.
 
+## What a failed document-list read leaves in the database
+
+A `file_listing` failure of the employee path persists, on its `applicant_zvoove_document_exports` row: `error_code`, `error_http_status` (only for an HTTP failure) and `failure_detail`, which names the list invariant that broke. `failure_detail` is a closed vocabulary (database check constraint, same list as `ListIssue` in `lib/zvoove/failure-fields.ts`): `page_failed`, `invalid_page`, `metadata_inconsistent`, `count_mismatch`, `duplicate_records`, `conflicting_duplicate`, `too_many_pages`, `uncomparable_records`. It is never free text and never a response value. Rows written before it existed keep `null`; a success row can never carry one.
+
 ## What zvoove documents publicly (reviewed 2026-10-20)
 
 Facts, from zvoove's public pages:

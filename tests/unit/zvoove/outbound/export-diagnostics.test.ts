@@ -469,12 +469,18 @@ describe("employee adapter — ambiguous upload diagnostics", () => {
     expectNothingSensitive();
   });
 
-  test("a failed listing before the upload is logged and persisted exactly as before (no code)", async () => {
+  test("a failed listing before the upload is logged and persisted with its code, HTTP status and list issue", async () => {
     mockGet.mockResolvedValueOnce(fail(ERR_504));
 
     const result = await run(exportDocumentToEmployee(EMPLOYEE));
 
-    expect(result).toEqual({ outcome: "failed", failureStage: "file_listing" });
+    expect(result).toEqual({
+      outcome: "failed",
+      errorCode: "server_error",
+      errorHttpStatus: 504,
+      failureDetail: "page_failed",
+      failureStage: "file_listing",
+    });
     expect(events("zvoove_document_read_error")[0]).toMatchObject({ stage: "file_listing", httpStatus: 504 });
     expect(mockPostMultipart).not.toHaveBeenCalled();
   });

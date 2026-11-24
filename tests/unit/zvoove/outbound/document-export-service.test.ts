@@ -316,6 +316,22 @@ describe("runDocumentExportPhase — recording discipline", () => {
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "unexpected_status", errorHttpStatus: 409 }));
   });
 
+  test("a failed employee file listing records its list issue; an issue-free failure records none", async () => {
+    mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
+    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "invalid_response", failureDetail: "conflicting_duplicate", failureStage: "file_listing" });
+
+    await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+
+    expect(mockRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed", errorCode: "invalid_response", failureStage: "file_listing", failureDetail: "conflicting_duplicate" }),
+    );
+
+    mockRecord.mockClear();
+    mockExportEmployee.mockResolvedValue({ outcome: "failed", errorCode: "server_error", errorHttpStatus: 500, failureStage: "file_upload" });
+    await runDocumentExportPhase({ ...PARAMS, resolvedResourceType: "employee", resolvedResourceId: "400000009" });
+    expect(mockRecord.mock.calls[0][0].failureDetail).toBeUndefined();
+  });
+
   test("Ticket T11.2 — a timeout (no HTTP status) candidate outcome passes errorHttpStatus as undefined, never a fabricated number", async () => {
     mockGetDocuments.mockResolvedValue([VERIFIED_GB_DOC]);
     mockExportCandidate.mockResolvedValue({ outcome: "reconciliation_required", errorCode: "timeout", failureStage: "file_upload" });

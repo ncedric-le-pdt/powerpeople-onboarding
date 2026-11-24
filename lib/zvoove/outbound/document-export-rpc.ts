@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { ZvooveErrorCode } from "../errors";
 import type { DocumentFailureStage } from "./errors";
+import type { ListIssue } from "../failure-fields";
 import { toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
 
 // Thin TypeScript wrappers over the T11 document-export database objects
@@ -33,6 +34,12 @@ export type RecordDocumentExportResultInput = {
   // Where a non-success outcome arose, and the size of the document that
   // was sent — pure diagnostics, never applicant-derived text.
   failureStage?: DocumentFailureStage;
+  /**
+   * Which paged-list invariant failed (closed vocabulary, ListIssue). Only for a
+   * file_listing failure whose cause is the shape of the list, never a message,
+   * response value or identifier. The RPC rejects it on a success row.
+   */
+  failureDetail?: ListIssue;
   fileSizeBytes?: number;
   // Present only for a combined PDF of two permit files: the two source documents
   // behind this one export (applicantDocumentId is the first file). Recorded in
@@ -85,6 +92,7 @@ export async function recordDocumentExportResult(
     p_zvoove_contact_id: input.zvooveContactId ?? null,
     p_zvoove_contact_db_id: input.zvooveContactDbId ?? null,
     p_failure_stage: input.failureStage ?? null,
+    p_failure_detail: input.failureDetail ?? null,
     p_file_size_bytes: input.fileSizeBytes ?? null,
     p_source_documents: input.sourceDocuments
       ? input.sourceDocuments.map((source) => ({

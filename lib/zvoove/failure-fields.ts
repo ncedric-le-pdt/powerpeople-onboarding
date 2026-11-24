@@ -13,7 +13,21 @@ export type ListIssue =
   | "metadata_inconsistent"
   | "count_mismatch"
   | "duplicate_records"
-  | "too_many_pages";
+  | "conflicting_duplicate"
+  | "too_many_pages"
+  | "uncomparable_records";
+
+/** The closed list-issue vocabulary, as persisted in applicant_zvoove_document_exports.failure_detail. */
+export const LIST_ISSUES: readonly ListIssue[] = [
+  "page_failed",
+  "invalid_page",
+  "metadata_inconsistent",
+  "count_mismatch",
+  "duplicate_records",
+  "conflicting_duplicate",
+  "too_many_pages",
+  "uncomparable_records",
+];
 
 export type ZvooveFailureFields = {
   errorCode: ZvooveErrorCode | "unknown";

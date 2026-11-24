@@ -48,6 +48,17 @@ describe("recordDocumentExportResult — source documents of a combined PDF", ()
   });
 });
 
+describe("recordDocumentExportResult — failure detail", () => {
+  test("a list issue is sent as p_failure_detail; without one the argument is null", async () => {
+    await recordDocumentExportResult({ ...BASE, status: "failed", failureStage: "file_listing", failureDetail: "conflicting_duplicate" });
+    expect(rpcMock.mock.calls[0][1]).toMatchObject({ p_failure_detail: "conflicting_duplicate", p_failure_stage: "file_listing" });
+
+    rpcMock.mockClear();
+    await recordDocumentExportResult(BASE);
+    expect(rpcMock.mock.calls[0][1]).toMatchObject({ p_failure_detail: null });
+  });
+});
+
 describe("getApplicantDocumentsForExport — carries the side", () => {
   test("front/back are passed through; anything else becomes null", async () => {
     rpcMock.mockResolvedValue({

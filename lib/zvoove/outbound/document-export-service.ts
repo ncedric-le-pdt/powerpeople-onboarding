@@ -12,7 +12,7 @@ import { exportDocumentToCandidate, listCandidateFileIdentities } from "./candid
 import { exportDocumentToEmployee, listEmployeeDocuments } from "./employee-document-adapter";
 import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./document-presence";
 import { runReceiptExportStep } from "./receipt-export";
-import { correlationFields, type DocumentLogCorrelation } from "../failure-fields";
+import { correlationFields, type DocumentLogCorrelation, type ListIssue } from "../failure-fields";
 import { logPresenceUnknown } from "./diagnostic-log";
 import { CLAIM_BUDGET_MS, MIN_PRESENCE_CHECK_MS, documentWorkAllowanceMs } from "./document-export-budget";
 import {
@@ -516,7 +516,7 @@ type ExportAttemptResult = { state: DocumentExportState; reason?: DocumentIssueR
 function attemptResult(
   adapterResult:
     | { outcome: "success" }
-    | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
+    | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage; failureDetail?: ListIssue }
     | { outcome: "reconciliation_required"; failureStage: DocumentFailureStage },
 ): ExportAttemptResult {
   if (adapterResult.outcome === "success") {
@@ -612,6 +612,7 @@ async function exportAsEmployee(
           errorCode: adapterResult.errorCode,
           errorHttpStatus: adapterResult.errorHttpStatus,
           failureStage: adapterResult.failureStage,
+          ...(adapterResult.outcome === "failed" && adapterResult.failureDetail ? { failureDetail: adapterResult.failureDetail } : {}),
           ...(adapterResult.outcome === "reconciliation_required"
             ? { zvooveContactId: adapterResult.zvooveContactId, zvooveContactDbId: adapterResult.zvooveContactDbId }
             : {}),

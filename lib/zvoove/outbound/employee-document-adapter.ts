@@ -2,7 +2,7 @@ import "server-only";
 import { exceedsExportLimit } from "./export-size-limit";
 import { zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
-import { failureFields, type DocumentLogCorrelation, type ZvooveFailureFields } from "../failure-fields";
+import { failureFields, type DocumentLogCorrelation, type ListIssue, type ZvooveFailureFields } from "../failure-fields";
 import { transferTimeoutMs } from "../transfer-timeout";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { readbackMatches } from "./document-readback";
@@ -66,9 +66,26 @@ async function downloadAndMatches(
   return result.match === null ? { matches: null, failure: result.failure } : { matches: result.match };
 }
 
+/**
+ * What of a failed document-list read is kept in the export row: the closed error code, the HTTP status when
+ * there was one, and which list invariant broke (closed vocabulary). Never a message, body or identifier. An
+ * unreadable error ("unknown") is simply not recorded.
+ */
+export function persistedListFailure(failure: ZvooveFailureFields): {
+  errorCode?: ZvooveErrorCode;
+  errorHttpStatus?: number;
+  failureDetail?: ListIssue;
+} {
+  return {
+    ...(failure.errorCode !== "unknown" ? { errorCode: failure.errorCode } : {}),
+    ...(failure.httpStatus !== undefined ? { errorHttpStatus: failure.httpStatus } : {}),
+    ...(failure.listIssue !== undefined ? { failureDetail: failure.listIssue } : {}),
+  };
+}
+
 export type EmployeeDocumentExportResult =
   | { outcome: "success"; zvooveContactId: number; zvooveContactDbId: number }
-  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage }
+  | { outcome: "failed"; errorCode?: ZvooveErrorCode; errorHttpStatus?: number; failureStage: DocumentFailureStage; failureDetail?: ListIssue }
   | {
       outcome: "reconciliation_required";
       errorCode?: ZvooveErrorCode;
@@ -115,7 +132,7 @@ async function exportDocumentToEmployeeUnlogged(params: EmployeeExportParams): P
   const beforeResult = await listEmployeeDocumentsChecked(params.employeeResourceId);
   if (!beforeResult.ok) {
     logDocumentReadFailure({ stage: "file_listing", route: EMPLOYEE_ROUTE, failure: beforeResult.failure, correlation: params.correlation });
-    return { outcome: "failed", failureStage: "file_listing" };
+    return { outcome: "failed", ...persistedListFailure(beforeResult.failure), failureStage: "file_listing" };
   }
   const before = beforeResult.data;
 

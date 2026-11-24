@@ -243,6 +243,71 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove_resolve_document_export_by_
       expect(await row(rowId)).toMatchObject({ failure_stage: "file_readback", zvoove_kontakt_id: 7, zvoove_contact_id: 7, zvoove_contact_db_id: 3 });
     });
 
+    test("failure_detail: a closed list issue is stored with a clean file_listing failure; omitting it keeps null", async () => {
+      const { applicantId, documentId } = await linkedApplicant();
+      const claim = await acquire(applicantId, "full");
+
+      const withDetail = expectRpcSuccess(
+        await record(claim, applicantId, documentId, {
+          p_resolved_resource_type: "employee",
+          p_document_route: "infection_protection_instruction",
+          p_status: "failed",
+          p_error_code: "invalid_response",
+          p_error_http_status: null,
+          p_failure_stage: "file_listing",
+          p_failure_detail: "conflicting_duplicate",
+        }),
+      ) as { id: string }[];
+      const withoutDetail = expectRpcSuccess(
+        await record(claim, applicantId, documentId, {
+          p_resolved_resource_type: "employee",
+          p_document_route: "infection_protection_instruction",
+          p_status: "failed",
+          p_error_code: "server_error",
+          p_error_http_status: 500,
+          p_failure_stage: "file_listing",
+        }),
+      ) as { id: string }[];
+
+      expect(await dbPool.query(`select failure_detail from public.applicant_zvoove_document_exports where id = $1`, [withDetail[0].id])).toMatchObject({
+        rows: [{ failure_detail: "conflicting_duplicate" }],
+      });
+      expect(await dbPool.query(`select failure_detail from public.applicant_zvoove_document_exports where id = $1`, [withoutDetail[0].id])).toMatchObject({
+        rows: [{ failure_detail: null }],
+      });
+    });
+
+    test("failure_detail: outside the closed vocabulary is rejected (P0004) and a success row must not carry one", async () => {
+      const { applicantId, documentId } = await linkedApplicant();
+      const claim = await acquire(applicantId, "full");
+
+      expectRpcError(await record(claim, applicantId, documentId, { p_status: "failed", p_failure_stage: "file_listing", p_failure_detail: "free text" }), "P0004");
+      expectRpcError(
+        await record(claim, applicantId, documentId, {
+          p_status: "success",
+          p_error_code: null,
+          p_error_http_status: null,
+          p_failure_stage: null,
+          p_failure_detail: "duplicate_records",
+        }),
+        "P0004",
+      );
+    });
+
+    test("the record function has exactly one overload and is executable by service_role only", async () => {
+      const { rows } = await dbPool.query<{ args: string; svc: boolean; anon: boolean; auth: boolean }>(
+        `select pg_get_function_identity_arguments(p.oid) as args,
+                has_function_privilege('service_role', p.oid, 'execute') as svc,
+                has_function_privilege('anon', p.oid, 'execute') as anon,
+                has_function_privilege('authenticated', p.oid, 'execute') as auth
+         from pg_proc p
+         where p.pronamespace = 'public'::regnamespace and p.proname = 'zvoove_export_record_document_result'`,
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].args).toContain("p_failure_detail text");
+      expect(rows[0]).toMatchObject({ svc: true, anon: false, auth: false });
+    });
+
     test("an invalid stage is rejected (P0004) and a success row must not carry a stage", async () => {
       const { applicantId, documentId } = await linkedApplicant();
       const claim = await acquire(applicantId, "full");
