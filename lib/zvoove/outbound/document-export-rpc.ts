@@ -92,8 +92,10 @@ export async function recordDocumentExportResult(
     p_zvoove_contact_id: input.zvooveContactId ?? null,
     p_zvoove_contact_db_id: input.zvooveContactDbId ?? null,
     p_failure_stage: input.failureStage ?? null,
-    p_failure_detail: input.failureDetail ?? null,
     p_file_size_bytes: input.fileSizeBytes ?? null,
+    // Sent only when there is one: a call without it is identical to the 16-argument call, so it also works against a
+    // database that has not received the failure_detail migration yet (PostgREST rejects an argument it does not know).
+    ...(input.failureDetail !== undefined ? { p_failure_detail: input.failureDetail } : {}),
     p_source_documents: input.sourceDocuments
       ? input.sourceDocuments.map((source) => ({
           document_id: source.documentId,
