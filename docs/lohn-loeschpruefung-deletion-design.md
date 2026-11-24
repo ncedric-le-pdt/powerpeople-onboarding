@@ -1,6 +1,6 @@
 # Lohn Löschprüfung: controlled deletion (design for approval, nothing implemented)
 
-Status: proposal. No deletion code, migration or UI exists for this. Parts A to C of the Lohn Archiv (read views, detail view,
+Status: proposal with the owner's decisions of 2026-11-24 applied (section 5). No deletion code, migration or UI exists for this and none may be written before the design is approved. Parts A to C of the Lohn Archiv (read views, detail view,
 shared components) are separate and contain no state-changing action.
 
 ## 1. What already exists
@@ -49,6 +49,13 @@ Principle: **forward-only, recorded, resumable.** One applicant per action. No b
   checks `can_execute_deletion` and that the applicant is in that branch (42501 / P0002 otherwise). Server actions re-verify the Lohn
   session; the client sends no branch and no user id. No Office function is reachable from Lohn.
 
+### 3.1a Second approval (four eyes)
+Decision: deletion needs two different authorized Lohn users.
+- Table `applicant_deletion_approvals` (or two fields on the request): the **requester** starts a request (step 1 below) and confirms with the typed phrase; a **second, different** user with `can_execute_deletion` in the same branch reviews the same eligibility snapshot and approves or rejects, with a mandatory comment on rejection.
+- Enforced in the database: approver id must differ from requester id (check constraint and RPC), both must hold `can_execute_deletion`, both must belong to the applicant's branch. Neither can approve their own request; a requester cannot approve through a second account because the check is on the user id and the permission is granted per named user.
+- An approval expires (proposal: 24 hours) and is void if the applicant's state changes (hold, new open issue, export in flight, restore): step 3 re-runs the gate and compares the snapshot hash.
+- Nothing is removed until the approval exists. Rejection or expiry closes the request (`rejected` / `expired`) and leaves the applicant untouched. Requester, approver, timestamps and comments are in the audit record.
+
 ### 3.2 Audit record (survives the deletion)
 New table `applicant_deletion_requests`, **no foreign key to `applicants`** (so it survives the cascade), no applicant PII:
 `id`, `applicant_id` (uuid only), `branch`, `status`, `requested_by` (Lohn user id) and `requested_by_name` (staff, snapshot),
@@ -73,10 +80,10 @@ Immutable once `completed` (guard trigger like the receipt rollout table); uniqu
 
 ### 3.4 Retention and blockers (needs your decision, section 5)
 Gate additions, all fail-closed and reported to the user by reason:
-- Zvoove export evidence: either (A) removed on completion with its counts kept in the audit record, or (B) kept, which means only never-exported applicants can ever be deleted.
-- Belehrung records: blocks by default (`belehrung_records_present`) until a retention decision exists.
+- Zvoove export evidence is **not deleted blindly**. The audit record keeps what is needed to prove what was transferred and when (per transfer: time, scope, result, document type, content hash, Zvoove target id; no document content, no applicant PII beyond the id). Which of these rows may be removed with the applicant, and for how long the evidence must be kept, is part of the retention policy that HR/legal must approve (section 5). Until then the gate treats export evidence as blocking (`export_evidence_retention_pending`), which means the workflow cannot complete for exported applicants.
+- Belehrung records **block deletion** (`belehrung_records_present`) until retention obligations are clarified and approved. Decided; not a default.
 - `zvoove_inbound_candidates`: `applicant_id` is set to null and the candidate is suppressed so discovery cannot re-import it. No Zvoove write.
-- Optional `retention_min_days` setting (default: none, as today) checked by the gate once the business defines a period.
+- `retention_min_days` and the per-category retention rules are configuration of an **approved policy** only (3.8). Without an approved policy the gate refuses (`retention_policy_not_approved`).
 
 ### 3.5 Lohn UI (reusing the shared Löschprüfung components)
 - A row action and a detail-page action "Prüfen und löschen", visible only with `can_execute_deletion`; otherwise a short reason.
@@ -85,11 +92,21 @@ Gate additions, all fail-closed and reported to the user by reason:
   that includes the applicant's surname. Single applicant only; the existing disabled bulk bar stays disabled. The action sends only the applicant id and the phrase.
 - The button is disabled with the gate's reason whenever the gate does not permit (today always, because the flag is off).
 
+### 3.7 Controlled document access for the final cross-check (planned, not built)
+Today Lohn sees document types and statuses only. If the cross-check needs the files, access is added as a separate, audited capability:
+- New RPC `lohn_request_archived_document_access(p_lohn_user_id, p_applicant_id, p_document_id, p_purpose)`: branch resolved in the database, applicant must be archived in the user's branch and in Löschprüfung, document must belong to the applicant, `purpose` mandatory. It writes an access-audit row **before** returning a storage path, and the server issues a short-lived signed URL (same mechanism as the existing Lohn document download, 60 seconds), never a stored link.
+- Table `archived_document_access_events` (append-only, immutable): who, applicant id, document id and type, purpose, time, outcome, IP-independent request id. Rows survive applicant deletion (no FK, no PII beyond ids). Office and the data-protection contact can review them.
+- Least privilege: separate permission `can_view_archived_documents` (default false); rate limit per user and day; no bulk or ZIP download; no access for applicants outside Löschprüfung or while a hold is active unless the policy says otherwise.
+- The deletion approval screens show whether, by whom and how often documents were opened.
+
+### 3.8 Retention policy approval gate
+The statutory retention policy (categories, periods, what may be deleted when) is **not defined by engineering**. It must be approved in writing by HR/legal or the responsible data-protection authority and is then stored as versioned configuration (`retention_policy_versions`: version, approver, approved_at, document reference, rules). The gate reads the approved version; each deletion request records the policy version it was decided under. No approved version means no deletion, regardless of the two feature flags.
+
 ### 3.6 Rollout and safety
 - Ships dark: `retention_deletion_enabled` and `retention_handoff_enabled` stay `false`. Setting them is a separate, explicitly approved step; setting
   `retention_deletion_enabled` back to `false` is the kill switch (the begin step refuses; an already begun deletion can still be completed or resumed).
 - Migrations are additive. No production data is touched by deploying them.
-- **No real deletion during development or testing.** Tests run against a throwaway local database with synthetic applicants only (see question 4).
+- **No real deletion during development or testing.** Deleting synthetic applicants is permitted only in isolated, disposable local test databases (never production, never the shared development stack). The delete path has a guard that the integration tests set up explicitly in the throwaway database only.
 
 ## 4. Tests that would accompany it
 Branch isolation; user without `can_execute_deletion`; Office user; wrong confirmation; each gate refusal (flag off, hold, open review, export in flight,
@@ -97,11 +114,12 @@ wrong stage, no handoff, Belehrung records, export evidence per decision); re-ch
 restore refused during an open request; storage failure leaves a resumable request and no half-state; resume is idempotent; completed request is immutable
 and holds no PII; no bulk path; no timer or job references the functions (static test like the existing systemd tests).
 
-## 5. Decisions needed before any code
-1. **Zvoove export evidence:** remove on completion (A) or keep and exclude exported applicants (B)? Most Löschprüfung applicants will be exported ones.
-2. **Belehrung records:** block deletion, or define what may be removed?
-3. **Retention period:** is there a statutory minimum (payroll documents, Belehrung proof) that the gate must enforce? Who defines it?
-4. **Testing:** may integration tests delete **synthetic** applicants in the throwaway local database (flag toggled only there)? Without that, the delete path
-   could only be tested up to, but not including, the final step.
-5. **Who gets `can_execute_deletion`:** named Lohn users only, set by an admin script? Is a second approver required (four-eyes), or is one confirmed user enough?
-6. **Documents in the cross-check:** the Lohn archive detail currently shows document types and statuses only, no file access. Is that enough evidence for the decision?
+## 5. Decisions (owner, 2026-11-24)
+1. **Zvoove export evidence:** preserved, not deleted blindly (3.4). Which rows may go, and when, follows the approved retention policy.
+2. **Belehrung records:** block deletion until retention obligations are clarified.
+3. **Retention policy:** must be approved by HR/legal or the responsible data-protection authority before any deletion (3.8). Open: who signs it off, and the categories and periods themselves.
+4. **Testing:** synthetic applicant deletion only in isolated, disposable local databases.
+5. **Authorization:** `can_execute_deletion` per named Lohn user, plus a second, different approver for every deletion (3.1a). Open: approval expiry (24 h proposed) and who administers the permission.
+6. **Documents for the cross-check:** controlled and audited access is planned (3.7). Open: whether file access is needed at all, or whether the facts in the detail view suffice.
+
+Unchanged: `retention_handoff_enabled` and `retention_deletion_enabled` stay disabled; no deletion code is written until this design is approved.
