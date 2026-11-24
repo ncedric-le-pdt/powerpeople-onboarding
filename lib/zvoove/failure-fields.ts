@@ -81,6 +81,23 @@ export function failureFields(error: ZvooveError): ZvooveFailureFields {
   }
 }
 
+/**
+ * What of a failed document-list read is kept in the export row: the closed error code, the HTTP status when
+ * there was one, and which list invariant broke (closed vocabulary). Never a message, body or identifier. An
+ * unreadable error ("unknown") is simply not recorded.
+ */
+export function persistedListFailure(failure: ZvooveFailureFields): {
+  errorCode?: ZvooveErrorCode;
+  errorHttpStatus?: number;
+  failureDetail?: ListIssue;
+} {
+  return {
+    ...(failure.errorCode !== "unknown" ? { errorCode: failure.errorCode } : {}),
+    ...(failure.httpStatus !== undefined ? { errorHttpStatus: failure.httpStatus } : {}),
+    ...(failure.listIssue !== undefined ? { failureDetail: failure.listIssue } : {}),
+  };
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOCUMENT_TYPE_PATTERN = /^[a-z0-9_]{1,40}$/;
 

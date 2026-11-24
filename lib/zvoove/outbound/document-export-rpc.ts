@@ -351,3 +351,59 @@ export async function hasPriorUploadAttempt(key: SettledDocumentExportKey): Prom
       row.reconciliation_outcome !== null,
   );
 }
+
+/**
+ * Has this applicant ever been exported to a zvoove target OTHER than the current one? A converted applicant
+ * (Bewerber -> Mitarbeiter, or a re-link to another record) keeps no history in zvoove_links, which holds one row
+ * for the current target only. What does persist is where each export attempt and each document export was
+ * resolved: applicant_zvoove_export_attempts.resolved_resource_type / resolved_zvoove_resource_id and
+ * applicant_zvoove_document_exports.resolved_resource_type / resolved_resource_id. Any such row whose (type, id) is
+ * not the current target is evidence that earlier exports went to another record, which may have carried its files
+ * over to the current one (unverified), so a first upload must be preceded by a content comparison.
+ *
+ * It does not matter whether the earlier export succeeded, nor which document it concerned: documents that were
+ * never exported before are covered too. A row of the same type with no recorded id is treated as another target
+ * (fails toward the extra check). Fails closed: a read error, or a result as large as the read limit, answers true.
+ */
+export async function hasExportEvidenceOnAnotherTarget(input: {
+  applicantId: string;
+  resolvedResourceType: "candidate" | "employee";
+  resolvedResourceId: string;
+}): Promise<boolean> {
+  const supabase = createAdminClient();
+  const isOther = (type: string | null, id: string | number | null): boolean =>
+    type !== null && (type !== input.resolvedResourceType || id === null || String(id) !== input.resolvedResourceId);
+
+  const attempts = await supabase
+    .from("applicant_zvoove_export_attempts")
+    .select("resolved_resource_type, resolved_zvoove_resource_id")
+    .eq("applicant_id", input.applicantId)
+    .not("resolved_resource_type", "is", null)
+    .limit(OTHER_TARGET_READ_LIMIT);
+  if (attempts.error) {
+    console.error("has_export_evidence_on_another_target_failed", { code: attempts.error.code ?? "UNKNOWN", source: "attempts" });
+    return true;
+  }
+
+  const exportsResult = await supabase
+    .from("applicant_zvoove_document_exports")
+    .select("resolved_resource_type, resolved_resource_id, applicant_zvoove_export_attempts!inner(applicant_id)")
+    .eq("applicant_zvoove_export_attempts.applicant_id", input.applicantId)
+    .limit(OTHER_TARGET_READ_LIMIT);
+  if (exportsResult.error) {
+    console.error("has_export_evidence_on_another_target_failed", { code: exportsResult.error.code ?? "UNKNOWN", source: "document_exports" });
+    return true;
+  }
+
+  const attemptRows = (attempts.data ?? []) as { resolved_resource_type: string | null; resolved_zvoove_resource_id: string | null }[];
+  const exportRows = (exportsResult.data ?? []) as unknown as { resolved_resource_type: string | null; resolved_resource_id: string | null }[];
+  if (attemptRows.length >= OTHER_TARGET_READ_LIMIT || exportRows.length >= OTHER_TARGET_READ_LIMIT) {
+    return true; // too many rows to prove anything: fail closed
+  }
+  return (
+    attemptRows.some((row) => isOther(row.resolved_resource_type, row.resolved_zvoove_resource_id)) ||
+    exportRows.some((row) => isOther(row.resolved_resource_type, row.resolved_resource_id))
+  );
+}
+
+const OTHER_TARGET_READ_LIMIT = 1000;

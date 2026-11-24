@@ -12,13 +12,14 @@ import { exportDocumentToCandidate, listCandidateFileIdentities } from "./candid
 import { exportDocumentToEmployee, listEmployeeDocuments } from "./employee-document-adapter";
 import { RECOVERY_TIME_BUDGET_MS, verifyRemoteDocumentPresence } from "./document-presence";
 import { runReceiptExportStep } from "./receipt-export";
-import { correlationFields, type DocumentLogCorrelation, type ListIssue } from "../failure-fields";
+import { correlationFields, persistedListFailure, type DocumentLogCorrelation, type ListIssue } from "../failure-fields";
 import { logPresenceUnknown } from "./diagnostic-log";
 import { CLAIM_BUDGET_MS, MIN_PRESENCE_CHECK_MS, documentWorkAllowanceMs } from "./document-export-budget";
 import {
   findSettledDocumentExport,
   getApplicantDocumentsForExport,
   getLohnRejectedDocumentIds,
+  hasExportEvidenceOnAnotherTarget,
   hasPriorUploadAttempt,
   recordDocumentExportResult,
 } from "./document-export-rpc";
@@ -291,6 +292,17 @@ async function runDocumentExportPhaseUnsafe(params: {
   );
 
   const phaseStartedAt = Date.now();
+  // Whether earlier exports of this applicant went to another zvoove target (a converted applicant). Read at most
+  // once per run, and only when a document is about to be uploaded. Fails closed (true) when it cannot be read.
+  let anotherTargetEvidence: boolean | null = null;
+  const hasOtherTargetEvidence = async (): Promise<boolean> => {
+    anotherTargetEvidence ??= await hasExportEvidenceOnAnotherTarget({
+      applicantId: params.applicantId,
+      resolvedResourceType: params.resolvedResourceType,
+      resolvedResourceId: params.resolvedResourceId,
+    });
+    return anotherTargetEvidence;
+  };
   const issues: DocumentExportIssue[] = [];
   const states: DocumentExportStateEntry[] = [];
   // Documents actually sent to Zvoove by THIS run (not skipped as already
@@ -413,7 +425,10 @@ async function runDocumentExportPhaseUnsafe(params: {
     };
     const claimDeadline = (params.claimAcquiredAtMs ?? phaseStartedAt) + CLAIM_BUDGET_MS;
     const workAllowance = documentWorkAllowanceMs(prepared.bytes.length);
-    const needsGuard = await hasPriorUploadAttempt(retryKey);
+    // The guard (a content comparison against what zvoove already holds) runs before an upload when an earlier attempt
+    // for this exact document may have left a file there, AND for any applicant whose earlier exports went to another
+    // zvoove target: that record may have carried its files over, whether or not this document was ever sent before.
+    const needsGuard = (await hasPriorUploadAttempt(retryKey)) || (await hasOtherTargetEvidence());
     const timeLeft = claimDeadline - Date.now();
     if (timeLeft < workAllowance + (needsGuard ? MIN_PRESENCE_CHECK_MS : 0)) {
       // Not enough claim lifetime left to finish this document safely.
@@ -434,7 +449,8 @@ async function runDocumentExportPhaseUnsafe(params: {
         listFiles:
           params.resolvedResourceType === "candidate"
             ? (onFailure) => listCandidateFileIdentities(params.resolvedResourceId, onFailure)
-            : (onFailure) => listEmployeeDocuments(params.resolvedResourceId, onFailure),
+            : // Every listed file must be comparable by content: anything else is not an unambiguous inspection.
+              (onFailure) => listEmployeeDocuments(params.resolvedResourceId, onFailure, { requireComparable: true }),
         expectedSha256: prepared.contentChecksum,
         expectedBytes: prepared.bytes.length,
         // Never more than recovery's own budget, and never so much that
@@ -471,6 +487,25 @@ async function runDocumentExportPhaseUnsafe(params: {
 
       if (presence.outcome === "unknown") {
         logPresenceUnknown({ purpose: "retry_guard", presence, correlation });
+        // Nothing was uploaded. When the list itself failed and the cause was observed, keep why (code, status, list
+        // issue) with the document, as a failed attempt at the listing stage: it is retryable and does not count as an
+        // upload attempt. An inconclusive check without an observed cause records nothing.
+        if (presence.reason === "listing_failed" && presence.failure) {
+          await recordDocumentExportResult({
+            claimToken: params.claimToken,
+            applicantId: params.applicantId,
+            applicantDocumentId: prepared.documentId,
+            sha256Checksum: prepared.checksum,
+            resolvedResourceType: params.resolvedResourceType,
+            resolvedResourceId: params.resolvedResourceId,
+            documentRoute: prepared.route,
+            status: "failed",
+            failureStage: "file_listing",
+            ...persistedListFailure(presence.failure),
+            fileSizeBytes: prepared.expectedSize,
+            ...sourceEvidence(prepared),
+          });
+        }
         issues.push({ documentType: prepared.documentType, outcome: "failed", reason: "presence_unknown", failureStage: "file_listing" });
         pushStates(states, prepared, "failed");
         continue;

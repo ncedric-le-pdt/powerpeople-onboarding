@@ -10,6 +10,7 @@ import {
   findSettledDocumentExport,
   getApplicantDocumentsForExport,
   getLohnRejectedDocumentIds,
+  hasExportEvidenceOnAnotherTarget,
   hasPriorUploadAttempt,
   recordDocumentExportResult,
 } from "@/lib/zvoove/outbound/document-export-rpc";
@@ -26,6 +27,7 @@ vi.mock("@/lib/zvoove/outbound/document-export-rpc", () => ({
   findSettledDocumentExport: vi.fn(),
   getApplicantDocumentsForExport: vi.fn(),
   getLohnRejectedDocumentIds: vi.fn(),
+  hasExportEvidenceOnAnotherTarget: vi.fn(),
   hasPriorUploadAttempt: vi.fn(),
   recordDocumentExportResult: vi.fn(),
 }));
@@ -54,6 +56,7 @@ beforeEach(() => {
   vi.mocked(downloadDocumentBytes).mockResolvedValue(Buffer.from("bytes"));
   vi.mocked(findSettledDocumentExport).mockResolvedValue(null);
   vi.mocked(hasPriorUploadAttempt).mockResolvedValue(false);
+  vi.mocked(hasExportEvidenceOnAnotherTarget).mockResolvedValue(false);
   vi.mocked(getLohnRejectedDocumentIds).mockResolvedValue(new Set());
   vi.mocked(recordDocumentExportResult).mockResolvedValue({ recorded: true, id: "x" });
   vi.mocked(exportDocumentToCandidate).mockResolvedValue({ outcome: "success", zvooveKontaktId: 1, zvooveContactId: 2, zvooveContactDbId: 0 });

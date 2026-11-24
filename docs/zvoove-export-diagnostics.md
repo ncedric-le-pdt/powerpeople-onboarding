@@ -61,6 +61,24 @@ To close the gaps, check the Hub OpenAPI spec for: rate-limit section, `Retry-Af
 
 A failed read never returns partial data; before an upload that means no upload, after an uncertain upload `reconciliation_required`. Folding cannot confirm or release anything: a success still needs exactly one NEW pair whose downloaded content matches the SHA-256 that was sent, and an upload that shares a pair with an existing file shows as zero new files (`reconciliation_required`, no second upload).
 
+## Applicants whose earlier exports went to another zvoove target (conversion guard)
+
+`zvoove_links` holds ONE row per applicant, for the current target; when a Bewerber becomes a Mitarbeiter the row is updated and keeps no history. The history that does persist is where each export attempt (`applicant_zvoove_export_attempts.resolved_resource_type` / `resolved_zvoove_resource_id`) and each document export (`applicant_zvoove_document_exports.resolved_resource_type` / `resolved_resource_id`) was resolved.
+
+`hasExportEvidenceOnAnotherTarget` (`document-export-rpc.ts`) answers true when any such row of the applicant is not the current target (another type, or the same type under another id). Whether the earlier export succeeded, and which document it concerned, does not matter. It fails closed: a read error, or a result as large as its read limit, answers true.
+
+For such an applicant the document phase runs the content comparison (the same list + SHA-256 check used for a retry after an uncertain upload) before EVERY first upload, including documents that were never sent before:
+
+| Comparison result | Effect |
+|---|---|
+| a byte-identical file is on the current target | recorded as `exported` (adopted); nothing is uploaded |
+| every listed file was read and none matches | the upload proceeds, and the adapter still verifies it by SHA-256 |
+| list unreadable, inconsistent, over 25 files, a file unreadable, a listed row without a usable file identity (`uncomparable_records`), or time budget used up | nothing is uploaded; the document stays retryable |
+
+The same list requirement (`requireComparable`) applies to every comparison made by the export phase, for any applicant. When the cause is the list itself and was observed, the failed attempt is recorded at stage `file_listing` with its code, status and `failure_detail`; it does not count as an upload attempt.
+
+Not detectable: a conversion that left no export evidence on another target (for example files an Office user attached in zvoove by hand, or an export before attempts were recorded). Those applicants are not guarded by this rule.
+
 ## Investigating an uncertain upload without retrying
 
 1. Read-only SQL on `applicant_zvoove_document_exports` (status, error_code, error_http_status, failure_stage, file_size_bytes, created_at, reconciliation_outcome).

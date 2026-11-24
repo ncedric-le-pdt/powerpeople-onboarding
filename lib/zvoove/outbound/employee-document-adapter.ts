@@ -2,7 +2,7 @@ import "server-only";
 import { exceedsExportLimit } from "./export-size-limit";
 import { zvoovePostMultipart } from "../http-client";
 import { isAmbiguousZvooveError, type ZvooveErrorCode } from "../errors";
-import { failureFields, type DocumentLogCorrelation, type ListIssue, type ZvooveFailureFields } from "../failure-fields";
+import { failureFields, persistedListFailure, type DocumentLogCorrelation, type ListIssue, type ZvooveFailureFields } from "../failure-fields";
 import { transferTimeoutMs } from "../transfer-timeout";
 import { reconcileAmbiguousWrite } from "./ambiguous-write";
 import { readbackMatches } from "./document-readback";
@@ -44,10 +44,19 @@ type EmployeeListResult = EmployeeDocumentListResult;
 // Complete, all-pages read (see employee-document-list.ts): zero-based paging, validated metadata, fail-closed. A
 // failed or inconsistent read is NEVER partial data: before an upload it means no upload, after an uncertain upload
 // it means reconciliation_required.
-async function listEmployeeDocumentsChecked(employeeResourceId: string, correlation?: DocumentLogCorrelation): Promise<EmployeeListResult> {
+async function listEmployeeDocumentsChecked(
+  employeeResourceId: string,
+  correlation?: DocumentLogCorrelation,
+  options: { requireComparable?: boolean } = {},
+): Promise<EmployeeListResult> {
   const result = await readEmployeeDocumentListing(employeeResourceId);
   if (!result.ok) return result;
   const { listing } = result;
+  // A comparison by content needs every listed file to be comparable. A row without contactId/contactDbId cannot
+  // be downloaded, so it could hide the very file being looked for: such a list is not an unambiguous inspection.
+  if (options.requireComparable && listing.uncomparableRowCount > 0) {
+    return { ok: false, failure: { errorCode: "invalid_response", listIssue: "uncomparable_records", listPage: 0 } };
+  }
   // One row per file AND document group: say so (counts only) when a file occupies more than one row.
   if (listing.rowCount !== listing.files.length + listing.uncomparableRowCount) {
     logDocumentListFolded({
@@ -61,8 +70,16 @@ async function listEmployeeDocumentsChecked(employeeResourceId: string, correlat
   return { ok: true, data: listing.identities };
 }
 
-export async function listEmployeeDocuments(employeeResourceId: string, onFailure?: ListFailureSink): Promise<RemoteFileIdentity[] | null> {
-  const result = await listEmployeeDocumentsChecked(employeeResourceId);
+/**
+ * `requireComparable`: for a list that decides whether a file may be uploaded (a content comparison), a row without a
+ * usable file identity fails the read (`uncomparable_records`) instead of being skipped.
+ */
+export async function listEmployeeDocuments(
+  employeeResourceId: string,
+  onFailure?: ListFailureSink,
+  options: { requireComparable?: boolean } = {},
+): Promise<RemoteFileIdentity[] | null> {
+  const result = await listEmployeeDocumentsChecked(employeeResourceId, undefined, options);
   if (!result.ok) {
     onFailure?.(result.failure);
     return null;
@@ -78,23 +95,6 @@ async function downloadAndMatches(
 ): Promise<{ matches: boolean | null; failure?: ZvooveFailureFields }> {
   const result = await readbackMatches(contactId, contactDbId, expectedSha256, transferTimeoutMs(expectedBytes));
   return result.match === null ? { matches: null, failure: result.failure } : { matches: result.match };
-}
-
-/**
- * What of a failed document-list read is kept in the export row: the closed error code, the HTTP status when
- * there was one, and which list invariant broke (closed vocabulary). Never a message, body or identifier. An
- * unreadable error ("unknown") is simply not recorded.
- */
-export function persistedListFailure(failure: ZvooveFailureFields): {
-  errorCode?: ZvooveErrorCode;
-  errorHttpStatus?: number;
-  failureDetail?: ListIssue;
-} {
-  return {
-    ...(failure.errorCode !== "unknown" ? { errorCode: failure.errorCode } : {}),
-    ...(failure.httpStatus !== undefined ? { errorHttpStatus: failure.httpStatus } : {}),
-    ...(failure.listIssue !== undefined ? { failureDetail: failure.listIssue } : {}),
-  };
 }
 
 export type EmployeeDocumentExportResult =
