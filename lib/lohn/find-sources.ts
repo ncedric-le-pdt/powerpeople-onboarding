@@ -1,6 +1,8 @@
 import "server-only";
 import { allPages, computeMatches, FIND_FETCH_PAGE_SIZE, type FindRow } from "@/lib/office/find-core";
 import type { FindMatch } from "@/lib/office/find-types";
+import { listLohnArchivedApplicants } from "@/lib/lohn/archive-service";
+import { ARCHIVE_PAGE_SIZE, parseArchiveListParams } from "@/lib/office/archive-service";
 import {
   isLohnReviewState,
   listLohnReviews,
@@ -33,8 +35,11 @@ export const LOHN_SOURCES = {
   "lohn-completed": { pageSize: LOHN_LIST_PAGE_SIZE, state: "completed" },
 } as const;
 
+/** Archiv / Aufbewahrung / Löschprüfung: the same complete, ordered dataset the Lohn archive tables render. */
+export const LOHN_ARCHIVE_SOURCE = "lohn-archive";
+
 export function isLohnFindSource(name: string): boolean {
-  return name === "lohn-dashboard" || Object.prototype.hasOwnProperty.call(LOHN_SOURCES, name);
+  return name === "lohn-dashboard" || name === LOHN_ARCHIVE_SOURCE || Object.prototype.hasOwnProperty.call(LOHN_SOURCES, name);
 }
 
 export async function findLohnMatches(
@@ -42,7 +47,14 @@ export async function findLohnMatches(
   userId: string,
   term: string,
   currentSearch: string | null,
+  params: Record<string, string> = {},
 ): Promise<{ matches: FindMatch[]; total: number; truncated: boolean }> {
+  if (source === LOHN_ARCHIVE_SOURCE) {
+    // Same shape as the Office source: the view and outcome filter define the table, the term is matched on names.
+    const base = parseArchiveListParams({ view: params.view, outcome: params.outcome });
+    const rows = await allPages((page) => listLohnArchivedApplicants(userId, { ...base, search: null, page }));
+    return computeMatches(rows.map(toRow), ARCHIVE_PAGE_SIZE, term);
+  }
   if (source === "lohn-dashboard") {
     // The dashboard shows the newest few of "Exportiert" and of "Erledigt" on one page; find works on those rows.
     const states: LohnReviewState[] = ["exported", "completed"];

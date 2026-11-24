@@ -18,8 +18,21 @@ export async function GET(request: Request): Promise<Response> {
   if (!isLohnFindSource(source)) return Response.json({ error: "Unknown source." }, { status: 400 });
   if (term === "") return Response.json({ matches: [], total: 0, truncated: false });
 
+  // Filters of the archive tables; the other Lohn sources read only the table search.
+  const params: Record<string, string> = {};
+  for (const key of ["view", "outcome"] as const) {
+    const value = url.searchParams.get(key);
+    if (value) params[key] = value;
+  }
+
   try {
-    const result = await findLohnMatches(source, session.userId, term, parseLohnSearch(url.searchParams.get("search") ?? undefined));
+    const result = await findLohnMatches(
+      source,
+      session.userId,
+      term,
+      parseLohnSearch(url.searchParams.get("search") ?? undefined),
+      params,
+    );
     return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch {
     console.error("Lohn find failed", { source });

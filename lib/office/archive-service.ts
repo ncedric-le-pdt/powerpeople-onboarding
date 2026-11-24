@@ -102,7 +102,14 @@ export function parseArchiveListParams(raw: Record<string, string | string[] | u
   return { search, outcome, page: Number.isInteger(pageRaw) && pageRaw >= 1 ? pageRaw : 1, view };
 }
 
-export function buildArchiveHref(params: ArchiveListParams, overrides: Partial<ArchiveListParams> = {}): string {
+export const OFFICE_ARCHIVE_PATH = "/office/archive";
+
+/** `basePath` defaults to the Office page; the Lohn Archiv passes its own path and keeps every other rule. */
+export function buildArchiveHref(
+  params: ArchiveListParams,
+  overrides: Partial<ArchiveListParams> = {},
+  basePath: string = OFFICE_ARCHIVE_PATH,
+): string {
   const next = { ...params, ...overrides };
   const q = new URLSearchParams();
   if (next.search) q.set("search", next.search);
@@ -110,8 +117,10 @@ export function buildArchiveHref(params: ArchiveListParams, overrides: Partial<A
   if (next.view !== "archive") q.set("view", next.view);
   if (next.page > 1) q.set("page", String(next.page));
   const s = q.toString();
-  return s ? `/office/archive?${s}` : "/office/archive";
+  return s ? `${basePath}?${s}` : basePath;
 }
+
+export type ArchiveListRow = ListRow["items"][number];
 
 type ListRow = {
   items: {
@@ -162,6 +171,55 @@ type ListRow = {
   total_count: number | string;
 };
 
+/** Database list item (snake_case jsonb) -> display model. Shared by the Office and the Lohn archive reads. */
+export function toArchivedApplicantItem(i: ArchiveListRow): ArchivedApplicantItem {
+  return {
+    applicantId: i.applicant_id,
+    firstName: i.first_name,
+    lastName: i.last_name,
+    email: i.email,
+    branch: i.branch,
+    personalnummer: i.personalnummer,
+    operationalOutcome: i.operational_outcome,
+    exported: i.exported,
+    exportedAt: i.exported_at,
+    archivedAt: i.archived_at,
+    lifecycleStage: i.lifecycle_stage,
+    inactivityDays: Number(i.inactivity_days ?? 0),
+    creditedArchiveDays: Number(i.credited_archive_days ?? 0),
+    remainingArchiveDays: Number(i.remaining_archive_days ?? 0),
+    archiveSource: i.archive_source,
+    retentionReviewDueAt: i.retention_review_due_at,
+    retentionStatus: i.retention_status,
+    retentionHandedOffAt: i.retention_handed_off_at ?? null,
+    archiveReason: i.archive_reason ?? null,
+    reactivationCount: Number(i.reactivation_count ?? 0),
+    lastReactivationType: i.last_reactivation_type ?? null,
+    daysArchived: Number(i.days_archived ?? 0),
+    handoffStatus: i.handoff_status ?? null,
+    handoffAssessedAt: i.handoff_assessed_at ?? null,
+    activeHolds: Number(i.active_holds ?? 0),
+    openIssues: (i.open_issues ?? []).map((o) => ({
+      source: o.source,
+      documentType: o.document_type ?? null,
+      state: o.state,
+      reason: o.reason,
+      since: o.since ?? null,
+    })),
+    reviewStatus: i.review_status ?? "none",
+    reviewHistory: (i.review_history ?? []).map((r) => ({
+      periodArchivedAt: r.period_archived_at,
+      status: r.status,
+      openedAt: r.opened_at,
+      resolvedAt: r.resolved_at ?? null,
+      resolutionKind: r.resolution_kind ?? null,
+      resolvedByName: r.resolved_by_name ?? null,
+      note: r.note ?? null,
+      issues: (r.issues ?? []).map((o) => ({ source: o.source, documentType: o.document_type ?? null, reason: o.reason })),
+    })),
+  };
+}
+
 /** Branch-scoped archive list. Throws on infrastructure failure (never an empty-looking result). */
 export async function listArchivedApplicants(
   officeBranch: Branch,
@@ -187,51 +245,7 @@ export async function listArchivedApplicants(
     throw new Error("Failed to list archived applicants");
   }
   return {
-    items: row.items.map((i) => ({
-      applicantId: i.applicant_id,
-      firstName: i.first_name,
-      lastName: i.last_name,
-      email: i.email,
-      branch: i.branch,
-      personalnummer: i.personalnummer,
-      operationalOutcome: i.operational_outcome,
-      exported: i.exported,
-      exportedAt: i.exported_at,
-      archivedAt: i.archived_at,
-      lifecycleStage: i.lifecycle_stage,
-      inactivityDays: Number(i.inactivity_days ?? 0),
-      creditedArchiveDays: Number(i.credited_archive_days ?? 0),
-      remainingArchiveDays: Number(i.remaining_archive_days ?? 0),
-      archiveSource: i.archive_source,
-      retentionReviewDueAt: i.retention_review_due_at,
-      retentionStatus: i.retention_status,
-      retentionHandedOffAt: i.retention_handed_off_at ?? null,
-      archiveReason: i.archive_reason ?? null,
-      reactivationCount: Number(i.reactivation_count ?? 0),
-      lastReactivationType: i.last_reactivation_type ?? null,
-      daysArchived: Number(i.days_archived ?? 0),
-      handoffStatus: i.handoff_status ?? null,
-      handoffAssessedAt: i.handoff_assessed_at ?? null,
-      activeHolds: Number(i.active_holds ?? 0),
-      openIssues: (i.open_issues ?? []).map((o) => ({
-        source: o.source,
-        documentType: o.document_type ?? null,
-        state: o.state,
-        reason: o.reason,
-        since: o.since ?? null,
-      })),
-      reviewStatus: i.review_status ?? "none",
-      reviewHistory: (i.review_history ?? []).map((r) => ({
-        periodArchivedAt: r.period_archived_at,
-        status: r.status,
-        openedAt: r.opened_at,
-        resolvedAt: r.resolved_at ?? null,
-        resolutionKind: r.resolution_kind ?? null,
-        resolvedByName: r.resolved_by_name ?? null,
-        note: r.note ?? null,
-        issues: (r.issues ?? []).map((o) => ({ source: o.source, documentType: o.document_type ?? null, reason: o.reason })),
-      })),
-    })),
+    items: row.items.map(toArchivedApplicantItem),
     totalCount: Number(row.total_count),
   };
 }

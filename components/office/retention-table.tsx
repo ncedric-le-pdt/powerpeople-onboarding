@@ -4,15 +4,26 @@ import { ResolveRetentionReviewButton } from "@/components/office/resolve-retent
 import { OpenIssuesList, ReviewHistory } from "@/components/office/archive-issue-cells";
 import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDate } from "@/lib/office/applicant-labels";
+import { OFFICE_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeReviewStatus } from "@/lib/office/archive-labels";
+
 
 /**
  * Retention: the archived applicants that reached the retention threshold and still have an unresolved
  * document issue or answered information request. A subset of Archiv with the same actions available:
  * Wiederherstellen, or "Prüfung abschließen" (a recorded decision that keeps the person in Archiv).
  */
-export function RetentionTable({ items }: { items: ArchivedApplicantItem[] }) {
+export function RetentionTable({
+  items,
+  detailLink = OFFICE_ARCHIVE_DETAIL_LINK,
+  readOnly = false,
+}: {
+  items: ArchivedApplicantItem[];
+  detailLink?: ArchiveDetailLink;
+  /** Hides Wiederherstellen and Prüfung abschließen (Lohn Aufbewahrung). */
+  readOnly?: boolean;
+}) {
   return (
     <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[960px] text-left text-sm">
@@ -32,7 +43,7 @@ export function RetentionTable({ items }: { items: ArchivedApplicantItem[] }) {
             return (
               <tr key={item.applicantId} data-record-id={item.applicantId}>
                 <td className="px-4 py-3 font-medium text-brand-charcoal">
-                  <Link href={`/office/applicants/${item.applicantId}?from=archive`} className="hover:underline focus-visible:underline">
+                  <Link href={archiveDetailHref(detailLink, item.applicantId)} className="hover:underline focus-visible:underline">
                     <HighlightedName text={name} />
                   </Link>
                   <span className="block text-xs font-normal text-brand-muted">{item.personalnummer ?? "–"} · {item.branch}</span>
@@ -47,10 +58,12 @@ export function RetentionTable({ items }: { items: ArchivedApplicantItem[] }) {
                   <ReviewHistory history={item.reviewHistory} />
                 </td>
                 <td className="px-4 py-3">
-                  <span className="flex flex-col items-end gap-2">
-                    <ResolveRetentionReviewButton applicantId={item.applicantId} applicantName={name} />
-                    <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />
-                  </span>
+                  {readOnly ? null : (
+                    <span className="flex flex-col items-end gap-2">
+                      <ResolveRetentionReviewButton applicantId={item.applicantId} applicantName={name} />
+                      <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />
+                    </span>
+                  )}
                 </td>
               </tr>
             );

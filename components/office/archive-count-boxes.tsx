@@ -5,6 +5,8 @@ import { buildArchiveHref, type ArchiveListParams, type ArchiveOverview, type Ar
 type ArchiveCountBoxesProps = {
   overview: ArchiveOverview;
   params: ArchiveListParams;
+  /** Page the boxes link to; defaults to the Office Archiv. */
+  basePath?: string;
 };
 
 /**
@@ -13,7 +15,7 @@ type ArchiveCountBoxesProps = {
  * whose handoff is ready for review with nothing unresolved and no hold. The counts come from the same
  * database scope as the tables, with the same search / outcome filter. None of the boxes deletes anything.
  */
-export function ArchiveCountBoxes({ overview, params }: ArchiveCountBoxesProps) {
+export function ArchiveCountBoxes({ overview, params, basePath }: ArchiveCountBoxesProps) {
   const boxes: { view: ArchiveView; label: string; count: number; hint: string }[] = [
     { view: "archive", label: "Archiv", count: overview.archiveTotal, hint: "Inaktiv ab 5 Tagen, bis Tag 35" },
     { view: "retention", label: "Aufbewahrung", count: overview.retentionTotal, hint: "Offene Punkte oder Aufbewahrungspflicht" },
@@ -26,7 +28,7 @@ export function ArchiveCountBoxes({ overview, params }: ArchiveCountBoxesProps) 
         return (
           <Link
             key={box.view}
-            href={buildArchiveHref(params, { view: box.view, page: 1 })}
+            href={buildArchiveHref(params, { view: box.view, page: 1 }, basePath)}
             aria-current={active ? "page" : undefined}
             data-testid={`archive-box-${box.view}`}
             className={clsx(

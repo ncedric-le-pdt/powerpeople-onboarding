@@ -62,6 +62,7 @@ Coverage (`source` = key in `lib/office/find-sources.ts` / `lib/lohn/find-source
 | Office | Bewerber:innen (filters, sort, Verlauf kept) | `applicants` | the list's own search: name, e-mail, Personalnummer |
 | Office | Einladungen (category, view, text filter kept) | `invitations` | the invitations search: name, e-mail, Personalnummer, zvoove id |
 | Lohn | Exportiert / Aktualisiert / Erledigt | `lohn-exported`, `lohn-recent`, `lohn-completed` | the Lohn search: name, Personalnummer |
+| Lohn | Archiv / Aufbewahrung / Löschprüfung | `lohn-archive` (+`view`, `outcome`) | names |
 | Lohn | Dashboard (the rows it shows) | `lohn-dashboard` | same; only the few rows of the two preview lists |
 
 The existing filter searches (Bewerber:innen, Einladungen, Lohn, Archiv `?search=`) are unchanged; find-in-table is added
@@ -119,3 +120,17 @@ would lose audit history. Safe levers, in order of impact:
    back would change what Office sees; rewind only the window you can account for.
 3. Redeploy the previous build (works against the migrated schema).
 Archive rows created by auto-archiving after the migration stay archived (restore them explicitly in Office if needed).
+
+## Lohn Archiv (read-only)
+
+Lohn has the same three views at `/lohn/archive` (`view=retention`, `view=deletion_review`) and a detail page at
+`/lohn/archive/[applicantId]`, built from the shared components (`ArchiveListView`, the three tables with `readOnly`).
+
+- Data: `lohn_list_archived_applicants`, `lohn_get_archive_overview`, `lohn_get_archived_applicant_detail`
+  (migration `20261126090000_lohn_archive_views.sql`). They resolve the branch from `lohn_users` in the database and call
+  the Office lifecycle functions; no table, stage, timer or flag changes. `internal_lohn_review_states` (Lohn work queues) is untouched.
+- Scope: all archived applicants of the Lohn user's branch, exported or not (same as Office).
+- Removed for Lohn: names of the Office staff in the review history (kind, time, note and the open issues stay), and IBAN,
+  account holder, Steuer-ID and social-security number in the detail.
+- No action exists in Lohn (no server action, no restore, no review completion, no deletion). A future deletion workflow is a separate design:
+  `docs/lohn-loeschpruefung-deletion-design.md`.

@@ -2,10 +2,12 @@ import Link from "next/link";
 import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
 import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
+import { OFFICE_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeRetentionStatus, describeRemainingArchive } from "@/lib/office/archive-labels";
 import { describeArchiveSource, describeReviewStatus } from "@/lib/office/archive-labels";
 import { OpenIssuesList, ReviewHistory } from "@/components/office/archive-issue-cells";
+
 
 const OUTCOME_LABELS: Record<ArchivedApplicantItem["operationalOutcome"], string> = {
   active: "Aktiv",
@@ -14,7 +16,17 @@ const OUTCOME_LABELS: Record<ArchivedApplicantItem["operationalOutcome"], string
 };
 
 /** Archive list: name and identifier on the left, Wiederherstellen at the opposite (right) end. */
-export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
+export function ArchiveTable({
+  items,
+  detailLink = OFFICE_ARCHIVE_DETAIL_LINK,
+  readOnly = false,
+}: {
+  items: ArchivedApplicantItem[];
+  /** Where the name links to; defaults to the Office detail page. */
+  detailLink?: ArchiveDetailLink;
+  /** Hides every state-changing action (Lohn Archiv). */
+  readOnly?: boolean;
+}) {
   return (
     <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
       <table className="w-full min-w-[1100px] text-left text-sm">
@@ -38,7 +50,7 @@ export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
               <tr key={item.applicantId} data-record-id={item.applicantId}>
                 <td className="px-4 py-3 font-medium text-brand-charcoal">
                   <Link
-                    href={`/office/applicants/${item.applicantId}?from=archive`}
+                    href={archiveDetailHref(detailLink, item.applicantId)}
                     className="hover:underline focus-visible:underline"
                   >
                     <HighlightedName text={name} />
@@ -84,7 +96,7 @@ export function ArchiveTable({ items }: { items: ArchivedApplicantItem[] }) {
                   </span>
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />
+                  {readOnly ? null : <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />}
                 </td>
               </tr>
             );

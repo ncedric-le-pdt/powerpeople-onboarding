@@ -156,6 +156,6 @@ describe("Lohn sidebar", () => {
     expect(within(group).getAllByRole("link").map((a) => a.textContent)).toEqual(["Belehrungen"]);
     expect(group.className).toContain("mt-[189px]");
     const main = screen.getAllByRole("navigation").find((n) => n !== group) as HTMLElement;
-    expect(within(main).getAllByRole("link").map((a) => a.textContent)).toEqual(["Dashboard", "Exportiert", "Aktualisiert", "Erledigt"]);
+    expect(within(main).getAllByRole("link").map((a) => a.textContent)).toEqual(["Dashboard", "Exportiert", "Aktualisiert", "Erledigt", "Archiv"]);
   });
 });

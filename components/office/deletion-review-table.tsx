@@ -8,6 +8,7 @@ import { BulkActionBar, type BulkAction } from "@/components/office/bulk-action-
 import { useRowSelection } from "@/components/office/use-row-selection";
 import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
+import { OFFICE_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeHandoffStatus } from "@/lib/office/archive-labels";
 
@@ -29,7 +30,17 @@ const BULK_ACTIONS: BulkAction[] = [
  * deletion exists anywhere. Selection only holds ids the server rendered for this branch and page.
  * Wiederherstellen (existing) is the only working action.
  */
-export function DeletionReviewTable({ items }: { items: ArchivedApplicantItem[] }) {
+
+export function DeletionReviewTable({
+  items,
+  detailLink = OFFICE_ARCHIVE_DETAIL_LINK,
+  readOnly = false,
+}: {
+  items: ArchivedApplicantItem[];
+  detailLink?: ArchiveDetailLink;
+  /** Hides row selection, the disabled Löschen bar and Wiederherstellen (Lohn view without deletion rights). */
+  readOnly?: boolean;
+}) {
   const ids = items.map((item) => item.applicantId);
   const selection = useRowSelection(ids);
   const headerCheckbox = useRef<HTMLInputElement>(null);
@@ -39,23 +50,25 @@ export function DeletionReviewTable({ items }: { items: ArchivedApplicantItem[] 
 
   return (
     <div className="flex flex-col gap-3">
-      <BulkActionBar selectedCount={selection.count} actions={BULK_ACTIONS} describedById="deletion-review-selection" />
+      {readOnly ? null : <BulkActionBar selectedCount={selection.count} actions={BULK_ACTIONS} describedById="deletion-review-selection" />}
       <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
-      <table className="w-full min-w-[1000px] text-left text-sm" aria-describedby="deletion-review-selection">
+      <table className="w-full min-w-[1000px] text-left text-sm" aria-describedby={readOnly ? undefined : "deletion-review-selection"}>
         <thead className="bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
-            <th scope="col" className="w-10 px-4 py-3">
-              <input
-                ref={headerCheckbox}
-                type="checkbox"
-                aria-label="Alle auf dieser Seite auswählen"
-                data-testid="select-all"
-                checked={selection.allSelected}
-                onChange={selection.toggleAll}
-                disabled={items.length === 0}
-                className="size-4 accent-brand-pink"
-              />
-            </th>
+            {readOnly ? null : (
+              <th scope="col" className="w-10 px-4 py-3">
+                <input
+                  ref={headerCheckbox}
+                  type="checkbox"
+                  aria-label="Alle auf dieser Seite auswählen"
+                  data-testid="select-all"
+                  checked={selection.allSelected}
+                  onChange={selection.toggleAll}
+                  disabled={items.length === 0}
+                  className="size-4 accent-brand-pink"
+                />
+              </th>
+            )}
             <th scope="col" className="px-4 py-3">Name</th>
             <th scope="col" className="px-4 py-3">Standort</th>
             <th scope="col" className="px-4 py-3">Archiviert am</th>
@@ -69,18 +82,20 @@ export function DeletionReviewTable({ items }: { items: ArchivedApplicantItem[] 
             const name = formatApplicantName(item.firstName, item.lastName);
             return (
               <tr key={item.applicantId} data-record-id={item.applicantId} aria-selected={selection.isSelected(item.applicantId)} className={selection.isSelected(item.applicantId) ? "bg-brand-pink/5" : undefined}>
-                <td className="w-10 px-4 py-3">
-                  <input
-                    type="checkbox"
-                    aria-label={`${name} auswählen`}
-                    data-testid="select-row"
-                    checked={selection.isSelected(item.applicantId)}
-                    onChange={() => selection.toggle(item.applicantId)}
-                    className="size-4 accent-brand-pink"
-                  />
-                </td>
+                {readOnly ? null : (
+                  <td className="w-10 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label={`${name} auswählen`}
+                      data-testid="select-row"
+                      checked={selection.isSelected(item.applicantId)}
+                      onChange={() => selection.toggle(item.applicantId)}
+                      className="size-4 accent-brand-pink"
+                    />
+                  </td>
+                )}
                 <td className="px-4 py-3 font-medium text-brand-charcoal">
-                  <Link href={`/office/applicants/${item.applicantId}?from=archive`} className="hover:underline focus-visible:underline">
+                  <Link href={archiveDetailHref(detailLink, item.applicantId)} className="hover:underline focus-visible:underline">
                     <HighlightedName text={name} />
                   </Link>
                   <span className="block text-xs font-normal text-brand-muted">{item.personalnummer ?? "–"}</span>
@@ -102,7 +117,7 @@ export function DeletionReviewTable({ items }: { items: ArchivedApplicantItem[] 
                   <ReviewHistory history={item.reviewHistory} />
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />
+                  {readOnly ? null : <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />}
                 </td>
               </tr>
             );
