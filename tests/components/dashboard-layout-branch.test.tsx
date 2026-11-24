@@ -15,6 +15,10 @@ vi.mock("@/lib/office/session", () => ({
 vi.mock("@/lib/office/archive-service", () => ({
   getArchiveOverview: (...args: unknown[]) => getArchiveOverview(...args),
 }));
+const getLohnArchiveOverview = vi.fn();
+vi.mock("@/lib/lohn/archive-service", () => ({
+  getLohnArchiveOverview: (...args: unknown[]) => getLohnArchiveOverview(...args),
+}));
 vi.mock("@/lib/lohn/session", () => ({
   verifyLohnSession: () => verifyLohnSession(),
 }));
@@ -43,6 +47,7 @@ const session = (branch: string) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   getArchiveOverview.mockResolvedValue({ archiveTotal: 10, retentionTotal: 0 });
+  getLohnArchiveOverview.mockResolvedValue({ archiveTotal: 0, retentionTotal: 0, deletionReviewTotal: 0 });
 });
 
 describe("Office layout", () => {
@@ -103,5 +108,27 @@ describe("Lohn layout", () => {
     await expect(
       LohnDashboardLayout({ children: <p>content</p> }),
     ).rejects.toThrow("REDIRECT:/lohn/login");
+  });
+
+  test("an invalid session never reaches the archive lookup", async () => {
+    verifyLohnSession.mockResolvedValue({ valid: false });
+    await expect(LohnDashboardLayout({ children: <p>content</p> })).rejects.toThrow("REDIRECT:/lohn/login");
+    expect(getLohnArchiveOverview).not.toHaveBeenCalled();
+  });
+
+  test("shows the retention badge from the verified Lohn user's own overview", async () => {
+    verifyLohnSession.mockResolvedValue(session("Hannover"));
+    getLohnArchiveOverview.mockResolvedValue({ archiveTotal: 5, retentionTotal: 2, deletionReviewTotal: 1 });
+    render(await LohnDashboardLayout({ children: <p>content</p> }));
+    expect(getLohnArchiveOverview).toHaveBeenCalledWith("u1");
+    expect(screen.getByTestId("archive-retention-badge")).toHaveTextContent("2");
+  });
+
+  test("a failing badge lookup never takes the Lohn area down", async () => {
+    verifyLohnSession.mockResolvedValue(session("Mannheim"));
+    getLohnArchiveOverview.mockRejectedValue(new Error("rpc down"));
+    render(await LohnDashboardLayout({ children: <p>content</p> }));
+    expect(screen.getByText("content")).toBeInTheDocument();
+    expect(screen.queryByTestId("archive-retention-badge")).not.toBeInTheDocument();
   });
 });

@@ -154,7 +154,7 @@ export type OfficeApplicantDetailResult =
   | { status: "found"; detail: OfficeApplicantDetail }
   | { status: "not_found" };
 
-type OfficeGetApplicantDetailRpcRow = {
+export type OfficeGetApplicantDetailRpcRow = {
   applicant_id: string;
   status: OfficeApplicantStatus;
   current_step: number;
@@ -225,7 +225,7 @@ type OfficeGetApplicantDetailRpcRow = {
   declarations_confirmed_at: string | null;
 };
 
-type OfficeGetApplicantDocumentsRpcRow = {
+export type OfficeGetApplicantDocumentsRpcRow = {
   requirement_id: string;
   document_type: string;
   is_required: boolean;
@@ -252,7 +252,7 @@ function canonicalDocumentOrderIndex(documentType: string): number {
   return CANONICAL_DOCUMENT_TYPE_ORDER.get(documentType) ?? Number.MAX_SAFE_INTEGER;
 }
 
-function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicantDetail, "documents"> {
+export function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicantDetail, "documents"> {
   return {
     applicantId: row.applicant_id,
     status: row.status,
@@ -330,7 +330,7 @@ function mapDetailRow(row: OfficeGetApplicantDetailRpcRow): Omit<OfficeApplicant
   };
 }
 
-function mapDocumentRow(row: OfficeGetApplicantDocumentsRpcRow): OfficeApplicantDocumentItem {
+export function mapDocumentRow(row: OfficeGetApplicantDocumentsRpcRow): OfficeApplicantDocumentItem {
   return {
     requirementId: row.requirement_id,
     documentType: row.document_type,

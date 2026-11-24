@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
-import { CheckCheck, Clock, LayoutDashboard, PackageCheck, ShieldCheck, X } from "lucide-react";
-import type { ComponentType } from "react";
+import { Archive, CheckCheck, Clock, LayoutDashboard, PackageCheck, ShieldCheck, X } from "lucide-react";
+import { Fragment, type ComponentType } from "react";
 
 type LohnNavItem = {
   label: string;
@@ -17,6 +17,7 @@ const NAV_ITEMS: LohnNavItem[] = [
   { label: "Exportiert", href: "/lohn/exported", icon: PackageCheck },
   { label: "Aktualisiert", href: "/lohn/recent", icon: Clock },
   { label: "Erledigt", href: "/lohn/completed", icon: CheckCheck },
+  { label: "Archiv", href: "/lohn/archive", icon: Archive },
 ];
 
 // Belehrungen: same separate section as in the Office sidebar (own bold heading, same gap and item styling).
@@ -29,19 +30,23 @@ const BELEHRUNGEN_NAV_ITEMS: (LohnNavItem & { matchPrefix?: boolean })[] = [
 type LohnSidebarProps = {
   isOpen: boolean;
   onClose: () => void;
+  /** Outstanding retention reviews of the branch (badge on Archiv); null/0 shows no badge. */
+  retentionReviewCount?: number | null;
 };
 
-export function LohnSidebar({ isOpen, onClose }: LohnSidebarProps) {
+export function LohnSidebar({ isOpen, onClose, retentionReviewCount = null }: LohnSidebarProps) {
   const pathname = usePathname();
 
   function renderNavItem(item: LohnNavItem, isActive: boolean) {
     const Icon = item.icon;
+    const showBadge = item.href === "/lohn/archive" && !!retentionReviewCount;
     return (
+      <Fragment key={item.href}>
       <Link
-        key={item.href}
         href={item.href}
         onClick={onClose}
         aria-current={isActive ? "page" : undefined}
+        aria-describedby={showBadge ? "archive-retention-badge-description" : undefined}
         className={clsx(
           "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition",
           isActive ? "bg-brand-pink/10 text-brand-pink" : "text-brand-charcoal hover:bg-brand-bg-secondary",
@@ -49,7 +54,22 @@ export function LohnSidebar({ isOpen, onClose }: LohnSidebarProps) {
       >
         <Icon className="size-5" aria-hidden={true} />
         {item.label}
+        {showBadge ? (
+          <span
+            aria-hidden="true"
+            data-testid="archive-retention-badge"
+            className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white"
+          >
+            {retentionReviewCount}
+          </span>
+        ) : null}
       </Link>
+      {showBadge ? (
+        <span id="archive-retention-badge-description" className="sr-only">
+          {retentionReviewCount === 1 ? "1 offene Aufbewahrungsprüfung" : `${retentionReviewCount} offene Aufbewahrungsprüfungen`}
+        </span>
+      ) : null}
+      </Fragment>
     );
   }
 
