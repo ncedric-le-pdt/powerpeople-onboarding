@@ -292,6 +292,79 @@ describe.skipIf(!hasIsolatedTestEnvironment)("automatic reminder schedule v2", (
     });
   });
 
+  describe("a stale claim recovers (20261129090000): bounded, one live row per step", () => {
+    const agedClaim = (id: string, interval: string) =>
+      dbPool.query("update public.applicant_document_reminders set created_at = now() - $2::interval where id = $1", [id, interval]);
+
+    test("a claim younger than the staleness threshold still blocks a second run; a stale one makes the applicant a candidate again", async () => {
+      const { applicantId } = await submitted("30 hours");
+      const claimed = await claim(applicantId, "standard");
+      expect(claimed).toBeTruthy();
+      expect(await candidates("standard")).not.toContain(applicantId);
+
+      await agedClaim(claimed!, "29 minutes");
+      expect(await candidates("standard")).not.toContain(applicantId);
+
+      await agedClaim(claimed!, "31 minutes");
+      expect(await candidates("standard")).toContain(applicantId);
+    });
+
+    test("the next claim reaps the stale row to 'failed' and takes exactly one fresh claim (no second live row)", async () => {
+      const { applicantId } = await submitted("30 hours");
+      const first = await claim(applicantId, "standard");
+      await agedClaim(first!, "3 hours");
+
+      const second = await claim(applicantId, "standard");
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(first);
+      expect(await automaticRows(applicantId)).toEqual([
+        { reminder_category: "standard", status: "failed", schedule_version: 2 },
+        { reminder_category: "standard", status: "claimed", schedule_version: 2 },
+      ]);
+      expect(await candidates("standard")).not.toContain(applicantId); // the fresh claim blocks again
+    });
+
+    test("parallel runs after a stale claim record exactly one fresh claim", async () => {
+      const { applicantId } = await submitted("30 hours");
+      const first = await claim(applicantId, "standard");
+      await agedClaim(first!, "3 hours");
+      const results = await Promise.all(Array.from({ length: 6 }, () => claim(applicantId, "standard")));
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect((await automaticRows(applicantId)).filter((r) => r.status === "claimed")).toHaveLength(1);
+    });
+
+    test("a sent reminder still blocks forever, however old", async () => {
+      const { applicantId } = await submitted("30 hours");
+      const first = await claim(applicantId, "standard");
+      await finalize(first!, "standard", "sent");
+      await agedClaim(first!, "30 days");
+      expect(await candidates("standard")).not.toContain(applicantId);
+      expect(await claim(applicantId, "standard")).toBeNull();
+    });
+
+    test("Reminder 2 recovers the same way, without touching the sent Reminder 1", async () => {
+      const applicant = await submitted("40 days");
+      await insertReminder(applicant.applicantId, "standard", "sent", 2, "6 days");
+      const first = await claim(applicant.applicantId, "infection_protection");
+      expect(first).toBeTruthy();
+      expect(await candidates("infection_protection")).not.toContain(applicant.applicantId);
+
+      await agedClaim(first!, "3 hours");
+      expect(await candidates("infection_protection")).toContain(applicant.applicantId);
+      expect(await claim(applicant.applicantId, "infection_protection")).toBeTruthy();
+      const rows = (await automaticRows(applicant.applicantId)).map((r) => `${r.reminder_category}:${r.status}:${r.schedule_version}`).sort();
+      expect(rows).toEqual(["infection_protection:claimed:2", "infection_protection:failed:2", "standard:sent:2"]);
+    });
+
+    test("a stale claim of a suppressed applicant does not make it a candidate", async () => {
+      const { applicantId } = await submitted("30 hours");
+      const first = await claim(applicantId, "standard");
+      await agedClaim(first!, "3 hours");
+      await dbPool.query("insert into public.applicant_onboarding_suppressions (applicant_id) values ($1)", [applicantId]);
+      expect(await candidates("standard")).not.toContain(applicantId);
+    });
+  });
+
   describe("suppression and unrelated reminder systems", () => {
     test("suppressed applicants (Nicht erforderlich) get neither reminder, and no claim", async () => {
       const first = await submitted("30 hours");
