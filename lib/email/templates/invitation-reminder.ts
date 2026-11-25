@@ -1,4 +1,5 @@
 import "server-only";
+import { formatGreeting, renderEmail, type RenderedEmail } from "@/lib/email/layout";
 
 export type InvitationReminderVariant = "start" | "continue";
 
@@ -10,21 +11,22 @@ export type InvitationReminderEmailInput = {
   firstName: string | null;
 };
 
-export type InvitationReminderEmailContent = {
-  subject: string;
-  html: string;
-  text: string;
-};
+export type InvitationReminderEmailContent = RenderedEmail;
 
 const SUBJECTS: Record<InvitationReminderVariant, string> = {
-  start: "Erinnerung: Bitte starten Sie Ihr PowerPeople-Onboarding",
-  continue: "Erinnerung: Bitte schließen Sie Ihr PowerPeople-Onboarding ab",
+  start: "Erinnerung: Ihre Bewerbung bei Power People starten",
+  continue: "Ihre Bewerbung bei Power People fortsetzen",
+};
+
+const PREHEADERS: Record<InvitationReminderVariant, string> = {
+  start: "Bitte starten Sie Ihr Online-Onboarding bei Power People.",
+  continue: "Mit diesem Link kehren Sie zu Ihren bisherigen Angaben zurück.",
 };
 
 const INTRO: Record<InvitationReminderVariant, string> = {
-  start: "wir möchten Sie freundlich an Ihr Online-Onboarding bei PowerPeople erinnern. Bitte starten Sie es jetzt.",
+  start: "wir möchten Sie freundlich an Ihr Online-Onboarding bei Power People erinnern. Bitte starten Sie es jetzt.",
   continue:
-    "Sie haben Ihr Online-Onboarding bei PowerPeople begonnen, aber noch nicht abgeschlossen. Mit dem folgenden Link kehren Sie zu Ihren bisherigen Angaben zurück.",
+    "Sie haben Ihr Online-Onboarding bei Power People begonnen, aber noch nicht abgeschlossen. Mit dem folgenden Link kehren Sie zu Ihren bisherigen Angaben zurück.",
 };
 
 const BUTTON: Record<InvitationReminderVariant, string> = {
@@ -32,14 +34,10 @@ const BUTTON: Record<InvitationReminderVariant, string> = {
   continue: "Onboarding fortsetzen",
 };
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+const REASON: Record<InvitationReminderVariant, string> = {
+  start: "Sie erhalten diese E-Mail, weil Power People Sie zum Online-Onboarding eingeladen hat und es noch nicht begonnen wurde.",
+  continue: "Sie erhalten diese E-Mail, weil Ihr Online-Onboarding bei Power People noch nicht abgeschlossen ist.",
+};
 
 function formatExpiry(expiresAt: Date): string {
   return new Intl.DateTimeFormat("de-DE", {
@@ -50,59 +48,21 @@ function formatExpiry(expiresAt: Date): string {
 }
 
 /**
- * Pure template for the manual Einladungs-Erinnerung. Like the original
- * invitation email it carries only a link, the expiry and an optional
- * first name — no applicant id, Personalnummer or branch — and no
- * tracking of any kind.
+ * Pure template for the manual Einladungs-Erinnerung: only a link, the
+ * expiry and an optional first name.
  */
 export function buildInvitationReminderEmail(input: InvitationReminderEmailInput): InvitationReminderEmailContent {
-  const { variant, linkUrl, expiresAt, firstName } = input;
-  const safeUrl = escapeHtml(linkUrl);
-  const greeting = firstName ? `Hallo ${escapeHtml(firstName)},` : "Hallo,";
-  const expiry = `Dieser Link ist bis ${formatExpiry(expiresAt)} Uhr gültig und kann nur einmal verwendet werden.`;
-  const ignore = "Falls Sie diese E-Mail nicht erwartet haben, können Sie sie einfach ignorieren.";
-
-  const html = `
-<!doctype html>
-<html lang="de">
-  <body style="margin:0;padding:0;background-color:#f7f7f8;font-family:Arial,Helvetica,sans-serif;color:#44444f;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f7f7f8;padding:32px 16px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" style="max-width:480px;background-color:#ffffff;border-radius:16px;padding:32px;">
-            <tr>
-              <td>
-                <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">${greeting}</p>
-                <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">${INTRO[variant]}</p>
-                <p style="margin:0 0 24px;text-align:center;">
-                  <a href="${safeUrl}" style="display:inline-block;background-color:#e40046;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 24px;border-radius:8px;">
-                    ${BUTTON[variant]}
-                  </a>
-                </p>
-                <p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#6b6b74;">${expiry}</p>
-                <p style="margin:0;font-size:13px;line-height:1.5;color:#6b6b74;">${ignore}</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>
-`.trim();
-
-  const text = [
-    greeting,
-    "",
-    INTRO[variant],
-    "",
-    `${BUTTON[variant]}:`,
-    linkUrl,
-    "",
-    expiry,
-    "",
-    ignore,
-  ].join("\n");
-
-  return { subject: SUBJECTS[variant], html, text };
+  const { variant } = input;
+  return renderEmail({
+    subject: SUBJECTS[variant],
+    preheader: PREHEADERS[variant],
+    greeting: formatGreeting(input.firstName),
+    blocks: [
+      { type: "paragraph", text: INTRO[variant] },
+      { type: "button", label: BUTTON[variant], url: input.linkUrl },
+      { type: "small", text: `Dieser Link ist bis ${formatExpiry(input.expiresAt)} Uhr gültig und kann nur einmal verwendet werden.` },
+      { type: "small", text: "Falls Sie diese E-Mail nicht erwartet haben, können Sie sie einfach ignorieren." },
+    ],
+    reason: REASON[variant],
+  });
 }

@@ -326,6 +326,43 @@ describe("runAutomaticReminders (schedule v2: Reminder 1 = all missing documents
     expect(rpcMock).not.toHaveBeenCalledWith("finalize_combined_automatic_document_reminders", expect.anything());
   });
 
+  test("a send that threw (ambiguous) leaves the claim in place, is not finalized sent or failed, and does not abort the batch", async () => {
+    mockRpc({
+      firstCandidates: [
+        { applicant_id: APPLICANT_ID, email: "a@example.invalid" },
+        { applicant_id: "applicant-2", email: "b@example.invalid" },
+      ],
+    });
+    loadApplicantDocumentsDraftMock.mockResolvedValue(missingDraft([requirement()]));
+    tokenOk();
+    sendDocumentReminderEmailMock
+      .mockResolvedValueOnce({ success: false, error: "x", ambiguous: true })
+      .mockResolvedValueOnce({ success: true, messageId: "msg-2" });
+
+    const summary = await runAutomaticReminders();
+
+    expect(summary.failedCount).toBe(1);
+    expect(summary.sentCount).toBe(1);
+    const finalizes = rpcMock.mock.calls.filter((c) => c[0] === "finalize_automatic_document_reminder");
+    expect(finalizes).toHaveLength(1);
+    expect(finalizes[0][1]).toMatchObject({ p_reminder_id: "claim-standard", p_status: "sent" });
+  });
+
+  test("a definite provider rejection is still finalized failed", async () => {
+    mockRpc({ firstCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
+    loadApplicantDocumentsDraftMock.mockResolvedValue(missingDraft([requirement()]));
+    tokenOk();
+    sendDocumentReminderEmailMock.mockResolvedValue({ success: false, error: "x" });
+
+    const summary = await runAutomaticReminders();
+
+    expect(summary.failedCount).toBe(1);
+    expect(rpcMock).toHaveBeenCalledWith(
+      "finalize_automatic_document_reminder",
+      expect.objectContaining({ p_status: "failed" }),
+    );
+  });
+
   test("Reminder 1 is sent for documents Office never requested (automatically identified as missing)", async () => {
     mockRpc({ firstCandidates: [{ applicant_id: APPLICANT_ID, email: "a@example.invalid" }] });
     loadApplicantDocumentsDraftMock.mockResolvedValue(missingDraft([requirement()]));

@@ -1,5 +1,5 @@
 import "server-only";
-import { getResendClient } from "@/lib/email/client";
+import { deliverEmail } from "@/lib/email/deliver";
 import { buildInvitationReminderEmail, type InvitationReminderEmailInput } from "@/lib/email/templates/invitation-reminder";
 
 export type SendInvitationReminderEmailResult = { success: true } | { success: false; code: string };
@@ -11,50 +11,19 @@ export type SendInvitationReminderEmailInput = InvitationReminderEmailInput & {
 };
 
 /**
- * Sends one manual Einladungs-Erinnerung. A self-contained low-level
- * sender like sendZvooveInvitationEmail — a distinct business flow, not
- * an import from the automatic reminder or invitation senders. Never
- * logs the recipient, the content or the link; failures are logged by a
- * fixed operation string plus a safe provider/config code only.
+ * Sends one manual Einladungs-Erinnerung (triggered by Office staff).
+ * Never logs the recipient, the content or the link.
  */
 export async function sendInvitationReminderEmail(
   input: SendInvitationReminderEmailInput,
 ): Promise<SendInvitationReminderEmailResult> {
-  const recipientEmail = input.recipientEmail.trim().toLowerCase();
-  if (!recipientEmail) {
-    console.error("Failed to send invitation reminder email", { code: "INVALID_INPUT" });
-    return { success: false, code: "INVALID_INPUT" };
-  }
-
-  const senderAddress = process.env.RECOVERY_EMAIL_FROM;
-  if (!senderAddress) {
-    console.error("Failed to send invitation reminder email", { code: "MISSING_SENDER_CONFIG" });
-    return { success: false, code: "MISSING_SENDER_CONFIG" };
-  }
-
-  let resend;
-  try {
-    resend = getResendClient();
-  } catch {
-    console.error("Failed to send invitation reminder email", { code: "MISSING_API_KEY_CONFIG" });
-    return { success: false, code: "MISSING_API_KEY_CONFIG" };
-  }
-
-  const { subject, html, text } = buildInvitationReminderEmail(input);
-
-  try {
-    const { error } = await resend.emails.send(
-      { from: senderAddress, to: recipientEmail, subject, html, text },
-      { idempotencyKey: input.idempotencyKey },
-    );
-    if (error) {
-      console.error("Failed to send invitation reminder email", { code: error.name });
-      return { success: false, code: error.name };
-    }
-  } catch {
-    console.error("Failed to send invitation reminder email", { code: "SEND_EXCEPTION" });
-    return { success: false, code: "SEND_EXCEPTION" };
-  }
-
-  return { success: true };
+  const outcome = await deliverEmail({
+    type: "invitation_reminder",
+    recipientEmail: input.recipientEmail,
+    build: () => buildInvitationReminderEmail(input),
+    operationName: "Failed to send invitation reminder email",
+    automated: false,
+    idempotencyKey: input.idempotencyKey,
+  });
+  return outcome.status === "accepted" ? { success: true } : { success: false, code: outcome.providerErrorName ?? (outcome.code === "SEND_THREW" ? "SEND_EXCEPTION" : outcome.code) };
 }

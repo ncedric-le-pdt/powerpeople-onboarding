@@ -1,0 +1,21 @@
+Subject: Ihre fehlenden Unterlagen bei Power People
+
+Guten Tag,
+
+wir haben Ihre Bewerbungsunterlagen geprüft. Damit wir Ihre Bewerbung weiter bearbeiten können, benötigen wir noch die folgenden Unterlagen:
+
+- Arbeitserlaubnis
+- Infektionsschutzbelehrung
+  (Falls Sie noch keine Infektionsschutzbelehrung haben, können Sie sie hier online absolvieren.)
+  https://www.dein-gesundheitszeugnis.de/products/infektionsschutz-erstbelehrung
+  Externer Anbieter, nicht Teil des Power-People-Portals.
+
+Bitte reichen Sie diese Dokumente über den folgenden Link nach.
+
+Unterlagen nachreichen:
+https://bewerberbogen.example.invalid/onboarding/recover/SYNTHETIC-TOKEN
+
+--
+Sie erhalten diese E-Mail, weil unser Team Ihre Bewerbungsunterlagen geprüft hat und noch Dokumente fehlen.
+Bei Fragen wenden Sie sich gerne an unser Team.
+Power People

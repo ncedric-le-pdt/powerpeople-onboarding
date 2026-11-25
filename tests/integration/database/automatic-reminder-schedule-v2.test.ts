@@ -170,7 +170,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("automatic reminder schedule v2", (
       expect((await automaticRows(applicantId)).filter((r) => r.status === "claimed")).toHaveLength(1);
     });
 
-    test("a stale claim (crashed run) is reaped and can be retried", async () => {
+    test("an unresolved claim is never listed again, however old: no automatic retry and no second send", async () => {
+      const { applicantId } = await submitted("30 hours");
+      const claimed = await claim(applicantId, "standard");
+      for (const age of ["31 minutes", "25 hours", "13 days"]) {
+        await dbPool.query("update public.applicant_document_reminders set created_at = now() - $2::interval where id = $1", [claimed, age]);
+        expect(await candidates("standard")).not.toContain(applicantId);
+      }
+      // it is not recorded as sent, so Reminder 2 has no anchor either
+      expect(await candidates("infection_protection")).not.toContain(applicantId);
+      expect(await automaticRows(applicantId)).toEqual([{ reminder_category: "standard", status: "claimed", schedule_version: 2 }]);
+    });
+
+    test("only a direct claim call would reap a stale claim; the scheduled job never makes one for it", async () => {
       const { applicantId } = await submitted("30 hours");
       const first = await claim(applicantId, "standard");
       expect(first).toBeTruthy();

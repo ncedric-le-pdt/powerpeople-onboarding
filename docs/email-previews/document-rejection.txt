@@ -1,0 +1,19 @@
+Subject: Bitte ersetzen Sie ein Dokument Ihrer Bewerbung bei Power People
+
+Guten Tag,
+
+wir haben Ihr Dokument „Aufenthaltstitel“ geprüft und können es leider nicht akzeptieren.
+
+Begründung:
+Die Rückseite fehlt.
+Bitte beide Seiten hochladen.
+
+Bitte laden Sie ein korrigiertes Dokument über den folgenden Link hoch. Nur dieses Dokument muss ersetzt werden.
+
+Dokument ersetzen:
+https://bewerberbogen.example.invalid/onboarding/recover/SYNTHETIC-TOKEN
+
+--
+Sie erhalten diese E-Mail, weil unser Team ein von Ihnen hochgeladenes Dokument geprüft hat.
+Bei Fragen wenden Sie sich gerne an unser Team.
+Power People

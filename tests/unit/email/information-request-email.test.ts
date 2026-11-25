@@ -33,7 +33,7 @@ describe("buildInformationRequestEmail", () => {
   const email = buildInformationRequestEmail(INPUT);
 
   test("contains the Office message, the response link and the expiry in text and html", () => {
-    expect(email.subject).toBe("Rückfrage zu Ihrer Bewerbung");
+    expect(email.subject).toBe("Rückfrage zu Ihrer Bewerbung bei Power People");
     expect(email.text).toContain("Bitte nennen Sie Ihre Steuer-ID.\nDanke!");
     expect(email.text).toContain(URL);
     expect(email.text).toContain("01.12.2026");
@@ -65,7 +65,7 @@ describe("sendInformationRequestEmail", () => {
     await expect(sendInformationRequestEmail(INPUT)).resolves.toEqual({ status: "accepted", messageId: "msg_1" });
     const [payload, options] = sendMock.mock.calls[0];
     expect(payload.to).toBe("erika@example.invalid");
-    expect(payload.from).toBe("PowerPeople <no-reply@example.invalid>");
+    expect(payload.from).toBe("Power People <no-reply@example.invalid>");
     expect(payload.text).toContain(URL);
     expect(options).toEqual({ idempotencyKey: "information-request:delivery-1" });
   });

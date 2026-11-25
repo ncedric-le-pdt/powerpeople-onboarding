@@ -46,7 +46,7 @@ describe("sendZvooveInvitationEmail", () => {
     expect(sendMock).toHaveBeenCalledTimes(1);
     const [payload, options] = sendMock.mock.calls[0];
     expect(payload.to).toBe("jasin@example.invalid");
-    expect(payload.from).toBe("PowerPeople <onboarding@example.invalid>");
+    expect(payload.from).toBe("Power People <onboarding@example.invalid>");
     expect(options).toEqual({ idempotencyKey: "zvoove-invitation:attempt-1" });
   });
 

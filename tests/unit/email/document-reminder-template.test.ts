@@ -20,7 +20,7 @@ describe("buildDocumentReminderEmail", () => {
       resumeUrl: RESUME_URL,
       missingDocumentLabels: ["Aufenthaltstitel"],
     });
-    expect(email.subject).toBe("Erinnerung zu Ihrem Bewerberbogen");
+    expect(email.subject).toBe("Erinnerung: Vervollständigung Ihrer Bewerbungsunterlagen");
   });
 
   // P1-B: the automatic reminder now also reaches applicants who already
@@ -88,7 +88,7 @@ describe("buildOfficeMissingDocumentsRequestEmail", () => {
       resumeUrl: RESUME_URL,
       missingDocumentLabels: ["Aufenthaltstitel"],
     });
-    expect(email.subject).toBe("Nachreichung fehlender Unterlagen");
+    expect(email.subject).toBe("Ihre fehlenden Unterlagen bei Power People");
   });
 
   test("lists every missing document and includes the resume link", () => {
@@ -121,7 +121,7 @@ describe("buildInfectionProtectionReminderEmail (Reminder 2)", () => {
       resumeUrl: RESUME_URL,
       missingDocumentLabels: ["Infektionsschutzbelehrung"],
     });
-    expect(email.subject).toBe("Letzte Erinnerung: Infektionsschutzbelehrung");
+    expect(email.subject).toBe("Letzte Erinnerung: Ihre Infektionsschutzbelehrung bei Power People");
     expect(email.subject).not.toBe("Erinnerung zu Ihrem Bewerberbogen");
     expect(email.text).toContain("letzte Erinnerung");
     expect(email.text).toContain("- Infektionsschutzbelehrung");

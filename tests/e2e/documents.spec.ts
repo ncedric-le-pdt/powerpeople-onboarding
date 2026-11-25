@@ -381,7 +381,7 @@ test.describe("Infektionsschutzbelehrung — skip and external link", () => {
     await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
 
     const link = page.getByRole("link", { name: "Noch keine Infektionsbelehrung? Online durchführen" });
-    await expect(link).toHaveAttribute("href", "https://dadi.gotzg.de/");
+    await expect(link).toHaveAttribute("href", "https://www.dein-gesundheitszeugnis.de/products/infektionsschutz-erstbelehrung");
     await expect(link).toHaveAttribute("target", "_blank");
     const rel = await link.getAttribute("rel");
     expect(rel).toContain("noopener");
@@ -390,11 +390,11 @@ test.describe("Infektionsschutzbelehrung — skip and external link", () => {
     // Clicking it opens a new tab, pointing at the confirmed URL, without
     // navigating the onboarding page away. The external site is replaced by
     // a local stub: the test is about OUR link (URL, target, rel), and must
-    // not depend on dadi.gotzg.de being reachable or quick to answer — a
+    // not depend on www.dein-gesundheitszeugnis.de being reachable or quick to answer — a
     // popup whose first navigation hangs is not yet registered by the
     // browser context, which made this test fail whenever the site was slow.
     const requested: string[] = [];
-    await context.route("https://dadi.gotzg.de/**", async (route) => {
+    await context.route("https://www.dein-gesundheitszeugnis.de/**", async (route) => {
       requested.push(route.request().url());
       await route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Infektionsschutzbelehrung (Test)</title>" });
     });
@@ -402,8 +402,8 @@ test.describe("Infektionsschutzbelehrung — skip and external link", () => {
     const [popup] = await Promise.all([context.waitForEvent("page"), link.click()]);
     await popup.waitForLoadState();
 
-    expect(popup.url()).toBe("https://dadi.gotzg.de/");
-    expect(requested).toContain("https://dadi.gotzg.de/");
+    expect(popup.url()).toBe("https://www.dein-gesundheitszeugnis.de/products/infektionsschutz-erstbelehrung");
+    expect(requested).toContain("https://www.dein-gesundheitszeugnis.de/products/infektionsschutz-erstbelehrung");
     // noopener: the new tab has no handle back to the onboarding page.
     expect(await popup.evaluate(() => window.opener)).toBeNull();
     expect(page.url()).toBe(mainUrlBefore);

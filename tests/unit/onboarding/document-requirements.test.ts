@@ -252,7 +252,7 @@ describe("maxFiles values", () => {
 // staying true.
 describe("INFECTION_PROTECTION_INSTRUCTION_URL", () => {
   test("is the confirmed external provider URL", () => {
-    expect(INFECTION_PROTECTION_INSTRUCTION_URL).toBe("https://dadi.gotzg.de/");
+    expect(INFECTION_PROTECTION_INSTRUCTION_URL).toBe("https://www.dein-gesundheitszeugnis.de/products/infektionsschutz-erstbelehrung");
   });
 });
 
