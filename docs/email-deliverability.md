@@ -91,7 +91,7 @@ Spam placement can be claimed improved only from step 2 evidence; passing unit t
 Findings (no business rule changed; reminder timing, eligibility, recipients and idempotency keys are untouched):
 
 - Duplicate protection: DB claim/finalize state machines plus provider idempotency keys are intact for the automatic reminders, rejection, invitation, information request and Belehrungen. The manual "Nachreichung anfordern" send and the recovery email intentionally have none.
-- Outcome semantics: three-way (`accepted`/`rejected`/`unknown`) is preserved for Belehrungen and information requests; two-state senders treat `unknown` as failed, as before. One behavioural difference: a thrown network error in the document-reminder, recovery and Zvoove-invitation senders previously propagated as an exception and is now returned as a failed result with code `SEND_THREW` (the invitation reminder already behaved this way). The existing claim/finalize logic handles a failed result.
+- Outcome semantics: three-way (`accepted`/`rejected`/`unknown`) is preserved for Belehrungen and information requests; two-state senders treat `unknown` as failed, as before. A thrown network error is now a returned result instead of an exception; see section 6a for what each caller does with it.
 - Invalid recipients: classified as `rejected` / `invalid_recipient` in logs; they remain visible through existing failure states. Nothing is suppressed silently.
 - Provider acceptance is logged as acceptance only, with a correlation id and the provider message id.
 
@@ -108,3 +108,28 @@ Proposals needing approval (not implemented):
 ## 8. Previews
 
 Synthetic-data previews of all templates: `docs/email-previews/` (`.html` and `.txt`).
+
+## 6a. Thrown send errors: caller and state-transition audit
+
+A request that throws (network, timeout) is the only case whose behaviour changed. The sender now returns a failed result with code `SEND_THREW` instead of letting the exception escape. Provider answers (4xx, 5xx, idempotency conflicts) behave exactly as before.
+
+| Caller | Before (throw) | Now | Effect |
+|---|---|---|---|
+| Automatic reminders, `processReminderStep` (`lib/applicants/reminder-service.ts`) | Exception escaped `runAutomaticReminders`: the rest of the batch was skipped, the claim stayed `claimed` until the staleness reap turned it into `failed` | Result carries `ambiguous: true`; the claim is **left in place** (not finalized sent, not finalized failed), counted in `failedCount`, batch continues. Same reap path as before | Same state transitions, no batch abort. A definite failure (4xx/5xx/config) is still finalized `failed` immediately, as before |
+| Zvoove invitation, `processZvooveInvitation` | Exception caught per row by the pass loop (`unexpected_error`); attempt left `claimed`, reclaimed after the staleness threshold | Returns outcome `send_outcome_unknown`; **no finalize call**; row stays `claimed`, same reclaim | Same state transitions. The 10-second discovery timer and its 5-minute failed-backoff are untouched |
+| Document rejection notification | Exception caught, row finalized `failed` | Failed result, row finalized `failed` | Identical |
+| Office "Nachreichung anfordern" | Exception reached the server action (unhandled) | Failed result with the generic Office error text | Office now sees the normal error message; nothing recorded either way (repeatable by design) |
+| Applicant recovery request | Exception escaped only for eligible addresses, a signal that distinguishes existing from unknown addresses | Always `{ success: true }` to the caller, failure only logged | Removes that side channel. No success is claimed; the token row is left in place as before |
+| Invitation reminder (Office) | Already caught, code `SEND_EXCEPTION` | Same code kept | Identical |
+| Belehrungen invitation, information request | Already three-way with `SEND_THREW` as `unknown` | Same | Identical |
+
+Verified properties:
+- Failed invitations are never recorded `sent` (finalize `sent` requires `success: true`). An ambiguous Zvoove send is not recorded at all.
+- A reminder is only finalized `sent` after `success: true`; ambiguous ones keep their claim, which also blocks a second send.
+- The provider idempotency keys are unchanged (per applicant and step for automatic reminders, per attempt for Zvoove, none for repeatable manual sends).
+- The Zvoove failure code stored in `p_error_code` and returned as `errorCode` is the provider's own error name as before (an integration test asserts `provider_rejected`); the shared classifier's allowlisted code is used only in logs.
+- Applicant-facing text is unchanged and generic; recovery stays enumeration-safe.
+
+Regression tests: `tests/unit/email/network-error-callers.test.ts`, plus new cases in `tests/unit/applicants/reminder-service.test.ts` and `tests/unit/zvoove/invitation/processing-service.test.ts`.
+
+Sender configuration check before release: `RECOVERY_EMAIL_FROM` must be either `address@domain` or `Name <address@domain>`. Any other shape now makes every send fail with `MISSING_SENDER_CONFIG` (logged, nothing sent). Verify the production value has one of those two shapes before deploying; the display name is replaced by "Power People" in both cases.
