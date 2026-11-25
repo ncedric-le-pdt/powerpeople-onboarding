@@ -105,7 +105,7 @@ test.describe("Find box layout", () => {
   test("the find box never makes a list page scroll sideways on a phone", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await loginOffice(page);
-    for (const path of ["/office/applicants", "/office/updates", "/office/invitations", "/office/archive"]) {
+    for (const path of ["/office/applicants", "/office/updates", "/office/invitations"]) {
       await page.goto(path);
       await expect(page.getByTestId("find-input")).toBeVisible();
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);

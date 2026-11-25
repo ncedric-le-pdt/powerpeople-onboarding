@@ -25,8 +25,8 @@ import { ApplicantResidenceSection } from "@/components/office/applicant-residen
 import { ApplicantTaxSection } from "@/components/office/applicant-tax-section";
 import { ApplicantSocialInsuranceSection } from "@/components/office/applicant-social-insurance-section";
 import { ApplicantStatusBadge } from "@/components/office/applicant-status-badge";
-import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
 import { ArchiveApplicantButton } from "@/components/office/archive-applicant-button";
+import { archiveApplicantAsOfficeAction } from "./archive-action";
 import { describeArchiveSource, describeLifecycleStage } from "@/lib/office/archive-labels";
 import { OperationalOutcomeControls } from "@/components/office/operational-outcome-controls";
 import { NotAttendedButton } from "@/components/office/not-attended-button";
@@ -212,16 +212,15 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
               <strong data-testid="lifecycle-location">{describeLifecycleStage(detail.lifecycleStage)}</strong>
               {" · "}Archiviert seit {formatGermanDateTime(detail.archivedAt)} ({describeArchiveSource(detail.archiveSource ?? null, detail.archiveReason ?? null)}). Alle Daten sind unverändert; es werden keine automatischen Nachrichten oder Exporte ausgelöst.
             </span>
-            <RestoreApplicantButton
-              variant="detail"
-              applicantId={applicantId}
-              applicantName={formatApplicantName(detail.firstName, detail.lastName)}
-            />
+            <span className="text-xs text-brand-muted">Das Archiv wird von Lohn verwaltet.</span>
           </div>
         )}
-        {!detail.archivedAt && (
+        {/* Manual archiving: Office only for applicants not yet exported to Lohn (the database decides and refuses the
+            rest); exported applicants are archived by Lohn. */}
+        {!detail.archivedAt && workflow?.status !== "exported" && (
           <div className="flex justify-end">
             <ArchiveApplicantButton
+              action={archiveApplicantAsOfficeAction}
               applicantId={applicantId}
               applicantName={formatApplicantName(detail.firstName, detail.lastName)}
             />

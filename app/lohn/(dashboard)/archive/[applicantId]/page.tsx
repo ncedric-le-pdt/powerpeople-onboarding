@@ -9,6 +9,8 @@ import { ApplicantBankSection } from "@/components/office/applicant-bank-section
 import { ApplicantTaxSection } from "@/components/office/applicant-tax-section";
 import { ApplicantEmploymentSection } from "@/components/office/applicant-employment-section";
 import { LohnArchiveLifecycleSection } from "@/components/lohn/lohn-archive-lifecycle";
+import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
+import { formatApplicantName } from "@/lib/office/applicant-labels";
 import { LohnArchivedDocumentsSection } from "@/components/lohn/lohn-archived-documents";
 import { LOHN_ARCHIVE_PATH, getLohnArchivedApplicantDetail } from "@/lib/lohn/archive-service";
 import { isValidLohnUuid } from "@/lib/lohn/review-service";
@@ -30,7 +32,7 @@ const BACK_LABELS: Record<string, string> = {
 
 // Server Component only. An invalid UUID never reaches the database. The RPC is the authorization boundary:
 // it resolves the caller's branch from lohn_users and answers "not found" identically for a missing applicant,
-// an applicant that is not archived and another branch's applicant. The view is read-only. Bank and tax data are
+// an applicant that is not archived and another branch's applicant. Wiederherstellen is the only action here. Bank and tax data are
 // returned by the database only after that check and shown here in full (like Office); the social-security
 // number is not returned. The archive tables never carry these values.
 export default async function LohnArchivedApplicantPage({ params, searchParams }: LohnArchivedApplicantPageProps) {
@@ -62,6 +64,14 @@ export default async function LohnArchivedApplicantPage({ params, searchParams }
   return (
     <div className="flex flex-col gap-6">
       <ApplicantDetailHeader detail={detail} backLink={backLink} />
+      <div className="flex justify-end">
+        <RestoreApplicantButton
+          variant="detail"
+          redirectTo={LOHN_ARCHIVE_PATH}
+          applicantId={applicantId}
+          applicantName={formatApplicantName(detail.firstName, detail.lastName)}
+        />
+      </div>
       <LohnArchiveLifecycleSection item={archive} />
       <ApplicantOverviewSection detail={detail} />
       <ApplicantPersonalDataSection detail={detail} />

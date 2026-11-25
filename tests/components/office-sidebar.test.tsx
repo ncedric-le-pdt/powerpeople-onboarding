@@ -55,15 +55,7 @@ describe("OfficeSidebar", () => {
     expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
   });
 
-  test("renders the Archiv nav item linking to /office/archive, next to Exportverlauf", () => {
-    mockedUsePathname.mockReturnValue("/office");
-    render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
-    const link = screen.getByRole("link", { name: "Archiv" });
-    expect(link).toHaveAttribute("href", "/office/archive");
-    const labels = screen.getAllByRole("link").map((l) => l.textContent);
-    expect(labels.indexOf("Archiv")).toBe(labels.indexOf("Exportverlauf") + 1);
-    void link;
-  });
+
 
   test("renders the Exportverlauf nav item linking to /office/export-history", () => {
     mockedUsePathname.mockReturnValue("/office");
@@ -166,7 +158,6 @@ describe("OfficeSidebar", () => {
       "/office/updates",
       "/office/invitations",
       "/office/export-history",
-      "/office/archive",
       "/office/communication-history",
     ]);
   });
@@ -209,27 +200,14 @@ describe("OfficeSidebar", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  describe("retention badge on Archiv", () => {
-    test("shows the number of outstanding reviews without changing the link name", () => {
+  describe("Archiv belongs to Lohn", () => {
+    test("the Office sidebar has no Archiv entry and no retention badge", () => {
       mockedUsePathname.mockReturnValue("/office");
-      render(<OfficeSidebar isOpen={false} onClose={vi.fn()} retentionReviewCount={4} />);
-      const link = screen.getByRole("link", { name: "Archiv" });
-      expect(link).toHaveAttribute("href", "/office/archive");
-      expect(within(link).getByTestId("archive-retention-badge")).toHaveTextContent("4");
-      expect(link).toHaveAccessibleDescription("4 offene Aufbewahrungsprüfungen");
-    });
-
-    test("says '1 offene Aufbewahrungsprüfung' for a single case", () => {
-      mockedUsePathname.mockReturnValue("/office");
-      render(<OfficeSidebar isOpen={false} onClose={vi.fn()} retentionReviewCount={1} />);
-      expect(screen.getByRole("link", { name: "Archiv" })).toHaveAccessibleDescription("1 offene Aufbewahrungsprüfung");
-    });
-
-    test.each([0, null, undefined])("shows no badge for %s", (count) => {
-      mockedUsePathname.mockReturnValue("/office");
-      render(<OfficeSidebar isOpen={false} onClose={vi.fn()} retentionReviewCount={count as number | null | undefined} />);
+      render(<OfficeSidebar isOpen={false} onClose={vi.fn()} />);
+      expect(screen.queryByRole("link", { name: "Archiv" })).not.toBeInTheDocument();
       expect(screen.queryByTestId("archive-retention-badge")).not.toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "Archiv" })).not.toHaveAttribute("aria-describedby");
+      const hrefs = screen.getAllByRole("link").map((l) => l.getAttribute("href"));
+      expect(hrefs.some((h) => h?.includes("archive"))).toBe(false);
     });
   });
 });

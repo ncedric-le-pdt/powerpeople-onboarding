@@ -6,7 +6,7 @@ import { ResolveRetentionReviewButton } from "@/components/office/resolve-retent
 
 const { actionMock, refreshMock } = vi.hoisted(() => ({ actionMock: vi.fn(), refreshMock: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: refreshMock }) }));
-vi.mock("@/app/office/(dashboard)/archive/actions", () => ({ resolveRetentionReviewAction: actionMock }));
+vi.mock("@/app/lohn/(dashboard)/archive/actions", () => ({ resolveRetentionReviewAction: actionMock }));
 
 const ID = "11111111-1111-1111-1111-111111111111";
 

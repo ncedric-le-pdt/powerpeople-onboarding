@@ -21,7 +21,7 @@ describe("archive list params", () => {
     expect(parseArchiveListParams({ view: "deletion_review" }).view).toBe("deletion_review");
     expect(parseArchiveListParams({ view: "Deletion_Review" }).view).toBe("archive");
     expect(parseArchiveListParams({ view: "delete" }).view).toBe("archive");
-    expect(buildArchiveHref({ search: null, outcome: null, page: 2, view: "deletion_review" })).toBe("/office/archive?view=deletion_review&page=2");
+    expect(buildArchiveHref({ search: null, outcome: null, page: 2, view: "deletion_review" })).toBe("/lohn/archive?view=deletion_review&page=2");
   });
 
   test("the retention view is selected only by the exact value", () => {
@@ -31,15 +31,15 @@ describe("archive list params", () => {
   });
 
   test("href omits defaults and round-trips", () => {
-    expect(buildArchiveHref({ search: null, outcome: null, page: 1, view: "archive" })).toBe("/office/archive");
+    expect(buildArchiveHref({ search: null, outcome: null, page: 1, view: "archive" })).toBe("/lohn/archive");
     const params = { search: "anna", outcome: "nicht_angetreten" as const, page: 2, view: "archive" as const };
-    expect(buildArchiveHref(params)).toBe("/office/archive?search=anna&outcome=nicht_angetreten&page=2");
-    expect(buildArchiveHref(params, { page: 1 })).toBe("/office/archive?search=anna&outcome=nicht_angetreten");
+    expect(buildArchiveHref(params)).toBe("/lohn/archive?search=anna&outcome=nicht_angetreten&page=2");
+    expect(buildArchiveHref(params, { page: 1 })).toBe("/lohn/archive?search=anna&outcome=nicht_angetreten");
   });
 
   test("href keeps the view and the filters when switching the tab", () => {
     const params = { search: "anna", outcome: null, page: 3, view: "archive" as const };
-    expect(buildArchiveHref(params, { view: "retention", page: 1 })).toBe("/office/archive?search=anna&view=retention");
-    expect(buildArchiveHref({ ...params, view: "retention" }, { page: 2 })).toBe("/office/archive?search=anna&view=retention&page=2");
+    expect(buildArchiveHref(params, { view: "retention", page: 1 })).toBe("/lohn/archive?search=anna&view=retention");
+    expect(buildArchiveHref({ ...params, view: "retention" }, { page: 2 })).toBe("/lohn/archive?search=anna&view=retention&page=2");
   });
 });

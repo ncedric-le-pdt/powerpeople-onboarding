@@ -112,18 +112,36 @@ describe("no privilege escalation: Lohn cannot reach Office actions", () => {
       return statSync(full).isDirectory() ? files(full) : /\.(ts|tsx)$/.test(name) ? [full] : [];
     });
   }
-  test("no file under app/lohn or lib/lohn imports an Office server action, session or archive write function", () => {
-    const forbidden = [/app\/office\/.*actions/, /@\/lib\/office\/session/, /archiveApplicant\b|restoreApplicant\b|resolveRetentionReview\b/, /office-actions|\/archive\/actions/];
+  test("no file under app/lohn or lib/lohn imports an Office server action, session or Office archive write function", () => {
+    const forbidden = [
+      /app\/office\/.*actions/,
+      /@\/lib\/office\/session/,
+      /\b(restoreApplicant|resolveRetentionReview)\b/,
+      /office_(archive_applicant|restore_applicant|resolve_retention_review)/,
+    ];
     const offenders = [...files("app/lohn"), ...files("lib/lohn")].filter((file) => {
       const text = readFileSync(file, "utf8");
       return forbidden.some((pattern) => pattern.test(text));
     });
     expect(offenders).toEqual([]);
   });
-  test("the Lohn archive pages and service contain no server action and call only read RPCs", () => {
+  test("the Lohn archive pages, actions and service call only lohn_* RPCs (three reads, three owned state changes)", () => {
     const text = [...files("app/lohn/(dashboard)/archive"), "lib/lohn/archive-service.ts"].map((f) => readFileSync(f, "utf8")).join("\n");
-    expect(text).not.toMatch(/["']use server["']/);
     const rpcs = [...text.matchAll(/rpc\(\s*"([a-z_0-9]+)"/g)].map((m) => m[1]);
-    expect(rpcs.sort()).toEqual(["lohn_get_archive_overview", "lohn_get_archived_applicant_detail", "lohn_list_archived_applicants"]);
+    expect(rpcs.sort()).toEqual([
+      "lohn_archive_applicant",
+      "lohn_get_archive_overview",
+      "lohn_get_archived_applicant_detail",
+      "lohn_list_archived_applicants",
+      "lohn_resolve_retention_review",
+      "lohn_restore_applicant",
+    ]);
+  });
+  test("every archive server action re-verifies the Lohn session and never an Office one", () => {
+    const text = readFileSync("app/lohn/(dashboard)/archive/actions.ts", "utf8");
+    expect(text).toMatch(/^"use server";/);
+    expect(text).toContain("verifyLohnSession");
+    expect(text).not.toMatch(/verifyOfficeSession/);
+    expect((text.match(/await verifyLohnSession\(\)/g) ?? []).length).toBe(3);
   });
 });

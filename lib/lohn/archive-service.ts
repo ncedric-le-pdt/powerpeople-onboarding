@@ -3,11 +3,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import {
   ARCHIVE_PAGE_SIZE,
   toArchivedApplicantItem,
+  type ArchiveApplicantResult,
   type ArchiveListParams,
   type ArchiveListRow,
   type ArchiveOutcomeFilter,
   type ArchiveOverview,
   type ArchivedApplicantItem,
+  type ResolveRetentionReviewResult,
+  type RestoreApplicantResult,
 } from "@/lib/office/archive-service";
 import {
   mapDetailRow,
@@ -18,10 +21,12 @@ import {
   type OfficeGetApplicantDocumentsRpcRow,
 } from "@/lib/office/applicant-detail-service";
 
-// Lohn reads of the existing applicant lifecycle (Archiv, Aufbewahrung, Löschprüfung). Every function calls a
-// lohn_* wrapper RPC with only the Lohn user id of the verified session: the database resolves the branch from
-// lohn_users (42501 for a non-Lohn id), delegates to the Office lifecycle functions and drops what Lohn does not
-// need (names of Office staff in the review history; the social-security number). There is no write path.
+// Lohn owns the applicant lifecycle (Archiv, Aufbewahrung, Löschprüfung): the reads and the three state changes
+// (Archivieren, Wiederherstellen, Prüfung abschließen). Every function calls a lohn_* RPC with only the Lohn user id
+// of the verified session: the database resolves the branch from lohn_users (42501 for a non-Lohn id, so neither a
+// branch nor an Office identity can be passed), and either delegates to the Office lifecycle functions or applies the
+// identical lifecycle steps for that branch. The read wrappers drop what Lohn does not need (names of staff in the
+// review history; the social-security number).
 
 export const LOHN_ARCHIVE_PATH = "/lohn/archive";
 
@@ -137,4 +142,71 @@ export async function getLohnArchivedApplicantDetail(
       documents: (row.documents ?? []).map(mapDocumentRow),
     },
   };
+}
+
+/** Manual Archivieren. The reason is mandatory (audit); the branch is the caller's own, resolved in the database. */
+export async function archiveLohnApplicant(
+  lohnUserId: string,
+  applicantId: string,
+  reason: string,
+): Promise<ArchiveApplicantResult> {
+  const { data, error } = await createAdminClient().rpc("lohn_archive_applicant", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_reason: reason,
+  });
+  if (error) {
+    if (error.code === "P0002") return "not_found";
+    console.error("Failed to archive applicant (lohn)", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to archive applicant");
+  }
+  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
+  if (outcome !== "archived" && outcome !== "already_archived" && outcome !== "export_in_flight") {
+    console.error("Failed to archive applicant (lohn)", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to archive applicant");
+  }
+  return outcome;
+}
+
+/** "Wiederherstellen": lifts the archive state only. Another branch's applicant is "not_found". */
+export async function restoreLohnApplicant(lohnUserId: string, applicantId: string): Promise<RestoreApplicantResult> {
+  const { data, error } = await createAdminClient().rpc("lohn_restore_applicant", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+  });
+  if (error) {
+    if (error.code === "P0002") return "not_found";
+    console.error("Failed to restore applicant (lohn)", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to restore applicant");
+  }
+  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
+  if (outcome !== "restored" && outcome !== "not_archived") {
+    console.error("Failed to restore applicant (lohn)", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to restore applicant");
+  }
+  return outcome;
+}
+
+/** "Prüfung abschließen": an explicit recorded decision. Never deletes or authorizes the deletion of anything. */
+export async function resolveLohnRetentionReview(
+  lohnUserId: string,
+  applicantId: string,
+  note: string,
+): Promise<ResolveRetentionReviewResult> {
+  const { data, error } = await createAdminClient().rpc("lohn_resolve_retention_review", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_note: note,
+  });
+  if (error) {
+    if (error.code === "P0002") return "not_found";
+    console.error("Failed to resolve retention review (lohn)", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to resolve retention review");
+  }
+  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
+  if (outcome !== "resolved" && outcome !== "already_resolved" && outcome !== "not_outstanding" && outcome !== "not_archived") {
+    console.error("Failed to resolve retention review (lohn)", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to resolve retention review");
+  }
+  return outcome;
 }

@@ -101,8 +101,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   const lastActivity = async (id: string) =>
     (await dbPool.query("select public.internal_office_last_activity($1) as t", [id])).rows[0].t as Date | null;
 
-  const archive = async (id: string, reason = "Test", userId = officeUserId, branch = "Mannheim") =>
-    client.rpc("office_archive_applicant", { p_applicant_id: id, p_office_user_id: userId, p_office_branch: branch, p_reason: reason });
+  // Fixtures archive EXPORTED applicants. Since 20261128120000 the Office RPC refuses those (only Lohn may archive them),
+  // so the fixture falls back to the internal archive step Lohn's function uses (same rules, incl. export_in_flight).
+  const archive = async (id: string, reason = "Test", userId = officeUserId, branch = "Mannheim") => {
+    const result = await client.rpc("office_archive_applicant", { p_applicant_id: id, p_office_user_id: userId, p_office_branch: branch, p_reason: reason });
+    if ((result.data as { outcome: string }[] | null)?.[0]?.outcome !== "exported_to_lohn") return result;
+    const fallback = await dbPool.query("select public.internal_archive_applicant($1, 'manual', $2, $3) as outcome", [id, userId, reason]);
+    return { ...result, data: fallback.rows as { outcome: string }[], error: null } as typeof result;
+  };
   const restore = async (id: string) =>
     client.rpc("office_restore_applicant", { p_applicant_id: id, p_office_user_id: officeUserId, p_office_branch: "Mannheim" });
 

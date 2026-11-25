@@ -1,35 +1,36 @@
 "use server";
 
-import { verifyOfficeSession } from "@/lib/office/session";
-import {
-  ARCHIVE_REASON_MAX_LENGTH,
-  RETENTION_NOTE_MAX_LENGTH,
-  archiveApplicant,
-  resolveRetentionReview,
-  restoreApplicant,
-} from "@/lib/office/archive-service";
+import { verifyLohnSession } from "@/lib/lohn/session";
+import { archiveLohnApplicant, resolveLohnRetentionReview, restoreLohnApplicant } from "@/lib/lohn/archive-service";
+import { ARCHIVE_REASON_MAX_LENGTH, RETENTION_NOTE_MAX_LENGTH } from "@/lib/office/archive-service";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NOT_AVAILABLE = "Diese Aktion ist nicht verfügbar.";
+const NOT_AUTHORIZED = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
+
+// Archive management belongs to Lohn. Every action re-verifies the Lohn session itself (a Server Action is its own
+// callable endpoint and must not rely on the layout gate); an Office session (no lohn_users row) fails here. The
+// user id handed to the database always comes from that verified session, and the database derives the branch from
+// it, so a caller can never act on another branch.
 
 export type RestoreApplicantActionResult = { success: true; message: string } | { success: false; error: string };
 
 /**
- * "Wiederherstellen": verifies the Office session, then lets the database
- * check branch authorization and that the record still exists. Restoring only
- * lifts the archive state; it never reopens a submission, resets onboarding,
- * recreates documents or starts an export.
+ * "Wiederherstellen": lets the database check branch authorization and that the record still exists. Restoring
+ * only lifts the archive state; it never reopens a submission, resets onboarding, recreates documents or starts an
+ * export.
  */
 export async function restoreApplicantAction(applicantId: string): Promise<RestoreApplicantActionResult> {
-  const session = await verifyOfficeSession();
+  const session = await verifyLohnSession();
   if (!session.valid) {
-    return { success: false, error: "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an." };
+    return { success: false, error: NOT_AUTHORIZED };
   }
   if (typeof applicantId !== "string" || !UUID_PATTERN.test(applicantId)) {
-    return { success: false, error: "Diese Aktion ist nicht verfügbar." };
+    return { success: false, error: NOT_AVAILABLE };
   }
   let result;
   try {
-    result = await restoreApplicant(applicantId, session.userId, session.branch);
+    result = await restoreLohnApplicant(session.userId, applicantId);
   } catch {
     return { success: false, error: "Die Wiederherstellung ist fehlgeschlagen. Bitte versuchen Sie es erneut." };
   }
@@ -45,17 +46,16 @@ export async function restoreApplicantAction(applicantId: string): Promise<Resto
 export type ArchiveApplicantActionResult = { success: true; message: string } | { success: false; error: string };
 
 /**
- * "Archivieren": Office session verified server-side, reason mandatory, branch
- * and export-in-flight rules enforced by the database. Archiving deletes
+ * "Archivieren": reason mandatory, branch and export-in-flight rules enforced by the database. Archiving deletes
  * nothing; documents, export history and zvoove links stay intact.
  */
 export async function archiveApplicantAction(applicantId: string, reason: string): Promise<ArchiveApplicantActionResult> {
-  const session = await verifyOfficeSession();
+  const session = await verifyLohnSession();
   if (!session.valid) {
-    return { success: false, error: "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an." };
+    return { success: false, error: NOT_AUTHORIZED };
   }
   if (typeof applicantId !== "string" || !UUID_PATTERN.test(applicantId)) {
-    return { success: false, error: "Diese Aktion ist nicht verfügbar." };
+    return { success: false, error: NOT_AVAILABLE };
   }
   const trimmed = typeof reason === "string" ? reason.trim() : "";
   if (trimmed === "") {
@@ -66,7 +66,7 @@ export async function archiveApplicantAction(applicantId: string, reason: string
   }
   let result;
   try {
-    result = await archiveApplicant(applicantId, session.userId, session.branch, trimmed);
+    result = await archiveLohnApplicant(session.userId, applicantId, trimmed);
   } catch {
     return { success: false, error: "Die Archivierung ist fehlgeschlagen. Bitte versuchen Sie es erneut." };
   }
@@ -85,17 +85,17 @@ export async function archiveApplicantAction(applicantId: string, reason: string
 export type ResolveRetentionReviewActionResult = { success: true; message: string } | { success: false; error: string };
 
 /**
- * "Prüfung abschließen": Office session verified server-side, note mandatory, branch ownership and the
- * "still outstanding" condition enforced by the database (one recorded completion even under concurrency).
- * The applicant stays in Archiv. This never deletes or authorizes the deletion of anything.
+ * "Prüfung abschließen": note mandatory, branch ownership and the "still outstanding" condition enforced by the
+ * database (one recorded completion even under concurrency). The applicant stays in Archiv. This never deletes or
+ * authorizes the deletion of anything.
  */
 export async function resolveRetentionReviewAction(applicantId: string, note: string): Promise<ResolveRetentionReviewActionResult> {
-  const session = await verifyOfficeSession();
+  const session = await verifyLohnSession();
   if (!session.valid) {
-    return { success: false, error: "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an." };
+    return { success: false, error: NOT_AUTHORIZED };
   }
   if (typeof applicantId !== "string" || !UUID_PATTERN.test(applicantId)) {
-    return { success: false, error: "Diese Aktion ist nicht verfügbar." };
+    return { success: false, error: NOT_AVAILABLE };
   }
   const trimmed = typeof note === "string" ? note.trim() : "";
   if (trimmed === "") {
@@ -106,7 +106,7 @@ export async function resolveRetentionReviewAction(applicantId: string, note: st
   }
   let result;
   try {
-    result = await resolveRetentionReview(applicantId, session.userId, session.branch, trimmed);
+    result = await resolveLohnRetentionReview(session.userId, applicantId, trimmed);
   } catch {
     return { success: false, error: "Der Abschluss der Prüfung ist fehlgeschlagen. Bitte versuchen Sie es erneut." };
   }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const { queue, reminders, exportsList, archived, applicants, invitations } = vi.hoisted(() => ({
-  queue: vi.fn(), reminders: vi.fn(), exportsList: vi.fn(), archived: vi.fn(), applicants: vi.fn(), invitations: vi.fn(),
+const { queue, reminders, exportsList, applicants, invitations } = vi.hoisted(() => ({
+  queue: vi.fn(), reminders: vi.fn(), exportsList: vi.fn(), applicants: vi.fn(), invitations: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/office/dashboard-service", () => ({ getOfficeDocumentUpdateQueue: queue }));
@@ -9,13 +9,8 @@ vi.mock("@/lib/office/document-reminder-service", () => ({ listOfficeDocumentRem
 vi.mock("@/lib/office/export-history-service", () => ({ listOfficeExportActivity: exportsList }));
 vi.mock("@/lib/office/applicants-list-service", () => ({ listOfficeApplicants: applicants }));
 vi.mock("@/lib/office/invitations-service", () => ({ listOfficeInvitations: invitations, INVITATION_PAGE_SIZE: 25 }));
-vi.mock("@/lib/office/archive-service", () => ({
-  ARCHIVE_PAGE_SIZE: 25,
-  listArchivedApplicants: archived,
-  parseArchiveListParams: (raw: Record<string, string | undefined>) => ({ search: null, outcome: raw.outcome ?? null, page: 1, view: raw.view ?? "archive" }),
-}));
 
-import { findMatches } from "@/lib/office/find-sources";
+import { findMatches, isFindSource } from "@/lib/office/find-sources";
 
 const person = (n: number, first: string, last: string) => ({ applicantId: `a${n}`, firstName: first, lastName: last });
 
@@ -23,7 +18,6 @@ beforeEach(() => {
   queue.mockReset();
   reminders.mockReset();
   exportsList.mockReset();
-  archived.mockReset();
   applicants.mockReset();
   invitations.mockReset();
 });
@@ -58,10 +52,8 @@ describe("findMatches", () => {
     expect(result.matches.map((m) => [m.id, m.page])).toEqual([["r2", 1], ["r129", 6]]);
   });
 
-  test("the archive source keeps the view and the outcome filter", async () => {
-    archived.mockResolvedValue({ items: [{ applicantId: "z1", firstName: "Mia", lastName: "K" }], totalCount: 1 });
-    await findMatches("archive", "Mannheim", "mia", { view: "retention", outcome: "active" });
-    expect(archived).toHaveBeenCalledWith("Mannheim", expect.objectContaining({ view: "retention", outcome: "active", search: null, page: 1 }));
+  test("the archive is no Office find source any more (it belongs to Lohn)", async () => {
+    expect(isFindSource("archive")).toBe(false);
   });
 
   test("no hit and a very large result set", async () => {

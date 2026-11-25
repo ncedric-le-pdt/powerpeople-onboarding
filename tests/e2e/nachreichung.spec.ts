@@ -84,11 +84,12 @@ test.describe("Nachreichung of missing documents after submission", () => {
     await page.goto(`/office/applicants/${applicant.applicantId}`);
     await expect(page.getByText(`Fehlende Dokumente: ${INFECTION}`)).toBeVisible();
 
-    // 5. The automatic reminder is sent (simulated, see header).
+    // 5. The first automatic reminder (one day after submission, lists every missing document) is sent
+    //    (simulated, see header).
     const claimed = expectRpcSuccess(
       await serviceClient.rpc("claim_automatic_document_reminder", {
         p_applicant_id: applicant.applicantId,
-        p_category: "infection_protection",
+        p_category: "standard",
         p_recipient_email: applicant.email,
         p_missing_document_types: ["infection_protection_instruction"],
       }),
@@ -97,7 +98,7 @@ test.describe("Nachreichung of missing documents after submission", () => {
     expectRpcSuccess(
       await serviceClient.rpc("finalize_automatic_document_reminder", {
         p_reminder_id: claimed[0].reminder_id,
-        p_expected_category: "infection_protection",
+        p_expected_category: "standard",
         p_status: "sent",
         p_recovery_token_id: minted.recoveryTokenId,
       }),

@@ -110,11 +110,26 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
     ]);
   }
 
+  // Schedule v2 (20261128100000): the effective date is passed explicitly so these tests do not depend on when
+  // the migration ran. Reminder 2 ('infection_protection') needs a sent Reminder 1 of the new schedule as anchor.
   async function candidateIds(category: Category): Promise<string[]> {
     const rows = expectRpcSuccess(
-      await client.rpc("internal_list_automatic_reminder_candidates", { p_category: category }),
+      await client.rpc("internal_list_automatic_reminder_candidates", {
+        p_category: category,
+        p_effective_from: "2000-01-01T00:00:00Z",
+      }),
     ) as { applicant_id: string }[];
     return rows.map((row) => row.applicant_id);
+  }
+
+  async function anchorFirstReminder(applicantId: string, email: string, sentAgo = "6 days") {
+    await dbPool.query(
+      `insert into public.applicant_document_reminders
+         (applicant_id, sent_by, reminder_type, reminder_category, status, recipient_email, missing_document_types, schedule_version, sent_at)
+       values ($1, null, 'automatic_reminder', 'standard', 'sent', $2, array['residence_permit'], 2, now() - $3::interval)
+       on conflict do nothing`,
+      [applicantId, email, sentAgo],
+    );
   }
 
   async function automaticReminder(
@@ -124,6 +139,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
     documentTypes: string[],
     finalStatus: "sent" | "failed" | null,
   ) {
+    if (category === "infection_protection") await anchorFirstReminder(applicantId, email);
     const claimed = expectRpcSuccess(
       await client.rpc("claim_automatic_document_reminder", {
         p_applicant_id: applicantId,
@@ -184,31 +200,35 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
     });
   });
 
-  describe("internal_list_automatic_reminder_candidates — submitted applicants", () => {
-    test("a recently submitted applicant is a 'standard' candidate once 48h since first activity have passed", async () => {
+  describe("internal_list_automatic_reminder_candidates — submitted applicants (schedule v2)", () => {
+    test("a submitted applicant is a 'standard' candidate once one day since the submission has passed, not before", async () => {
       const { applicantId } = await submittedWithMissingDocument();
-      await backdate(applicantId, "first_activity_at", 49);
+      await backdate(applicantId, "submitted_at", 23);
+      expect(await candidateIds("standard")).not.toContain(applicantId);
+      await backdate(applicantId, "submitted_at", 25);
       expect(await candidateIds("standard")).toContain(applicantId);
     });
 
-    test("…and an 'infection_protection' candidate once 7 days have passed, not before", async () => {
-      const { applicantId } = await submittedWithMissingDocument();
-      await backdate(applicantId, "first_activity_at", 6 * 24);
+    test("…and an 'infection_protection' candidate only five days after its Reminder 1 was sent, not before", async () => {
+      const { applicantId, email } = await submittedWithMissingDocument();
+      await backdate(applicantId, "submitted_at", 8 * 24);
       expect(await candidateIds("infection_protection")).not.toContain(applicantId);
-      await backdate(applicantId, "first_activity_at", 7 * 24 + 1);
+      await anchorFirstReminder(applicantId, email, "4 days");
+      expect(await candidateIds("infection_protection")).not.toContain(applicantId);
+      await dbPool.query("update public.applicant_document_reminders set sent_at = now() - interval '5 days 1 hour' where applicant_id = $1", [applicantId]);
       expect(await candidateIds("infection_protection")).toContain(applicantId);
     });
 
-    test("a submitted applicant whose first activity was under 48h ago is not a candidate yet (timing unchanged)", async () => {
+    test("the clock is the submission, not the first activity: an old first_activity_at changes nothing", async () => {
       const { applicantId } = await submittedWithMissingDocument();
-      await backdate(applicantId, "first_activity_at", 47);
+      await backdate(applicantId, "first_activity_at", 30 * 24);
+      await backdate(applicantId, "submitted_at", 2);
       expect(await candidateIds("standard")).not.toContain(applicantId);
     });
 
-    test("a submission older than 14 days is never a candidate", async () => {
+    test("a submission older than the 14-day retry window (15 days) is never a candidate", async () => {
       const { applicantId } = await submittedWithMissingDocument();
-      await backdate(applicantId, "first_activity_at", 30 * 24);
-      await backdate(applicantId, "submitted_at", 15 * 24);
+      await backdate(applicantId, "submitted_at", 16 * 24);
       expect(await candidateIds("standard")).not.toContain(applicantId);
       expect(await candidateIds("infection_protection")).not.toContain(applicantId);
     });
@@ -220,17 +240,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
       "a submitted applicant whose Office workflow is already %s is still a candidate",
       async (workflowStatus) => {
         const { applicantId } = await submittedWithMissingDocument();
-        await backdate(applicantId, "first_activity_at", 7 * 24 + 1);
+        await backdate(applicantId, "submitted_at", 25);
         await dbPool.query("update public.applicant_office_workflow set status = $2 where applicant_id = $1", [
           applicantId,
           workflowStatus,
         ]);
         expect(await candidateIds("standard")).toContain(applicantId);
-        expect(await candidateIds("infection_protection")).toContain(applicantId);
       },
     );
 
-    test("a category already sent while in_progress is never sent again after submission (no duplicate)", async () => {
+    test("a Reminder 1 already sent is never sent again after submission (no duplicate)", async () => {
       const { applicantId, email } = await createSyntheticApplicant(client);
       tracker.track(applicantId);
       await completeEuApplicantProfile(client, applicantId, { employmentV2: true });
@@ -244,13 +263,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
           p_privacy_notice_version: "test-v1",
         }),
       );
-      await backdate(applicantId, "first_activity_at", 49);
+      await backdate(applicantId, "submitted_at", 25);
       expect(await candidateIds("standard")).not.toContain(applicantId);
     });
 
-    test("once the submitted applicant's own reminder is sent, it is never a candidate for that category again", async () => {
+    test("once the submitted applicant's own Reminder 2 is sent, it is never a candidate for that category again", async () => {
       const { applicantId, email } = await submittedWithMissingDocument();
-      await backdate(applicantId, "first_activity_at", 7 * 24 + 1);
       await automaticReminder(applicantId, email, "infection_protection", ["infection_protection_instruction"], "sent");
       expect(await candidateIds("infection_protection")).not.toContain(applicantId);
     });
@@ -477,7 +495,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nachreichung for submitted applica
 
     test("B: an exported applicant with a document still missing remains a reminder candidate and can be opened for Nachreichung", async () => {
       const { applicantId, email } = await exportedWithMissingDocument();
-      await backdate(applicantId, "first_activity_at", 7 * 24 + 1);
+      await anchorFirstReminder(applicantId, email);
       expect(await candidateIds("infection_protection")).toContain(applicantId);
 
       const requirementId = await requirementIdFor(applicantId, "infection_protection_instruction");

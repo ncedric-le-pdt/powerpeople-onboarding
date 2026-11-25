@@ -10,7 +10,6 @@ import { listOfficeApplicants } from "@/lib/office/applicants-list-service";
 import { listOfficeInvitations, INVITATION_PAGE_SIZE } from "@/lib/office/invitations-service";
 import { parseOfficeInvitationListParams } from "@/lib/office/invitation-list-params";
 import { formatApplicantName } from "@/lib/office/applicant-labels";
-import { ARCHIVE_PAGE_SIZE, listArchivedApplicants, parseArchiveListParams } from "@/lib/office/archive-service";
 
 type Source = {
   pageSize: number;
@@ -98,18 +97,6 @@ const SOURCES: Record<string, Source> = {
         firstName: i.firstName,
         lastName: i.lastName,
       })),
-  },
-  archive: {
-    pageSize: ARCHIVE_PAGE_SIZE,
-    rows: async (branch, params) => {
-      const base = parseArchiveListParams({ view: params.view, outcome: params.outcome });
-      // the archive list is fixed at ARCHIVE_PAGE_SIZE per page, so its pages are read one by one
-      return (await allPages((page) => listArchivedApplicants(branch, { ...base, search: null, page }))).map((i) => ({
-        id: i.applicantId,
-        firstName: i.firstName,
-        lastName: i.lastName,
-      }));
-    },
   },
 };
 

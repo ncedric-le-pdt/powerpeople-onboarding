@@ -102,13 +102,14 @@ export function parseArchiveListParams(raw: Record<string, string | string[] | u
   return { search, outcome, page: Number.isInteger(pageRaw) && pageRaw >= 1 ? pageRaw : 1, view };
 }
 
-export const OFFICE_ARCHIVE_PATH = "/office/archive";
+/** The archive lives in the Lohn area (archive management belongs to Lohn). */
+export const ARCHIVE_PATH = "/lohn/archive";
 
-/** `basePath` defaults to the Office page; the Lohn Archiv passes its own path and keeps every other rule. */
+/** `basePath` defaults to the Lohn Archiv page. */
 export function buildArchiveHref(
   params: ArchiveListParams,
   overrides: Partial<ArchiveListParams> = {},
-  basePath: string = OFFICE_ARCHIVE_PATH,
+  basePath: string = ARCHIVE_PATH,
 ): string {
   const next = { ...params, ...overrides };
   const q = new URLSearchParams();
@@ -220,36 +221,6 @@ export function toArchivedApplicantItem(i: ArchiveListRow): ArchivedApplicantIte
   };
 }
 
-/** Branch-scoped archive list. Throws on infrastructure failure (never an empty-looking result). */
-export async function listArchivedApplicants(
-  officeBranch: Branch,
-  params: ArchiveListParams,
-): Promise<{ items: ArchivedApplicantItem[]; totalCount: number }> {
-  const supabase = createAdminClient();
-  const { data, error } = await supabase.rpc("office_list_archived_applicants", {
-    p_search: params.search,
-    p_operational_outcome: params.outcome,
-    p_page: params.page,
-    p_page_size: ARCHIVE_PAGE_SIZE,
-    p_office_branch: officeBranch,
-    p_view: params.view,
-  });
-  if (error) {
-    console.error("Failed to list archived applicants", { code: error.code ?? "UNKNOWN" });
-    throw new Error("Failed to list archived applicants");
-  }
-  const rows = data as ListRow[] | null;
-  const row = rows?.length === 1 ? rows[0] : undefined;
-  if (!row || !Array.isArray(row.items)) {
-    console.error("Failed to list archived applicants", { code: "UNEXPECTED_RESPONSE_SHAPE" });
-    throw new Error("Failed to list archived applicants");
-  }
-  return {
-    items: row.items.map(toArchivedApplicantItem),
-    totalCount: Number(row.total_count),
-  };
-}
-
 /** Archive state of one applicant within the Office branch, or null when not archived. */
 export async function getArchiveState(applicantId: string, officeBranch: Branch): Promise<ArchiveState | null> {
   const supabase = createAdminClient();
@@ -287,36 +258,22 @@ export async function getArchiveState(applicantId: string, officeBranch: Branch)
 
 export type RestoreApplicantResult = "restored" | "not_archived" | "not_found";
 
-export async function restoreApplicant(
-  applicantId: string,
-  officeUserId: string,
-  officeBranch: Branch,
-): Promise<RestoreApplicantResult> {
-  const supabase = createAdminClient();
-  const { data, error } = await supabase.rpc("office_restore_applicant", {
-    p_applicant_id: applicantId,
-    p_office_user_id: officeUserId,
-    p_office_branch: officeBranch,
-  });
-  if (error) {
-    if (error.code === "P0002") return "not_found";
-    console.error("Failed to restore applicant", { code: error.code ?? "UNKNOWN" });
-    throw new Error("Failed to restore applicant");
-  }
-  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
-  if (outcome !== "restored" && outcome !== "not_archived") {
-    console.error("Failed to restore applicant", { code: "UNEXPECTED_RESPONSE_SHAPE" });
-    throw new Error("Failed to restore applicant");
-  }
-  return outcome;
-}
-
-export type ArchiveApplicantResult = "archived" | "already_archived" | "export_in_flight" | "not_found";
+export type ArchiveApplicantResult = "archived" | "already_archived" | "export_in_flight" | "exported_to_lohn" | "not_found";
 
 export const ARCHIVE_REASON_MAX_LENGTH = 500;
 
-/** Manual Archivieren. The reason is mandatory (audit); branch ownership is re-checked in the database. */
-export async function archiveApplicant(
+export type ArchiveOverview = { archiveTotal: number; retentionTotal: number; deletionReviewTotal: number };
+
+export type ResolveRetentionReviewResult = "resolved" | "already_resolved" | "not_outstanding" | "not_archived" | "not_found";
+
+export const RETENTION_NOTE_MAX_LENGTH = 500;
+
+/**
+ * Manual Archivieren by Office. Only for applicants that have NOT been exported to Lohn: the database answers
+ * "exported_to_lohn" for an exported one (only Lohn may archive those). The reason is mandatory (audit); branch
+ * ownership is re-checked in the database. Archiving deletes nothing and implies no rejection or withdrawal.
+ */
+export async function archiveApplicantAsOffice(
   applicantId: string,
   officeUserId: string,
   officeBranch: Branch,
@@ -335,74 +292,9 @@ export async function archiveApplicant(
     throw new Error("Failed to archive applicant");
   }
   const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
-  if (outcome !== "archived" && outcome !== "already_archived" && outcome !== "export_in_flight") {
+  if (outcome !== "archived" && outcome !== "already_archived" && outcome !== "export_in_flight" && outcome !== "exported_to_lohn") {
     console.error("Failed to archive applicant", { code: "UNEXPECTED_RESPONSE_SHAPE" });
     throw new Error("Failed to archive applicant");
-  }
-  return outcome;
-}
-
-export type ArchiveOverview = { archiveTotal: number; retentionTotal: number; deletionReviewTotal: number };
-
-/**
- * The three Archive count boxes (Archiv, Retention, Löschprüfung). Same database scope as the tables, so a box equals the number of rows its
- * table lists for the same search / outcome filter. Called without filters it is the sidebar badge source.
- */
-export async function getArchiveOverview(
-  officeBranch: Branch,
-  filters: { search: string | null; outcome: ArchiveOutcomeFilter | null } = { search: null, outcome: null },
-): Promise<ArchiveOverview> {
-  const supabase = createAdminClient();
-  const { data, error } = await supabase.rpc("office_get_archive_overview", {
-    p_office_branch: officeBranch,
-    p_search: filters.search,
-    p_operational_outcome: filters.outcome,
-  });
-  if (error) {
-    console.error("Failed to load archive overview", { code: error.code ?? "UNKNOWN" });
-    throw new Error("Failed to load archive overview");
-  }
-  const row = (
-    data as { archive_total: number | string; retention_total: number | string; deletion_review_total: number | string }[] | null
-  )?.[0];
-  if (!row) {
-    console.error("Failed to load archive overview", { code: "UNEXPECTED_RESPONSE_SHAPE" });
-    throw new Error("Failed to load archive overview");
-  }
-  return {
-    archiveTotal: Number(row.archive_total),
-    retentionTotal: Number(row.retention_total),
-    deletionReviewTotal: Number(row.deletion_review_total),
-  };
-}
-
-export type ResolveRetentionReviewResult = "resolved" | "already_resolved" | "not_outstanding" | "not_archived" | "not_found";
-
-export const RETENTION_NOTE_MAX_LENGTH = 500;
-
-/** "Prüfung abschließen": an explicit recorded Office decision. Never authorizes deletion. */
-export async function resolveRetentionReview(
-  applicantId: string,
-  officeUserId: string,
-  officeBranch: Branch,
-  note: string,
-): Promise<ResolveRetentionReviewResult> {
-  const supabase = createAdminClient();
-  const { data, error } = await supabase.rpc("office_resolve_retention_review", {
-    p_applicant_id: applicantId,
-    p_office_user_id: officeUserId,
-    p_office_branch: officeBranch,
-    p_note: note,
-  });
-  if (error) {
-    if (error.code === "P0002") return "not_found";
-    console.error("Failed to resolve retention review", { code: error.code ?? "UNKNOWN" });
-    throw new Error("Failed to resolve retention review");
-  }
-  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
-  if (outcome !== "resolved" && outcome !== "already_resolved" && outcome !== "not_outstanding" && outcome !== "not_archived") {
-    console.error("Failed to resolve retention review", { code: "UNEXPECTED_RESPONSE_SHAPE" });
-    throw new Error("Failed to resolve retention review");
   }
   return outcome;
 }

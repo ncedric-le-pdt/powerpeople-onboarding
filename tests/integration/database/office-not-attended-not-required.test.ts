@@ -36,12 +36,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
   });
 
   async function applicantWithRequirements() {
-    const { applicantId } = await createSyntheticApplicant(client);
+    const { applicantId, email } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" }));
     expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
     const { data } = await client.from("applicant_document_requirements").select("id, document_type").eq("applicant_id", applicantId);
-    return { applicantId, requirements: data as { id: string; document_type: string }[] };
+    return { applicantId, email, requirements: data as { id: string; document_type: string }[] };
   }
 
   const suppress = (applicantId: string, userId = officeUserId, branch = "Mannheim") =>
@@ -131,20 +131,30 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
   });
 
   describe("Nicht angetreten (applicant)", () => {
-    test("an in-progress applicant is excluded from automatic reminder candidates", async () => {
-      const { applicantId } = await applicantWithRequirements();
+    test("an in-progress applicant is excluded from automatic reminder candidates and no reminder can be claimed for it afterwards", async () => {
+      const { applicantId, email } = await applicantWithRequirements();
       await dbPool.query("update public.applicants set first_activity_at = now() - interval '10 days' where id = $1", [applicantId]);
 
-      const before = expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard" })) as { applicant_id: string }[];
-      expect(before.some((row) => row.applicant_id === applicantId)).toBe(true);
+      // Schedule v2 is anchored on the submission: an in-progress applicant is never due.
+      const before = expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard", p_effective_from: "2000-01-01T00:00:00Z" })) as { applicant_id: string }[];
+      expect(before.some((row) => row.applicant_id === applicantId)).toBe(false);
 
       const outcome = expectRpcSuccess(await suppress(applicantId)) as { outcome: string }[];
       expect(outcome[0].outcome).toBe("suppressed");
 
       for (const category of ["standard", "infection_protection"]) {
-        const after = expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: category })) as { applicant_id: string }[];
+        const after = expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: category, p_effective_from: "2000-01-01T00:00:00Z" })) as { applicant_id: string }[];
         expect(after.some((row) => row.applicant_id === applicantId)).toBe(false);
       }
+      const claim = expectRpcSuccess(
+        await client.rpc("claim_automatic_document_reminder", {
+          p_applicant_id: applicantId,
+          p_category: "standard",
+          p_recipient_email: email,
+          p_missing_document_types: ["passport"],
+        }),
+      ) as unknown[];
+      expect(claim).toHaveLength(0);
     });
 
     test("the state helper reports started and suppressed flags (service role cannot read applicants directly)", async () => {
@@ -189,11 +199,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
       await dbPool.query("update public.applicants set first_activity_at = now() - interval '10 days' where id = $1", [applicantId]);
       await suppress(applicantId);
 
-      await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() where id = $1", [applicantId]);
+      await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() - interval '30 hours' where id = $1", [applicantId]);
 
       const { data } = await client.from("applicant_onboarding_suppressions").select("applicant_id").eq("applicant_id", applicantId);
       expect(data).toEqual([]);
-      const candidates = expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard" })) as { applicant_id: string }[];
+      const candidates = expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard", p_effective_from: "2000-01-01T00:00:00Z" })) as { applicant_id: string }[];
       expect(candidates.some((row) => row.applicant_id === applicantId)).toBe(true);
     });
   });

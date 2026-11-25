@@ -18,7 +18,7 @@ vi.mock("next/navigation", () => ({
   usePathname: vi.fn(),
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/app/office/(dashboard)/archive/actions", () => ({
+vi.mock("@/app/lohn/(dashboard)/archive/actions", () => ({
   restoreApplicantAction: vi.fn(),
   resolveRetentionReviewAction: vi.fn(),
 }));
@@ -83,9 +83,9 @@ describe("shared archive tables in read-only mode (Lohn)", () => {
     expect(screen.queryByText(/Prüfung abschließen|wiederherstellen|Löschen/i)).toBeNull();
   });
 
-  test("the Office defaults are unchanged: Office link, Wiederherstellen, selection and the disabled Löschen", () => {
+  test("the defaults (archive management belongs to Lohn): Lohn link, Wiederherstellen, selection and the disabled Löschen", () => {
     const { unmount } = render(<ArchiveTable items={[ITEM]} />);
-    expect(screen.getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", `/office/applicants/${ITEM.applicantId}?from=archive`);
+    expect(screen.getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", `/lohn/archive/${ITEM.applicantId}`);
     expect(screen.getByRole("button", { name: "Anna Muster wiederherstellen" })).toBeInTheDocument();
     unmount();
     render(<DeletionReviewTable items={[ITEM]} />);
@@ -98,13 +98,13 @@ describe("ArchiveCountBoxes / ArchiveListView paths", () => {
   const overview = { archiveTotal: 3, retentionTotal: 2, deletionReviewTotal: 1 };
   const params = { search: null, outcome: null, page: 1, view: "archive" as const };
 
-  test("boxes keep the Lohn base path; default stays Office", () => {
+  test("boxes keep the Lohn base path; the default is the Lohn archive too", () => {
     const { unmount } = render(<ArchiveCountBoxes overview={overview} params={params} basePath="/lohn/archive" />);
     expect(screen.getByTestId("archive-box-retention")).toHaveAttribute("href", "/lohn/archive?view=retention");
     expect(screen.getByTestId("archive-box-archive")).toHaveAttribute("href", "/lohn/archive");
     unmount();
     render(<ArchiveCountBoxes overview={overview} params={params} />);
-    expect(screen.getByTestId("archive-box-deletion_review")).toHaveAttribute("href", "/office/archive?view=deletion_review");
+    expect(screen.getByTestId("archive-box-deletion_review")).toHaveAttribute("href", "/lohn/archive?view=deletion_review");
   });
 
   test("the Lohn list view: form and pagination stay on /lohn/archive, rows are read-only, empty state matches Office", () => {

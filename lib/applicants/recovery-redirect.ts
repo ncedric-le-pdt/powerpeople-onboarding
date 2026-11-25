@@ -23,7 +23,7 @@ export type RecoveryRedirectInput = {
  *
  * Precedence, highest first:
  *   A. redirectTarget === "documents" — reminder-issued token (automatic
- *      48h reminder or Office's "Nachreichung anfordern") — always
+ *      reminder or Office's "Nachreichung anfordern") — always
  *      Documents, regardless of current_step or status, since that's
  *      the one place the applicant can act on what the reminder was
  *      actually about. Takes precedence over the terminal-status branch:

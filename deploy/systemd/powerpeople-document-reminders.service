@@ -1,4 +1,4 @@
-# Triggers the 48-hour automatic document-reminder job by calling the
+# Triggers the automatic document-reminder job (schedule v2) by calling the
 # app's own internal Route Handler (app/api/internal/document-reminders/run/
 # route.ts) over the loopback interface only — never a public URL. The
 # route itself is not reachable from the public internet: the app process

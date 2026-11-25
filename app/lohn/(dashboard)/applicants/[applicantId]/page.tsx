@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { LohnApplicantHeader } from "@/components/lohn/lohn-applicant-header";
 import { LohnApplicantProfileSection } from "@/components/lohn/lohn-applicant-profile";
+import { ArchiveApplicantButton } from "@/components/office/archive-applicant-button";
+import { formatApplicantName } from "@/lib/office/applicant-labels";
 import { LohnCompleteButton } from "@/components/lohn/lohn-complete-button";
 import { LohnCrossCheck } from "@/components/lohn/lohn-cross-check";
 import { LohnDocumentsSection } from "@/components/lohn/lohn-documents-section";
@@ -26,6 +28,7 @@ import { StaffEditStateNotice } from "@/components/staff-edit/edit-state-notice"
 import type { StaffEditRenderer } from "@/components/staff-edit/renderer";
 import { getStaffEditState } from "@/lib/staff-edit/service";
 import type { StaffEditActions } from "@/lib/staff-edit/action-types";
+import { archiveApplicantAction } from "@/app/lohn/(dashboard)/archive/actions";
 import { getStaffChangeHistoryAction, loadStaffSectionAction, saveStaffSectionAction } from "./actions";
 
 export const metadata: Metadata = {
@@ -144,6 +147,14 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
       </section>
 
       <LohnApplicantProfileSection profile={profileResult.profile} edit={editRenderer} />
+
+      <div className="flex justify-end">
+        <ArchiveApplicantButton
+          action={archiveApplicantAction}
+          applicantId={applicantId}
+          applicantName={formatApplicantName(review.firstName, review.lastName)}
+        />
+      </div>
 
       <LohnDocumentsSection
         applicantId={applicantId}

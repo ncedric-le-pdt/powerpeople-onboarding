@@ -10,7 +10,7 @@ import {
 export type ApplicantNavigationDashboardSource = "dashboard-new" | "dashboard-export-ready" | "dashboard-exported";
 
 /** The Office pages with their own paginated table of applicants — opened from there, the detail page only needs to know where to return to. */
-export type ApplicantNavigationPageSource = "updates" | "export-history" | "invitations" | "communication-history" | "archive";
+export type ApplicantNavigationPageSource = "updates" | "export-history" | "invitations" | "communication-history";
 
 /**
  * Where an Office user opened an applicant from, carried on the detail
@@ -35,7 +35,6 @@ const PAGE_SOURCE_BACK_LINKS: Record<ApplicantNavigationPageSource, { path: stri
   "export-history": { path: "/office/export-history", label: "Zurück zum Exportverlauf" },
   invitations: { path: "/office/invitations", label: "Zurück zu Einladungen" },
   "communication-history": { path: "/office/communication-history", label: "Zurück zum Kommunikationsverlauf" },
-  archive: { path: "/office/archive", label: "Zurück zum Archiv" },
 };
 
 const DASHBOARD_SOURCES: readonly ApplicantNavigationDashboardSource[] = [

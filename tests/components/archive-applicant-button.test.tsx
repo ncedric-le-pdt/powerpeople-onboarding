@@ -6,7 +6,6 @@ import { ArchiveApplicantButton } from "@/components/office/archive-applicant-bu
 
 const { actionMock, refreshMock } = vi.hoisted(() => ({ actionMock: vi.fn(), refreshMock: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: refreshMock }) }));
-vi.mock("@/app/office/(dashboard)/archive/actions", () => ({ archiveApplicantAction: actionMock }));
 
 const ID = "11111111-1111-1111-1111-111111111111";
 
@@ -25,7 +24,7 @@ beforeEach(() => {
 describe("ArchiveApplicantButton", () => {
   test("requires a reason before anything is sent", async () => {
     const user = userEvent.setup();
-    render(<ArchiveApplicantButton applicantId={ID} applicantName="Anna Muster" />);
+    render(<ArchiveApplicantButton applicantId={ID} applicantName="Anna Muster" action={actionMock} />);
     await user.click(screen.getByRole("button", { name: "Anna Muster archivieren" }));
     await user.click(screen.getAllByRole("button", { name: "Archivieren" }).at(-1)!);
     expect(await screen.findByRole("alert")).toHaveTextContent("Grund");
@@ -35,7 +34,7 @@ describe("ArchiveApplicantButton", () => {
   test("submits the trimmed-by-server reason once and refreshes on success", async () => {
     actionMock.mockResolvedValue({ success: true, message: "ok" });
     const user = userEvent.setup();
-    render(<ArchiveApplicantButton applicantId={ID} applicantName="Anna Muster" />);
+    render(<ArchiveApplicantButton applicantId={ID} applicantName="Anna Muster" action={actionMock} />);
     await user.click(screen.getByRole("button", { name: "Anna Muster archivieren" }));
     await user.type(screen.getByLabelText(/Grund/), "Doppelt angelegt");
     await user.click(screen.getAllByRole("button", { name: "Archivieren" }).at(-1)!);
@@ -47,7 +46,7 @@ describe("ArchiveApplicantButton", () => {
   test("shows the server error and does not refresh", async () => {
     actionMock.mockResolvedValue({ success: false, error: "Ein Export läuft." });
     const user = userEvent.setup();
-    render(<ArchiveApplicantButton applicantId={ID} applicantName="Anna Muster" />);
+    render(<ArchiveApplicantButton applicantId={ID} applicantName="Anna Muster" action={actionMock} />);
     await user.click(screen.getByRole("button", { name: "Anna Muster archivieren" }));
     await user.type(screen.getByLabelText(/Grund/), "x");
     await user.click(screen.getAllByRole("button", { name: "Archivieren" }).at(-1)!);

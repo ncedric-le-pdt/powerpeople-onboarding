@@ -8,7 +8,7 @@ import { BulkActionBar, type BulkAction } from "@/components/office/bulk-action-
 import { useRowSelection } from "@/components/office/use-row-selection";
 import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
-import { OFFICE_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
+import { LOHN_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeHandoffStatus } from "@/lib/office/archive-labels";
 
@@ -33,7 +33,7 @@ const BULK_ACTIONS: BulkAction[] = [
 
 export function DeletionReviewTable({
   items,
-  detailLink = OFFICE_ARCHIVE_DETAIL_LINK,
+  detailLink = LOHN_ARCHIVE_DETAIL_LINK,
   readOnly = false,
   handoffEnabled = false,
 }: {

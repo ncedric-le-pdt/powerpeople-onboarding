@@ -6,7 +6,8 @@ import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmai
 import { deleteTestLohnUser, ensureTestLohnUser, generateSyntheticLohnEmail } from "../helpers/lohn-fixtures";
 
 // Lohn Archiv / Aufbewahrung / Löschprüfung: the Office lifecycle data in the Lohn portal, branch-scoped,
-// read-only, with search, find-in-table, pagination chrome and a detail view without bank/tax data.
+// with search, find-in-table, pagination chrome and a detail view. Management (restore etc.) is covered by
+// lohn-archive-management.spec.ts.
 
 const LOHN_PASSWORD = "Lohn-E2E-Password-1!";
 const lohnEmail = generateSyntheticLohnEmail();
@@ -101,7 +102,7 @@ test.describe("Lohn archive", () => {
     await expect(page).toHaveURL(/\/lohn\/archive$/);
     await expect(page.getByRole("heading", { name: "Archiv", exact: true })).toBeVisible();
 
-    // Archiv view: only this branch's applicant in that stage, no action anywhere
+    // Archiv view: only this branch's applicant in that stage
     await page.goto(`/lohn/archive?search=${marker}`);
     const annaRow = page.getByRole("row", { name: new RegExp(`${marker}Anna Archiv`) });
     await expect(annaRow).toBeVisible();
@@ -114,7 +115,7 @@ test.describe("Lohn archive", () => {
     expect(listText).not.toContain("DE89");
     expect(listText).not.toContain("12345678901");
     await expect(page.getByText(`${marker}Hanno`)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /wiederherstellen|abschließen|löschen/i })).toHaveCount(0);
+    await expect(annaRow.getByRole("button", { name: /wiederherstellen/ })).toBeVisible();
     await expect(page.getByTestId("archive-box-archive-count")).toHaveText("1");
     await expect(page.getByTestId("archive-box-retention-count")).toHaveText("1");
     await expect(page.getByTestId("archive-box-deletion_review-count")).toHaveText("1");
@@ -130,17 +131,17 @@ test.describe("Lohn archive", () => {
     const berta = page.getByRole("row", { name: new RegExp(`${marker}Berta Archiv`) });
     await expect(berta).toBeVisible();
     await expect(berta).toContainText("Prüfung offen");
-    await expect(page.getByRole("button", { name: /abschließen|wiederherstellen/i })).toHaveCount(0);
+    await expect(berta.getByRole("button", { name: /abschließen/ })).toBeVisible();
+    await expect(berta.getByRole("button", { name: /wiederherstellen/ })).toBeVisible();
 
-    // Löschprüfung: review note, no selection, no Löschen button
+    // Löschprüfung: review note, selection, a Löschen button that is disabled
     await page.goto(`/lohn/archive?view=deletion_review&search=${marker}`);
     await expect(page.getByRole("note")).toContainText("keine Freigabe zur Löschung");
     await expect(page.getByRole("row", { name: new RegExp(`${marker}Carla Archiv`) })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: /Handoff|Übergabe/ })).toHaveCount(0); // retention_handoff_enabled is false
-    await expect(page.getByRole("checkbox")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Löschen/ })).toHaveCount(0);
+    await expect(page.getByTestId("bulk-action-delete")).toBeDisabled(); // selection exists, Löschen never works yet
 
-    // Detail view from the name link: lifecycle, identity, documents, bank and tax data in full; no actions
+    // Detail view from the name link: lifecycle, identity, documents, bank and tax data in full; Wiederherstellen
     await page.getByRole("link", { name: `${marker}Carla Archiv` }).click();
     await expect(page).toHaveURL(new RegExp(`/lohn/archive/${inDeletionReview}`));
     await expect(page.getByTestId("lifecycle-location")).toHaveText("Löschprüfung");
@@ -151,7 +152,7 @@ test.describe("Lohn archive", () => {
     expect(bodyText).toContain("Test Halter");
     expect(bodyText).toContain("12345678901");
     expect(bodyText).not.toContain("12 345678 A 123"); // social security number is not part of this view
-    await expect(page.getByRole("button", { name: /wiederherstellen|archivieren|löschen/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Wiederherstellen" })).toBeVisible();
     await page.getByRole("link", { name: "Zurück zur Löschprüfung" }).click();
     await expect(page).toHaveURL(/view=deletion_review/);
 

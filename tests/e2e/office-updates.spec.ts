@@ -6,7 +6,7 @@ import { expectRpcSuccess } from "../helpers/rpc";
 import { tinyPngFixture, uploadTinyFixture } from "../helpers/storage";
 
 // "Aktualisierung" queue page (/office/updates): a document rejected by Office shows up
-// as "Nachreichung offen", the replacement flips it to "Nachgereicht", a
+// as "Fehlt", the replacement flips it to "Nachgereicht", a
 // verified replacement removes the applicant, and the row opens the
 // normal Office applicant detail page. No email is sent: the rejection is
 // recorded through the production RPC and its notification stays 'claimed'
@@ -27,7 +27,7 @@ async function loginOffice(page: Page): Promise<void> {
 test.describe("Office dashboard Aktualisierung queue", () => {
   test.describe.configure({ mode: "serial" });
 
-  test("rejected → Nachreichung offen (email failed) → Nachgereicht → verified → gone; row opens the applicant", async ({
+  test("rejected → Fehlt (email failed) → Nachgereicht → verified → gone; row opens the applicant", async ({
     page,
     serviceClient,
     tracker,
@@ -113,7 +113,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     // (The applicant may legitimately appear in "Neu eingereicht" on a fresh
     // database; what must be absent is the queue itself.)
     await expect(page.getByRole("heading", { name: "Aktualisierung", exact: true })).toHaveCount(0);
-    await expect(page.getByText("Nachreichung offen")).toHaveCount(0);
+    await expect(page.getByText("Fehlt", { exact: true })).toHaveCount(0);
     await page.getByRole("main").locator('a[href="/office/updates"]').click();
     await expect(page).toHaveURL(/\/office\/updates$/);
     await expect(page.getByRole("heading", { name: "Aktualisierung", exact: true })).toBeVisible();
@@ -136,7 +136,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     )[0];
     await page.goto("/office/updates");
     await expect(rowLink().getByText("Infektionsschutzbelehrung")).toBeVisible();
-    await expect(rowLink().getByText("Nachreichung offen")).toBeVisible();
+    await expect(rowLink().getByText("Fehlt", { exact: true })).toBeVisible();
     await expect(rowLink().getByText("E-Mail fehlgeschlagen")).toHaveCount(0);
 
     // Opening the applicant from the queue and going back returns to
@@ -161,7 +161,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     const replacementId = await upload(documentId, "replacement");
     await page.goto("/office/updates");
     await expect(rowLink().getByText("Nachgereicht")).toBeVisible();
-    await expect(rowLink().getByText("Nachreichung offen")).toHaveCount(0);
+    await expect(rowLink().getByText("Fehlt", { exact: true })).toHaveCount(0);
 
     // Row opens the normal applicant detail page.
     await openRow().click();

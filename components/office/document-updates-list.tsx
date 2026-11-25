@@ -18,9 +18,11 @@ type DocumentUpdatesListProps = {
   search?: string | null;
 };
 
+// "missing" (never uploaded) and "waiting" (requested or rejected, replacement not received) stay two
+// workflow states in the data, but Office sees one status: Fehlt. The reason text next to it still says why.
 const STATE_LABELS: Record<OfficeDocumentUpdateState, string> = {
   missing: "Fehlt",
-  waiting: "Nachreichung offen",
+  waiting: "Fehlt",
   submitted: "Nachgereicht",
 };
 
@@ -35,7 +37,7 @@ const REASON_LABELS: Record<OfficeDocumentUpdateReason, string> = {
 
 const STATE_STYLES: Record<OfficeDocumentUpdateState, string> = {
   missing: "bg-red-100 text-red-800",
-  waiting: "bg-orange-100 text-orange-800",
+  waiting: "bg-red-100 text-red-800",
   submitted: "bg-purple-100 text-purple-800",
 };
 
@@ -47,9 +49,9 @@ function documentLabel(documentType: string): string {
  * The Aktualisierung work queue (page /office/updates) — one row per
  * applicant with an actionable document issue, regardless of their workflow
  * status (an exported applicant appears too). Per document: "Fehlt" (a
- * required document never uploaded), "Nachreichung offen" (requested or
- * rejected by Office/Lohn, replacement not received) or "Nachgereicht" (new
- * upload, Office must review), with the reason spelled out; a failed notification email is flagged so
+ * required document never uploaded, or requested / rejected by Office or Lohn
+ * with the replacement not received; the reason says which) or "Nachgereicht"
+ * (new upload, Office must review); a failed notification email is flagged so
  * Office can retry it on the detail page. An applicant's answer to an Office
  * information request ("Antwort auf Informationsanfrage") is listed in the same
  * row until Office resolves the request; it links straight to that request on
@@ -109,7 +111,7 @@ export function DocumentUpdatesList({ items, page = 1, search = null }: Document
                   <span
                     className={clsx(
                       "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-                      item.manualWorkflowStatus === "supplied" ? STATE_STYLES.submitted : STATE_STYLES.waiting,
+                      item.manualWorkflowStatus === "supplied" ? STATE_STYLES.submitted : "bg-orange-100 text-orange-800",
                     )}
                   >
                     {OFFICE_WORKFLOW_STATUS_LABELS[item.manualWorkflowStatus]}
@@ -152,19 +154,18 @@ export function DocumentUpdatesList({ items, page = 1, search = null }: Document
                         E-Mail fehlgeschlagen
                       </span>
                     ) : null}
-                    {/* Actions apply to this applicant and this requirement only. "Nicht erforderlich": any open
-                        issue that is not a freshly uploaded document awaiting review (missing or waiting).
-                        "Erledigt": only a requested/rejected Nachreichung (waiting); the database refuses it
-                        for a document that was never requested. Neither is ever applied automatically. */}
+                    {/* Actions apply to this applicant and this requirement only. Both "Erledigt" and "Nicht
+                        erforderlich" are offered for every open issue that is not a freshly uploaded document
+                        awaiting review (state missing or waiting, i.e. every row labelled "Fehlt"), whether the
+                        document was found missing automatically or requested by Office; the database re-checks
+                        eligibility. Neither is ever applied automatically. */}
                     {doc.state === "missing" || doc.state === "waiting" ? (
                       <span className="relative z-10 flex flex-wrap items-start gap-2" data-testid="document-actions">
-                        {doc.state === "waiting" ? (
-                          <DocumentCompleteButton
-                            applicantId={item.applicantId}
-                            requirementId={doc.requirementId}
-                            documentLabel={documentLabel(doc.documentType)}
-                          />
-                        ) : null}
+                        <DocumentCompleteButton
+                          applicantId={item.applicantId}
+                          requirementId={doc.requirementId}
+                          documentLabel={documentLabel(doc.documentType)}
+                        />
                         <DocumentNotRequiredButton
                           applicantId={item.applicantId}
                           requirementId={doc.requirementId}

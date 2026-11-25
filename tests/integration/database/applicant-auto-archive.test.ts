@@ -464,9 +464,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
       await changeData(stale);
       expect(await autoRpc(stale)).toBe("export_not_current");
       expect(await isArchived(stale)).toBe(false);
-      const manual = expectRpcSuccess(
-        await client.rpc("office_archive_applicant", { p_applicant_id: stale, p_office_user_id: officeUserId, p_office_branch: "Mannheim", p_reason: "Test" }),
-      ) as { outcome: string }[];
+      // a manual archive of an exported applicant is Lohn's (the Office RPC refuses it): same internal step, manual source
+      const manual = (await dbPool.query("select public.internal_archive_applicant($1, 'manual', null, 'Test') as outcome", [stale])).rows as { outcome: string }[];
       expect(manual[0].outcome).toBe("archived");
 
       const current = await applicant();
