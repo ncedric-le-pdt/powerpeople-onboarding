@@ -85,12 +85,14 @@ export function isActiveDocumentType(documentType: string): boolean {
   return !OBSOLETE_DOCUMENT_TYPES.has(documentType);
 }
 
-// Mannheim pilot ticket: the external Infektionsschutzbelehrung provider
-// confirmed by the product owner — rendered as a link beneath the
-// infection_protection_instruction upload row (document-upload-row.tsx).
-// Not PowerPeople's own service; the UI must not imply otherwise (see
-// that component's rendering of this constant).
-export const INFECTION_PROTECTION_INSTRUCTION_URL = "https://dadi.gotzg.de/";
+// The external Infektionsschutz-Erstbelehrung provider confirmed by the
+// product owner. Single source of truth for every place that links to it:
+// the link beneath the infection_protection_instruction upload row
+// (document-upload-row.tsx) and the missing-document reminder emails
+// (lib/email/missing-documents.ts). Not PowerPeople's own service; callers
+// must not imply otherwise. Unrelated to the internal Folgebelehrung.
+export const INFECTION_PROTECTION_INSTRUCTION_URL =
+  "https://www.dein-gesundheitszeugnis.de/products/infektionsschutz-erstbelehrung";
 
 export const DOCUMENT_REQUIREMENT_DEFINITIONS: DocumentRequirementDefinition[] = [
   {

@@ -388,7 +388,7 @@ describe("DocumentUploadRow — Infektionsschutzbelehrung skip and external link
     renderRow({ requirement: infectionRequirement() });
 
     const link = screen.getByRole("link", { name: "Noch keine Infektionsbelehrung? Online durchführen" });
-    expect(link).toHaveAttribute("href", "https://dadi.gotzg.de/");
+    expect(link).toHaveAttribute("href", "https://www.dein-gesundheitszeugnis.de/products/infektionsschutz-erstbelehrung");
   });
 
   test("the external link opens safely in a new tab", () => {
