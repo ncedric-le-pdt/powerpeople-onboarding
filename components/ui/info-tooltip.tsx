@@ -7,7 +7,7 @@ const MARGIN = 8;
 
 /**
  * A small explanation attached to a trigger: opens on mouse hover, keyboard focus and tap/click (touch), closes on
- * Escape, blur, scrolling and a tap elsewhere. The trigger is a real button described by the tooltip
+ * Escape, blur and a tap elsewhere. The trigger is a real button described by the tooltip
  * (aria-describedby), the tooltip text is always in the DOM. It is positioned `fixed` from the trigger so table
  * scroll containers cannot clip it, and it adds no height to the row it sits in.
  */
@@ -35,11 +35,14 @@ export function InfoTooltip({
 
   useEffect(() => {
     if (!open) return;
-    const rect = trigger.current?.getBoundingClientRect();
-    if (rect) {
+    // Follows the trigger while the page or the table scrolls (focusing it can itself scroll it into view).
+    const place = () => {
+      const rect = trigger.current?.getBoundingClientRect();
+      if (!rect) return;
       const left = Math.max(MARGIN, Math.min(rect.left, window.innerWidth - WIDTH - MARGIN));
       setStyle({ top: rect.bottom + 6, left, width: Math.min(WIDTH, window.innerWidth - 2 * MARGIN) });
-    }
+    };
+    place();
     const close = () => {
       setHovered(false);
       setFocused(false);
@@ -53,13 +56,13 @@ export function InfoTooltip({
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
     return () => {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
     };
   }, [open]);
 
