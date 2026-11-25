@@ -93,9 +93,9 @@ Application: redeploy the previous commit. Database (each script is one transact
 
 * Applicants who were relying on the old in-progress reminders (48 h after first activity) get none any more; by
   requirement the first reminder is tied to the submission.
-* The Office database functions `office_archive_applicant`, `office_restore_applicant` and
-  `office_resolve_retention_review` still exist (service role only) but nothing in the application calls them any more;
-  they can be revoked in a later cleanup once the rollout is verified.
+* `office_restore_applicant` and `office_resolve_retention_review` still exist (service role only) but nothing in the application
+  calls them any more; they are the candidates of the post-rollout cleanup. `office_archive_applicant` is in use again
+  (Office manual archive of not-exported applicants).
 * Manual archiving is split by export state (owner decision): Office archives applicants not exported to Lohn, only Lohn
   archives exported ones. Office cannot see or restore archived applicants (Archiv belongs to Lohn).
 * `docs/rollout-office-aktualisierung/office-archive-functions-audit.md` lists which `office_*` archive functions are
