@@ -35,17 +35,16 @@ applicant (`automatic-document-reminder:v2:<category>:<applicant>`). The schedul
 
 **Historical applicants (decision proposed here, needs the owner's approval):**
 
-* `automatic_reminder_schedule.v2_effective_from` is set to the moment the migration runs. Only applicants whose
-  `submitted_at` is at or after it enter the new schedule. Everyone who submitted earlier gets **no** automatic reminder
-  from the new schedule, so deploying cannot send a burst of historical emails.
+* `automatic_reminder_schedule.v2_effective_from` is set to 5 days before the migration runs (owner decision: cover
+  recent submitters). Only applicants whose `submitted_at` is at or after it enter the new schedule; they receive
+  Reminder 1 on the next run once a day has passed since their submission. Everyone who submitted earlier gets **no**
+  automatic reminder from the new schedule, so deploying cannot send a burst of old emails.
 * Existing reminder rows keep `schedule_version = 1` and keep blocking their category, so nobody who received a reminder
   under the old schedule receives a second one in that category. An old-schedule `standard` reminder is not the anchor
   of Reminder 2.
 * Applicants who have not submitted are no longer reminded automatically (the new clock is the submission).
-* Alternative if the owner wants recent submitters covered: move `v2_effective_from` back by hand, e.g. to the start of
-  the last 5 days (`update public.automatic_reminder_schedule set v2_effective_from = '<timestamp>'`). Those
-  applicants then get Reminder 1 on the next run after their first day. Preview with
-  `docs/rollout-office-aktualisierung/preview-reminders.sql` before any change.
+* The window can be changed by hand (`update public.automatic_reminder_schedule set v2_effective_from = '<timestamp>'`).
+  Preview who would receive Reminder 1 with `docs/rollout-office-aktualisierung/preview-reminders.sql` before and after.
 
 ## Preflight (read-only)
 
@@ -69,8 +68,8 @@ stop the reminder timer for the minutes between steps 2 and 3 (owner action).
 
 ```sql
 select v2_effective_from from public.automatic_reminder_schedule;
-select count(*) from public.internal_list_automatic_reminder_candidates('standard');          -- expected 0 right after deploy
-select count(*) from public.internal_list_automatic_reminder_candidates('infection_protection'); -- expected 0
+select count(*) from public.internal_list_automatic_reminder_candidates('standard');          -- recent submitters (last 5 days, >1 day since submission) without an earlier reminder
+select count(*) from public.internal_list_automatic_reminder_candidates('infection_protection'); -- 0 until a reminder was sent 5+ days ago
 select proname from pg_proc where proname in ('lohn_archive_applicant','lohn_restore_applicant','lohn_resolve_retention_review');
 select key, value from public.applicant_lifecycle_settings where key in
   ('auto_archive_enabled','lifecycle_routing_enabled','retention_handoff_enabled','retention_deletion_enabled'); -- all false

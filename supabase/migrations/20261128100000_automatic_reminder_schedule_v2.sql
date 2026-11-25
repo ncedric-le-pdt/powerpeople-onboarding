@@ -21,10 +21,10 @@
 -- Historical applicants (safe migration policy):
 --   * Every existing row keeps schedule_version 1 and keeps blocking its category through the
 --     unchanged unique index, so nobody who already got a reminder gets a second one.
---   * automatic_reminder_schedule.v2_effective_from is set to the moment this migration runs.
---     Reminder 1 is only due for applicants whose submitted_at is at or after it. Everyone who
---     submitted earlier is on the old regime and receives no reminder from the new schedule,
---     so deploying cannot send a burst of historical emails.
+--   * automatic_reminder_schedule.v2_effective_from is set to 5 days before the moment this migration runs.
+--     Reminder 1 is only due for applicants whose submitted_at is at or after it, so recent
+--     submitters (last 5 days) are covered; everyone who submitted earlier is on the old regime and
+--     receives no reminder from the new schedule, so deploying cannot send a burst of old emails.
 --   * Reminder 2 requires a Reminder 1 row with schedule_version 2 and status 'sent', so an
 --     applicant who got an old-schedule 'standard' reminder never enters the new sequence.
 --   * Applicants who are not yet submitted are no longer reminded automatically (the new
@@ -48,7 +48,9 @@ create table public.automatic_reminder_schedule (
   v2_effective_from timestamptz not null default now()
 );
 
-insert into public.automatic_reminder_schedule default values;
+-- Recent submitters are covered: the cut-over lies 5 days before the migration, so applicants who submitted in the
+-- last 5 days (and have not already had a reminder of the category) enter the schedule.
+insert into public.automatic_reminder_schedule (v2_effective_from) values (now() - interval '5 days');
 
 alter table public.automatic_reminder_schedule enable row level security;
 revoke all on table public.automatic_reminder_schedule from public, anon, authenticated, service_role;

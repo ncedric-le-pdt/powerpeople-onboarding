@@ -180,9 +180,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("automatic reminder schedule v2", (
   });
 
   describe("cut-over: applicants from before the new schedule", () => {
-    test("with the stored effective date (set when the migration ran) nobody who submitted earlier is a candidate", async () => {
-      const earlier = await submitted("30 hours");
-      expect(await candidates("standard", null)).not.toContain(earlier.applicantId);
+    test("with the stored effective date (5 days before the migration ran) recent submitters are covered, earlier ones are not", async () => {
+      const recent = await submitted("30 hours");
+      const earlier = await submitted("10 days");
+      const ids = await candidates("standard", null);
+      expect(ids).toContain(recent.applicantId);
+      expect(ids).not.toContain(earlier.applicantId);
     });
 
     test("only submissions at or after the effective date enter the schedule", async () => {
