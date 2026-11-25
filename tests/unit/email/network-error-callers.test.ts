@@ -76,8 +76,24 @@ describe("definite provider errors are not ambiguous and keep the provider's own
     expect(result).toEqual({ success: false, code: "provider_rejected" });
   });
 
-  test("a 5xx is a definite failure for the reminder (unchanged behavior)", async () => {
-    sendMock.mockResolvedValue({ data: null, error: { name: "internal_server_error", statusCode: 500, message: "x" } });
+  test.each([
+    ["internal_server_error", 500],
+    ["application_error", 500],
+    ["invalid_idempotent_request", 409],
+    ["concurrent_idempotent_requests", 409],
+  ])("reminder: %s (%i) is an unknown outcome, never success and never a definite failure", async (name, statusCode) => {
+    sendMock.mockResolvedValue({ data: null, error: { name, statusCode, message: "x" } });
+    const result = await sendDocumentReminderEmail({ recipientEmail: "a@example.invalid", resumeUrl: URL_, missingDocumentLabels: ["x"], idempotencyKey: "k" });
+    expect(result).toMatchObject({ success: false, ambiguous: true });
+    expect(sendMock).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ["rate_limit_exceeded", 429],
+    ["validation_error", 422],
+    ["invalid_api_key", 403],
+  ])("reminder: %s (%i) is a definite rejection (retryable), not ambiguous", async (name, statusCode) => {
+    sendMock.mockResolvedValue({ data: null, error: { name, statusCode, message: "x" } });
     const result = await sendDocumentReminderEmail({ recipientEmail: "a@example.invalid", resumeUrl: URL_, missingDocumentLabels: ["x"], idempotencyKey: "k" });
     expect(result.success).toBe(false);
     expect(result).not.toHaveProperty("ambiguous");

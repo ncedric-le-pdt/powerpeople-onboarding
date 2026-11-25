@@ -18,18 +18,19 @@ const GENERIC_ERROR_MESSAGE =
 export type SendReminderEmailResult =
   | { success: true; messageId: string | null }
   /**
-   * `ambiguous` is true only when the request itself threw (network, timeout):
-   * the email may or may not exist. Callers with a claim/finalize state machine
-   * must then leave the claim in place instead of recording a definite failure.
+   * `ambiguous` is true whenever the provider outcome is unknown: the request
+   * threw (network, timeout), the provider answered with an internal / 5xx error,
+   * or it reported an idempotency conflict (including concurrent requests). The
+   * email may or may not exist. A caller with a claim/finalize state machine must
+   * then leave the claim unresolved instead of recording a definite failure.
    */
   | { success: false; error: string; ambiguous?: boolean };
 
 /**
  * Shared adapter for the reminder email types: sender identity, headers,
  * logging and error classification live in deliverEmail; this only maps its
- * outcome onto the two-state result the reminder services already use
- * (an unknown provider outcome counts as a failed attempt, exactly like a
- * rejected one, so the caller's claim/finalize state machine is unchanged).
+ * outcome onto the result the reminder services use: success, a definite
+ * rejection, or (`ambiguous`) an unknown outcome. Neither failure is success.
  *
  * idempotencyKey is passed to the provider for the automatic reminder and the
  * per-attempt rejection email only. A manual "Nachreichung anfordern" send is
@@ -46,7 +47,7 @@ async function sendReminderEmail(input: {
   const outcome = await deliverEmail(input);
   return outcome.status === "accepted"
     ? { success: true, messageId: outcome.messageId }
-    : { success: false, error: GENERIC_ERROR_MESSAGE, ...(outcome.code === "SEND_THREW" ? { ambiguous: true } : {}) };
+    : { success: false, error: GENERIC_ERROR_MESSAGE, ...(outcome.status === "unknown" ? { ambiguous: true } : {}) };
 }
 
 export type SendDocumentReminderEmailInput = DocumentReminderEmailInput & {

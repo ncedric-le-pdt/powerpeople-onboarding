@@ -202,8 +202,9 @@ async function recordManualReminder(input: {
 // all live in the database (see migration 20261128100000): the candidate list
 // is already due-and-unsent per step. This service only decides, from the live
 // requirements at send time, whether something is still missing, then claims
-// (one claim per applicant and step, ever), sends and finalizes. A failed send
-// finalizes 'failed', which frees the step for a retry on a later run.
+// (one claim per applicant and step, ever), sends and finalizes. A definitely
+// rejected send finalizes 'failed', which frees the step for a retry on a later
+// run; an unknown outcome stays 'claimed' and is never retried automatically.
 
 export type AutomaticReminderCategory = "standard" | "infection_protection";
 
@@ -274,9 +275,8 @@ async function claimAutomaticReminder(
  * p_expected_category must match the row's own reminder_category (immutable,
  * set only at claim time) — a mismatch is a caller bug and the RPC rejects it
  * loudly (P0002). Never throws — this runs after the email has already been
- * sent (or definitively failed to send); a finalize failure is logged and left
- * for the claim to age past the staleness threshold and be reaped as 'failed'
- * by a future run's own claim attempt for that same step.
+ * sent (or definitively failed to send); a finalize failure is logged and the
+ * row stays 'claimed', which blocks that step (no automatic retry).
  */
 async function finalizeAutomaticReminder(
   reminderId: string,
@@ -348,9 +348,13 @@ async function processReminderStep(input: {
 
   if (!sendResult.success) {
     if (sendResult.ambiguous) {
-      // The request threw: the email may already exist. Leave the claim in place (it blocks a
-      // second send and is reaped to 'failed' by the staleness threshold, exactly as when this
-      // used to surface as an exception) instead of recording a definite failure.
+      // Unknown outcome: the email may already have been accepted. The row stays 'claimed' and is
+      // an unresolved send: the candidate list never offers a step with a 'claimed' row again, so
+      // there is no automatic retry. A retry would carry a new recovery link under the same
+      // idempotency key (the provider rejects that for 24 h and accepts it afterwards, which would
+      // send a second copy), and the original body cannot be rebuilt (only the token hash is
+      // stored). It is never recorded as sent or failed without evidence.
+      console.error("Automatic document reminder send unresolved", { code: "SEND_OUTCOME_UNKNOWN", category });
       summary.failedCount += 1;
       return;
     }
@@ -360,7 +364,7 @@ async function processReminderStep(input: {
   }
 
   // The email is already out; a finalize failure leaves the row 'claimed' (blocking a
-  // second send) until it is reaped, and is counted as failed in the summary.
+  // second send) and is counted as failed in the summary.
   const finalized = await finalizeAutomaticReminder(claim.reminderId, category, "sent", resumeLink.recoveryTokenId);
   if (finalized) {
     summary.sentCount += 1;

@@ -111,11 +111,11 @@ Synthetic-data previews of all templates: `docs/email-previews/` (`.html` and `.
 
 ## 6a. Thrown send errors: caller and state-transition audit
 
-A request that throws (network, timeout) is the only case whose behaviour changed. The sender now returns a failed result with code `SEND_THREW` instead of letting the exception escape. Provider answers (4xx, 5xx, idempotency conflicts) behave exactly as before.
+A request that throws (network, timeout) now returns a failed result with code `SEND_THREW` instead of letting the exception escape. One caller also changed its handling of provider answers: for **automatic reminders** every unknown outcome (throw, 5xx / provider-internal error, `invalid_idempotent_request`, `concurrent_idempotent_requests`) leaves the claim unresolved. Definite rejections (other 4xx, rate limit, configuration) behave as before. The other callers treat provider answers as before.
 
 | Caller | Before (throw) | Now | Effect |
 |---|---|---|---|
-| Automatic reminders, `processReminderStep` (`lib/applicants/reminder-service.ts`) | Exception escaped `runAutomaticReminders`: the rest of the batch was skipped, the claim stayed `claimed` until the staleness reap turned it into `failed` | Result carries `ambiguous: true`; the claim is **left in place** (not finalized sent, not finalized failed), counted in `failedCount`, batch continues. Same reap path as before | Same state transitions, no batch abort. A definite failure (4xx/5xx/config) is still finalized `failed` immediately, as before |
+| Automatic reminders, `processReminderStep` (`lib/applicants/reminder-service.ts`) | Throw: exception escaped `runAutomaticReminders`, claim stayed `claimed`. Provider 5xx / idempotency answer: finalized `failed` and retried on the next run | Unknown outcome: the claim is **left `claimed`** (not sent, not failed), counted in `failedCount`, logged as `SEND_OUTCOME_UNKNOWN`, batch continues | **No automatic retry**: the candidate list never offers a step with a `claimed` row again. Definite rejections are still finalized `failed` and retried |
 | Zvoove invitation, `processZvooveInvitation` | Exception caught per row by the pass loop (`unexpected_error`); attempt left `claimed`, reclaimed after the staleness threshold | Returns outcome `send_outcome_unknown`; **no finalize call**; row stays `claimed`, same reclaim | Same state transitions. The 10-second discovery timer and its 5-minute failed-backoff are untouched |
 | Document rejection notification | Exception caught, row finalized `failed` | Failed result, row finalized `failed` | Identical |
 | Office "Nachreichung anfordern" | Exception reached the server action (unhandled) | Failed result with the generic Office error text | Office now sees the normal error message; nothing recorded either way (repeatable by design) |
@@ -125,8 +125,17 @@ A request that throws (network, timeout) is the only case whose behaviour change
 
 Verified properties:
 - Failed invitations are never recorded `sent` (finalize `sent` requires `success: true`). An ambiguous Zvoove send is not recorded at all.
-- A reminder is only finalized `sent` after `success: true`; ambiguous ones keep their claim, which also blocks a second send.
-- The provider idempotency keys are unchanged (per applicant and step for automatic reminders, per attempt for Zvoove, none for repeatable manual sends).
+- A reminder is only finalized `sent` after `success: true`; unknown ones keep their claim, which blocks a second send.
+- The provider idempotency keys are unchanged (per applicant and step for automatic reminders, per attempt for Zvoove, none for repeatable manual sends). The provider keeps a key for 24 hours; a retry is only safe with the same key and the same payload. A reminder retry cannot rebuild the payload (it mints a new recovery link and only the token hash is stored), which is why unknown reminder outcomes are not retried.
+
+Unresolved reminders (for an operator; there is no automatic resolution):
+
+```sql
+select id, applicant_id, reminder_category, created_at from public.applicant_document_reminders
+where reminder_type = 'automatic_reminder' and status = 'claimed' and created_at < now() - interval '30 minutes';
+```
+
+Known limitation, unchanged by this work: an unknown **Zvoove invitation** send is retried after the 10-minute stale-claim reclaim (or the 5-minute failed backoff) with a new attempt, link and idempotency key, so the recipient can receive a second invitation. Earlier links stay valid.
 - The Zvoove failure code stored in `p_error_code` and returned as `errorCode` is the provider's own error name as before (an integration test asserts `provider_rejected`); the shared classifier's allowlisted code is used only in logs.
 - Applicant-facing text is unchanged and generic; recovery stays enumeration-safe.
 
