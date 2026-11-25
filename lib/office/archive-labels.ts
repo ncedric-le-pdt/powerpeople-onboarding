@@ -74,3 +74,36 @@ const HANDOFF_STATUS_LABELS: Record<string, string> = {
 export function describeHandoffStatus(status: string | null): string {
   return status ? (HANDOFF_STATUS_LABELS[status] ?? status) : "Noch nicht übergeben";
 }
+
+/** Tooltip of the Aufbewahrung column heading (the general rule, shown once instead of in every row). */
+export const RETENTION_HEADER_TOOLTIP = "Archiviert – Aufbewahrungsprüfung nach 30 Tagen";
+
+/** "1 Tag im Archiv" / "N Tage im Archiv". */
+export function describeDaysArchived(days: number): string {
+  return days === 1 ? "1 Tag im Archiv" : `${days} Tage im Archiv`;
+}
+
+/**
+ * The explanation behind an archive date, one line each: days already in the archive, inactivity days credited,
+ * days left in the archive, why it was archived and earlier reactivations. Pure formatting of values the backend
+ * already calculated; nothing is recomputed here.
+ */
+export function describeArchiveDateDetails(item: {
+  daysArchived: number;
+  creditedArchiveDays: number;
+  lifecycleStage: string;
+  remainingArchiveDays: number;
+  archiveSource: "auto_export" | "manual" | null;
+  archiveReason: string | null;
+  reactivationCount: number;
+}): string[] {
+  const lines = [describeDaysArchived(item.daysArchived)];
+  if (item.creditedArchiveDays > 0) lines.push(`${Math.floor(item.creditedArchiveDays)} Tage Inaktivität angerechnet`);
+  const remaining = describeRemainingArchive(item.lifecycleStage, item.remainingArchiveDays);
+  if (remaining) lines.push(remaining);
+  lines.push(describeArchiveSource(item.archiveSource, item.archiveReason));
+  if (item.reactivationCount > 0) {
+    lines.push(item.reactivationCount === 1 ? "1× zuvor reaktiviert" : `${item.reactivationCount}× zuvor reaktiviert`);
+  }
+  return lines;
+}

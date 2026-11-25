@@ -121,8 +121,22 @@ describe("Löschprüfung table", () => {
     retentionHandedOffAt: "2026-11-09T11:00:00Z",
   };
 
-  test("shows name, branch, archive date, handoff status and review information", () => {
+  test("hides the handoff column and its technical explanations while the handoff is disabled", () => {
     render(<DeletionReviewTable items={[READY]} />);
+    expect(screen.queryByRole("columnheader", { name: /Handoff|Übergabe/ })).not.toBeInTheDocument();
+    const row = screen.getByRole("row", { name: /Anna Muster/ });
+    expect(row).not.toHaveTextContent("Bereit zur Löschprüfung");
+    expect(row).not.toHaveTextContent("Noch nicht übergeben");
+    expect(row).not.toHaveTextContent("Keine offenen Punkte, keine aktive Sperre");
+    expect(row).toHaveTextContent("Mannheim");
+    expect(row).toHaveTextContent("Keine Prüfung erforderlich");
+    // header and body keep the same number of cells (alignment)
+    expect(within(screen.getAllByRole("row")[0]).getAllByRole("columnheader")).toHaveLength(within(row).getAllByRole("cell").length);
+  });
+
+  test("shows name, branch, archive date, handoff status and review information once the handoff is enabled", () => {
+    render(<DeletionReviewTable items={[READY]} handoffEnabled />);
+    expect(screen.getByRole("columnheader", { name: "Übergabestatus" })).toBeInTheDocument();
     const row = screen.getByRole("row", { name: /Anna Muster/ });
     expect(row).toHaveTextContent("Mannheim");
     expect(row).toHaveTextContent("41 Tage im Archiv");
@@ -130,6 +144,7 @@ describe("Löschprüfung table", () => {
     expect(row).toHaveTextContent("Keine offenen Punkte, keine aktive Sperre");
     expect(row).toHaveTextContent("Keine Prüfung erforderlich");
     expect(within(row).getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111?from=archive");
+    expect(within(screen.getAllByRole("row")[0]).getAllByRole("columnheader")).toHaveLength(within(row).getAllByRole("cell").length);
   });
 
   test("closed reviews stay inspectable here", () => {

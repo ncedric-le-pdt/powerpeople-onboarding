@@ -34,6 +34,18 @@ describe("Lohn archive service", () => {
     expect(Object.keys(args).some((k) => k.includes("branch"))).toBe(false);
   });
 
+  test("list and overview responses never carry bank or tax data, even if a row contained it", async () => {
+    rpc.mockResolvedValue({
+      data: [{ items: [{ ...RAW_ITEM("a", "Anna"), iban: "DE89370400440532013000", tax_id: "12345678901", account_holder: "X" }], total_count: "1" }],
+      error: null,
+    });
+    const result = await listLohnArchivedApplicants("lohn-1", { search: null, outcome: null, page: 1, view: "archive" });
+    const json = JSON.stringify(result);
+    expect(json).not.toContain("DE89370400440532013000");
+    expect(json).not.toContain("12345678901");
+    expect(Object.keys(result.items[0]).filter((key) => /iban|tax|bank|holder|social/i.test(key))).toEqual([]);
+  });
+
   test("an infrastructure error throws (never an empty-looking list)", async () => {
     rpc.mockResolvedValue({ data: null, error: { code: "42501" } });
     await expect(listLohnArchivedApplicants("x", { search: null, outcome: null, page: 1, view: "archive" })).rejects.toThrow();
@@ -45,20 +57,29 @@ describe("Lohn archive service", () => {
     expect(await getLohnArchiveOverview("lohn-1")).toEqual({ archiveTotal: 4, retentionTotal: 2, deletionReviewTotal: 1 });
   });
 
-  test("detail: P0002 is not_found; found maps the shared Office detail shape with sensitive fields null", async () => {
+  test("detail: P0002 is not_found; found maps the shared Office detail shape with bank and tax data but never the social-security number", async () => {
     rpc.mockResolvedValueOnce({ data: null, error: { code: "P0002" } });
     expect(await getLohnArchivedApplicantDetail("l", "a")).toEqual({ status: "not_found" });
     rpc.mockResolvedValueOnce({
       data: [{
         archive_item: RAW_ITEM("a", "Anna"),
-        detail: { applicant_id: "a", status: "submitted", current_step: 8, last_activity_at: null, created_at: "2026-01-01T00:00:00Z", submitted_at: null, completed_at: null, first_name: "Anna", last_name: "Z", email: "a@example.invalid", weekly_hours: null },
+        detail: { applicant_id: "a", status: "submitted", current_step: 8, last_activity_at: null, created_at: "2026-01-01T00:00:00Z", submitted_at: null, completed_at: null, first_name: "Anna", last_name: "Z", email: "a@example.invalid", weekly_hours: null,
+          iban: "DE89370400440532013000", account_holder: "Anna Z", tax_id: "12345678901", tax_id_provided_to_other_employer: true,
+          social_security_number: "12 345678 A 123" },
         documents: [],
       }],
       error: null,
     });
     const result = await getLohnArchivedApplicantDetail("l", "a");
     if (result.status !== "found") throw new Error("expected found");
-    expect(result.applicant.detail).toMatchObject({ firstName: "Anna", iban: null, taxId: null, socialSecurityNumber: null, accountHolder: null, lifecycleStage: "deletion_review" });
+    expect(result.applicant.detail).toMatchObject({
+      firstName: "Anna", iban: "DE89370400440532013000", accountHolder: "Anna Z", taxId: "12345678901", taxIdProvidedToOtherEmployer: true,
+      socialSecurityNumber: null, lifecycleStage: "deletion_review",
+    });
+    // even if the database ever returned it, the social-security number is not mapped through
+    expect(JSON.stringify(result)).not.toContain("12 345678 A 123");
+    // the call carries only the verified Lohn user id and the applicant id: authorization stays in the RPC
+    expect(rpc).toHaveBeenLastCalledWith("lohn_get_archived_applicant_detail", { p_lohn_user_id: "l", p_applicant_id: "a" });
     expect(result.applicant.archive.applicantId).toBe("a");
   });
 

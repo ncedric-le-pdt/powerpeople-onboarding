@@ -6,6 +6,7 @@ import {
   listArchivedApplicants,
   parseArchiveListParams,
 } from "@/lib/office/archive-service";
+import { isRetentionHandoffEnabled } from "@/lib/office/archive-settings";
 import { resolveOfficeBranch } from "@/lib/office/session";
 
 export const metadata: Metadata = {
@@ -35,14 +36,17 @@ export default async function OfficeArchivePage({ searchParams }: OfficeArchiveP
   }
   const params = parseArchiveListParams(await searchParams);
   // Boxes and table read the same database scope, so a box always equals the rows of its table.
-  const [result, overview] = await Promise.all([
+  // Only the Löschprüfung table has a handoff column, so the setting is read only for that view.
+  const [result, overview, handoffEnabled] = await Promise.all([
     listArchivedApplicants(session.branch, params),
     getArchiveOverview(session.branch, { search: params.search, outcome: params.outcome }),
+    params.view === "deletion_review" ? isRetentionHandoffEnabled() : Promise.resolve(false),
   ]);
 
   return (
     <ArchiveListView
       basePath={OFFICE_ARCHIVE_PATH}
+      handoffEnabled={handoffEnabled}
       params={params}
       result={result}
       overview={overview}

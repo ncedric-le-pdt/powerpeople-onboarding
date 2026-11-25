@@ -21,7 +21,7 @@ import {
 // Lohn reads of the existing applicant lifecycle (Archiv, Aufbewahrung, Löschprüfung). Every function calls a
 // lohn_* wrapper RPC with only the Lohn user id of the verified session: the database resolves the branch from
 // lohn_users (42501 for a non-Lohn id), delegates to the Office lifecycle functions and drops what Lohn does not
-// need (names of Office staff in the review history; bank, tax and social-security data). There is no write path.
+// need (names of Office staff in the review history; the social-security number). There is no write path.
 
 export const LOHN_ARCHIVE_PATH = "/lohn/archive";
 
@@ -83,7 +83,7 @@ export async function getLohnArchiveOverview(
 export type LohnArchivedApplicantDetail = {
   /** The list item the tables show for this person (lifecycle location, issues, review history). */
   archive: ArchivedApplicantItem;
-  /** Identity, contact, employment and declarations. Bank, tax and social-security fields are always null. */
+  /** Identity, contact, employment, declarations, bank and tax data. The social-security number is always null. */
   detail: OfficeApplicantDetail;
   documents: OfficeApplicantDocumentItem[];
 };
@@ -114,13 +114,11 @@ export async function getLohnArchivedApplicantDetail(
     throw new Error("Failed to load lohn archived applicant");
   }
   const archive = toArchivedApplicantItem(row.archive_item);
-  // The wrapper removed the sensitive columns; the shared mapper expects them, so they are filled with null.
+  // IBAN, account holder and tax data come from the wrapper, which released them only after resolving the
+  // caller's branch and the applicant's archived state. The social-security number is not part of this view:
+  // the wrapper removes it and the mapper is given null regardless, so it can never reach the page.
   const mapped = mapDetailRow({
     ...(row.detail as OfficeGetApplicantDetailRpcRow),
-    iban: null,
-    account_holder: null,
-    tax_id: null,
-    tax_id_provided_to_other_employer: null,
     social_security_number: null,
   });
   return {

@@ -25,6 +25,8 @@ export type ArchiveListViewProps = {
   detailLink?: ArchiveDetailLink;
   /** Hides state-changing row actions (roles without those rights). */
   readOnly?: boolean;
+  /** retention_handoff_enabled; the Löschprüfung table shows the handoff status only while it is on. */
+  handoffEnabled?: boolean;
   params: ArchiveListParams;
   result: { items: ArchivedApplicantItem[]; totalCount: number };
   overview: ArchiveOverview;
@@ -43,6 +45,7 @@ export function ArchiveListView({
   findSource = "archive",
   detailLink,
   readOnly = false,
+  handoffEnabled = false,
   params,
   result,
   overview,
@@ -125,7 +128,7 @@ export function ArchiveListView({
       ) : (
         <>
           {deletionReview ? (
-            <DeletionReviewTable items={result.items} detailLink={detailLink} readOnly={readOnly} />
+            <DeletionReviewTable items={result.items} detailLink={detailLink} readOnly={readOnly} handoffEnabled={handoffEnabled} />
           ) : retention ? (
             <RetentionTable items={result.items} detailLink={detailLink} readOnly={readOnly} />
           ) : (

@@ -76,7 +76,9 @@ describe("shared archive tables in read-only mode (Lohn)", () => {
     render(table);
     const row = screen.getByRole("row", { name: /Anna Muster/ });
     expect(within(row).getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", `/lohn/archive/${ITEM.applicantId}`);
-    expect(within(row).queryByRole("button")).toBeNull();
+    // the only buttons are the read-only explanation triggers (tooltip), never an action
+    const buttons = within(row).queryAllByRole("button");
+    expect(buttons.filter((button) => !/Details zur Archivierung/.test(button.getAttribute("aria-label") ?? ""))).toEqual([]);
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByText(/Prüfung abschließen|wiederherstellen|Löschen/i)).toBeNull();
   });

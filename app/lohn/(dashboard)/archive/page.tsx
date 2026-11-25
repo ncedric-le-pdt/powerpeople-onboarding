@@ -8,6 +8,7 @@ import {
 import { LOHN_ARCHIVE_DETAIL_LINK } from "@/lib/office/archive-detail-link";
 import { LOHN_ARCHIVE_SOURCE } from "@/lib/lohn/find-sources";
 import { parseArchiveListParams } from "@/lib/office/archive-service";
+import { isRetentionHandoffEnabled } from "@/lib/office/archive-settings";
 import { resolveLohnUser } from "@/lib/lohn/session";
 
 export const metadata: Metadata = {
@@ -35,9 +36,11 @@ export default async function LohnArchivePage({ searchParams }: LohnArchivePageP
     return null;
   }
   const params = parseArchiveListParams(await searchParams);
-  const [result, overview] = await Promise.all([
+  // Only the Löschprüfung table has a handoff column, so the setting is read only for that view.
+  const [result, overview, handoffEnabled] = await Promise.all([
     listLohnArchivedApplicants(user.userId, params),
     getLohnArchiveOverview(user.userId, { search: params.search, outcome: params.outcome }),
+    params.view === "deletion_review" ? isRetentionHandoffEnabled() : Promise.resolve(false),
   ]);
 
   return (
@@ -47,6 +50,7 @@ export default async function LohnArchivePage({ searchParams }: LohnArchivePageP
       findSource={LOHN_ARCHIVE_SOURCE}
       detailLink={LOHN_ARCHIVE_DETAIL_LINK}
       readOnly
+      handoffEnabled={handoffEnabled}
       params={params}
       result={result}
       overview={overview}

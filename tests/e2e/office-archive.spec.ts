@@ -59,6 +59,16 @@ test.describe("Office archive", () => {
     await expect(row).toContainText("Nicht exportiert");
     await expect(row).toContainText("Mannheim");
 
+    // compact date cell: explanation only on hover/focus; Aufbewahrung heading carries the 30-day rule once
+    await expect(row.getByTestId("archive-date-details")).toBeHidden();
+    await row.getByRole("button", { name: /Details zur Archivierung/ }).focus();
+    await expect(row.getByTestId("archive-date-details")).toBeVisible();
+    await expect(row.getByTestId("archive-date-details")).toContainText("Tage im Archiv");
+    await page.getByRole("button", { name: "Hinweis zur Aufbewahrung" }).hover();
+    await expect(page.getByRole("tooltip").filter({ hasText: "Archiviert – Aufbewahrungsprüfung nach 30 Tagen" })).toBeVisible();
+    await expect(row.getByTestId("aufbewahrung-dates")).toContainText("Aktuelle Archivierung seit");
+    await expect(row).not.toContainText("nach 30 Tagen");
+
     // The archived record opens in the detail page, which offers Wiederherstellen too.
     await page.goto(`/office/applicants/${archived.applicantId}?from=archive`);
     await expect(page.getByRole("status").filter({ hasText: "Archiviert seit" })).toBeVisible();

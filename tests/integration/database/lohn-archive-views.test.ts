@@ -197,20 +197,32 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn archive views", () => {
     expect(rows.filter((r) => r.proname !== "internal_lohn_archive_item").every((r) => r.service_role === true)).toBe(true);
   });
 
-  test("detail: lifecycle item, identity data and documents, but no bank, tax or social-security data", async () => {
+  test("detail: lifecycle item, identity data, documents, bank and tax data, but no social-security number", async () => {
     const id = await applicant({ firstName: `Dt${randomUUID().slice(0, 6)}`, withDocuments: true });
     await archivedFor(id, 40);
     const row = (expectRpcSuccess(await detail(lohnMannheim, id)) as { archive_item: Item; detail: Record<string, unknown>; documents: unknown[] }[])[0];
     expect(row.archive_item.applicant_id).toBe(id);
     expect(row.archive_item.lifecycle_stage).toBe("retention");
     expect(row.detail).toMatchObject({ applicant_id: id, last_name: "Testperson" });
-    for (const key of ["iban", "account_holder", "tax_id", "tax_id_provided_to_other_employer", "social_security_number"]) {
-      expect(key in row.detail, key).toBe(false);
-    }
-    expect(JSON.stringify(row)).not.toContain("DE89370400440532013000");
-    expect(JSON.stringify(row)).not.toContain("12345678901");
+    expect(row.detail).toMatchObject({ iban: "DE89370400440532013000", account_holder: "Test Halter", tax_id: "12345678901" });
+    expect("tax_id_provided_to_other_employer" in row.detail).toBe(true);
+    expect("social_security_number" in row.detail).toBe(false);
+    expect(JSON.stringify(row)).not.toContain("12 345678 A 123");
     expect(Array.isArray(row.documents)).toBe(true);
     expect(row.documents.length).toBeGreaterThan(0);
+  });
+
+  test("bank and tax data are returned only to a Lohn user of the applicant's branch; list and overview never carry them", async () => {
+    const id = await applicant({ firstName: `Bk${randomUUID().slice(0, 6)}` });
+    await archivedFor(id, 10);
+    // another branch: indistinguishable from a missing applicant, nothing is returned
+    expectRpcError(await detail(lohnHannover, id), "P0002");
+    // a non-Lohn id is refused outright
+    expectRpcError(await detail(randomUUID(), id), "42501");
+    for (const view of ["archive", "retention", "deletion_review"] as const) {
+      expect(JSON.stringify(await lohnList(lohnMannheim, view))).not.toMatch(/DE89370400440532013000|12345678901|Test Halter/);
+    }
+    expect(JSON.stringify(await lohnOverview(lohnMannheim))).not.toMatch(/DE89370400440532013000|12345678901/);
   });
 
   test("detail: an applicant that is not archived (or does not exist) is not found, not an empty page", async () => {
