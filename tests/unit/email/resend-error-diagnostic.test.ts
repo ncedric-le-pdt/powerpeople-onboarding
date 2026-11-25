@@ -136,6 +136,7 @@ describe("sendDocumentReminderEmail failure logging", () => {
       code: "validation_error",
       statusCode: 422,
       classification: "invalid_recipient",
+      correlationId: expect.any(String),
     });
     const logged = serialized(errorSpy.mock.calls);
     for (const secret of [RECIPIENT, SENDER, URL_IN_MESSAGE, TOKEN, APPLICANT_ID, "secret-recipient"]) {

@@ -35,7 +35,7 @@ describe("buildInvitationReminderEmail", () => {
 
   test("continue variant: asks to continue, never says 'start'", () => {
     const { subject, html, text } = buildInvitationReminderEmail({ ...BASE, variant: "continue" });
-    expect(subject).toContain("schließen Sie Ihr PowerPeople-Onboarding ab");
+    expect(subject).toContain("fortsetzen");
     expect(html).toContain("Onboarding fortsetzen");
     expect(`${html}${text}`).not.toContain("Onboarding starten");
   });
@@ -49,7 +49,7 @@ describe("buildInvitationReminderEmail", () => {
 
   test("reveals no applicant identity beyond the first name", () => {
     const { html, text } = buildInvitationReminderEmail({ ...BASE, firstName: null });
-    expect(text.startsWith("Hallo,")).toBe(true);
+    expect(text.startsWith("Guten Tag,")).toBe(true);
     expect(html).not.toMatch(/Personalnummer|zvoove/i);
   });
 });
@@ -79,7 +79,7 @@ describe("sendInvitationReminderEmail", () => {
 
   test("a thrown provider exception is a failure, not an unhandled rejection", async () => {
     sendMock.mockRejectedValueOnce(new Error("network"));
-    expect(await sendInvitationReminderEmail(BASE)).toEqual({ success: false, code: "SEND_EXCEPTION" });
+    expect(await sendInvitationReminderEmail(BASE)).toEqual({ success: false, code: "SEND_THREW" });
   });
 
   test("missing sender config fails closed without calling Resend", async () => {

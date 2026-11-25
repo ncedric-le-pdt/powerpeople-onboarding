@@ -1,77 +1,38 @@
 import "server-only";
-import {
-  renderButtonEmailHtml,
-  renderMissingDocumentsHtml,
-  renderMissingDocumentsText,
-} from "@/lib/email/templates/reminder-shared";
+import { formatGreeting, renderEmail, type RenderedEmail } from "@/lib/email/layout";
+import { buildMissingDocumentItems } from "@/lib/email/missing-documents";
 
 export type OfficeMissingDocumentsRequestEmailInput = {
   resumeUrl: string;
   missingDocumentLabels: string[];
 };
 
-export type OfficeMissingDocumentsRequestEmailContent = {
-  subject: string;
-  html: string;
-  text: string;
-};
+export type OfficeMissingDocumentsRequestEmailContent = RenderedEmail;
 
-const SUBJECT = "Nachreichung fehlender Unterlagen";
+const SUBJECT = "Ihre fehlenden Unterlagen bei Power People";
 
 /**
- * The Office-triggered "Nachreichung anfordern" email. Same pure-
- * template posture as buildDocumentReminderEmail — takes only an
- * already-built resume URL and already-resolved document labels, never
- * applicant/office identifying detail. The wording is deliberately
- * distinct from the automatic reminder (explains the office reviewed
- * the application specifically), even though the layout is identical —
- * per the ticket's own reasoning for the button label ("Nachreichung
- * anfordern", not "Anfordern"): this must read as a specific,
- * office-reviewed request, not a generic system nudge.
+ * The Office-triggered "Nachreichung anfordern" email. Wording is
+ * deliberately distinct from the automatic reminder: it says the office
+ * reviewed the application. Takes only an already-built resume URL and
+ * resolved document labels.
  */
 export function buildOfficeMissingDocumentsRequestEmail(
   input: OfficeMissingDocumentsRequestEmailInput,
 ): OfficeMissingDocumentsRequestEmailContent {
-  const { resumeUrl, missingDocumentLabels } = input;
-
-  const bodyHtml = `
-                <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">
-                  Guten Tag,
-                </p>
-                <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">
-                  wir haben Ihre Bewerbungsunterlagen geprüft. Damit wir Ihre Bewerbung weiter bearbeiten können, benötigen wir noch die folgenden Unterlagen:
-                </p>
-                ${renderMissingDocumentsHtml(missingDocumentLabels)}
-                <p style="margin:0 0 24px;font-size:15px;line-height:1.5;">
-                  Bitte reichen Sie diese Dokumente über den folgenden Link nach.
-                </p>`;
-
-  const footerHtml = `
-                <p style="margin:0;font-size:13px;line-height:1.5;color:#6b6b74;">
-                  Bei Fragen wenden Sie sich gerne an unser Team.
-                </p>`;
-
-  const html = renderButtonEmailHtml({
-    bodyHtml,
-    buttonUrl: resumeUrl,
-    buttonLabel: "Unterlagen nachreichen",
-    footerHtml,
+  return renderEmail({
+    subject: SUBJECT,
+    preheader: "Wir haben Ihre Unterlagen geprüft. Es fehlen noch Dokumente.",
+    greeting: formatGreeting(null),
+    blocks: [
+      {
+        type: "paragraph",
+        text: "wir haben Ihre Bewerbungsunterlagen geprüft. Damit wir Ihre Bewerbung weiter bearbeiten können, benötigen wir noch die folgenden Unterlagen:",
+      },
+      { type: "list", items: buildMissingDocumentItems(input.missingDocumentLabels) },
+      { type: "paragraph", text: "Bitte reichen Sie diese Dokumente über den folgenden Link nach." },
+      { type: "button", label: "Unterlagen nachreichen", url: input.resumeUrl },
+    ],
+    reason: "Sie erhalten diese E-Mail, weil unser Team Ihre Bewerbungsunterlagen geprüft hat und noch Dokumente fehlen.",
   });
-
-  const text = [
-    "Guten Tag,",
-    "",
-    "wir haben Ihre Bewerbungsunterlagen geprüft. Damit wir Ihre Bewerbung weiter bearbeiten können, benötigen wir noch die folgenden Unterlagen:",
-    "",
-    renderMissingDocumentsText(missingDocumentLabels),
-    "",
-    "Bitte reichen Sie diese Dokumente über den folgenden Link nach.",
-    "",
-    "Unterlagen nachreichen:",
-    resumeUrl,
-    "",
-    "Bei Fragen wenden Sie sich gerne an unser Team.",
-  ].join("\n");
-
-  return { subject: SUBJECT, html, text };
 }

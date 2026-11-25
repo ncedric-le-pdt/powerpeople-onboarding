@@ -12,7 +12,7 @@ describe("buildDocumentRejectionEmail", () => {
       documentLabel: "Gesundheitszeugnis",
       rejectionReason: "Bild ist unscharf",
     });
-    expect(email.subject).toBe("Bitte Dokument ersetzen: Gesundheitszeugnis");
+    expect(email.subject).toBe("Bitte ersetzen Sie ein Dokument Ihrer Bewerbung bei Power People");
   });
 
   test("the applicant-facing document label appears in html and text", () => {
@@ -31,7 +31,7 @@ describe("buildDocumentRejectionEmail", () => {
       documentLabel: "Gesundheitszeugnis",
       rejectionReason: "Die Rückseite fehlt.\nBitte beide Seiten hochladen.",
     });
-    expect(email.html).toContain("Die Rückseite fehlt.\nBitte beide Seiten hochladen.");
+    expect(email.html).toContain("Die Rückseite fehlt.<br>Bitte beide Seiten hochladen.");
     expect(email.text).toContain("Die Rückseite fehlt.\nBitte beide Seiten hochladen.");
   });
 

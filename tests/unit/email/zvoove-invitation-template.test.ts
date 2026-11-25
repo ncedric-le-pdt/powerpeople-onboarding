@@ -11,7 +11,7 @@ const URL = "https://bewerberbogen.power-people.eu/onboarding/recover/abc123";
 describe("buildZvooveInvitationEmail", () => {
   test("subject matches the intended first-invitation wording", () => {
     const email = buildZvooveInvitationEmail({ invitationUrl: URL, expiresInDays: 3, firstName: null });
-    expect(email.subject).toBe("Willkommen bei PowerPeople – Onboarding starten");
+    expect(email.subject).toBe("Ihre Bewerbung bei Power People – nächste Schritte");
   });
 
   test("includes the invitation URL and the 3-day validity statement, in both html and text", () => {
@@ -30,8 +30,8 @@ describe("buildZvooveInvitationEmail", () => {
 
   test("falls back to a generic greeting when first name is absent — never throws", () => {
     const email = buildZvooveInvitationEmail({ invitationUrl: URL, expiresInDays: 3, firstName: null });
-    expect(email.html).toContain("Hallo,");
-    expect(email.text).toContain("Hallo,");
+    expect(email.html).toContain("Guten Tag,");
+    expect(email.text).toContain("Guten Tag,");
   });
 
   test("escapes an adversarial first name rather than injecting raw HTML", () => {
