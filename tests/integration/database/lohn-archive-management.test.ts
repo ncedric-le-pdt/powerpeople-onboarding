@@ -50,7 +50,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn archive management", () => {
     await dbPool.end();
   });
 
-  async function applicant(options: { withDocuments?: boolean; branch?: "Mannheim" | "Hannover" } = {}): Promise<string> {
+  /** Lohn only handles exported applicants: mark the applicant as exported to Lohn (Office workflow status). */
+  async function markExported(id: string) {
+    await dbPool.query(
+      `insert into public.applicant_office_workflow (applicant_id, status) values ($1, 'exported')
+       on conflict (applicant_id) do update set status = 'exported'`,
+      [id],
+    );
+  }
+
+  async function applicant(options: { withDocuments?: boolean; branch?: "Mannheim" | "Hannover"; notExported?: boolean } = {}): Promise<string> {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland", ...(options.branch ? { branch: options.branch } : {}) }));
@@ -64,6 +73,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn archive management", () => {
         [applicantId],
       );
     }
+    if (!options.notExported) await markExported(applicantId);
     return applicantId;
   }
 
@@ -117,6 +127,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Lohn archive management", () => {
       expect((await dbPool.query("select count(*)::int as n from public.applicant_archive_events where applicant_id = $1", [id])).rows[0].n).toBe(1);
       expect((await lohnList(lohnMannheim, "archive", id)).map((i) => i.applicant_id)).toEqual([id]);
       expect(await lohnList(lohnHannover, "archive", id)).toEqual([]);
+    });
+
+    test("an applicant that has not been exported to Lohn is 'not found' for Lohn (Office archives those)", async () => {
+      const id = await applicant({ notExported: true });
+      expectRpcError(await archive(lohnMannheim, id), "P0002");
+      expect(await archiveRow(id)).toBeUndefined();
     });
 
     test("a reason is mandatory and limited to 500 characters (P0004)", async () => {

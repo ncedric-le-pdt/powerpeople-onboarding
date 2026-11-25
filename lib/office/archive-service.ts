@@ -258,7 +258,7 @@ export async function getArchiveState(applicantId: string, officeBranch: Branch)
 
 export type RestoreApplicantResult = "restored" | "not_archived" | "not_found";
 
-export type ArchiveApplicantResult = "archived" | "already_archived" | "export_in_flight" | "not_found";
+export type ArchiveApplicantResult = "archived" | "already_archived" | "export_in_flight" | "exported_to_lohn" | "not_found";
 
 export const ARCHIVE_REASON_MAX_LENGTH = 500;
 
@@ -267,3 +267,34 @@ export type ArchiveOverview = { archiveTotal: number; retentionTotal: number; de
 export type ResolveRetentionReviewResult = "resolved" | "already_resolved" | "not_outstanding" | "not_archived" | "not_found";
 
 export const RETENTION_NOTE_MAX_LENGTH = 500;
+
+/**
+ * Manual Archivieren by Office. Only for applicants that have NOT been exported to Lohn: the database answers
+ * "exported_to_lohn" for an exported one (only Lohn may archive those). The reason is mandatory (audit); branch
+ * ownership is re-checked in the database. Archiving deletes nothing and implies no rejection or withdrawal.
+ */
+export async function archiveApplicantAsOffice(
+  applicantId: string,
+  officeUserId: string,
+  officeBranch: Branch,
+  reason: string,
+): Promise<ArchiveApplicantResult> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("office_archive_applicant", {
+    p_applicant_id: applicantId,
+    p_office_user_id: officeUserId,
+    p_office_branch: officeBranch,
+    p_reason: reason,
+  });
+  if (error) {
+    if (error.code === "P0002") return "not_found";
+    console.error("Failed to archive applicant", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to archive applicant");
+  }
+  const outcome = (data as { outcome: string }[] | null)?.[0]?.outcome;
+  if (outcome !== "archived" && outcome !== "already_archived" && outcome !== "export_in_flight" && outcome !== "exported_to_lohn") {
+    console.error("Failed to archive applicant", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    throw new Error("Failed to archive applicant");
+  }
+  return outcome;
+}

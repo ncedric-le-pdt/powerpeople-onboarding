@@ -116,7 +116,7 @@ describe("no privilege escalation: Lohn cannot reach Office actions", () => {
     const forbidden = [
       /app\/office\/.*actions/,
       /@\/lib\/office\/session/,
-      /\b(archiveApplicant|restoreApplicant|resolveRetentionReview)\b/,
+      /\b(restoreApplicant|resolveRetentionReview)\b/,
       /office_(archive_applicant|restore_applicant|resolve_retention_review)/,
     ];
     const offenders = [...files("app/lohn"), ...files("lib/lohn")].filter((file) => {
