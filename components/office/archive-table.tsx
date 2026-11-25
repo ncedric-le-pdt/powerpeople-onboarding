@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
 import { HighlightedName } from "@/components/office/find-in-table";
-import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
+import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import { OFFICE_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
-import { describeRetentionStatus, describeRemainingArchive } from "@/lib/office/archive-labels";
-import { describeArchiveSource, describeReviewStatus } from "@/lib/office/archive-labels";
+import { describeReviewStatus } from "@/lib/office/archive-labels";
+import { ArchiveDateCell, AufbewahrungCell, AufbewahrungHeader } from "@/components/office/archive-cells";
 import { OpenIssuesList, ReviewHistory } from "@/components/office/archive-issue-cells";
 
 
@@ -39,7 +39,7 @@ export function ArchiveTable({
             <th scope="col" className="px-4 py-3">Export</th>
             <th scope="col" className="px-4 py-3">Archiviert am</th>
             <th scope="col" className="px-4 py-3">Offene Unterlagen</th>
-            <th scope="col" className="px-4 py-3">Aufbewahrung</th>
+            <th scope="col" className="px-4 py-3"><AufbewahrungHeader /></th>
             <th scope="col" className="px-4 py-3"><span className="sr-only">Aktion</span></th>
           </tr>
         </thead>
@@ -63,24 +63,7 @@ export function ArchiveTable({
                   {item.exported ? `Exportiert · ${formatGermanDateTime(item.exportedAt)}` : "Nicht exportiert"}
                 </td>
                 <td className="px-4 py-3 text-brand-muted">
-                  {formatGermanDateTime(item.archivedAt)}
-                  <span className="block text-xs">
-                    {item.daysArchived === 1 ? "1 Tag im Archiv" : `${item.daysArchived} Tage im Archiv`}
-                  </span>
-                  {item.creditedArchiveDays > 0 ? (
-                    <span className="block text-xs">{Math.floor(item.creditedArchiveDays)} Tage Inaktivität angerechnet</span>
-                  ) : null}
-                  {describeRemainingArchive(item.lifecycleStage, item.remainingArchiveDays) ? (
-                    <span className="block text-xs" data-testid="remaining-archive">
-                      {describeRemainingArchive(item.lifecycleStage, item.remainingArchiveDays)}
-                    </span>
-                  ) : null}
-                  <span className="block text-xs">{describeArchiveSource(item.archiveSource, item.archiveReason)}</span>
-                  {item.reactivationCount > 0 ? (
-                    <span className="block text-xs">
-                      {item.reactivationCount === 1 ? "1× zuvor reaktiviert" : `${item.reactivationCount}× zuvor reaktiviert`}
-                    </span>
-                  ) : null}
+                  <ArchiveDateCell item={item} />
                 </td>
                 <td className="px-4 py-3">
                   <OpenIssuesList issues={item.openIssues} />
@@ -90,10 +73,7 @@ export function ArchiveTable({
                   <ReviewHistory history={item.reviewHistory} />
                 </td>
                 <td className="px-4 py-3 text-brand-muted">
-                  {describeRetentionStatus(item.retentionStatus)}
-                  <span className="block text-xs">
-                    Aktuelle Archivierung seit {formatGermanDate(item.archivedAt)} · Prüfung ab {formatGermanDate(item.retentionReviewDueAt)}
-                  </span>
+                  <AufbewahrungCell item={item} />
                 </td>
                 <td className="px-4 py-3 text-right">
                   {readOnly ? null : <RestoreApplicantButton applicantId={item.applicantId} applicantName={name} />}

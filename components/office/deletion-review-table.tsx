@@ -35,9 +35,12 @@ export function DeletionReviewTable({
   items,
   detailLink = OFFICE_ARCHIVE_DETAIL_LINK,
   readOnly = false,
+  handoffEnabled = false,
 }: {
   items: ArchivedApplicantItem[];
   detailLink?: ArchiveDetailLink;
+  /** retention_handoff_enabled: the handoff status column only exists while the workflow is on. */
+  handoffEnabled?: boolean;
   /** Hides row selection, the disabled Löschen bar and Wiederherstellen (Lohn view without deletion rights). */
   readOnly?: boolean;
 }) {
@@ -52,7 +55,7 @@ export function DeletionReviewTable({
     <div className="flex flex-col gap-3">
       {readOnly ? null : <BulkActionBar selectedCount={selection.count} actions={BULK_ACTIONS} describedById="deletion-review-selection" />}
       <div className="relative overflow-x-auto rounded-2xl border border-brand-border bg-white">
-      <table className="w-full min-w-[1000px] text-left text-sm" aria-describedby={readOnly ? undefined : "deletion-review-selection"}>
+      <table className={`w-full ${handoffEnabled ? "min-w-[1000px]" : "min-w-[800px]"} text-left text-sm`} aria-describedby={readOnly ? undefined : "deletion-review-selection"}>
         <thead className="bg-brand-bg-secondary text-xs uppercase tracking-wide text-brand-muted">
           <tr>
             {readOnly ? null : (
@@ -72,7 +75,7 @@ export function DeletionReviewTable({
             <th scope="col" className="px-4 py-3">Name</th>
             <th scope="col" className="px-4 py-3">Standort</th>
             <th scope="col" className="px-4 py-3">Archiviert am</th>
-            <th scope="col" className="px-4 py-3">Handoff-Status</th>
+            {handoffEnabled ? <th scope="col" className="px-4 py-3">Übergabestatus</th> : null}
             <th scope="col" className="px-4 py-3">Prüfungen</th>
             <th scope="col" className="px-4 py-3"><span className="sr-only">Aktion</span></th>
           </tr>
@@ -105,13 +108,15 @@ export function DeletionReviewTable({
                   {formatGermanDate(item.archivedAt)}
                   <span className="block text-xs">{item.daysArchived === 1 ? "1 Tag im Archiv" : `${item.daysArchived} Tage im Archiv`}</span>
                 </td>
-                <td className="px-4 py-3 text-brand-muted">
-                  {describeHandoffStatus(item.handoffStatus)}
-                  {item.retentionHandedOffAt ? (
-                    <span className="block text-xs">Übergeben {formatGermanDateTime(item.retentionHandedOffAt)}</span>
-                  ) : null}
-                  <span className="block text-xs">Keine offenen Punkte, keine aktive Sperre</span>
-                </td>
+                {handoffEnabled ? (
+                  <td className="px-4 py-3 text-brand-muted">
+                    {describeHandoffStatus(item.handoffStatus)}
+                    {item.retentionHandedOffAt ? (
+                      <span className="block text-xs">Übergeben {formatGermanDateTime(item.retentionHandedOffAt)}</span>
+                    ) : null}
+                    <span className="block text-xs">Keine offenen Punkte, keine aktive Sperre</span>
+                  </td>
+                ) : null}
                 <td className="px-4 py-3 text-brand-muted">
                   {item.reviewHistory.length === 0 ? <span>Keine Prüfung erforderlich</span> : null}
                   <ReviewHistory history={item.reviewHistory} />

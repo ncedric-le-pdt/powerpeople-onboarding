@@ -80,8 +80,10 @@ test.describe("Office archive Löschprüfung", () => {
     await expect(row).toBeVisible();
     await expect(row).toContainText("Mannheim");
     await expect(row).toContainText("40 Tage im Archiv");
-    await expect(row).toContainText("Bereit zur Löschprüfung");
-    await expect(row).toContainText("Keine offenen Punkte, keine aktive Sperre");
+    // retention_handoff_enabled is false: no technical handoff column or explanation
+    await expect(page.getByRole("columnheader", { name: /Handoff|Übergabe/ })).toHaveCount(0);
+    await expect(row).not.toContainText("Noch nicht übergeben");
+    await expect(row).not.toContainText("Keine offenen Punkte, keine aktive Sperre");
     expect(await page.getByRole("row").count()).toBe(3); // header + the two applicants == the box count
     await expectNoSidewaysPageScroll(page);
 

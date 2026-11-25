@@ -66,7 +66,7 @@ test.describe("Lohn archive", () => {
       await saveValidPersonalData(serviceClient, created.applicantId, { firstName: `${marker}${firstName}`, lastName: "Archiv", nationality: "Deutschland", branch: options.branch ?? "Mannheim" });
       await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() - interval '1 hour' where id = $1", [created.applicantId]);
       await dbPool.query(
-        "update public.applicant_profiles set is_eu_citizen = true, current_status = null, iban = 'DE89370400440532013000', tax_id = '12345678901' where applicant_id = $1",
+        "update public.applicant_profiles set is_eu_citizen = true, current_status = null, iban = 'DE89370400440532013000', account_holder = 'Test Halter', tax_id = '12345678901', social_security_number = '12 345678 A 123' where applicant_id = $1",
         [created.applicantId],
       );
       await serviceClient.rpc("seed_applicant_document_requirements", { p_applicant_id: created.applicantId });
@@ -106,6 +106,13 @@ test.describe("Lohn archive", () => {
     const annaRow = page.getByRole("row", { name: new RegExp(`${marker}Anna Archiv`) });
     await expect(annaRow).toBeVisible();
     await expect(annaRow).toContainText("Nicht exportiert");
+    // compact date cell: the explanation is behind the date, not in the row; tables never carry bank/tax values
+    await expect(annaRow.getByTestId("archive-date-details")).toBeHidden();
+    await expect(annaRow.getByRole("button", { name: /Details zur Archivierung/ })).toBeVisible();
+    await expect(annaRow.getByTestId("aufbewahrung-dates")).toContainText("Aktuelle Archivierung seit");
+    const listText = await page.locator("main").innerText();
+    expect(listText).not.toContain("DE89");
+    expect(listText).not.toContain("12345678901");
     await expect(page.getByText(`${marker}Hanno`)).toHaveCount(0);
     await expect(page.getByRole("button", { name: /wiederherstellen|abschließen|löschen/i })).toHaveCount(0);
     await expect(page.getByTestId("archive-box-archive-count")).toHaveText("1");
@@ -129,19 +136,21 @@ test.describe("Lohn archive", () => {
     await page.goto(`/lohn/archive?view=deletion_review&search=${marker}`);
     await expect(page.getByRole("note")).toContainText("keine Freigabe zur Löschung");
     await expect(page.getByRole("row", { name: new RegExp(`${marker}Carla Archiv`) })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: /Handoff|Übergabe/ })).toHaveCount(0); // retention_handoff_enabled is false
     await expect(page.getByRole("checkbox")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Löschen/ })).toHaveCount(0);
 
-    // Detail view from the name link: lifecycle, identity, documents; no bank/tax data, no actions
+    // Detail view from the name link: lifecycle, identity, documents, bank and tax data in full; no actions
     await page.getByRole("link", { name: `${marker}Carla Archiv` }).click();
     await expect(page).toHaveURL(new RegExp(`/lohn/archive/${inDeletionReview}`));
     await expect(page.getByTestId("lifecycle-location")).toHaveText("Löschprüfung");
     await expect(page.getByRole("heading", { name: `${marker}Carla Archiv` })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Unterlagen", exact: true })).toBeVisible();
     const bodyText = await page.locator("main").innerText();
-    expect(bodyText).not.toContain("DE89 3704");
-    expect(bodyText).not.toContain("DE89370400440532013000");
-    expect(bodyText).not.toContain("12345678901");
+    expect(bodyText).toContain("DE89 3704 0044 0532 0130 00");
+    expect(bodyText).toContain("Test Halter");
+    expect(bodyText).toContain("12345678901");
+    expect(bodyText).not.toContain("12 345678 A 123"); // social security number is not part of this view
     await expect(page.getByRole("button", { name: /wiederherstellen|archivieren|löschen/i })).toHaveCount(0);
     await page.getByRole("link", { name: "Zurück zur Löschprüfung" }).click();
     await expect(page).toHaveURL(/view=deletion_review/);
