@@ -25,5 +25,5 @@ export async function sendInvitationReminderEmail(
     automated: false,
     idempotencyKey: input.idempotencyKey,
   });
-  return outcome.status === "accepted" ? { success: true } : { success: false, code: outcome.code };
+  return outcome.status === "accepted" ? { success: true } : { success: false, code: outcome.providerErrorName ?? (outcome.code === "SEND_THREW" ? "SEND_EXCEPTION" : outcome.code) };
 }

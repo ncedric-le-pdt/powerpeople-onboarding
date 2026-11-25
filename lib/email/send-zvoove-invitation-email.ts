@@ -4,7 +4,8 @@ import { buildZvooveInvitationEmail, type ZvooveInvitationEmailInput } from "@/l
 
 export type SendZvooveInvitationEmailResult =
   | { success: true; messageId: string | null }
-  | { success: false; code: string };
+  /** `ambiguous`: the request threw, so the email may exist. The caller must not record a definite failure. */
+  | { success: false; code: string; ambiguous?: boolean };
 
 export type SendZvooveInvitationEmailInput = ZvooveInvitationEmailInput & {
   recipientEmail: string;
@@ -41,5 +42,9 @@ export async function sendZvooveInvitationEmail(
   });
   return outcome.status === "accepted"
     ? { success: true, messageId: outcome.messageId }
-    : { success: false, code: outcome.code };
+    : {
+        success: false,
+        code: outcome.providerErrorName ?? outcome.code,
+        ...(outcome.code === "SEND_THREW" ? { ambiguous: true } : {}),
+      };
 }

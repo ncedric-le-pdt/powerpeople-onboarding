@@ -27,6 +27,7 @@ export type ProcessInvitationOutcome =
   | { outcome: "unexpected_verification_result" }
   | { outcome: "applicant_no_longer_eligible" }
   | { outcome: "sent" }
+  | { outcome: "send_outcome_unknown" }
   | { outcome: "failed"; errorCode: string };
 
 /**
@@ -218,6 +219,14 @@ export async function processZvooveInvitation(invitationId: string): Promise<Pro
     // therefore never be shared between them.
     idempotencyKey: `zvoove-invitation:${attempt.attemptId}`,
   });
+
+  if (!sendResult.success && sendResult.ambiguous) {
+    // The request threw: the email may already exist. Not finalized — the row stays 'claimed'
+    // and the existing staleness reclaim decides when a fresh attempt is minted, exactly as when
+    // this used to surface as an exception. Recording 'failed' here would shorten that window.
+    console.error("zvoove_invitation_send_outcome_unknown", { code: sendResult.code });
+    return { outcome: "send_outcome_unknown" };
+  }
 
   const finalizeStatus = sendResult.success ? "sent" : "failed";
   const { error: finalizeError } = await supabase.rpc("finalize_zvoove_invitation_attempt", {

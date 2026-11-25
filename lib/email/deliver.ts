@@ -35,10 +35,15 @@ export type EmailType =
 /** Bump when a template's wording or structure changes; surfaced as a provider tag and in logs. */
 export const EMAIL_TEMPLATE_VERSION = "2026-11-v2";
 
+/**
+ * `code` is a privacy-safe allowlisted value. `providerErrorName` is the
+ * SDK's own error name, kept only for the two legacy senders that persist
+ * it verbatim (Zvoove invitation, invitation reminder); never logged.
+ */
 export type DeliveryOutcome =
   | { status: "accepted"; messageId: string | null; correlationId: string }
-  | { status: "rejected"; code: string; correlationId: string }
-  | { status: "unknown"; code: string; correlationId: string };
+  | { status: "rejected"; code: string; providerErrorName: string | null; correlationId: string }
+  | { status: "unknown"; code: string; providerErrorName: string | null; correlationId: string };
 
 export type DeliverEmailInput = {
   type: EmailType;
@@ -71,7 +76,7 @@ export async function deliverEmail(input: DeliverEmailInput): Promise<DeliveryOu
   const correlationId = randomUUID();
   const rejected = (code: string): DeliveryOutcome => {
     console.error(input.operationName, { code, correlationId });
-    return { status: "rejected", code, correlationId };
+    return { status: "rejected", code, providerErrorName: null, correlationId };
   };
 
   const recipientEmail = input.recipientEmail.trim().toLowerCase();
@@ -136,6 +141,7 @@ export async function deliverEmail(input: DeliverEmailInput): Promise<DeliveryOu
       return {
         status: isUncertain(diagnostic.classification, diagnostic.statusCode) ? "unknown" : "rejected",
         code: diagnostic.code,
+        providerErrorName: typeof error.name === "string" ? error.name : null,
         correlationId,
       };
     }
@@ -150,6 +156,6 @@ export async function deliverEmail(input: DeliverEmailInput): Promise<DeliveryOu
     return { status: "accepted", messageId: data?.id ?? null, correlationId };
   } catch {
     console.error(input.operationName, { code: "SEND_THREW", correlationId });
-    return { status: "unknown", code: "SEND_THREW", correlationId };
+    return { status: "unknown", code: "SEND_THREW", providerErrorName: null, correlationId };
   }
 }

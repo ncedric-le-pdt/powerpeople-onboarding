@@ -17,7 +17,12 @@ const GENERIC_ERROR_MESSAGE =
 
 export type SendReminderEmailResult =
   | { success: true; messageId: string | null }
-  | { success: false; error: string };
+  /**
+   * `ambiguous` is true only when the request itself threw (network, timeout):
+   * the email may or may not exist. Callers with a claim/finalize state machine
+   * must then leave the claim in place instead of recording a definite failure.
+   */
+  | { success: false; error: string; ambiguous?: boolean };
 
 /**
  * Shared adapter for the reminder email types: sender identity, headers,
@@ -41,7 +46,7 @@ async function sendReminderEmail(input: {
   const outcome = await deliverEmail(input);
   return outcome.status === "accepted"
     ? { success: true, messageId: outcome.messageId }
-    : { success: false, error: GENERIC_ERROR_MESSAGE };
+    : { success: false, error: GENERIC_ERROR_MESSAGE, ...(outcome.code === "SEND_THREW" ? { ambiguous: true } : {}) };
 }
 
 export type SendDocumentReminderEmailInput = DocumentReminderEmailInput & {

@@ -355,6 +355,20 @@ describe("processZvooveInvitation", () => {
     });
   });
 
+  test("owned + send threw (ambiguous) -> NOT finalized, not recorded sent or failed, outcome send_outcome_unknown", async () => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })
+      .mockResolvedValueOnce({ data: [RECIPIENT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [ATTEMPT_ROW], error: null })
+      .mockResolvedValueOnce({ data: [{ owned: true, eligible: true }], error: null });
+    sendEmailMock.mockResolvedValueOnce({ success: false, code: "SEND_THREW", ambiguous: true });
+
+    const result = await processZvooveInvitation("invitation-1");
+
+    expect(result).toEqual({ outcome: "send_outcome_unknown" });
+    expect(rpcMock.mock.calls.filter((c) => c[0] === "finalize_zvoove_invitation_attempt")).toHaveLength(0);
+  });
+
   test("the idempotency key passed to Resend is namespaced by this attempt's own id — never the applicant id", async () => {
     rpcMock
       .mockResolvedValueOnce({ data: [CLAIMED_ROW], error: null })

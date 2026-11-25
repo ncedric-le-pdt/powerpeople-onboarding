@@ -347,6 +347,13 @@ async function processReminderStep(input: {
         });
 
   if (!sendResult.success) {
+    if (sendResult.ambiguous) {
+      // The request threw: the email may already exist. Leave the claim in place (it blocks a
+      // second send and is reaped to 'failed' by the staleness threshold, exactly as when this
+      // used to surface as an exception) instead of recording a definite failure.
+      summary.failedCount += 1;
+      return;
+    }
     await finalizeAutomaticReminder(claim.reminderId, category, "failed", resumeLink.recoveryTokenId);
     summary.failedCount += 1;
     return;

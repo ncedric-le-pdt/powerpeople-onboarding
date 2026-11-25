@@ -79,7 +79,7 @@ describe("sendInvitationReminderEmail", () => {
 
   test("a thrown provider exception is a failure, not an unhandled rejection", async () => {
     sendMock.mockRejectedValueOnce(new Error("network"));
-    expect(await sendInvitationReminderEmail(BASE)).toEqual({ success: false, code: "SEND_THREW" });
+    expect(await sendInvitationReminderEmail(BASE)).toEqual({ success: false, code: "SEND_EXCEPTION" });
   });
 
   test("missing sender config fails closed without calling Resend", async () => {
