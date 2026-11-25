@@ -1,0 +1,17 @@
+Subject: Neuer Zugangslink zu Ihrer Bewerbung bei Power People
+
+Guten Tag,
+
+Sie haben einen Link angefordert, um Ihre Bewerbung bei Power People fortzusetzen.
+
+Bewerbung fortsetzen:
+https://bewerberbogen.example.invalid/onboarding/recover/SYNTHETIC-TOKEN
+
+Dieser Link ist 30 Minuten gültig und kann nur einmal verwendet werden.
+
+Falls Sie diesen Link nicht angefordert haben, können Sie diese E-Mail ignorieren.
+
+--
+Sie erhalten diese E-Mail, weil für diese Adresse ein Zugangslink zur Bewerbung angefordert wurde.
+Bei Fragen wenden Sie sich gerne an unser Team.
+Power People

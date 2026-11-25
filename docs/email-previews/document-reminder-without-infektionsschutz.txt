@@ -1,0 +1,19 @@
+Subject: Erinnerung: Vervollständigung Ihrer Bewerbungsunterlagen
+
+Guten Tag,
+
+für Ihre Bewerbung bei Power People benötigen wir noch die folgenden Unterlagen:
+
+- Aufenthaltstitel
+
+Bitte laden Sie diese Dokumente über den folgenden Link hoch. Falls Sie Ihren Bewerberbogen bereits abgesendet haben, bleiben Ihre übrigen Angaben dabei unverändert.
+
+Dokumente hochladen:
+https://bewerberbogen.example.invalid/onboarding/recover/SYNTHETIC-TOKEN
+
+Falls Sie diese Dokumente inzwischen bereits hochgeladen haben, können Sie diese E-Mail ignorieren.
+
+--
+Sie erhalten diese E-Mail, weil Sie sich bei Power People beworben haben und noch Unterlagen fehlen.
+Bei Fragen wenden Sie sich gerne an unser Team.
+Power People
