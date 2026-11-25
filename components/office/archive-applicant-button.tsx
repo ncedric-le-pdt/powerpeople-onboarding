@@ -3,17 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { archiveApplicantAction } from "@/app/lohn/(dashboard)/archive/actions";
 
 const REASON_MAX_LENGTH = 500;
+
+type ArchiveApplicantResult = { success: true; message: string } | { success: false; error: string };
 
 type ArchiveApplicantButtonProps = {
   applicantId: string;
   applicantName: string;
+  /** The server action of the calling area (Office for not-yet-exported applicants, Lohn for exported ones). */
+  action: (applicantId: string, reason: string) => Promise<ArchiveApplicantResult>;
 };
 
 /** "Archivieren": explicit confirmation with a mandatory reason (audit), loading state, double-submit guard. */
-export function ArchiveApplicantButton({ applicantId, applicantName }: ArchiveApplicantButtonProps) {
+export function ArchiveApplicantButton({ applicantId, applicantName, action }: ArchiveApplicantButtonProps) {
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -41,9 +44,9 @@ export function ArchiveApplicantButton({ applicantId, applicantName }: ArchiveAp
     }
     setPending(true);
     setError(null);
-    let result: Awaited<ReturnType<typeof archiveApplicantAction>>;
+    let result: ArchiveApplicantResult;
     try {
-      result = await archiveApplicantAction(applicantId, reason);
+      result = await action(applicantId, reason);
     } catch {
       result = { success: false, error: "Die Archivierung ist fehlgeschlagen. Bitte versuchen Sie es erneut." };
     }
@@ -83,7 +86,7 @@ export function ArchiveApplicantButton({ applicantId, applicantName }: ArchiveAp
           </h2>
           <p className="text-sm text-brand-muted">
             Die Person verschwindet aus den aktiven Office-Ansichten und ist im Archiv weiterhin auffindbar. Dokumente,
-            Exportverlauf und zvoove-Verknüpfung bleiben unverändert. Mit Wiederherstellen oder neuer Office-Aktivität
+            Exportverlauf und zvoove-Verknüpfung bleiben unverändert. Mit Wiederherstellen (durch Lohn) oder neuer Office-Aktivität
             (z. B. nachgereichtes Dokument) wird sie wieder aktiv. Nach 30 Tagen im Archiv wird sie zur
             Aufbewahrungsprüfung übergeben; es wird nichts gelöscht.
           </p>

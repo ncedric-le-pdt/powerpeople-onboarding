@@ -75,6 +75,60 @@ test.describe("Lohn archive management", () => {
     await expect(page.getByRole("button", { name: /wiederherstellen|archivieren/i })).toHaveCount(0);
   });
 
+  test("Office archives an applicant that has not been exported (reason required, confirmed), but gets no archive button for an exported one; Lohn then sees it in the Archiv", async ({
+    page,
+    browser,
+    serviceClient,
+    dbPool,
+    tracker,
+  }) => {
+    const marker = `e2eoa${randomUUID().slice(0, 8)}`;
+    async function seed(suffix: string, exported: boolean): Promise<string> {
+      const created = await createSyntheticApplicant(serviceClient, { email: `${marker}-${suffix}@example.invalid` });
+      tracker.track(created.applicantId);
+      await saveValidPersonalData(serviceClient, created.applicantId, { firstName: `${marker}${suffix}`, lastName: "Manuell" });
+      await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() - interval '1 hour' where id = $1", [created.applicantId]);
+      if (exported) {
+        await dbPool.query(
+          "insert into public.applicant_office_workflow (applicant_id, status) values ($1, 'exported') on conflict (applicant_id) do update set status = 'exported'",
+          [created.applicantId],
+        );
+      }
+      return created.applicantId;
+    }
+    const open = await seed("Offen", false);
+    const exported = await seed("Exportiert", true);
+
+    await loginOffice(page);
+    // exported to Lohn: Office offers no archive action
+    await page.goto(`/office/applicants/${exported}`);
+    await expect(page.getByRole("heading", { name: `${marker}Exportiert Manuell` })).toBeVisible();
+    await expect(page.getByRole("button", { name: /archivieren/i })).toHaveCount(0);
+
+    // not exported: archive with confirmation and a mandatory reason
+    await page.goto(`/office/applicants/${open}`);
+    await page.getByRole("button", { name: `${marker}Offen Manuell archivieren` }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Archivieren" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Grund");
+    await dialog.getByLabel(/Grund/).fill("Hat sich nicht gemeldet");
+    await dialog.getByRole("button", { name: "Archivieren" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Archiviert seit" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: /wiederherstellen|archivieren/i })).toHaveCount(0);
+
+    const stored = await dbPool.query("select source, reason, (select count(*) from public.office_users o where o.id = archived_by)::int as by_office from public.applicant_archives where applicant_id = $1", [open]);
+    expect(stored.rows).toEqual([{ source: "manual", reason: "Hat sich nicht gemeldet", by_office: 1 }]);
+    expect((await dbPool.query("select 1 from public.applicant_archives where applicant_id = $1", [exported])).rowCount).toBe(0);
+
+    // Lohn sees the archived applicant in its Archiv and can restore it
+    const lohn = await browser.newPage();
+    await loginLohn(lohn);
+    await lohn.goto(`/lohn/archive?search=${marker}`);
+    await expect(lohn.getByRole("row", { name: new RegExp(`${marker}Offen Manuell`) })).toBeVisible();
+    await expect(lohn.getByText(`${marker}Exportiert`)).toHaveCount(0);
+    await lohn.close();
+  });
+
   test("an archived applicant is hidden from the active Office list, listed and searchable in the Lohn Archiv, and can be restored by Lohn", async ({
     page,
     browser,

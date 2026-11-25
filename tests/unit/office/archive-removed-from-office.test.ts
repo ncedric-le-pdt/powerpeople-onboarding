@@ -21,9 +21,9 @@ describe("Office has no archive functionality", () => {
 
   test("nothing under app/office or the Office-only libs calls an archive write/list RPC or imports archive actions", () => {
     const forbidden = [
-      /office_(archive_applicant|restore_applicant|resolve_retention_review|list_archived_applicants|get_archive_overview)/,
+      /office_(restore_applicant|resolve_retention_review|list_archived_applicants|get_archive_overview)/,
       /archive\/actions/,
-      /\b(archiveApplicantAction|restoreApplicantAction|resolveRetentionReviewAction)\b/,
+      /\b(restoreApplicantAction|resolveRetentionReviewAction)\b/,
       /["'`]\/office\/archive(?![-\w])/,
     ];
     const navigation = files("components/office").filter((f) => /office-(sidebar|shell|header)/.test(f));
@@ -38,6 +38,8 @@ describe("Office has no archive functionality", () => {
   test("the Office archive service exports no write function any more", () => {
     const text = readFileSync("lib/office/archive-service.ts", "utf8");
     expect(text).not.toMatch(/export async function (archiveApplicant|restoreApplicant|resolveRetentionReview|listArchivedApplicants|getArchiveOverview)\b/);
-    expect(text).not.toMatch(/office_(archive_applicant|restore_applicant|resolve_retention_review)/);
+    expect(text).not.toMatch(/office_(restore_applicant|resolve_retention_review)/);
+    // the one archive write Office keeps: manual archiving of applicants that have not been exported to Lohn
+    expect([...text.matchAll(/rpc\("(office_[a-z_]+)"/g)].map((m) => m[1]).filter((n) => /archive/.test(n))).toEqual(["office_get_archive_states", "office_archive_applicant"]);
   });
 });

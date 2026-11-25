@@ -16,6 +16,7 @@ Production runs `e16aa912bd80f393c0f5dd8916b2b012049549ec` at the time of writin
 | "Nicht erforderlich" confirmation | none | restyled confirmation |
 | Belehrungen zvoove transfer grouped by employee | none | page + panel |
 | Archive management moves to Lohn | `20261128110000_lohn_archive_management.sql` (three new functions) | Lohn actions/pages; Office archive route, actions and navigation removed |
+| Manual archiving by export state | `20261128120000_manual_archive_permission_by_export_state.sql` (one helper, two functions redefined) | Office may archive applicants not exported to Lohn (button on the Office detail page); exported ones only Lohn |
 
 No timer, unit file (comments only), environment variable, lifecycle switch or zvoove behaviour changes.
 `auto_archive_enabled`, `lifecycle_routing_enabled`, `retention_handoff_enabled` and `retention_deletion_enabled` are not
@@ -85,15 +86,17 @@ Application: redeploy the previous commit. Database (each script is one transact
 * `rollback-lohn-archive-management.sql` – drops the three Lohn functions (history rows they wrote stay).
 * `rollback-reminder-schedule.sql` – old 48 h / 7 day functions again; read its header first (schedule-v2 rows keep
   blocking their category; stop the reminder timer while running it).
+* `rollback-manual-archive-permission.sql` – both roles may archive any applicant of their branch again.
 * `rollback-erledigt.sql` – Erledigt only for requested Nachreichungen again (recorded completions stay).
 
 ## Risks
 
 * Applicants who were relying on the old in-progress reminders (48 h after first activity) get none any more; by
   requirement the first reminder is tied to the submission.
-* The Office database functions `office_archive_applicant`, `office_restore_applicant` and
-  `office_resolve_retention_review` still exist (service role only) but nothing in the application calls them any more;
-  they can be revoked in a later cleanup once the rollout is verified.
-* A Lohn user can archive only from places Lohn can reach: the applicant detail page of exported applicants. Applicants
-  that never reach Lohn (not submitted / not exported) can no longer be archived by hand. Decision needed if that
-  matters (see the PR description).
+* `office_restore_applicant` and `office_resolve_retention_review` still exist (service role only) but nothing in the application
+  calls them any more; they are the candidates of the post-rollout cleanup. `office_archive_applicant` is in use again
+  (Office manual archive of not-exported applicants).
+* Manual archiving is split by export state (owner decision): Office archives applicants not exported to Lohn, only Lohn
+  archives exported ones. Office cannot see or restore archived applicants (Archiv belongs to Lohn).
+* `docs/rollout-office-aktualisierung/office-archive-functions-audit.md` lists which `office_*` archive functions are
+  needed and proposes the post-rollout cleanup (nothing revoked now).

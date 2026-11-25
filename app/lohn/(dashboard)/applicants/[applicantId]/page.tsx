@@ -28,6 +28,7 @@ import { StaffEditStateNotice } from "@/components/staff-edit/edit-state-notice"
 import type { StaffEditRenderer } from "@/components/staff-edit/renderer";
 import { getStaffEditState } from "@/lib/staff-edit/service";
 import type { StaffEditActions } from "@/lib/staff-edit/action-types";
+import { archiveApplicantAction } from "@/app/lohn/(dashboard)/archive/actions";
 import { getStaffChangeHistoryAction, loadStaffSectionAction, saveStaffSectionAction } from "./actions";
 
 export const metadata: Metadata = {
@@ -149,6 +150,7 @@ export default async function LohnApplicantPage({ params }: LohnApplicantPagePro
 
       <div className="flex justify-end">
         <ArchiveApplicantButton
+          action={archiveApplicantAction}
           applicantId={applicantId}
           applicantName={formatApplicantName(review.firstName, review.lastName)}
         />
