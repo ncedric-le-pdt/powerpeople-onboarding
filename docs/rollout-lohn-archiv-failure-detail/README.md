@@ -1,5 +1,7 @@
 # Rollout: Lohn Archiv + zvoove document-transfer fix (failure_detail)
 
+> Rollout completed on 24 November 2026. Production commit: e686df9a79c62dcf06170c75699a1e8553a22e54. Both migrations applied and verified, application health confirmed, and existing timers unchanged. This runbook is retained for operational reference and rollback procedures.
+
 **Status: prepared, nothing applied.** Every step that changes production needs the owner's explicit approval; the
 owner runs every `sudo` step. This checklist follows the established procedure of `docs/task3-rollout/README.md`
 (G-steps, `psql -1` per migration file, migrations first and application second). Where it differs, it says so.
