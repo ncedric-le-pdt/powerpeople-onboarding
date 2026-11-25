@@ -72,8 +72,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2", () => {
        select r.id, r.applicant_id from public.applicant_document_requirements r where r.applicant_id = $1 on conflict do nothing`,
       [id],
     );
-  const archive = async (id: string) =>
-    expectRpcSuccess(await client.rpc("office_archive_applicant", { p_applicant_id: id, p_office_user_id: officeUserId, p_office_branch: "Mannheim", p_reason: "Test" }));
+  // Fixtures archive EXPORTED applicants. Since 20261128120000 the Office RPC refuses those (only Lohn may archive them),
+  // so the fixture falls back to the internal archive step Lohn's function uses (same rules, incl. export_in_flight).
+  const archive = async (id: string) => {
+    const result = expectRpcSuccess(await client.rpc("office_archive_applicant", { p_applicant_id: id, p_office_user_id: officeUserId, p_office_branch: "Mannheim", p_reason: "Test" })) as { outcome: string }[];
+    if (result[0]?.outcome !== "exported_to_lohn") return result;
+    return (await dbPool.query("select public.internal_archive_applicant($1, 'manual', $2, 'Test') as outcome", [id, officeUserId])).rows as { outcome: string }[];
+  };
   /** Archived applicant whose continuous inactivity is `inactiveDays` days at the evaluation time. */
   async function archivedInactive(id: string, inactiveDays: number) {
     await archive(id);
