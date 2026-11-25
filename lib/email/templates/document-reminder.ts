@@ -19,7 +19,7 @@ export type DocumentReminderEmailContent = {
 const SUBJECT = "Erinnerung zu Ihrem Bewerberbogen";
 
 /**
- * The automatic 48-hour reminder email. Pure template function, same
+ * The first automatic reminder email (one day after submission, lists every missing document). Pure template function, same
  * posture as buildApplicantRecoveryEmail: takes only a pre-built resume
  * URL and already-resolved document display labels — never an
  * applicant id, email, or any other identifying detail, so the email
@@ -76,4 +76,60 @@ export function buildDocumentReminderEmail(
   ].join("\n");
 
   return { subject: SUBJECT, html, text };
+}
+
+const INFECTION_PROTECTION_SUBJECT = "Letzte Erinnerung: Infektionsschutzbelehrung";
+
+/**
+ * The second and final automatic reminder: only the Infektionsschutz document
+ * is still outstanding. Same privacy posture as buildDocumentReminderEmail (no
+ * identifying detail beyond the resume link). `missingDocumentLabels` holds
+ * the Infektionsschutz document's own label only; the caller never passes
+ * other documents here.
+ */
+export function buildInfectionProtectionReminderEmail(
+  input: DocumentReminderEmailInput,
+): DocumentReminderEmailContent {
+  const { resumeUrl, missingDocumentLabels } = input;
+
+  const bodyHtml = `
+                <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">
+                  Guten Tag,
+                </p>
+                <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">
+                  für Ihren PowerPeople-Bewerberbogen fehlt uns noch der Nachweis zur Infektionsschutzbelehrung. Dies ist unsere letzte Erinnerung:
+                </p>
+                ${renderMissingDocumentsHtml(missingDocumentLabels)}
+                <p style="margin:0 0 24px;font-size:15px;line-height:1.5;">
+                  Bitte laden Sie das Dokument über den folgenden Link hoch. Ihre übrigen Angaben bleiben dabei unverändert.
+                </p>`;
+
+  const footerHtml = `
+                <p style="margin:0;font-size:13px;line-height:1.5;color:#6b6b74;">
+                  Falls Sie das Dokument inzwischen bereits hochgeladen haben, können Sie diese E-Mail ignorieren.
+                </p>`;
+
+  const html = renderButtonEmailHtml({
+    bodyHtml,
+    buttonUrl: resumeUrl,
+    buttonLabel: "Dokument hochladen",
+    footerHtml,
+  });
+
+  const text = [
+    "Guten Tag,",
+    "",
+    "für Ihren PowerPeople-Bewerberbogen fehlt uns noch der Nachweis zur Infektionsschutzbelehrung. Dies ist unsere letzte Erinnerung:",
+    "",
+    renderMissingDocumentsText(missingDocumentLabels),
+    "",
+    "Bitte laden Sie das Dokument über den folgenden Link hoch. Ihre übrigen Angaben bleiben dabei unverändert.",
+    "",
+    "Dokument hochladen:",
+    resumeUrl,
+    "",
+    "Falls Sie das Dokument inzwischen bereits hochgeladen haben, können Sie diese E-Mail ignorieren.",
+  ].join("\n");
+
+  return { subject: INFECTION_PROTECTION_SUBJECT, html, text };
 }

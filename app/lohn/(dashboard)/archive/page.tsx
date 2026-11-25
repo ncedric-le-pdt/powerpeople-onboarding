@@ -20,15 +20,16 @@ type LohnArchivePageProps = {
 };
 
 const INTRO =
-  "Archivierte Bewerber:innen Ihres Standorts, wie im Office. Hier können Sie suchen und die Angaben einsehen; Änderungen nehmen Sie hier nicht vor.";
+  "Archivierte Bewerber:innen Ihres Standorts. Alle Daten bleiben erhalten; „Wiederherstellen“ bringt eine Person zurück in die Office-Ansichten. Die Verwaltung des Archivs liegt bei Lohn.";
 
 const DELETION_REVIEW_NOTE =
-  "Löschprüfung zeigt archivierte Personen, deren Aufbewahrungsprüfung bereit ist: keine offenen Unterlagen oder Anfragen, keine aktive Sperre, kein offener Export. Das ist Prüfmaterial und keine Freigabe zur Löschung. Löschen ist noch nicht verfügbar und es wird nichts automatisch gelöscht.";
+  "Löschprüfung zeigt archivierte Personen, deren Aufbewahrungsprüfung bereit ist: keine offenen Unterlagen oder Anfragen, keine aktive Sperre, kein offener Export. Das ist Prüfmaterial und keine Freigabe zur Löschung. Die Auswahl dient nur der Vorbereitung; Löschen ist noch nicht verfügbar und es wird nichts automatisch gelöscht.";
 
 /**
- * Lohn Archiv: the same lifecycle data and presentation as the Office Archiv, branch-scoped in the database
- * from lohn_users (lohn_* wrapper RPCs). The layout decides who reaches this page; the RPCs re-resolve the
- * caller and fail closed for a non-Lohn id. Rows carry no actions here.
+ * Lohn Archiv (Archiv, Aufbewahrung, Löschprüfung): archive management belongs to Lohn. Data and actions are
+ * branch-scoped in the database from lohn_users (lohn_* RPCs). The layout decides who reaches this page; the RPCs
+ * re-resolve the caller and fail closed for a non-Lohn id. Row actions (Wiederherstellen, Prüfung abschließen) are
+ * server actions that re-verify the Lohn session.
  */
 export default async function LohnArchivePage({ searchParams }: LohnArchivePageProps) {
   const user = await resolveLohnUser();
@@ -49,7 +50,6 @@ export default async function LohnArchivePage({ searchParams }: LohnArchivePageP
       findEndpoint="/api/lohn/find"
       findSource={LOHN_ARCHIVE_SOURCE}
       detailLink={LOHN_ARCHIVE_DETAIL_LINK}
-      readOnly
       handoffEnabled={handoffEnabled}
       params={params}
       result={result}

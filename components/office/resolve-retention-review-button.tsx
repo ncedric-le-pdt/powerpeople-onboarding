@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { resolveRetentionReviewAction } from "@/app/office/(dashboard)/archive/actions";
+import { resolveRetentionReviewAction } from "@/app/lohn/(dashboard)/archive/actions";
 
 const NOTE_MAX_LENGTH = 500;
 

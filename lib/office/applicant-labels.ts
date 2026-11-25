@@ -128,7 +128,7 @@ export function formatDocumentReminderStatusLabel(status: OfficeDocumentReminder
   return DOCUMENT_REMINDER_STATUS_LABELS[status];
 }
 
-/** "Automatisch" for the scheduled 48h job, otherwise the office user's name (or the unknown-sender fallback) — the two literal values this ticket's own requirement asks the global view to distinguish. */
+/** "Automatisch" for the scheduled reminder job, otherwise the office user's name (or the unknown-sender fallback) — the two literal values this ticket's own requirement asks the global view to distinguish. */
 export function formatDocumentReminderTriggeredBy(
   reminderType: OfficeDocumentReminderType,
   sentByName: string | null,

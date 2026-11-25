@@ -19,13 +19,21 @@ export default async function OfficeOshTransferPage() {
   const rows = await listOfficeOshExports(session.branch);
   if (rows === "error") throw new Error("Failed to load OSH transfer records");
 
-  const views: OshManualRowView[] = rows.map((r) => ({
-    exportId: r.exportId,
-    employee: `${formatApplicantName(r.firstName, r.lastName)} (${r.personalnummer})`,
-    training: MANUAL_OSH_TRAINING_LABELS[r.training],
-    statusLabel: OSH_DISPLAY_LABELS[deriveOshDisplayStatus(r.status, r.zvooveResourceType)],
-    detail: r.blockReason ? BLOCK_REASON_LABELS[r.blockReason] : null,
-  }));
+  // The panel shows each employee once (name + Personalnummer) with their Belehrung records grouped beneath;
+  // every record keeps its own status and checkbox.
+  const views: OshManualRowView[] = rows.map((r) => {
+    const displayStatus = deriveOshDisplayStatus(r.status, r.zvooveResourceType);
+    return {
+      exportId: r.exportId,
+      employee: `${formatApplicantName(r.firstName, r.lastName)} (${r.personalnummer})`,
+      employeeName: formatApplicantName(r.firstName, r.lastName),
+      personalnummer: r.personalnummer,
+      training: MANUAL_OSH_TRAINING_LABELS[r.training],
+      statusLabel: OSH_DISPLAY_LABELS[displayStatus],
+      waitingForEmployee: displayStatus === "waiting_for_employee",
+      detail: r.blockReason ? BLOCK_REASON_LABELS[r.blockReason] : null,
+    };
+  });
 
   return (
     <div className="flex flex-col gap-6">

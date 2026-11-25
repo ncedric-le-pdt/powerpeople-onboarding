@@ -4,7 +4,7 @@ import { ResolveRetentionReviewButton } from "@/components/office/resolve-retent
 import { OpenIssuesList, ReviewHistory } from "@/components/office/archive-issue-cells";
 import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDate } from "@/lib/office/applicant-labels";
-import { OFFICE_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
+import { LOHN_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeReviewStatus } from "@/lib/office/archive-labels";
 
@@ -16,7 +16,7 @@ import { describeReviewStatus } from "@/lib/office/archive-labels";
  */
 export function RetentionTable({
   items,
-  detailLink = OFFICE_ARCHIVE_DETAIL_LINK,
+  detailLink = LOHN_ARCHIVE_DETAIL_LINK,
   readOnly = false,
 }: {
   items: ArchivedApplicantItem[];

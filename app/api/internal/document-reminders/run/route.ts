@@ -10,7 +10,7 @@ function jsonError(message: string, status: number): Response {
 }
 
 /**
- * Trigger for the 48-hour automatic reminder job. Not reachable at all
+ * Trigger for the automatic reminder job (schedule v2: submission + 1 day, then first reminder + 5 days for the Infektionsschutz document only). Not reachable at all
  * from the public internet in production: the app process only binds
  * to 127.0.0.1 there (see the production systemd unit), and nginx never
  * proxies this path — the VM's own reminder-check systemd timer (see

@@ -19,9 +19,9 @@ export type ArchiveListViewProps = {
   basePath: string;
   /** Find-in-table backend for this role. */
   findEndpoint?: string;
-  /** Find source understood by `findEndpoint`; defaults to the Office "archive" source. */
+  /** Find source understood by `findEndpoint`; defaults to the "archive" source. */
   findSource?: string;
-  /** Where the names link to; defaults to the Office detail page. */
+  /** Where the names link to; defaults to the Lohn archive detail page. */
   detailLink?: ArchiveDetailLink;
   /** Hides state-changing row actions (roles without those rights). */
   readOnly?: boolean;
@@ -35,9 +35,8 @@ export type ArchiveListViewProps = {
 };
 
 /**
- * Archiv / Aufbewahrung / Löschprüfung, one presentation for Office and Lohn: the role-specific page only
- * loads the data (each through its own authorization) and chooses basePath, find endpoint, detail link and
- * whether row actions exist. Search and the outcome filter are plain GET parameters.
+ * Archiv / Aufbewahrung / Löschprüfung, one presentation, owned by Lohn: the Lohn page loads the data
+ * (through its own authorization) and chooses basePath, find endpoint and detail link. Search and the outcome filter are plain GET parameters.
  */
 export function ArchiveListView({
   basePath,

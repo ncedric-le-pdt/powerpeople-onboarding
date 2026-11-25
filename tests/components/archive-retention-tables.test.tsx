@@ -7,7 +7,7 @@ import { DeletionReviewTable } from "@/components/office/deletion-review-table";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
-vi.mock("@/app/office/(dashboard)/archive/actions", () => ({
+vi.mock("@/app/lohn/(dashboard)/archive/actions", () => ({
   restoreApplicantAction: vi.fn(),
   resolveRetentionReviewAction: vi.fn(),
 }));
@@ -97,7 +97,7 @@ describe("Archiv table", () => {
 });
 
 describe("Retention table", () => {
-  test("lists archive date, days archived, missing items, review status and both Office actions", () => {
+  test("lists archive date, days archived, missing items, review status and both actions (Wiederherstellen, Prüfung abschließen)", () => {
     render(<RetentionTable items={[BASE]} />);
     const row = screen.getByRole("row", { name: /Anna Muster/ });
     expect(row).toHaveTextContent("41");
@@ -106,7 +106,7 @@ describe("Retention table", () => {
     expect(row).toHaveTextContent("Prüfung offen");
     expect(within(row).getByRole("button", { name: "Prüfung für Anna Muster abschließen" })).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "Anna Muster wiederherstellen" })).toBeInTheDocument();
-    expect(within(row).getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111?from=archive");
+    expect(within(row).getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", "/lohn/archive/11111111-1111-1111-1111-111111111111");
   });
 });
 
@@ -143,7 +143,7 @@ describe("Löschprüfung table", () => {
     expect(row).toHaveTextContent("Bereit zur Löschprüfung");
     expect(row).toHaveTextContent("Keine offenen Punkte, keine aktive Sperre");
     expect(row).toHaveTextContent("Keine Prüfung erforderlich");
-    expect(within(row).getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", "/office/applicants/11111111-1111-1111-1111-111111111111?from=archive");
+    expect(within(row).getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", "/lohn/archive/11111111-1111-1111-1111-111111111111");
     expect(within(screen.getAllByRole("row")[0]).getAllByRole("columnheader")).toHaveLength(within(row).getAllByRole("cell").length);
   });
 

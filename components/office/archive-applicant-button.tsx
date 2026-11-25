@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { archiveApplicantAction } from "@/app/office/(dashboard)/archive/actions";
+import { archiveApplicantAction } from "@/app/lohn/(dashboard)/archive/actions";
 
 const REASON_MAX_LENGTH = 500;
 

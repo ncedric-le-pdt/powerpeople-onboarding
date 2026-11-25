@@ -6,7 +6,7 @@
 # long the host has already been up — enabling or restarting this timer
 # never depends on the machine's boot age.
 #
-# 15 minutes against a 48-hour eligibility window is generous precision —
+# 15 minutes against day-based eligibility windows is generous precision —
 # nothing in this feature needs closer to the hour, let alone the minute.
 # Overlap between runs is prevented by systemd's own single-instance-per-
 # unit behavior and the application's own claim fencing, not by this

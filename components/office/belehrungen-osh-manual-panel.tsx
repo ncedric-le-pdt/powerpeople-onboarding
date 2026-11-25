@@ -17,10 +17,33 @@ export type OshManualRowView = {
   exportId: string;
   /** Employee name for the batch view; omitted on the single-employee page. */
   employee?: string;
+  /**
+   * Batch view only: the employee's own name and Personalnummer, used to show the employee once with their
+   * records grouped beneath. Rows without them (or on the single-employee page) are listed flat.
+   */
+  employeeName?: string;
+  personalnummer?: string;
   training: string;
   statusLabel: string;
+  /** True when the record waits for the employee to be created in zvoove (highlighted in the list). */
+  waitingForEmployee?: boolean;
   detail?: string | null;
 };
+
+type EmployeeGroup = { key: string; name: string; personalnummer: string; rows: OshManualRowView[] };
+
+/** Groups rows by Personalnummer, keeping the order in which each employee first appears. Ungrouped rows return null. */
+function groupByEmployee(rows: OshManualRowView[]): EmployeeGroup[] | null {
+  if (rows.length === 0 || rows.some((r) => !r.personalnummer || !r.employeeName)) return null;
+  const groups = new Map<string, EmployeeGroup>();
+  for (const row of rows) {
+    const key = `${row.personalnummer}|${row.employeeName}`;
+    const group = groups.get(key) ?? { key, name: row.employeeName as string, personalnummer: row.personalnummer as string, rows: [] };
+    group.rows.push(row);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
 
 type Step = { kind: "select" } | { kind: "review"; rows: ManualOshPreviewRowView[]; gateOpen: boolean } | { kind: "done"; rows: ManualOshResultRowView[] };
 
@@ -36,6 +59,7 @@ export function BelehrungenOshManualPanel({ rows, preselect }: { rows: OshManual
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const byId = new Map(rows.map((r) => [r.exportId, r]));
+  const groups = groupByEmployee(rows);
   const label = (id: string) => {
     const r = byId.get(id);
     return r ? `${r.employee ? `${r.employee}: ` : ""}${r.training}` : "Datensatz";
@@ -69,30 +93,73 @@ export function BelehrungenOshManualPanel({ rows, preselect }: { rows: OshManual
     router.refresh();
   }
 
+  // One selectable record. In a group the employee is already named above, so only the Belehrung is shown;
+  // each record keeps its own checkbox and its own status.
+  function renderRecord(r: OshManualRowView, withEmployee: boolean) {
+    return (
+      <div className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          id={`osh-${r.exportId}`}
+          checked={selected.has(r.exportId)}
+          onChange={() => toggle(r.exportId)}
+          className="mt-1"
+        />
+        <label htmlFor={`osh-${r.exportId}`} className="flex flex-col">
+          <span className="font-medium text-brand-charcoal">{withEmployee ? label(r.exportId) : r.training}</span>
+          <span className={r.waitingForEmployee ? "font-medium text-amber-900" : "text-brand-muted"}>{r.statusLabel}</span>
+          {r.detail && <span className="text-brand-muted">{r.detail}</span>}
+        </label>
+      </div>
+    );
+  }
+
   const actionable = step.kind === "review" ? step.rows.filter((r) => r.state === "eligible" || r.state === "reconcile").length : 0;
 
   return (
     <div className="flex flex-col gap-3" data-testid="osh-manual-panel">
       {step.kind === "select" && (
         <>
-          <ul className="flex flex-col gap-2">
-            {rows.map((r) => (
-              <li key={r.exportId} className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  id={`osh-${r.exportId}`}
-                  checked={selected.has(r.exportId)}
-                  onChange={() => toggle(r.exportId)}
-                  className="mt-1"
-                />
-                <label htmlFor={`osh-${r.exportId}`} className="flex flex-col">
-                  <span className="font-medium text-brand-charcoal">{label(r.exportId)}</span>
-                  <span className="text-brand-muted">{r.statusLabel}</span>
-                  {r.detail && <span className="text-brand-muted">{r.detail}</span>}
-                </label>
-              </li>
-            ))}
-          </ul>
+          {groups ? (
+            <ul className="flex flex-col gap-3" data-testid="osh-manual-groups">
+              {groups.map((group) => {
+                const waiting = group.rows.filter((r) => r.waitingForEmployee).length;
+                return (
+                  <li
+                    key={group.key}
+                    data-testid="osh-employee-group"
+                    className="rounded-lg border border-brand-border bg-white"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-brand-border bg-brand-bg-secondary px-3 py-2">
+                      <p className="text-sm font-semibold text-brand-charcoal">
+                        {group.name} <span className="font-normal text-brand-muted">({group.personalnummer})</span>
+                      </p>
+                      {waiting > 0 && (
+                        <span className="text-xs font-medium text-amber-900">
+                          {waiting === group.rows.length
+                            ? "Wartet auf Mitarbeiter-Anlage in zvoove"
+                            : `${waiting} von ${group.rows.length} wartet auf Mitarbeiter-Anlage`}
+                        </span>
+                      )}
+                    </div>
+                    <ul className="flex flex-col divide-y divide-brand-border">
+                      {group.rows.map((r) => (
+                        <li key={r.exportId} className="px-3 py-2">
+                          {renderRecord(r, false)}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {rows.map((r) => (
+                <li key={r.exportId}>{renderRecord(r, true)}</li>
+              ))}
+            </ul>
+          )}
           <p className="text-xs text-brand-muted">Höchstens {MANUAL_OSH_MAX} Datensätze pro Durchgang.</p>
           <Button type="button" variant="secondary" onClick={review} disabled={busy || selected.size === 0}>
             {busy ? "Wird geprüft…" : "Prüfen (es wird nichts gesendet)"}

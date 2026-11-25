@@ -69,27 +69,12 @@ describe("Office layout", () => {
     expect(getArchiveOverview).not.toHaveBeenCalled();
   });
 
-  test("shows the outstanding retention reviews of the session's branch as a badge on Archiv", async () => {
+  test("Archiv belongs to Lohn: the Office layout neither loads archive data nor renders an Archiv badge or entry", async () => {
     verifyOfficeSession.mockResolvedValue(session("Hannover"));
-    getArchiveOverview.mockResolvedValue({ archiveTotal: 12, retentionTotal: 3 });
     render(await OfficeDashboardLayout({ children: <p>content</p> }));
-    expect(getArchiveOverview).toHaveBeenCalledTimes(1);
-    expect(getArchiveOverview).toHaveBeenCalledWith("Hannover");
-    expect(screen.getByTestId("archive-retention-badge")).toHaveTextContent("3");
-  });
-
-  test("no badge when nothing is outstanding", async () => {
-    verifyOfficeSession.mockResolvedValue(session("Mannheim"));
-    render(await OfficeDashboardLayout({ children: <p>content</p> }));
+    expect(getArchiveOverview).not.toHaveBeenCalled();
     expect(screen.queryByTestId("archive-retention-badge")).not.toBeInTheDocument();
-  });
-
-  test("a failing badge lookup never takes the Office area down", async () => {
-    verifyOfficeSession.mockResolvedValue(session("Mannheim"));
-    getArchiveOverview.mockRejectedValue(new Error("rpc down"));
-    render(await OfficeDashboardLayout({ children: <p>content</p> }));
-    expect(screen.getByText("content")).toBeInTheDocument();
-    expect(screen.queryByTestId("archive-retention-badge")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Archiv" })).not.toBeInTheDocument();
   });
 });
 

@@ -279,10 +279,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant archive and restore", ()
   });
 
   test("archived applicants get no automatic reminders or invitations; restoring re-enables eligibility but sends nothing", async () => {
-    const { applicantId, email } = await createImportedApplicant({ firstActivityDaysAgo: 10 });
+    const { applicantId, email } = await createImportedApplicant({ submitted: true });
+    await dbPool.query("update public.applicants set submitted_at = now() - interval '30 hours' where id = $1", [applicantId]);
     const candidates = async () =>
       new Set(
-        (expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard" })) as { applicant_id: string }[]).map(
+        (expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: "standard", p_effective_from: "2000-01-01T00:00:00Z" })) as { applicant_id: string }[]).map(
           (r) => r.applicant_id,
         ),
       );

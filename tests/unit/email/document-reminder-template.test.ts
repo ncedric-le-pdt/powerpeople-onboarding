@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { buildDocumentReminderEmail } from "@/lib/email/templates/document-reminder";
+import { buildDocumentReminderEmail, buildInfectionProtectionReminderEmail } from "@/lib/email/templates/document-reminder";
 import { buildOfficeMissingDocumentsRequestEmail } from "@/lib/email/templates/office-missing-documents-request";
 
 // "server-only" throws unconditionally on import outside a Next.js
@@ -112,5 +112,26 @@ describe("buildOfficeMissingDocumentsRequestEmail", () => {
     });
     expect(officeEmail.html).toMatch(/geprüft/i);
     expect(officeEmail.subject).not.toBe("Erinnerung zu Ihrem Bewerberbogen");
+  });
+});
+
+describe("buildInfectionProtectionReminderEmail (Reminder 2)", () => {
+  test("is a distinct final reminder about the Infektionsschutz document only", () => {
+    const email = buildInfectionProtectionReminderEmail({
+      resumeUrl: RESUME_URL,
+      missingDocumentLabels: ["Infektionsschutzbelehrung"],
+    });
+    expect(email.subject).toBe("Letzte Erinnerung: Infektionsschutzbelehrung");
+    expect(email.subject).not.toBe("Erinnerung zu Ihrem Bewerberbogen");
+    expect(email.text).toContain("letzte Erinnerung");
+    expect(email.text).toContain("- Infektionsschutzbelehrung");
+    expect(email.text).not.toContain("Aufenthaltstitel");
+    expect(email.html).toContain(RESUME_URL);
+    expect(email.text).toContain(RESUME_URL);
+  });
+
+  test("escapes the label", () => {
+    const email = buildInfectionProtectionReminderEmail({ resumeUrl: RESUME_URL, missingDocumentLabels: ["<b>x</b>"] });
+    expect(email.html).not.toContain("<b>x</b>");
   });
 });

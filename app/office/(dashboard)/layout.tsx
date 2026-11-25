@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { OfficeShell } from "@/components/office/office-shell";
 import { verifyOfficeSession } from "@/lib/office/session";
-import { getArchiveOverview } from "@/lib/office/archive-service";
 
 // The real, authoritative gate for every route under /office except
 // /office/login. proxy.ts only performs an optimistic redirect for a
@@ -27,17 +26,8 @@ export default async function OfficeDashboardLayout({
     redirect("/office/login");
   }
 
-  // Badge on Archiv: outstanding retention reviews of this branch, read once per request (no polling).
-  // It is a convenience: a failure must never take the Office area down.
-  let retentionReviewCount: number | null = null;
-  try {
-    retentionReviewCount = (await getArchiveOverview(session.branch)).retentionTotal;
-  } catch {
-    retentionReviewCount = null;
-  }
-
   return (
-    <OfficeShell fullName={session.fullName} branch={session.branch} retentionReviewCount={retentionReviewCount}>
+    <OfficeShell fullName={session.fullName} branch={session.branch}>
       {children}
     </OfficeShell>
   );

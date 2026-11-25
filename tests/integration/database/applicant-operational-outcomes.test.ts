@@ -337,12 +337,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant operational outcomes", (
 
   describe("communication guards", () => {
     async function reminderCandidates(category: string) {
-      const rows = expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: category })) as { applicant_id: string }[];
+      const rows = expectRpcSuccess(await client.rpc("internal_list_automatic_reminder_candidates", { p_category: category, p_effective_from: "2000-01-01T00:00:00Z" })) as { applicant_id: string }[];
       return new Set(rows.map((r) => r.applicant_id));
     }
 
     test("excluded from automatic reminder candidates (both categories) and no reminder can be claimed", async () => {
-      const { applicantId, email } = await createImportedApplicant({ firstActivityDaysAgo: 10 });
+      const { applicantId, email } = await createImportedApplicant({ submitted: true });
+      await dbPool.query("update public.applicants set submitted_at = now() - interval '30 hours' where id = $1", [applicantId]);
       expect((await reminderCandidates("standard")).has(applicantId)).toBe(true);
 
       expect(await result(applicantId, "manuell_erledigt")).toBe("set");

@@ -3,6 +3,7 @@ import { getResendClient } from "@/lib/email/client";
 import { classifyResendError } from "@/lib/email/resend-error-diagnostic";
 import {
   buildDocumentReminderEmail,
+  buildInfectionProtectionReminderEmail,
   type DocumentReminderEmailInput,
 } from "@/lib/email/templates/document-reminder";
 import {
@@ -116,7 +117,7 @@ export type SendDocumentReminderEmailInput = DocumentReminderEmailInput & {
   idempotencyKey: string;
 };
 
-/** Sends the automatic 48-hour reminder email. Does not touch applicant_document_reminders — the caller finalizes the claim only after this succeeds or fails (see reminder-service.ts). */
+/** Sends the first automatic reminder email (one day after submission). Does not touch applicant_document_reminders — the caller finalizes the claim only after this succeeds or fails (see reminder-service.ts). */
 export async function sendDocumentReminderEmail(
   input: SendDocumentReminderEmailInput,
 ): Promise<SendReminderEmailResult> {
@@ -131,6 +132,25 @@ export async function sendDocumentReminderEmail(
     html,
     text,
     operationName: "Failed to send automatic document reminder email",
+    idempotencyKey: input.idempotencyKey,
+  });
+}
+
+/** Sends the second and final automatic reminder (Infektionsschutz document only). Same recording posture as sendDocumentReminderEmail. */
+export async function sendInfectionProtectionReminderEmail(
+  input: SendDocumentReminderEmailInput,
+): Promise<SendReminderEmailResult> {
+  const { subject, html, text } = buildInfectionProtectionReminderEmail({
+    resumeUrl: input.resumeUrl,
+    missingDocumentLabels: input.missingDocumentLabels,
+  });
+
+  return sendReminderEmail({
+    recipientEmail: input.recipientEmail,
+    subject,
+    html,
+    text,
+    operationName: "Failed to send automatic infection protection reminder email",
     idempotencyKey: input.idempotencyKey,
   });
 }

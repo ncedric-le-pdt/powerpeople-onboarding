@@ -322,7 +322,8 @@ test.describe("Office Einladungen", () => {
         applicant_id: string;
       }[]
     ).map((r) => r.applicant_id);
-    expect(eligibleBefore).toContain(applicantId);
+    // Schedule v2 is anchored on the submission: an applicant who has not submitted is never due.
+    expect(eligibleBefore).not.toContain(applicantId);
 
     await loginOffice(page);
     await page.goto(`/office/invitations?q=${encodeURIComponent(resourceId)}`);
@@ -352,6 +353,15 @@ test.describe("Office Einladungen", () => {
       }[]
     ).map((r) => r.applicant_id);
     expect(eligibleAfter).not.toContain(applicantId);
+    const claimAfter = (
+      await serviceClient.rpc("claim_automatic_document_reminder", {
+        p_applicant_id: applicantId,
+        p_category: "standard",
+        p_recipient_email: email,
+        p_missing_document_types: ["passport"],
+      })
+    ).data as unknown[];
+    expect(claimAfter).toHaveLength(0);
     // Nothing about the applicant was changed or removed.
     const { rows: applicant } = await dbPool.query("select status, email from public.applicants where id = $1", [applicantId]);
     expect(applicant).toEqual([{ status: "in_progress", email }]);

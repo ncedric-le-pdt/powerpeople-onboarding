@@ -51,7 +51,8 @@ describe("DocumentUpdatesList", () => {
     expect(screen.getByText("Arbeitserlaubnis")).toBeInTheDocument();
     expect(screen.getByText("Nachgereicht")).toBeInTheDocument();
     expect(screen.getByText("Schulbescheinigung")).toBeInTheDocument();
-    expect(screen.getByText("Nachreichung offen")).toBeInTheDocument();
+    expect(screen.getByText("Fehlt")).toBeInTheDocument();
+    expect(screen.queryByText("Nachreichung offen")).not.toBeInTheDocument();
   });
 
   test("flags a failed notification email only on the affected document", () => {
@@ -106,7 +107,7 @@ describe("DocumentUpdatesList", () => {
     expect(screen.queryByText("In Nachreichung", { exact: true })).not.toBeInTheDocument();
   });
 
-  test("Erledigt is offered only for outstanding (waiting) documents, one button each", () => {
+  test("Erledigt is offered for every open Fehlt document (not for one awaiting review), one button each", () => {
     render(<DocumentUpdatesList items={[ITEM]} />);
     expect(screen.getAllByRole("button", { name: /als erledigt markieren/ })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" })).toHaveTextContent("Erledigt");
@@ -196,7 +197,7 @@ describe("DocumentUpdatesList", () => {
       );
       expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
       expect(screen.getByText("Arbeitserlaubnis")).toBeInTheDocument();
-      expect(screen.getByText("Nachreichung offen")).toBeInTheDocument();
+      expect(screen.getByText("Fehlt")).toBeInTheDocument();
       expect(screen.getByText("Antwort auf Informationsanfrage")).toBeInTheDocument();
       expect(screen.getAllByRole("button", { name: /als erledigt markieren/ })).toHaveLength(1);
     });
@@ -221,7 +222,9 @@ describe("DocumentUpdatesList reasons", () => {
       />,
     );
     expect(screen.getByText("Exportiert")).toBeInTheDocument();
-    expect(screen.getByText("Fehlt")).toBeInTheDocument();
+    // never-uploaded and requested/rejected documents are both shown as plain "Fehlt"
+    expect(screen.getAllByText("Fehlt")).toHaveLength(2);
+    expect(screen.queryByText("Nachreichung offen")).not.toBeInTheDocument();
     expect(screen.getByText("Noch nicht hochgeladen")).toBeInTheDocument();
     expect(screen.getByText("Von Lohn abgelehnt, Ersatz fehlt")).toBeInTheDocument();
   });
@@ -247,14 +250,42 @@ describe("DocumentUpdatesList per-document actions", () => {
     documents: [{ requirementId: "r-other", documentType: "work_permit", state: "missing", reason: "missing", notificationFailed: false, since: null }],
   };
 
-  test("missing: only Nicht erforderlich; waiting: Erledigt and Nicht erforderlich; submitted (awaiting review): neither", () => {
+  test("missing and waiting (both Fehlt): Erledigt and Nicht erforderlich; submitted (awaiting review): neither", () => {
     render(<DocumentUpdatesList items={[MIXED]} />);
     expect(screen.getByRole("button", { name: "Arbeitserlaubnis als nicht erforderlich markieren" })).toHaveTextContent("Nicht erforderlich");
-    expect(screen.queryByRole("button", { name: "Arbeitserlaubnis als erledigt markieren" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Arbeitserlaubnis als erledigt markieren" })).toHaveTextContent("Erledigt");
     expect(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Schulbescheinigung als nicht erforderlich markieren" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Krankenversicherung.*(erledigt|nicht erforderlich)/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(3);
+    expect(screen.getAllByRole("button")).toHaveLength(4);
+  });
+
+  test("Erledigt on an automatically identified missing document (never requested) completes only that requirement of that applicant", async () => {
+    completeMock.mockResolvedValue({ success: true });
+    const user = userEvent.setup();
+    render(<DocumentUpdatesList items={[MIXED, OTHER]} />);
+
+    const otherRow = screen.getByText("Bernd Beispiel").closest("li") as HTMLElement;
+    await user.click(within(otherRow).getByRole("button", { name: "Arbeitserlaubnis als erledigt markieren" }));
+    expect(completeMock).not.toHaveBeenCalled();
+    await user.click(within(otherRow).getByRole("button", { name: "Bestätigen" }));
+
+    await waitFor(() => expect(completeMock).toHaveBeenCalledWith(OTHER_ID, "r-other"));
+    expect(completeMock).toHaveBeenCalledTimes(1);
+    expect(notRequiredMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+  });
+
+  test("a refused Erledigt shows the error, does not refresh and leaves the confirmation open", async () => {
+    completeMock.mockResolvedValue({ success: false, error: "Für dieses Dokument ist keine Nachreichung mehr offen." });
+    const user = userEvent.setup();
+    render(<DocumentUpdatesList items={[OTHER]} />);
+
+    await user.click(screen.getByRole("button", { name: "Arbeitserlaubnis als erledigt markieren" }));
+    await user.click(screen.getByRole("button", { name: "Bestätigen" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("keine Nachreichung mehr offen");
+    expect(refreshMock).not.toHaveBeenCalled();
   });
 
   test("Nicht erforderlich acts on exactly the selected applicant and document, asks first, and refreshes", async () => {

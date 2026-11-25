@@ -1,7 +1,8 @@
 # Document reminder job — production install
 
-Installs the systemd timer that triggers the 48-hour automatic
-document-reminder job by calling the app's own internal route over the
+Installs the systemd timer that triggers the automatic
+document-reminder job (schedule v2: one email 1 day after submission,
+then one Infektionsschutz-only email 5 days after the first) by calling the app's own internal route over the
 loopback interface. See `powerpeople-document-reminders.service` and
 `powerpeople-document-reminders.timer` for what each unit actually does.
 

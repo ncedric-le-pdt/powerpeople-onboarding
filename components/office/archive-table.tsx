@@ -2,7 +2,7 @@ import Link from "next/link";
 import { RestoreApplicantButton } from "@/components/office/restore-applicant-button";
 import { HighlightedName } from "@/components/office/find-in-table";
 import { formatApplicantName, formatGermanDateTime } from "@/lib/office/applicant-labels";
-import { OFFICE_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
+import { LOHN_ARCHIVE_DETAIL_LINK, archiveDetailHref, type ArchiveDetailLink } from "@/lib/office/archive-detail-link";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 import { describeReviewStatus } from "@/lib/office/archive-labels";
 import { ArchiveDateCell, AufbewahrungCell, AufbewahrungHeader } from "@/components/office/archive-cells";
@@ -18,11 +18,11 @@ const OUTCOME_LABELS: Record<ArchivedApplicantItem["operationalOutcome"], string
 /** Archive list: name and identifier on the left, Wiederherstellen at the opposite (right) end. */
 export function ArchiveTable({
   items,
-  detailLink = OFFICE_ARCHIVE_DETAIL_LINK,
+  detailLink = LOHN_ARCHIVE_DETAIL_LINK,
   readOnly = false,
 }: {
   items: ArchivedApplicantItem[];
-  /** Where the name links to; defaults to the Office detail page. */
+  /** Where the name links to; defaults to the Lohn archive detail page. */
   detailLink?: ArchiveDetailLink;
   /** Hides every state-changing action (Lohn Archiv). */
   readOnly?: boolean;

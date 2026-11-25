@@ -9,8 +9,9 @@ import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
 
 // Office "Erledigt" (office_complete_document_requirement,
-// supabase/migrations/20261101100000_office_complete_document_requirement.sql):
-// closes ONE outstanding Nachreichung by hand. The completion feeds the same
+// supabase/migrations/20261101100000_office_complete_document_requirement.sql, eligibility widened by
+// 20261128090000_office_erledigt_all_missing_documents.sql): closes ONE outstanding document by hand, whether it
+// was requested by Office (Nachreichung) or simply found missing automatically. The completion feeds the same
 // source of truth as the Aktualisierung queue, the open-request check that
 // authorizes Nachreichung uploads, and the automatic-reminder claim.
 
@@ -296,5 +297,116 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
     tracker.trackStoragePath(prep[0].storage_path);
     expectRpcSuccess(await client.rpc("confirm_document_upload", { p_applicant_id: applicantId, p_document_id: prep[0].document_id }));
     expect(await nachreichungDocs(applicantId)).toEqual([expect.objectContaining({ document_type: UNIVERSITY, state: "submitted" })]);
+  });
+
+  describe("Erledigt for automatically identified missing documents (never requested by Office)", () => {
+    const INFECTION = "infection_protection_instruction";
+
+    async function requirementId(applicantId: string, type: string) {
+      const { rows } = await dbPool.query("select id from public.applicant_document_requirements where applicant_id = $1 and document_type = $2", [applicantId, type]);
+      return rows[0].id as string;
+    }
+
+    async function missingTypes(applicantId: string) {
+      return ((await entry(applicantId))?.documents ?? []).filter((d) => d.state === "missing").map((d) => d.document_type);
+    }
+
+    test("a missing (never requested) document can be marked Erledigt; only that requirement is closed", async () => {
+      const { applicantId, school, university } = await submittedWithTwoRequests();
+      const infection = await requirementId(applicantId, INFECTION);
+      expect(await missingTypes(applicantId)).toContain(INFECTION);
+      // Nothing ever asked for it: no Office request names it.
+      const { rowCount } = await dbPool.query(
+        "select 1 from public.applicant_document_reminders where applicant_id = $1 and $2 = any(missing_document_types)",
+        [applicantId, INFECTION],
+      );
+      expect(rowCount).toBe(0);
+
+      expect(await outcome(applicantId, infection)).toBe("completed");
+
+      expect(await missingTypes(applicantId)).not.toContain(INFECTION);
+      // The two requested Nachreichungen are untouched and still open.
+      expect((await nachreichungDocs(applicantId)).map((d) => d.document_type).sort()).toEqual([SCHOOL, UNIVERSITY]);
+      expect(await openRequest(applicantId, school)).toBe(true);
+      expect(await openRequest(applicantId, university)).toBe(true);
+      const closed = expectRpcSuccess(await client.rpc("applicant_manually_closed_requirement_ids", { p_applicant_id: applicantId })) as { requirement_id: string }[];
+      expect(closed.map((row) => row.requirement_id)).toEqual([infection]);
+    });
+
+    test("it is recorded once with who and when; repeated and concurrent completions are idempotent", async () => {
+      const { applicantId } = await submittedWithTwoRequests();
+      const infection = await requirementId(applicantId, INFECTION);
+
+      const results = await Promise.all(Array.from({ length: 5 }, () => complete(applicantId, infection)));
+      const outcomes = results.map((r) => (expectRpcSuccess(r) as { outcome: string }[])[0].outcome);
+      expect(outcomes.filter((o) => o === "completed")).toHaveLength(1);
+      expect(outcomes.filter((o) => o === "already_completed")).toHaveLength(4);
+      expect(await outcome(applicantId, infection)).toBe("already_completed");
+
+      const { rows } = await dbPool.query("select completed_by from public.applicant_document_requirement_completions where requirement_id = $1", [infection]);
+      expect(rows).toEqual([{ completed_by: officeUserId }]);
+    });
+
+    test("it creates no document and touches no reminder; a reminder claim for it is refused afterwards", async () => {
+      const { applicantId } = await submittedWithTwoRequests();
+      const infection = await requirementId(applicantId, INFECTION);
+      const before = { documents: await count("applicant_documents", applicantId), reminders: await count("applicant_document_reminders", applicantId) };
+
+      await outcome(applicantId, infection);
+
+      expect(await count("applicant_documents", applicantId)).toBe(before.documents);
+      expect(await count("applicant_document_reminders", applicantId)).toBe(before.reminders);
+      expect(expectRpcSuccess(await claim(applicantId, "standard", [INFECTION])) as unknown[]).toEqual([]);
+    });
+
+    test("another branch, an unknown user and another applicant's requirement are still refused", async () => {
+      const a = await submittedWithTwoRequests();
+      const b = await submittedWithTwoRequests();
+      const infectionA = await requirementId(a.applicantId, INFECTION);
+      expectRpcError(await complete(a.applicantId, infectionA, otherBranchUserId, "Hannover"), "P0002");
+      expectRpcError(await complete(a.applicantId, infectionA, "00000000-0000-0000-0000-000000000001"), "P0002");
+      expectRpcError(await complete(b.applicantId, infectionA), "P0002");
+      expect(await missingTypes(a.applicantId)).toContain(INFECTION);
+    });
+
+    test("only rows of the Aktualisierung list are eligible: not waived, not awaiting review, not an unsubmitted applicant's document", async () => {
+      const { applicantId, school } = await submittedWithTwoRequests();
+      const infection = await requirementId(applicantId, INFECTION);
+
+      // Nicht erforderlich: not on the list, not completable.
+      await dbPool.query("insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id) values ($1, $2)", [infection, applicantId]);
+      expectRpcError(await complete(applicantId, infection), "P0003");
+
+      // Awaiting review (Nachgereicht): not completable.
+      await dbPool.query(
+        `insert into public.applicant_documents (applicant_id, requirement_id, document_type, original_filename, mime_type, file_size, storage_path, status, uploaded_at)
+         values ($1, $2, $3, 'a.png', 'image/png', 10, $4, 'uploaded', now())`,
+        [applicantId, school, SCHOOL, `${applicantId}/${school}/b.png`],
+      );
+      expectRpcError(await complete(applicantId, school), "P0003");
+
+      // Not submitted: nothing is "missing" on the Aktualisierung list yet.
+      const unsubmitted = await createSyntheticApplicant(client);
+      tracker.track(unsubmitted.applicantId);
+      await completeEuApplicantProfile(client, unsubmitted.applicantId, { employmentV2: true });
+      expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: unsubmitted.applicantId }));
+      const unsubmittedInfection = await requirementId(unsubmitted.applicantId, INFECTION);
+      expectRpcError(await complete(unsubmitted.applicantId, unsubmittedInfection), "P0003");
+    });
+
+    test("a document uploaded later (after Erledigt) is reviewed normally, and Erledigt only silences issues older than the close", async () => {
+      const { applicantId } = await submittedWithTwoRequests();
+      const infection = await requirementId(applicantId, INFECTION);
+      await outcome(applicantId, infection);
+      expect(await missingTypes(applicantId)).not.toContain(INFECTION);
+
+      await dbPool.query(
+        `insert into public.applicant_documents (applicant_id, requirement_id, document_type, original_filename, mime_type, file_size, storage_path, status, uploaded_at)
+         values ($1, $2, $3, 'c.png', 'image/png', 10, $4, 'uploaded', now() + interval '1 minute')`,
+        [applicantId, infection, INFECTION, `${applicantId}/${infection}/c.png`],
+      );
+      const doc = (await entry(applicantId))!.documents.find((d) => d.document_type === INFECTION);
+      expect(doc?.state).toBe("submitted");
+    });
   });
 });

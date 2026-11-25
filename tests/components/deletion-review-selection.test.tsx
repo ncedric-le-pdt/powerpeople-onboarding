@@ -7,7 +7,7 @@ import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 
 const { restoreMock } = vi.hoisted(() => ({ restoreMock: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
-vi.mock("@/app/office/(dashboard)/archive/actions", () => ({
+vi.mock("@/app/lohn/(dashboard)/archive/actions", () => ({
   restoreApplicantAction: restoreMock,
   resolveRetentionReviewAction: vi.fn(),
 }));

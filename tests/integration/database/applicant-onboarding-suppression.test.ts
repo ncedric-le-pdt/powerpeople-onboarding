@@ -174,7 +174,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant onboarding suppression",
 
   async function reminderCandidates(category = "standard"): Promise<Set<string>> {
     const rows = expectRpcSuccess(
-      await client.rpc("internal_list_automatic_reminder_candidates", { p_category: category }),
+      await client.rpc("internal_list_automatic_reminder_candidates", { p_category: category, p_effective_from: "2000-01-01T00:00:00Z" }),
     ) as { applicant_id: string }[];
     return new Set(rows.map((r) => r.applicant_id));
   }
@@ -311,11 +311,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant onboarding suppression",
   });
 
   describe("reminders", () => {
-    test("a suppressed applicant is excluded from automatic reminder selection; a normal one stays eligible", async () => {
+    test("a suppressed applicant is excluded from automatic reminder selection; a normal submitted one stays eligible", async () => {
+      // Schedule v2 is anchored on the submission, so only a submitted applicant is ever due; a suppressed one
+      // (Nicht angetreten, necessarily not submitted) must stay out whatever happens.
       const suppressed = await createImportedApplicant({ firstActivityDaysAgo: 3 });
       const normal = await createImportedApplicant({ firstActivityDaysAgo: 3 });
+      await dbPool.query("update public.applicants set status = 'submitted', submitted_at = now() - interval '30 hours' where id = $1", [normal.applicantId]);
       const before = await reminderCandidates();
-      expect(before.has(suppressed.applicantId)).toBe(true);
+      expect(before.has(suppressed.applicantId)).toBe(false);
       expect(before.has(normal.applicantId)).toBe(true);
 
       await suppress(suppressed.applicantId);

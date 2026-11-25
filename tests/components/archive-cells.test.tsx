@@ -7,7 +7,7 @@ import { describeArchiveDateDetails } from "@/lib/office/archive-labels";
 import type { ArchivedApplicantItem } from "@/lib/office/archive-service";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
-vi.mock("@/app/office/(dashboard)/archive/actions", () => ({ restoreApplicantAction: vi.fn() }));
+vi.mock("@/app/lohn/(dashboard)/archive/actions", () => ({ restoreApplicantAction: vi.fn() }));
 
 // Archived 24.11.2026 03:03 with 15 inactivity days credited: review due 09.12.2026 (not archive date + 30 days).
 const ITEM: ArchivedApplicantItem = {

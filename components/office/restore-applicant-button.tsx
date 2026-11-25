@@ -4,17 +4,19 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/office/confirm-dialog";
-import { restoreApplicantAction } from "@/app/office/(dashboard)/archive/actions";
+import { restoreApplicantAction } from "@/app/lohn/(dashboard)/archive/actions";
 
 type RestoreApplicantButtonProps = {
   applicantId: string;
   applicantName: string;
   /** "row" is the compact archive-list action; "detail" the full-size button. */
   variant?: "row" | "detail";
+  /** Where to go after a successful restore (the detail page no longer exists for a restored person); default: refresh in place. */
+  redirectTo?: string;
 };
 
 /** "Wiederherstellen" with confirmation, loading state and double-submit guard. */
-export function RestoreApplicantButton({ applicantId, applicantName, variant = "row" }: RestoreApplicantButtonProps) {
+export function RestoreApplicantButton({ applicantId, applicantName, variant = "row", redirectTo }: RestoreApplicantButtonProps) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -36,7 +38,11 @@ export function RestoreApplicantButton({ applicantId, applicantName, variant = "
       return;
     }
     setOpen(false);
-    router.refresh();
+    if (redirectTo) {
+      router.push(redirectTo);
+    } else {
+      router.refresh();
+    }
   }
 
   return (
