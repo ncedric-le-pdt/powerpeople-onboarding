@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import { RECEIPT_GENERATOR_VERSION, renderSubmissionReceipt } from "@/lib/receipt/render";
 import { SnapshotIntegrityError, parseStoredSnapshot } from "@/lib/receipt/snapshot";
 import { extractPdfPages, extractPdfText } from "../../helpers/pdf-text";
@@ -230,6 +232,70 @@ describe("renderSubmissionReceipt", () => {
     const a = await render({ values: { "personal.first_name": "Anna" } });
     const b = await render({ values: { "personal.first_name": "Berta" } });
     expect(Buffer.from(a.bytes).equals(Buffer.from(b.bytes))).toBe(false);
+  });
+});
+
+describe("PowerPeople branding (receipt-pdf/2)", () => {
+  test("new receipts use generator version receipt-pdf/2", () => {
+    expect(RECEIPT_GENERATOR_VERSION).toBe("receipt-pdf/2");
+  });
+
+  test("the PowerPeople logo is embedded once and drawn on every page", async () => {
+    const { bytes } = await render({ values: FULL_VALUES });
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+    const images = doc.context
+      .enumerateIndirectObjects()
+      .filter(([, object]) => object instanceof PDFRawStream && object.dict.get(PDFName.of("Subtype")) === PDFName.of("Image"));
+    // One logo image plus its soft mask (the PNG has an alpha channel), regardless of page count.
+    expect(images.length).toBeGreaterThanOrEqual(1);
+    expect(images.length).toBeLessThanOrEqual(2);
+    for (const page of doc.getPages()) {
+      const xobjects = page.node.Resources()?.lookup(PDFName.of("XObject"));
+      expect(xobjects).toBeDefined();
+    }
+    expect(doc.getPageCount()).toBeGreaterThan(1);
+  });
+
+  test("the logo asset has enough resolution for print at the drawn size (>= 300 dpi)", () => {
+    const png = readFileSync(path.join(process.cwd(), "lib", "receipt", "assets", "powerpeople-logo.png"));
+    expect(png.subarray(1, 4).toString("ascii")).toBe("PNG");
+    const width = png.readUInt32BE(16);
+    const height = png.readUInt32BE(20);
+    const drawnHeightPt = 34;
+    const dpi = (height / drawnHeightPt) * 72;
+    expect(dpi).toBeGreaterThanOrEqual(300);
+    expect(width / height).toBeCloseTo(480 / 209, 2);
+  });
+
+  test("keeps the evidence identifiers, confidentiality line and page numbers", async () => {
+    const { bytes, stored } = await render({ values: FULL_VALUES });
+    const pages = await extractPdfPages(bytes);
+    const total = pages.length;
+    pages.forEach((text, index) => {
+      expect(squash(text)).toContain(squash(`Seite ${index + 1} von ${total}`));
+      expect(squash(text)).toContain("Vertraulich");
+      expect(squash(text)).toContain(stored.snapshotSha256.slice(0, 12));
+    });
+    const all = squash(pages.join("\n"));
+    expect(all).toContain(stored.snapshotSha256);
+    expect(all).toContain(FIXTURE_SUBMISSION_ID);
+  });
+
+  test("rendering never alters the stored snapshot or its hash", async () => {
+    const stored = toStoredEvidence(buildSnapshotFixture({ values: FULL_VALUES }));
+    const canonicalBefore = stored.snapshotCanonical;
+    await renderSubmissionReceipt(parseStoredSnapshot(stored), {
+      submissionId: stored.submissionId,
+      snapshotSha256: stored.snapshotSha256,
+    });
+    expect(stored.snapshotCanonical).toBe(canonicalBefore);
+    expect(() => parseStoredSnapshot(stored)).not.toThrow();
+  });
+
+  test("very long names wrap instead of clipping", async () => {
+    const longName = "Maximiliana-Alexandra Katharina von und zu Musterhausen-Beispielstein-Langenfeld";
+    const { bytes } = await render({ values: { "personal.last_name": longName } });
+    expect(squash(await extractPdfText(bytes))).toContain(squash(longName));
   });
 });
 

@@ -23,9 +23,27 @@ import type { SubmissionSnapshot } from "./snapshot";
 // the snapshot, no random ids).
 
 /** Bump on ANY change to the layout or wording of the receipt. Recorded with every stored PDF. */
-export const RECEIPT_GENERATOR_VERSION = "receipt-pdf/1";
+// receipt-pdf/1  generic layout (navy accent, no logo). Receipts finalized with it are stored and never
+//                regenerated, so they stay byte-identical.
+// receipt-pdf/2  PowerPeople branding: logo header, pink/charcoal palette, shaded information panels.
+//                Same evidence content and wording as /1.
+export const RECEIPT_GENERATOR_VERSION = "receipt-pdf/2";
 
 const FONT_DIR = path.join(process.cwd(), "lib", "receipt", "fonts");
+// The PowerPeople logo trimmed to its content (public/powerpeople-logo.png without its transparent
+// padding), 480 x 209 px. Drawn 34 pt high: about 440 dpi, comfortably above the 300 dpi print minimum.
+const LOGO_PATH = path.join(process.cwd(), "lib", "receipt", "assets", "powerpeople-logo.png");
+const LOGO_HEIGHT_PT = 34;
+const LOGO_ASPECT = 480 / 209;
+
+let cachedLogo: Promise<Uint8Array> | null = null;
+function loadLogoBytes() {
+  cachedLogo ??= readFile(LOGO_PATH);
+  cachedLogo.catch(() => {
+    cachedLogo = null;
+  });
+  return cachedLogo;
+}
 
 let cachedFonts: Promise<{ regular: Uint8Array; bold: Uint8Array }> | null = null;
 function loadFontBytes() {
@@ -47,6 +65,9 @@ export type RenderMeta = {
   snapshotSha256: string;
 };
 
+/** Light grey information panel behind the key identification and integrity rows. */
+const SHADED = { shaded: true } as const;
+
 function fieldText(snapshot: SubmissionSnapshot, id: string): string | null {
   for (const section of snapshot.sections) {
     const field = section.fields.find((candidate) => candidate.id === id);
@@ -58,7 +79,7 @@ function fieldText(snapshot: SubmissionSnapshot, id: string): string | null {
 }
 
 export async function renderSubmissionReceipt(snapshot: SubmissionSnapshot, meta: RenderMeta): Promise<Uint8Array> {
-  const fontBytes = await loadFontBytes();
+  const [fontBytes, logoBytes] = await Promise.all([loadFontBytes(), loadLogoBytes()]);
 
   const doc = await PDFDocument.create({ updateMetadata: false });
   doc.registerFontkit(fontkit);
@@ -67,7 +88,12 @@ export async function renderSubmissionReceipt(snapshot: SubmissionSnapshot, meta
   const regular = await doc.embedFont(fontBytes.regular, { subset: false, customName: "PPREGA+NotoSans-Regular" });
   const bold = await doc.embedFont(fontBytes.bold, { subset: false, customName: "PPBOLD+NotoSans-Bold" });
 
-  const writer = new PdfWriter(doc, { regular, bold });
+  const logoImage = await doc.embedPng(logoBytes);
+  const writer = new PdfWriter(
+    doc,
+    { regular, bold },
+    { image: logoImage, width: LOGO_HEIGHT_PT * LOGO_ASPECT, height: LOGO_HEIGHT_PT },
+  );
   const legacy = snapshot.capture.evidence_level === "legacy_unconfirmed";
   const submittedAt = new Date(snapshot.submitted_at);
 
@@ -88,16 +114,18 @@ export async function renderSubmissionReceipt(snapshot: SubmissionSnapshot, meta
   const name = [firstName, lastName].filter((part): part is string => part !== null).join(" ");
 
   writer.heading("Vorgang");
-  writer.row("Bewerber:in", name || "–");
-  writer.row("E-Mail-Adresse", fieldText(snapshot, "registration.email") ?? "–");
+  writer.row("Bewerber:in", name || "–", SHADED);
+  writer.row("E-Mail-Adresse", fieldText(snapshot, "registration.email") ?? "–", SHADED);
   writer.row("Eingereicht am", formatBerlinDateTime(snapshot.submitted_at), {
     note: formatUtcDateTime(snapshot.submitted_at),
+    shaded: true,
   });
-  writer.row("Nachweis-ID", meta.submissionId);
-  writer.row("Formularfassung", snapshot.form_version);
+  writer.row("Nachweis-ID", meta.submissionId, SHADED);
+  writer.row("Formularfassung", snapshot.form_version, SHADED);
   writer.row(
     "Nachweisstufe",
     legacy ? "Altbestand (nicht bestätigt)" : "Bestätigt (Formularfassung und Sitzung nachgewiesen)",
+    SHADED,
   );
 
   // ---- Questionnaire sections -----------------------------------------------------------------
@@ -212,9 +240,9 @@ export async function renderSubmissionReceipt(snapshot: SubmissionSnapshot, meta
   writer.row("Erfasste Fragen", `${snapshot.capture.fields_applicable} anwendbar von ${snapshot.capture.fields_total}`);
 
   writer.heading("Integrität");
-  writer.row("Snapshot SHA-256", meta.snapshotSha256);
-  writer.row("Katalog SHA-256", snapshot.catalog_sha256);
-  writer.row("Erzeugt mit", RECEIPT_GENERATOR_VERSION);
+  writer.row("Snapshot SHA-256", meta.snapshotSha256, SHADED);
+  writer.row("Katalog SHA-256", snapshot.catalog_sha256, SHADED);
+  writer.row("Erzeugt mit", RECEIPT_GENERATOR_VERSION, SHADED);
   writer.paragraph(
     "Dieser Nachweis wurde aus dem unveränderlichen Einreichungs-Snapshot erzeugt. Spätere Änderungen an den " +
       "Stammdaten verändern ihn nicht.",
