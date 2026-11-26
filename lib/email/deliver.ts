@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { getResendClient } from "@/lib/email/client";
-import { EMAIL_LANGUAGE, resolveEmailSender } from "@/lib/email/config";
+import { EMAIL_LANGUAGE, resolveEmailSender, type EmailSender } from "@/lib/email/config";
 import { classifyResendError, type ResendErrorClassification } from "@/lib/email/resend-error-diagnostic";
 import type { RenderedEmail } from "@/lib/email/layout";
 
@@ -30,7 +30,8 @@ export type EmailType =
   | "document_rejection"
   | "information_request"
   | "applicant_recovery"
-  | "belehrung_invitation";
+  | "belehrung_invitation"
+  | "lohn_rejection_branch_notification";
 
 /** Bump when a template's wording or structure changes; surfaced as a provider tag and in logs. */
 export const EMAIL_TEMPLATE_VERSION = "2026-11-v2";
@@ -60,6 +61,12 @@ export type DeliverEmailInput = {
   automated: boolean;
   /** Fixed, PII-free operation string used for the error log line. */
   operationName: string;
+  /**
+   * Only for senders that freeze a message and must repeat it unchanged
+   * across attempts: the sender identity and template version stored with
+   * that message. Omitted everywhere else (current configuration applies).
+   */
+  frozen?: { sender: EmailSender; templateVersion: string };
 };
 
 const FORBIDDEN_HEADER_CHARS = /[\r\n\u0000]/;
@@ -84,7 +91,7 @@ export async function deliverEmail(input: DeliverEmailInput): Promise<DeliveryOu
     return rejected("INVALID_INPUT");
   }
 
-  const sender = resolveEmailSender();
+  const sender = input.frozen?.sender ?? resolveEmailSender();
   if (!sender) {
     return rejected("MISSING_SENDER_CONFIG");
   }
@@ -106,6 +113,7 @@ export async function deliverEmail(input: DeliverEmailInput): Promise<DeliveryOu
     return rejected("INVALID_CONTENT");
   }
 
+  const templateVersion = input.frozen?.templateVersion ?? EMAIL_TEMPLATE_VERSION;
   const headers: Record<string, string> = { "Content-Language": EMAIL_LANGUAGE };
   if (input.automated) {
     headers["Auto-Submitted"] = "auto-generated";
@@ -124,7 +132,7 @@ export async function deliverEmail(input: DeliverEmailInput): Promise<DeliveryOu
         // Tag values are restricted to ASCII letters, digits, "_" and "-".
         tags: [
           { name: "email_type", value: input.type },
-          { name: "template_version", value: EMAIL_TEMPLATE_VERSION },
+          { name: "template_version", value: templateVersion },
         ],
       },
       input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined,
@@ -149,7 +157,7 @@ export async function deliverEmail(input: DeliverEmailInput): Promise<DeliveryOu
     // Provider acceptance only. Delivery, bounce and spam placement are not known here.
     console.info("Email accepted by provider", {
       emailType: input.type,
-      templateVersion: EMAIL_TEMPLATE_VERSION,
+      templateVersion,
       providerMessageId: data?.id ?? null,
       correlationId,
     });

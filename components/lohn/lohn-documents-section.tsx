@@ -33,6 +33,7 @@ const OFFICE_STATUS_LABELS: Record<LohnReviewDocument["status"], string> = {
   superseded: "Ersetzt",
 };
 
+const BRANCH_NOTICE_MESSAGE = "Der Ablehnungsgrund wird auch an die zuständige Niederlassung weitergeleitet.";
 const NOTIFICATION_SENT_MESSAGE = "E-Mail mit Nachreichungs-Link an die Bewerber:in gesendet.";
 const NOTIFICATION_FAILED_MESSAGE =
   "Die Nachreichung ist freigeschaltet, aber die E-Mail an die Bewerber:in konnte nicht gesendet werden.";
@@ -263,6 +264,7 @@ function DocumentCard({ applicantId, document }: { applicantId: string; document
         onSubmit={handleReject}
         isSubmitting={isRejecting}
         error={rejectError}
+        recipientNotice={BRANCH_NOTICE_MESSAGE}
       />
     </li>
   );

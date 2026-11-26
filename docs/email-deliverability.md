@@ -33,6 +33,7 @@ Provider: **Resend** (HTTP API, `resend` SDK 6.18). Every email passes through o
 | `information_request` | Office "Informationen anfordern" | applicant | `send-information-request-email` | Rückfrage zu Ihrer Bewerbung bei Power People | per delivery id | no |
 | `applicant_recovery` | applicant requests a magic link | applicant | `send-applicant-recovery-email` | Neuer Zugangslink zu Ihrer Bewerbung bei Power People | none | no |
 | `belehrung_invitation` (initial/resend/reminder) | Office / Belehrungen jobs | applicant | `send-belehrung-invitation-email` | Ihre erforderlichen Belehrungen bei Power People / Neuer Link zu Ihren Belehrungen bei Power People / Erinnerung an Ihre ausstehenden Belehrungen | per send id | only `reminder` |
+| `lohn_rejection_branch_notification` | Lohn rejects a document ([NOTIF-01](lohn-rejection-notification.md)) | Niederlassung (internal) | `rejection-branch-notification-service` | Dokument abgelehnt – [Name] | per notification | yes |
 
 Old subjects: "Willkommen bei PowerPeople – Onboarding starten", "Erinnerung: Bitte starten/schließen Sie Ihr PowerPeople-Onboarding ab", "Erinnerung zu Ihrem Bewerberbogen", "Letzte Erinnerung: Infektionsschutzbelehrung", "Nachreichung fehlender Unterlagen", "Bitte Dokument ersetzen: <Dokumentname>", "Rückfrage zu Ihrer Bewerbung", "PowerPeople-Onboarding fortsetzen", "Ihre Belehrungen bei PowerPeople" (+ "– neuer Link"), "Erinnerung: Bitte erledigen Sie Ihre Belehrungen bei PowerPeople". The rejection subject no longer carries the document name (subjects show on lock screens).
 

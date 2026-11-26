@@ -1,6 +1,8 @@
 "use server";
 
+import { after } from "next/server";
 import { verifyLohnSession } from "@/lib/lohn/session";
+import { deliverLohnRejectionNotification } from "@/lib/lohn/rejection-branch-notification-service";
 import {
   checkLohnDocument,
   completeLohnReview,
@@ -61,7 +63,13 @@ export async function rejectDocumentAction(
   if (!session.valid) {
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
-  return rejectLohnDocument(session.userId, applicantId, documentId, rejectionReason);
+  const result = await rejectLohnDocument(session.userId, applicantId, documentId, rejectionReason);
+  if (result.success) {
+    // Niederlassung notification: runs after the response, for a committed
+    // rejection only. The database already holds the row to send.
+    after(() => deliverLohnRejectionNotification(documentId));
+  }
+  return result;
 }
 
 export async function retryRejectionNotificationAction(

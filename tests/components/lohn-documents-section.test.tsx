@@ -256,4 +256,14 @@ describe("LohnDocumentsSection", () => {
     await screen.findByText(/Von Lohn geprüft/);
     expect(screen.queryByText("Noch zu prüfen")).not.toBeInTheDocument();
   });
+
+  test("the rejection dialog says the reason also goes to the Niederlassung, tied to the reason field", async () => {
+    render(<LohnDocumentsSection applicantId="a1" documents={[BASE]} progress={PROGRESS} />);
+    await userEvent.click(screen.getByRole("button", { name: "Ablehnen" }));
+    const field = screen.getByLabelText(/Ablehnungsgrund/);
+    expect(field).toHaveAccessibleDescription(
+      "Der Ablehnungsgrund wird auch an die zuständige Niederlassung weitergeleitet.",
+    );
+  });
+
 });
