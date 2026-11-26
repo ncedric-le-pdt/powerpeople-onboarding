@@ -203,7 +203,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("every branch: workflow and isolati
         ];
         for (const [fn, args] of attempts) {
           const result = await client.rpc(fn, { ...args, ...actor });
-          expect(result.error?.code, `${fn} ${branch} -> ${other}: ${JSON.stringify(result.data)}`).toBe("P0002");
+          // "Not found", or "not allowed" where an action is reserved for a role an Office user does not have.
+          expect(["P0002", "42501"], `${fn} ${branch} -> ${other}: ${JSON.stringify(result.data)}`).toContain(
+            result.error?.code,
+          );
         }
       }
     });
