@@ -56,4 +56,16 @@ Another branch's applicant on the ZIP export route is refused with HTTP 500 rath
 ## 6. Open items
 
 - No second factor for Administrators (deferred by decision).
-- Production grants are unverified (`production-commands.md`, part A).
+- Production grants are unverified (`production-commands.md`, part A1).
+
+## 7. Production network exposure (part A2, run and reported by the owner, 2026-11-26)
+
+| Component | Listens on |
+|---|---|
+| Supabase gateway | `127.0.0.1:8000` |
+| PostgreSQL | `127.0.0.1:5432`, `[::1]:5432` |
+| Pooler | `127.0.0.1:6543`, `127.0.0.1:5433` |
+| PostgREST | Docker network only; anon role `anon`, schemas `public, graphql_public` |
+| Next.js | `127.0.0.1:3000` |
+
+The active virtual host forwards `/` to the application and `/storage/v1/` to the gateway; no REST proxy or public database listener was identified. This supports that nothing outside the server, Vercel included, can reach the database or its API through the inspected configuration. Gateway port 8443 was not named in the report. This says nothing about grants: a wrong grant remains usable by anything that can reach the loopback gateway or the Docker network.

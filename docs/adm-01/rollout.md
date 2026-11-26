@@ -36,7 +36,7 @@ Between B and E nobody can resolve a document requirement. Keep that window shor
 Production is the self-hosted Ubuntu server (Docker Supabase, nginx, systemd). Vercel is used for preview builds and checks only; it does not host the production application and a merge does not update the server. The Vercel integration also records a "Production" deployment for `main`; it is not the production system.
 
 - Treat Vercel deployments as untrusted: no functional tests, no applicant data.
-- The only question for a release is whether Vercel can reach the production database. Part A2 of `production-commands.md` answers it: the database is isolated if nginx forwards nothing but `/storage/v1/` to the Supabase gateway and the gateway and database ports (8000, 8443, 5432, 6543) listen on loopback only. Otherwise stop and review. File storage is public by design and requires a key or a signed URL.
+- The only question for a release is whether Vercel can reach the production database. Part A2 of `production-commands.md` answers it: the database is isolated if nginx forwards nothing but `/storage/v1/` to the Supabase gateway and the gateway and database ports (8000, 8443, 5432, 6543) listen on loopback only. Otherwise stop and review. File storage is public by design and requires a key or a signed URL. Result of 2026-11-26: `security-notes.md`, section 7.
 - The build is `next build`: the repository has no install or build hooks, no `vercel.json`, no scheduled jobs and no migration step.
 - Vercel configuration is not changed by this release.
 
