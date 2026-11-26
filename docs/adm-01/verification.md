@@ -66,6 +66,10 @@ TypeScript pass; lint 0 errors, 1 older warning; unit 4383 passed; component 152
 
 The one component failure in the earlier local run did not recur here or in CI. Its test name was not captured, so it stays unexplained.
 
+## Behaviour under production's default privileges (isolated database, 2026-11-26)
+
+With legacy default privileges and the browser grants reported by Part A1 recreated on a database at `b32a5f5`, applying the LCM-01 file changed no browser privilege, and M1 then added none; it removed both browser roles' table privileges on `office_users` (authenticated keeps the four columns). Fixing the existing grants is SEC-01, not part of M1.
+
 ## Administrator provisioning rehearsal (isolated local stack, 2026-11-26)
 
 `scripts/adm-01/provision-admin.sh`, driven through a terminal against a freshly reset database:

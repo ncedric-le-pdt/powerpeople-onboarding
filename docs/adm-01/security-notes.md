@@ -68,4 +68,4 @@ Another branch's applicant on the ZIP export route is refused with HTTP 500 rath
 | PostgREST | Docker network only; anon role `anon`, schemas `public, graphql_public` |
 | Next.js | `127.0.0.1:3000` |
 
-The active virtual host forwards `/` to the application and `/storage/v1/` to the gateway; no REST proxy or public database listener was identified. This supports that nothing outside the server, Vercel included, can reach the database or its API through the inspected configuration. Gateway port 8443 was not named in the report. This says nothing about grants: a wrong grant remains usable by anything that can reach the loopback gateway or the Docker network.
+The active virtual host forwards `/` to the application and `/storage/v1/` to the gateway; no REST proxy or public database listener was identified. This supports that nothing outside the server, Vercel included, can reach the database or its API through the inspected configuration. No listener on 8443 was returned (the same command covered it). This says nothing about grants: a wrong grant remains usable by anything that can reach the loopback gateway or the Docker network.

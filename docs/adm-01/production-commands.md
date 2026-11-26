@@ -125,7 +125,7 @@ cd /home/cedric/powerpeople-onboarding && git rev-parse HEAD && git --no-optiona
 | migration files | `151` |
 | aggregate SHA-256 | `a9aee032f649ce404b75a04ff067ef3cd1941fe1bd3d8f13d145182745a7cd39` |
 
-If the LCM-01 correction was released first, the commit, count and checksum are those of that release; with the file reviewed on 2026-11-26 (SHA-256 `e1ed3614fd136efb...`) the count is `152` and the checksum `0888e8876861535f305d0a469d0a0bfc7610125d26193f384aa891256a05766a`.
+The LCM-01 correction may be applied from its file without moving the checkout; then B1 is unchanged and only B2 shows it. If its release did move the checkout, commit, count and checksum are those of that release: with only the file reviewed on 2026-11-26 added (SHA-256 `e1ed3614fd136efb...`) the count is `152` and the checksum `0888e8876861535f305d0a469d0a0bfc7610125d26193f384aa891256a05766a`.
 
 ### B2. Database (read-only)
 
