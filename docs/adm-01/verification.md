@@ -92,3 +92,7 @@ With legacy default privileges and the browser grants reported by Part A1 recrea
 Neither the password nor the application key appeared in the script output. Not rehearsed: the stop for a missing migration, and the server's own `.env.local`.
 
 The rehearsal replaced the earlier hand-typed instructions, which named a `SUPABASE_URL` variable the application's environment file does not use, and whose `\prompt` would have consumed the next pasted line.
+
+## Final Part B and Part C commands (isolated database, 2026-11-26)
+
+Run as documented on `b32a5f5` plus the LCM-01 file, with the reported legacy grants, a stand-in `rls_auto_enable()` and no ledger table: B2 `PREFLIGHT OK`, also after SEC-01 A; M1 applied by the Part C command; the after-check `PREFLIGHT OK`. B2 reports `PREFLIGHT FAILED` after M1 and without the LCM-01 file. CI on `8c7007b` (main merged): all checks passed.

@@ -110,9 +110,9 @@ sudo ss -ltnp | grep -E ':(8000|8443|5432|6543|3000)\b'
 
 ## B. ADM-01 release preflight
 
-Production has no migration ledger (`supabase_migrations.schema_migrations`); migrations are applied by hand. Nothing here reads or creates one. The state is established from the files on the server and from the database catalog. Run Part B immediately before the migration.
+For production as reported on 2026-11-26: checkout `b32a5f5`; `20261130000000_reminder2_archive_hold.sql` (LCM-01, PR #188) applied by hand at 21:25:37 UTC; production-only function `rls_auto_enable()`; **no migration ledger**. Nothing here reads or creates one, and Part B changes nothing. Run it immediately before the migration, before the merged code is pulled. SEC-01 A changes privileges only, so these expectations hold whether or not it has been applied.
 
-### B1. Checkout and migration files, before the merged code is pulled
+### B1. Checkout and migration files
 
 ```bash
 cd /home/cedric/powerpeople-onboarding && git rev-parse HEAD && git --no-optional-locks status --porcelain | head -n 20 && ls supabase/migrations/*.sql | wc -l && (export LC_ALL=C; cat supabase/migrations/*.sql | sha256sum)
@@ -122,10 +122,8 @@ cd /home/cedric/powerpeople-onboarding && git rev-parse HEAD && git --no-optiona
 |---|---|
 | commit | `b32a5f591fe94b489353af73ffe27e549b2f263b` |
 | local changes | none |
-| migration files | `151` |
+| migration files | `151` (the LCM-01 file was applied without moving the checkout) |
 | aggregate SHA-256 | `a9aee032f649ce404b75a04ff067ef3cd1941fe1bd3d8f13d145182745a7cd39` |
-
-The LCM-01 correction may be applied from its file without moving the checkout; then B1 is unchanged and only B2 shows it. If its release did move the checkout, commit, count and checksum are those of that release: with only the file reviewed on 2026-11-26 added (SHA-256 `e1ed3614fd136efb...`) the count is `152` and the checksum `0888e8876861535f305d0a469d0a0bfc7610125d26193f384aa891256a05766a`.
 
 ### B2. Database (read-only)
 
@@ -133,29 +131,32 @@ The LCM-01 correction may be applied from its file without moving the checkout; 
 docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=60000' supabase-db psql -U postgres -d postgres -X -P pager=off -v ON_ERROR_STOP=1 <<'ADM01_PREFLIGHT'
 begin transaction isolation level repeatable read read only;
 set local search_path = public, extensions;
-\echo '== P1. database state, derived from the catalog (no migration ledger is used)'
-select to_regclass('supabase_migrations.schema_migrations') is not null as ledger_table_present_informational;
-select to_regprocedure('public.lohn_get_archive_overview(uuid,text,text)') is not null as m20261126090000,
-       exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'applicant_zvoove_document_exports' and column_name = 'failure_detail') as m20261126100000,
-       coalesce(md5(pg_get_functiondef(to_regprocedure('public.lohn_get_archived_applicant_detail(uuid,uuid)'))) = '87ca9b0f8d71a430b8454ed078d2e619', false) as m20261127090000,
-       coalesce(md5(pg_get_functiondef(to_regprocedure('public.office_complete_document_requirement(uuid,uuid,uuid,public.branch_enum)'))) = 'dd939795cc6e6097a3f752275d7f5f92', false) as m20261128090000,
-       to_regclass('public.automatic_reminder_schedule') is not null as m20261128100000,
-       to_regprocedure('public.lohn_archive_applicant(uuid,uuid,text)') is not null as m20261128110000,
-       to_regprocedure('public.internal_applicant_exported_to_lohn(uuid)') is not null as m20261128120000,
-       exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'internal_applicant_reminder2_hold_until') as lcm01_20261130000000,
-       exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname in ('internal_office_actor_is_admin', 'internal_office_actor_in_branch', 'guard_office_admin_rows'))
-         or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'office_users' and column_name in ('role', 'deactivated_at')) as adm01_any_object;
+\echo '== P2. staff tables today'
+select table_name, grantee, string_agg(privilege_type, ', ' order by privilege_type) as table_level
+from information_schema.role_table_grants
+where table_schema = 'public' and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC')
+  and table_name in ('office_users', 'lohn_users', 'applicant_document_requirement_completions', 'applicant_document_requirement_waivers', 'applicant_change_events')
+group by 1, 2 order by 1, 2;
+select grantee, privilege_type, string_agg(column_name, ', ' order by column_name) as columns
+from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'office_users' and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC')
+group by 1, 2 order by 1, 2;
+select tablename, policyname, qual from pg_policies where schemaname = 'public' and tablename in ('office_users', 'lohn_users') order by 1, 2;
+select table_name, column_name from information_schema.columns where table_schema = 'public'
+  and table_name in ('office_users', 'applicant_document_requirement_completions', 'applicant_document_requirement_waivers') order by 1, ordinal_position;
+select conrelid::regclass as table_name, conname, pg_get_constraintdef(oid) from pg_constraint
+where conrelid in ('public.office_users'::regclass, 'public.applicant_change_events'::regclass) and contype = 'c' order by 1, 2;
+\echo '== P3. account counts (no identities)'
+select 'office' as portal, branch, count(*) from public.office_users group by branch
+union all select 'lohn', branch, count(*) from public.lohn_users group by branch order by 1, 2;
 
+\echo '== P1. production state before M1 (every row ok, last row PREFLIGHT OK)'
 with f as (
-  select p.proname, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as sig, md5(pg_get_functiondef(p.oid)) as def
+  select p.proname, p.oid, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as sig, md5(pg_get_functiondef(p.oid)) as def
   from pg_proc p
   where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'
-    and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e'))
-select count(*) as functions, count(*) filter (where proname <> 'rls_auto_enable') as functions_without_rls_auto_enable,
-       md5(string_agg(sig || '=' || def, ',' order by sig collate "C") filter (where proname <> 'rls_auto_enable')) as function_fingerprint
-from f;
-
-with s(part, item) as (
+    and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')),
+s(part, item) as (
   select 'columns', c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':' || coalesce(pg_get_expr(d.adbin, d.adrelid), '')
   from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
   left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
@@ -175,33 +176,8 @@ with s(part, item) as (
   select 'row_security', relname || ':' || relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')
   union all
   select 'enums', t.typname || ':' || string_agg(e.enumlabel, ',' order by e.enumsortorder)
-  from pg_type t join pg_enum e on e.enumtypid = t.oid where t.typnamespace = 'public'::regnamespace group by t.typname)
-select part, count(*) as items, md5(string_agg(item, E'\n' order by item collate "C")) as fingerprint from s group by part order by part;
-
-\echo '== P2. staff tables today'
-select table_name, grantee, string_agg(privilege_type, ', ' order by privilege_type) as table_level
-from information_schema.role_table_grants
-where table_schema = 'public' and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC')
-  and table_name in ('office_users', 'lohn_users', 'applicant_document_requirement_completions', 'applicant_document_requirement_waivers', 'applicant_change_events')
-group by 1, 2 order by 1, 2;
-select grantee, privilege_type, string_agg(column_name, ', ' order by column_name) as columns
-from information_schema.column_privileges
-where table_schema = 'public' and table_name = 'office_users' and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC')
-group by 1, 2 order by 1, 2;
-select tablename, policyname, qual from pg_policies where schemaname = 'public' and tablename in ('office_users', 'lohn_users') order by 1, 2;
-select table_name, column_name from information_schema.columns where table_schema = 'public'
-  and table_name in ('office_users', 'applicant_document_requirement_completions', 'applicant_document_requirement_waivers') order by 1, ordinal_position;
-select conrelid::regclass as table_name, conname, pg_get_constraintdef(oid) from pg_constraint
-where conrelid in ('public.office_users'::regclass, 'public.applicant_change_events'::regclass) and contype = 'c' order by 1, 2;
-select rolname as member_of_write_all from pg_roles r where pg_has_role(r.oid, 'pg_write_all_data', 'member') and not rolsuper and rolname <> 'pg_write_all_data';
-
-\echo '== P3. account counts (no identities)'
-select 'office' as portal, branch, count(*) from public.office_users group by branch
-union all select 'lohn', branch, count(*) from public.lohn_users group by branch order by 1, 2;
-select count(*) as accounts_in_both_portals from public.office_users o join public.lohn_users l on l.id = o.id;
-
-\echo '== P4. functions M1 redefines: every row must say match'
-with expected(name, md5) as (values
+  from pg_type t join pg_enum e on e.enumtypid = t.oid where t.typnamespace = 'public'::regnamespace group by t.typname),
+expected_m1(name, md5) as (values
     ('authorize_historical_receipt_generation', 'ac971b04e2696d1cb83b6c85288fa2ff'), ('internal_belehrung_assert_office_scope', '2c09306fd09c4445a3f630afa5bcbc20'),
     ('internal_information_request_assert_scope', '0da0799a82c18e89fef07ac84a765aae'), ('internal_office_last_activity', 'f2a3a70f41e8e5bb3fc9101da4d80054'),
     ('internal_staff_authorize', '8cbe9a6c81ace1f097f133fdf80cdf0f'), ('office_archive_applicant', '47d3780521d624c16e75162c2e5985d4'),
@@ -218,44 +194,60 @@ with expected(name, md5) as (values
     ('staff_get_applicant_edit_state', 'a160dd02353e6f9c1bc17f231e515fac'), ('staff_get_applicant_section', '5173176ac2cedebe652962428b2a087e'),
     ('staff_list_applicant_changes', '24feea0d661a86d64b8b4007b280f10b'), ('staff_update_applicant_profile', '3b0b61250af5b309cae8690869fe9cc2'),
     ('trg_office_activity_staff_corrections', '40cc06b7649961ebd2d28de487373aa5'), ('zvoove_export_acquire_claim', '04d4bc507d9837f101183debe2006ee2'),
-    ('zvoove_resolve_document_export_by_evidence', 'acf68a6730be751f7af4d79d422000cb'), ('zvoove_resolve_receipt_export_by_evidence', '8fafdf15b992d3eac58b832543c2717f'))
-select e.name, count(p.oid) as signatures,
-       case when count(p.oid) = 1 and bool_and(md5(p.prosrc) = e.md5) then 'match' else 'DIFFERENT' end as definition
-from expected e left join pg_proc p on p.proname = e.name and p.pronamespace = 'public'::regnamespace
-group by e.name order by 3, 1;
+    ('zvoove_resolve_document_export_by_evidence', 'acf68a6730be751f7af4d79d422000cb'), ('zvoove_resolve_receipt_export_by_evidence', '8fafdf15b992d3eac58b832543c2717f')),
+checks(name, expected, actual) as (
+  select 'migration 20261126090000', 'true', (to_regprocedure('public.lohn_get_archive_overview(uuid,text,text)') is not null)::text
+  union all
+  select 'migration 20261126100000', 'true', (exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'applicant_zvoove_document_exports' and column_name = 'failure_detail'))::text
+  union all
+  select 'migration 20261127090000', 'true', (coalesce(md5(pg_get_functiondef(to_regprocedure('public.lohn_get_archived_applicant_detail(uuid,uuid)'))) = '87ca9b0f8d71a430b8454ed078d2e619', false))::text
+  union all
+  select 'migration 20261128090000', 'true', (coalesce(md5(pg_get_functiondef(to_regprocedure('public.office_complete_document_requirement(uuid,uuid,uuid,public.branch_enum)'))) = 'dd939795cc6e6097a3f752275d7f5f92', false))::text
+  union all
+  select 'migration 20261128100000', 'true', (to_regclass('public.automatic_reminder_schedule') is not null)::text
+  union all
+  select 'migration 20261128110000', 'true', (to_regprocedure('public.lohn_archive_applicant(uuid,uuid,text)') is not null)::text
+  union all
+  select 'migration 20261128120000', 'true', (to_regprocedure('public.internal_applicant_exported_to_lohn(uuid)') is not null)::text
+  union all
+  select 'migration 20261130000000 (LCM-01, applied)', 'true', (to_regprocedure('public.internal_applicant_reminder2_hold_until(uuid)') is not null or exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'internal_applicant_reminder2_hold_until'))::text
+  union all
+  select 'ADM-01 objects present', 'false', (exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname in ('internal_office_actor_is_admin', 'internal_office_actor_in_branch', 'guard_office_admin_rows'))
+    or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'office_users' and column_name in ('role', 'deactivated_at')))::text
+  union all
+  select 'public functions', '359', count(*)::text from f
+  union all
+  select 'rls_auto_enable() present (production only, stays)', '1', count(*) filter (where proname = 'rls_auto_enable')::text from f
+  union all
+  select 'function definitions without it', '358 61c3a56b8d7580d091f5a15566c52a8b',
+         count(*) filter (where proname <> 'rls_auto_enable') || ' ' || md5(string_agg(sig || '=' || def, ',' order by sig collate "C") filter (where proname <> 'rls_auto_enable')) from f
+  union all
+  select 'structure: ' || e.part, e.value, count(s.item) || ' ' || md5(string_agg(s.item, E'\n' order by s.item collate "C"))
+  from (values ('columns', '805 b1cf3ceea21cecf1fcd6f8132b56f397'),
+    ('constraints', '539 2e139eb24626f1f163c5fbcd9cd58d8c'),
+    ('enums', '12 ae868e6410fc7075668a562b8e6d2f51'),
+    ('indexes', '219 8ac6bd59ba603cedff266db01c4b241c'),
+    ('policies', '2 70aac725a479cecc8633616e140b4d94'),
+    ('row_security', '79 e7030ab409bb02bb62f3a00fb8223661'),
+    ('triggers', '65 9faa41e1f74cb272d076a4b1a4e40676')) e(part, value) left join s on s.part = e.part group by e.part, e.value
+  union all
+  select 'functions M1 redefines that differ', 'none', coalesce(string_agg(x.name, ', ' order by x.name), 'none')
+  from (select e.name from expected_m1 e left join pg_proc p on p.proname = e.name and p.pronamespace = 'public'::regnamespace
+        group by e.name having not (count(p.oid) = 1 and bool_and(md5(p.prosrc) = e.md5)) or count(p.oid) = 0) x
+  union all
+  select 'accounts in both portals', '0', count(*)::text from public.office_users o join public.lohn_users l on l.id = o.id
+  union all
+  select 'extra members of pg_write_all_data', 'none', coalesce(string_agg(r.rolname, ', '), 'none') from pg_roles r
+  where pg_has_role(r.oid, 'pg_write_all_data', 'member') and not r.rolsuper and r.rolname <> 'pg_write_all_data')
+select name as "check", expected, actual, case when actual is not distinct from expected then 'ok' else 'STOP' end as result from checks
+union all
+select 'VERDICT', '0 stops', count(*) filter (where actual is distinct from expected) || ' stops',
+       case when count(*) filter (where actual is distinct from expected) = 0 then 'PREFLIGHT OK' else 'PREFLIGHT FAILED' end from checks;
 rollback;
 ADM01_PREFLIGHT
 ```
 
-**Current production state:** the owner reported (relayed by LCM-01) that `20261130000000_reminder2_archive_hold.sql` was applied and verified on 2026-11-26 at 21:25:37 UTC, with the checkout still at `b32a5f5` (151 files). So B1 shows the `b32a5f5` values and B2 is compared with the **LCM-01 column**; with `rls_auto_enable()` the total `functions` is expected to be `359` (not yet measured after that apply). Do not apply the LCM-01 file again, and do not use a tool that applies all pending migrations: M1 now runs after it although its number is lower.
-
-**P1 expected before M1** (computed on a clean database built from the repository files):
-
-| Value | `b32a5f5` | with the LCM-01 correction |
-|---|---|---|
-| `m20261126090000` to `m20261128120000` | all `t` | all `t` |
-| `lcm01_20261130000000` | `f` | `t` |
-| `adm01_any_object` | `f` | `f` |
-| `functions_without_rls_auto_enable` | `357` | `358` |
-| `function_fingerprint` | `8008f36dbf984c9977237352b6301e87` | `61c3a56b8d7580d091f5a15566c52a8b` |
-
-| Part | Items | Fingerprint (same in both columns) |
-|---|---|---|
-| columns | 805 | `b1cf3ceea21cecf1fcd6f8132b56f397` |
-| constraints | 539 | `2e139eb24626f1f163c5fbcd9cd58d8c` |
-| enums | 12 | `ae868e6410fc7075668a562b8e6d2f51` |
-| indexes | 219 | `8ac6bd59ba603cedff266db01c4b241c` |
-| policies | 2 | `70aac725a479cecc8633616e140b4d94` |
-| row_security | 79 | `e7030ab409bb02bb62f3a00fb8223661` |
-| triggers | 65 | `9faa41e1f74cb272d076a4b1a4e40676` |
-
-`ledger_table_present_informational` is expected to be `f` in production and decides nothing.
-
-Reading it:
-
-- In production `functions` is expected to be one higher than `functions_without_rls_auto_enable` (`358` and `357` at `b32a5f5`): the production-only function `rls_auto_enable()`. The owner's read-only baseline check of 2026-11-26 (relayed by LCM-01) found no other difference; its definition md5 was `6998ea6b4c2480f5d2e34b5dcf3f8d36`. M1 does not touch it. The fingerprint leaves only that name out, so any other difference still shows.
-- The markers show that selected objects exist; the fingerprints compare all public functions and table structure. Neither compares grants (Part A), data, storage or other schemas.
-- Stop and review if: any marker, count or fingerprint differs; an account is in both portals; `member_of_write_all` lists a role; P4 shows `DIFFERENT`.
+P2 and P3 describe today's staff table privileges and account counts. **P1 decides: the last row must read `PREFLIGHT OK`.** Any `STOP` row, or an error, means do not continue. The checks cover migration markers, all public function definitions, table structure, the 34 functions M1 redefines and two account rules. They do not cover other grants, data, storage or other schemas. Expected values were computed on a database built from the repository files at `b32a5f5` plus the LCM-01 file.
 
 ### B3. Auth settings (prints only these)
 
@@ -267,32 +259,83 @@ A setting that is not printed is not set, and its default applies.
 
 ## C. Applying M1 (only after merge and explicit approval)
 
-After the server backup and after the merged code is in the checkout. Expected file checksum, then expected count `152` and aggregate `77be92b79e95231b3d95ae4fb3e5b57eac7cea09fb3bca4cc58b54213eae2b4a` (with the LCM-01 correction: `153` and `e7c5f421aacf539c57468d803b7a211c9096ad9ed3c4e84243f62b9ceeae0e70`). A merge that brings further commits changes these values.
+After the server backup and after the merged code is in the checkout:
 
 ```bash
 cd /home/cedric/powerpeople-onboarding && sha256sum supabase/migrations/20261129090000_office_admin_role.sql && ls supabase/migrations/*.sql | wc -l && (export LC_ALL=C; cat supabase/migrations/*.sql | sha256sum)
 ```
 
-`0a2989cded2e9bb35ea7c4adcaba0ca9ec706d61471f7b68eb5656c89cc10620  supabase/migrations/20261129090000_office_admin_role.sql`
+| Expected | Value |
+|---|---|
+| M1 file | `0a2989cded2e9bb35ea7c4adcaba0ca9ec706d61471f7b68eb5656c89cc10620` |
+| files and aggregate, without SEC-01 A in `main` | `153`, `e7c5f421aacf539c57468d803b7a211c9096ad9ed3c4e84243f62b9ceeae0e70` |
+| files and aggregate, with SEC-01 A in `main` | `154`, `50769adc3e3b450c0d0fd7ce671160c3b2d7724f2f7feebec2866a6242649522` |
 
-Apply only this file, once, in one transaction, and only if B2 showed `adm01_any_object = f`:
+A merge that brings further commits changes the counts and aggregates. Apply **only this file**, once, in one transaction, and only after `PREFLIGHT OK`. Never re-apply the LCM-01 file and never use a tool that applies all pending migrations (M1 runs after LCM-01 although its number is lower). SEC-01 A is applied separately (`docs/sec-01a/rollout.md`).
 
 ```bash
 docker exec -i supabase-db psql -U postgres -d postgres -X -1 -v ON_ERROR_STOP=1 < /home/cedric/powerpeople-onboarding/supabase/migrations/20261129090000_office_admin_role.sql
 ```
 
-An error means nothing was applied. Running it a second time fails on its first changed column and leaves the database unchanged. Then run B2 again:
+An error means nothing was applied. A second run fails on the first changed column and leaves the database unchanged. Then check the result; the last row must read `PREFLIGHT OK`:
 
-| Value after M1 | without LCM-01 | with LCM-01 |
-|---|---|---|
-| `adm01_any_object` | `t` | `t` |
-| `m20261128090000` | `f` (M1 redefines that function) | `f` |
-| `functions_without_rls_auto_enable` | `360` | `361` |
-| `functions` in production | `361` | `362` |
-| `function_fingerprint` | `1181c411614d6312e24467444bd76c18` | `32d57c1e112bc1b354120c05e02e4cf0` |
-| columns | 813, `531cf50c946aa828b451199c4b65caa2` | same |
-| constraints | 543, `1a52747dd2fabcb14b50bcfbccd8cec8` | same |
-| policies | 2, `aec90dc4ca02f0b0b9bcdec57b7d49bd` | same |
-| triggers | 66, `5a033202d8ba8b0b952c38d1bc17729f` | same |
-
-Enums, indexes and row security are unchanged. After M1, P4 shows `DIFFERENT` for the redefined functions, as expected.
+```bash
+docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=60000' supabase-db psql -U postgres -d postgres -X -P pager=off -v ON_ERROR_STOP=1 <<'ADM01_AFTER'
+begin transaction isolation level repeatable read read only;
+set local search_path = public, extensions;
+with f as (
+  select p.proname, p.oid, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as sig, md5(pg_get_functiondef(p.oid)) as def
+  from pg_proc p
+  where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'
+    and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')),
+s(part, item) as (
+  select 'columns', c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':' || coalesce(pg_get_expr(d.adbin, d.adrelid), '')
+  from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+  left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
+  where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm')
+  union all
+  select 'constraints', c.relname || '.' || k.conname || ':' || pg_get_constraintdef(k.oid)
+  from pg_constraint k join pg_class c on c.oid = k.conrelid where c.relnamespace = 'public'::regnamespace
+  union all
+  select 'indexes', tablename || '.' || indexname || ':' || indexdef from pg_indexes where schemaname = 'public'
+  union all
+  select 'triggers', c.relname || '.' || t.tgname || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid)
+  from pg_trigger t join pg_class c on c.oid = t.tgrelid where c.relnamespace = 'public'::regnamespace and not t.tgisinternal
+  union all
+  select 'policies', tablename || '.' || policyname || ':' || cmd || ':' || roles::text || ':' || coalesce(qual, '') || ':' || coalesce(with_check, '')
+  from pg_policies where schemaname = 'public'
+  union all
+  select 'row_security', relname || ':' || relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')
+  union all
+  select 'enums', t.typname || ':' || string_agg(e.enumlabel, ',' order by e.enumsortorder)
+  from pg_type t join pg_enum e on e.enumtypid = t.oid where t.typnamespace = 'public'::regnamespace group by t.typname),
+checks(name, expected, actual) as (
+  select 'ADM-01 objects present', 'true', (exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname in ('internal_office_actor_is_admin', 'internal_office_actor_in_branch', 'guard_office_admin_rows'))
+    or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'office_users' and column_name in ('role', 'deactivated_at')))::text
+  union all
+  select 'LCM-01 hold still present', 'true', exists (select 1 from f where proname = 'internal_applicant_reminder2_hold_until')::text
+  union all
+  select 'public functions', '362', count(*)::text from f
+  union all
+  select 'function definitions without rls_auto_enable', '361 32d57c1e112bc1b354120c05e02e4cf0',
+         count(*) filter (where proname <> 'rls_auto_enable') || ' ' || md5(string_agg(sig || '=' || def, ',' order by sig collate "C") filter (where proname <> 'rls_auto_enable')) from f
+  union all
+  select 'structure: ' || e.part, e.value, count(s.item) || ' ' || md5(string_agg(s.item, E'\n' order by s.item collate "C"))
+  from (values ('columns', '813 531cf50c946aa828b451199c4b65caa2'),
+    ('constraints', '543 1a52747dd2fabcb14b50bcfbccd8cec8'),
+    ('enums', '12 ae868e6410fc7075668a562b8e6d2f51'),
+    ('indexes', '219 8ac6bd59ba603cedff266db01c4b241c'),
+    ('policies', '2 aec90dc4ca02f0b0b9bcdec57b7d49bd'),
+    ('row_security', '79 e7030ab409bb02bb62f3a00fb8223661'),
+    ('triggers', '66 5a033202d8ba8b0b952c38d1bc17729f')) e(part, value) left join s on s.part = e.part group by e.part, e.value
+  union all
+  select 'new ADM-01 helpers executable by browser roles or the application', '0', count(*)::text from f
+  where proname in ('internal_office_actor_is_admin', 'internal_office_actor_in_branch')
+    and (has_function_privilege('anon', oid, 'execute') or has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('service_role', oid, 'execute')))
+select name as "check", expected, actual, case when actual is not distinct from expected then 'ok' else 'STOP' end as result from checks
+union all
+select 'VERDICT', '0 stops', count(*) filter (where actual is distinct from expected) || ' stops',
+       case when count(*) filter (where actual is distinct from expected) = 0 then 'PREFLIGHT OK' else 'PREFLIGHT FAILED' end from checks;
+rollback;
+ADM01_AFTER
+```
