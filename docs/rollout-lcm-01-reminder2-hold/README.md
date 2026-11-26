@@ -29,15 +29,22 @@ Archiving happens at the first archive run after both the unchanged five-day rul
 - A claim older than 30 minutes can still be turned into `failed` by a direct claim call. The job does not make that call.
 - No hold for Reminder 1 or staff requests.
 
-## Order relative to ADM-01
+## Order relative to ADM-01 (out of order on purpose)
 
-If this is deployed first, `20261130000000` reaches production before the earlier-numbered `20261129090000` (ADM-01). The two touch different objects, so either order gives the same database. A fresh database applies them in filename order. ADM-01's production preflight must then expect the new function and the two changed fingerprints.
+`20261130000000` is planned to reach production **before** the earlier-numbered `20261129090000` (ADM-01, PR 187). Migrations are applied by hand, one file at a time.
+
+- Checked against ADM-01 head `380d3bb` on 2026-11-26: it redefines none of the objects here (it calls `internal_requirement_manually_closed`, which this migration also calls and does not change). Applying hold then ADM-01 and applying in filename order gave identical `public` schema dumps, grants included.
+- Recheck against ADM-01's final head before merging either PR. Any new commit there voids this result.
+- When ADM-01 is deployed afterwards, apply only `20261129090000`. Do not re-apply this migration, and do not use a tool that applies "all pending" migrations by version order; if a migration ledger is ever used, an older pending version must be named explicitly.
+- ADM-01's checks must then expect `internal_applicant_reminder2_hold_until` and the two changed fingerprints below.
+- A fresh database applies both in filename order.
+- Rolling back this migration is independent of ADM-01 and must not touch ADM-01 objects.
 
 ## Deploy (owner, after approval and green CI)
 
 Do not apply while the 03:30 archive run is executing. To protect the 30 November run, apply before 30 November 03:30 UTC. Confirm the next run time with `systemctl list-timers 'powerpeople-applicant-archive*'`.
 
-Run from a checkout of the merged commit on the server.
+Run from a checkout of the merged commit on the server. The production checkout does not contain these files before it is updated to that commit; no build or restart is needed for this release.
 
 1. Preflight, read only. It must end with `PREFLIGHT OK`.
 
@@ -73,9 +80,15 @@ Settings must be unchanged. In block 3, applicants still inside their window app
 
 ## Rollback
 
-`rollback.sql` restores the previous two definitions and drops the new function; it changes no data.
+Never run automatically; only on the owner's decision. `rollback.sql` restores the previous two definitions and drops the new function; it changes no data.
 
-**Effect:** every held applicant whose five days have passed is archived by the next run and then gets no Reminder 2; failed Reminder 2 attempts are retried every 15 minutes again. Run block 3 of `verify.sql` first.
+**Effect:**
+
+- All Reminder 2 holds are released at once.
+- Failed Reminder 2 attempts become eligible every 15 minutes again.
+- Applicants who were protected and whose five days have passed may be archived at the next daily run, and then get no Reminder 2.
+
+Run block 3 of `verify.sql` first to see who is affected.
 
 ```bash
 docker exec -i supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 < docs/rollout-lcm-01-reminder2-hold/rollback.sql
