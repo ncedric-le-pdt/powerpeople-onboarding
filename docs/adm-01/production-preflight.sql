@@ -1,7 +1,50 @@
 -- ADM-01 release preflight (before M1). READ-ONLY. Same SQL as section B2 of production-commands.md.
-begin transaction read only;
-\echo '== P1. migrations (before M1: newest 20261128120000 with 151, or the LCM-01 correction if it was deployed)'
-select max(version) as newest, count(*) as applied from supabase_migrations.schema_migrations;
+begin transaction isolation level repeatable read read only;
+set local search_path = public, extensions;
+\echo '== P1. database state, derived from the catalog (no migration ledger is used)'
+select to_regclass('supabase_migrations.schema_migrations') is not null as ledger_table_present_informational;
+select to_regprocedure('public.lohn_get_archive_overview(uuid,text,text)') is not null as m20261126090000,
+       exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'applicant_zvoove_document_exports' and column_name = 'failure_detail') as m20261126100000,
+       coalesce(md5(pg_get_functiondef(to_regprocedure('public.lohn_get_archived_applicant_detail(uuid,uuid)'))) = '87ca9b0f8d71a430b8454ed078d2e619', false) as m20261127090000,
+       coalesce(md5(pg_get_functiondef(to_regprocedure('public.office_complete_document_requirement(uuid,uuid,uuid,public.branch_enum)'))) = 'dd939795cc6e6097a3f752275d7f5f92', false) as m20261128090000,
+       to_regclass('public.automatic_reminder_schedule') is not null as m20261128100000,
+       to_regprocedure('public.lohn_archive_applicant(uuid,uuid,text)') is not null as m20261128110000,
+       to_regprocedure('public.internal_applicant_exported_to_lohn(uuid)') is not null as m20261128120000,
+       exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'internal_applicant_reminder2_hold_until') as lcm01_20261130000000,
+       exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname in ('internal_office_actor_is_admin', 'internal_office_actor_in_branch', 'guard_office_admin_rows'))
+         or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'office_users' and column_name in ('role', 'deactivated_at')) as adm01_any_object;
+
+with f as (
+  select p.proname, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as sig, md5(pg_get_functiondef(p.oid)) as def
+  from pg_proc p
+  where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'
+    and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e'))
+select count(*) as functions, count(*) filter (where proname <> 'rls_auto_enable') as functions_without_rls_auto_enable,
+       md5(string_agg(sig || '=' || def, ',' order by sig collate "C") filter (where proname <> 'rls_auto_enable')) as function_fingerprint
+from f;
+
+with s(part, item) as (
+  select 'columns', c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':' || coalesce(pg_get_expr(d.adbin, d.adrelid), '')
+  from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+  left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
+  where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm')
+  union all
+  select 'constraints', c.relname || '.' || k.conname || ':' || pg_get_constraintdef(k.oid)
+  from pg_constraint k join pg_class c on c.oid = k.conrelid where c.relnamespace = 'public'::regnamespace
+  union all
+  select 'indexes', tablename || '.' || indexname || ':' || indexdef from pg_indexes where schemaname = 'public'
+  union all
+  select 'triggers', c.relname || '.' || t.tgname || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid)
+  from pg_trigger t join pg_class c on c.oid = t.tgrelid where c.relnamespace = 'public'::regnamespace and not t.tgisinternal
+  union all
+  select 'policies', tablename || '.' || policyname || ':' || cmd || ':' || roles::text || ':' || coalesce(qual, '') || ':' || coalesce(with_check, '')
+  from pg_policies where schemaname = 'public'
+  union all
+  select 'row_security', relname || ':' || relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')
+  union all
+  select 'enums', t.typname || ':' || string_agg(e.enumlabel, ',' order by e.enumsortorder)
+  from pg_type t join pg_enum e on e.enumtypid = t.oid where t.typnamespace = 'public'::regnamespace group by t.typname)
+select part, count(*) as items, md5(string_agg(item, E'\n' order by item collate "C")) as fingerprint from s group by part order by part;
 
 \echo '== P2. staff tables today'
 select table_name, grantee, string_agg(privilege_type, ', ' order by privilege_type) as table_level

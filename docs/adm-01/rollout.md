@@ -25,7 +25,7 @@ Between B and E nobody can resolve a document requirement. Keep that window shor
 
 1. Run the checks in `production-commands.md`; review. Part A (security) does not depend on this release.
 2. Back up the database.
-3. Apply M1 with `psql -1 -v ON_ERROR_STOP=1`.
+3. Apply M1 by hand and compare the database state (`production-commands.md`, part C). There is no migration ledger; do not create one or use `supabase db push`.
 4. Deploy the new application and restart.
 5. Smoke test with an existing Office account.
 6. Provision the Administrator: `scripts/adm-01/provision-admin.sh` (`provisioning.md`).
