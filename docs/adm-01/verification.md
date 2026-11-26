@@ -66,6 +66,12 @@ TypeScript pass; lint 0 errors, 1 older warning; unit 4383 passed; component 152
 
 The one component failure in the earlier local run did not recur here or in CI. Its test name was not captured, so it stays unexplained.
 
+## After merging `main` (`7c7ed08`, LCM-01) into the branch (local)
+
+TypeScript pass; lint 0 errors, 1 older warning; unit 4383 passed; integration, one file at a time, 2971 passed, 5 skipped.
+
+Component: the first full run had one failure, `find-in-table.test.tsx`, "clearing the search removes highlights and the URL state; an empty field never navigates or scrolls" (the scroll spy was called once after being cleared). It failed again in 1 of 5 runs of that file alone; a second full run passed all 1526. Neither ADM-01 nor the merge changes that test or the find feature. The likely cause is that the initial scroll can run after the test has cleared the spy; not confirmed, and the test is unchanged. It may or may not be the earlier unnamed failure.
+
 ## Behaviour under production's default privileges (isolated database, 2026-11-26)
 
 With legacy default privileges and the browser grants reported by Part A1 recreated on a database at `b32a5f5`, applying the LCM-01 file changed no browser privilege, and M1 then added none; it removed both browser roles' table privileges on `office_users` (authenticated keeps the four columns). Fixing the existing grants is SEC-01, not part of M1.
