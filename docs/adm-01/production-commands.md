@@ -227,6 +227,8 @@ rollback;
 ADM01_PREFLIGHT
 ```
 
+**Current production state:** the owner reported (relayed by LCM-01) that `20261130000000_reminder2_archive_hold.sql` was applied and verified on 2026-11-26 at 21:25:37 UTC, with the checkout still at `b32a5f5` (151 files). So B1 shows the `b32a5f5` values and B2 is compared with the **LCM-01 column**; with `rls_auto_enable()` the total `functions` is expected to be `359` (not yet measured after that apply). Do not apply the LCM-01 file again, and do not use a tool that applies all pending migrations: M1 now runs after it although its number is lower.
+
 **P1 expected before M1** (computed on a clean database built from the repository files):
 
 | Value | `b32a5f5` | with the LCM-01 correction |
