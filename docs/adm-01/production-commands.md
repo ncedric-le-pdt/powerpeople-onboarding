@@ -251,7 +251,7 @@ ADM01_PREFLIGHT
 
 Reading it:
 
-- `functions` one higher than `functions_without_rls_auto_enable`: a function `rls_auto_enable` exists that is not in the repository. LCM-01 is investigating a one-function difference (production total 358, expected 357); whether this is it is not confirmed. **Do not apply M1 until the difference is explained and accepted.** The fingerprint leaves only that name out, so any other difference still shows.
+- In production `functions` is expected to be one higher than `functions_without_rls_auto_enable` (`358` and `357` at `b32a5f5`): the production-only function `rls_auto_enable()`. The owner's read-only baseline check of 2026-11-26 (relayed by LCM-01) found no other difference; its definition md5 was `6998ea6b4c2480f5d2e34b5dcf3f8d36`. M1 does not touch it. The fingerprint leaves only that name out, so any other difference still shows.
 - The markers show that selected objects exist; the fingerprints compare all public functions and table structure. Neither compares grants (Part A), data, storage or other schemas.
 - Stop and review if: any marker, count or fingerprint differs; an account is in both portals; `member_of_write_all` lists a role; P4 shows `DIFFERENT`.
 
@@ -286,6 +286,7 @@ An error means nothing was applied. Running it a second time fails on its first 
 | `adm01_any_object` | `t` | `t` |
 | `m20261128090000` | `f` (M1 redefines that function) | `f` |
 | `functions_without_rls_auto_enable` | `360` | `361` |
+| `functions` in production | `361` | `362` |
 | `function_fingerprint` | `1181c411614d6312e24467444bd76c18` | `32d57c1e112bc1b354120c05e02e4cf0` |
 | columns | 813, `531cf50c946aa828b451199c4b65caa2` | same |
 | constraints | 543, `1a52747dd2fabcb14b50bcfbccd8cec8` | same |
