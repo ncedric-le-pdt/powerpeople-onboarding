@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/e2e/fixtures";
+import { ensureTestAdminUser } from "../helpers/admin-fixtures";
 import {
   completeNonEuApplicantProfile,
   createSyntheticApplicant,
@@ -9,7 +10,7 @@ import {
   uploadDocumentOfTypeForTest,
 } from "../helpers/applicant-fixtures";
 import { expectRpcSuccess } from "../helpers/rpc";
-import { resolveTestOfficeUserId } from "../helpers/office-fixtures";
+import { deleteTestOfficeUser, generateSyntheticOfficeEmail, resolveTestOfficeUserId } from "../helpers/office-fixtures";
 import type { TestApplicantTracker } from "../helpers/test-data";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -308,16 +309,20 @@ test.describe("Incremental Zvoove export", () => {
 
   test("another branch's applicant is not reachable, so no transfer action can be triggered for it", async ({ page, serviceClient, dbPool, tracker }) => {
     // A Hannover applicant (the shared Office test account belongs to Mannheim), already exported.
-    const { applicantId, officeUserId } = await submittedApplicant(serviceClient, tracker, ["infection_protection_instruction"], "Hannover");
+    const { applicantId } = await submittedApplicant(serviceClient, tracker, ["infection_protection_instruction"], "Hannover");
+    // Setting up another branch's applicant needs an account that may act there.
+    const adminEmail = generateSyntheticOfficeEmail();
+    const { userId: adminUserId } = await ensureTestAdminUser(serviceClient, dbPool, { email: adminEmail, password: "Test-Password-1!" });
     expectRpcSuccess(
       await serviceClient.rpc("office_transition_applicant_workflow", {
         p_applicant_id: applicantId,
         p_target_status: "export_ready",
-        p_office_user_id: officeUserId,
+        p_office_user_id: adminUserId,
         p_clarification_reason: null,
         p_office_branch: "Hannover",
       }),
     );
+    await deleteTestOfficeUser(serviceClient, adminEmail);
     await dbPool.query("update public.applicant_office_workflow set status = 'exported' where applicant_id = $1", [applicantId]);
 
     await loginOffice(page);

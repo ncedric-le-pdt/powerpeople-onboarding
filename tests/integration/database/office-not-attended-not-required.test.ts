@@ -5,6 +5,7 @@ import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpe
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { ensureTestAdminUser } from "../../helpers/admin-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
@@ -16,12 +17,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
   const officeEmail = generateSyntheticOfficeEmail();
   const otherEmail = generateSyntheticOfficeEmail();
   let officeUserId: string;
+  let adminId: string;
+  const adminEmail = generateSyntheticOfficeEmail();
   let otherBranchUserId: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
+    adminId = (await ensureTestAdminUser(client, dbPool, { email: adminEmail, password: "Test-Password-1!" })).userId;
     otherBranchUserId = (await ensureTestOfficeUser(client, { email: otherEmail, password: "Test-Password-1!", branch: "Hannover" })).userId;
   });
 
@@ -30,6 +34,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
   });
 
   afterAll(async () => {
+    await deleteTestOfficeUser(client, adminEmail);
     await deleteTestOfficeUser(client, officeEmail);
     await deleteTestOfficeUser(client, otherEmail);
     await dbPool.end();
@@ -60,7 +65,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
         await client.rpc("office_set_document_not_required", {
           p_applicant_id: applicantId,
           p_requirement_id: first.id,
-          p_office_user_id: officeUserId,
+          p_office_user_id: adminId,
           p_office_branch: "Mannheim",
         }),
       ) as { outcome: string }[];
@@ -70,7 +75,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
         .from("applicant_document_requirement_waivers")
         .select("requirement_id, waived_by")
         .eq("applicant_id", applicantId);
-      expect(data).toEqual([{ requirement_id: first.id, waived_by: officeUserId }]);
+      expect(data).toEqual([{ requirement_id: first.id, waived_by: adminId }]);
     });
 
     test("repeating is idempotent", async () => {
@@ -78,7 +83,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
       const args = {
         p_applicant_id: applicantId,
         p_requirement_id: requirements[0].id,
-        p_office_user_id: officeUserId,
+        p_office_user_id: adminId,
         p_office_branch: "Mannheim",
       };
       await client.rpc("office_set_document_not_required", args);
@@ -86,13 +91,28 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
       expect(again[0].outcome).toBe("already_marked");
     });
 
-    test("an Office user of another branch cannot mark, and nothing is written", async () => {
+    test("neither an Office user nor an Administrator with another branch selected can mark, and nothing is written", async () => {
       const { applicantId, requirements } = await applicantWithRequirements();
+      for (const [userId, branch, code] of [
+        [otherBranchUserId, "Hannover", "42501"],
+        [otherBranchUserId, "Mannheim", "P0002"],
+        [officeUserId, "Mannheim", "42501"],
+      ]) {
+        expectRpcError(
+          await client.rpc("office_set_document_not_required", {
+            p_applicant_id: applicantId,
+            p_requirement_id: requirements[0].id,
+            p_office_user_id: userId,
+            p_office_branch: branch,
+          }),
+          code,
+        );
+      }
       expectRpcError(
         await client.rpc("office_set_document_not_required", {
           p_applicant_id: applicantId,
           p_requirement_id: requirements[0].id,
-          p_office_user_id: otherBranchUserId,
+          p_office_user_id: adminId,
           p_office_branch: "Hannover",
         }),
         "P0002",
@@ -108,7 +128,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
         await client.rpc("office_set_document_not_required", {
           p_applicant_id: a.applicantId,
           p_requirement_id: b.requirements[0].id,
-          p_office_user_id: officeUserId,
+          p_office_user_id: adminId,
           p_office_branch: "Mannheim",
         }),
         "P0002",
@@ -122,7 +142,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Nicht angetreten / Nicht erforderl
         await client.rpc("office_set_document_not_required", {
           p_applicant_id: applicantId,
           p_requirement_id: requirements[0].id,
-          p_office_user_id: officeUserId,
+          p_office_user_id: adminId,
           p_office_branch: "Mannheim",
         }),
       ) as { outcome: string }[];

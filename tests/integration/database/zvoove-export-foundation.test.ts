@@ -503,7 +503,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
       expect(attempt!.resolved_at).toBe(firstResolvedAt);
     });
 
-    test("optional: a nonexistent p_office_user_id fails through the foreign key and creates neither a claim nor an audit attempt", async () => {
+    test("a nonexistent p_office_user_id is refused by the acting-account check and creates neither a claim nor an audit attempt", async () => {
       const { applicantId } = await exportReadyLinkedApplicant("Mannheim");
 
       expectRpcError(
@@ -512,7 +512,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Zvoove outbound export — databas
           p_office_branch: "Mannheim",
           p_office_user_id: randomUUID(),
         }),
-        "23503",
+        "P0002",
       );
 
       const { data: link } = await client.from("zvoove_links").select("export_claim_token").eq("applicant_id", applicantId).single();

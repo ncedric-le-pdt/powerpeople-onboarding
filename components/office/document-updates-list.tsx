@@ -16,6 +16,8 @@ type DocumentUpdatesListProps = {
   page?: number;
   /** Active search term: only changes the empty state. */
   search?: string | null;
+  /** Administrators only: offers "Erledigt" and "Nicht erforderlich". The server enforces this itself. */
+  canResolveDocuments?: boolean;
 };
 
 // "missing" (never uploaded) and "waiting" (requested or rejected, replacement not received) stay two
@@ -58,7 +60,7 @@ function documentLabel(documentType: string): string {
  * the detail page. Ordering comes from the database (review first, then failed
  * email, then newest).
  */
-export function DocumentUpdatesList({ items, page = 1, search = null }: DocumentUpdatesListProps) {
+export function DocumentUpdatesList({ items, page = 1, search = null, canResolveDocuments = false }: DocumentUpdatesListProps) {
   if (items.length === 0) {
     return (
       <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
@@ -154,12 +156,12 @@ export function DocumentUpdatesList({ items, page = 1, search = null }: Document
                         E-Mail fehlgeschlagen
                       </span>
                     ) : null}
-                    {/* Actions apply to this applicant and this requirement only. Both "Erledigt" and "Nicht
-                        erforderlich" are offered for every open issue that is not a freshly uploaded document
+                    {/* Administrators only. Actions apply to this applicant and this requirement only. Both "Erledigt"
+                        and "Nicht erforderlich" are offered for every open issue that is not a freshly uploaded document
                         awaiting review (state missing or waiting, i.e. every row labelled "Fehlt"), whether the
                         document was found missing automatically or requested by Office; the database re-checks
                         eligibility. Neither is ever applied automatically. */}
-                    {doc.state === "missing" || doc.state === "waiting" ? (
+                    {canResolveDocuments && (doc.state === "missing" || doc.state === "waiting") ? (
                       <span className="relative z-10 flex flex-wrap items-start gap-2" data-testid="document-actions">
                         <DocumentCompleteButton
                           applicantId={item.applicantId}

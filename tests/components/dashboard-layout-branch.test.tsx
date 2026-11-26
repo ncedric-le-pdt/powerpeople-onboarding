@@ -26,6 +26,9 @@ vi.mock("next/navigation", () => ({
   redirect: (u: string) => redirect(u),
   usePathname: () => "/",
 }));
+vi.mock("@/app/office/select-branch/actions", () => ({
+  selectOfficeBranchAction: vi.fn(),
+}));
 vi.mock("@/app/office/(dashboard)/actions", () => ({
   officeSignOutAction: vi.fn(),
 }));
@@ -41,6 +44,7 @@ const session = (branch: string) => ({
   userId: "u1",
   email: "u@example.test",
   fullName: "Test User",
+  role: "office",
   branch,
 });
 
@@ -67,6 +71,27 @@ describe("Office layout", () => {
       OfficeDashboardLayout({ children: <p>content</p> }),
     ).rejects.toThrow("REDIRECT:/office/login");
     expect(getArchiveOverview).not.toHaveBeenCalled();
+  });
+
+  test("an Administrator without a selected branch is sent to the chooser and sees no content", async () => {
+    verifyOfficeSession.mockResolvedValue({ valid: false, reason: "branch_required" });
+    await expect(
+      OfficeDashboardLayout({ children: <p>content</p> }),
+    ).rejects.toThrow("REDIRECT:/office/select-branch");
+  });
+
+  test("an Administrator gets the branch selector instead of the badge, set to the selected branch", async () => {
+    verifyOfficeSession.mockResolvedValue({ ...session("Berlin"), role: "admin" });
+    render(await OfficeDashboardLayout({ children: <p>content</p> }));
+    expect(screen.queryByTestId("branch-badge")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Standort wählen" })).toHaveValue("Berlin");
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Mannheim",
+      "Hannover",
+      "Stuttgart",
+      "Frankfurt",
+      "Berlin",
+    ]);
   });
 
   test("Archiv belongs to Lohn: the Office layout neither loads archive data nor renders an Archiv badge or entry", async () => {

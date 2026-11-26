@@ -55,6 +55,7 @@ import {
 import { getOfficeApplicantNavigation, type OfficeApplicantNavigation } from "@/lib/office/applicant-navigation-service";
 import type { RawApplicantListSearchParams } from "@/lib/office/applicant-list-params";
 import { resolveOfficeBranch } from "@/lib/office/session";
+import { canResolveDocumentRequirements } from "@/lib/office/branch-context";
 import type { Branch } from "@/lib/data/branches";
 
 export const metadata: Metadata = {
@@ -147,7 +148,10 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
 
   // Staff Bearbeiten: the database decides on every action; this only drives
   // which controls and which explanation the page shows.
-  const editState = await getStaffEditState({ userId: session.userId, role: "office" }, applicantId);
+  const editState = await getStaffEditState(
+    { userId: session.userId, role: "office", branch: session.branch },
+    applicantId,
+  );
   const canEdit = editState?.canEdit === true;
   const staffActions: StaffEditActions = {
     loadSection: loadStaffSectionAction,
@@ -186,6 +190,7 @@ export default async function OfficeApplicantDetailPage({ params, searchParams }
         {editable("insurance", <ApplicantSocialInsuranceSection detail={detail} headerAction={editAction} />)}
         <ApplicantDocumentsSection
           applicantId={applicantId}
+          canResolveDocuments={canResolveDocumentRequirements(session.role)}
           documents={detail.documents}
           history={history}
           exportStates={documentExportStates}

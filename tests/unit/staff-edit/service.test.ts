@@ -19,7 +19,7 @@ vi.mock("@/lib/supabase/admin", () => ({
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 const USER_ID = "22222222-2222-2222-2222-222222222222";
-const OFFICE = { userId: USER_ID, role: "office" as const };
+const OFFICE = { userId: USER_ID, role: "office" as const, branch: "Mannheim" as const };
 const LOHN = { userId: USER_ID, role: "lohn" as const };
 
 const ADDRESS_STORED = {
@@ -73,6 +73,7 @@ describe("saveStaffSection", () => {
     expect(updateCall?.[1]).toEqual({
       p_actor_user_id: USER_ID,
       p_actor_role: "office",
+      p_office_branch: "Mannheim",
       p_applicant_id: APPLICANT_ID,
       p_section: "address",
       p_values: {
@@ -86,6 +87,17 @@ describe("saveStaffSection", () => {
       },
       p_expected_version: "2026-10-07T12:00:00.123456+00:00",
     });
+  });
+
+  test("Lohn calls carry no branch parameter, so they work on the schema before and after the role migration", async () => {
+    mockSectionThenUpdate({ outcome: "saved", block_reason: null, changed_fields: ["street"] });
+
+    await saveStaffSection(LOHN, APPLICANT_ID, "address", ADDRESS_FORM, "v");
+
+    expect(rpcMock.mock.calls.length).toBeGreaterThan(0);
+    for (const [, args] of rpcMock.mock.calls) {
+      expect(args).not.toHaveProperty("p_office_branch");
+    }
   });
 
   test("Lohn changing a Zvoove-relevant field gets the manual alignment reminder; it never calls anything but staff RPCs", async () => {
@@ -146,7 +158,7 @@ describe("saveStaffSection", () => {
   test("an unknown section or malformed ids/versions are refused without any call", async () => {
     expect(await saveStaffSection(OFFICE, APPLICANT_ID, "applicants", ADDRESS_FORM, "v")).toMatchObject({ success: false, kind: "error" });
     expect(await saveStaffSection(OFFICE, "not-a-uuid", "address", ADDRESS_FORM, "v")).toMatchObject({ success: false, kind: "error" });
-    expect(await saveStaffSection({ userId: "x", role: "office" }, APPLICANT_ID, "address", ADDRESS_FORM, "v")).toMatchObject({ success: false });
+    expect(await saveStaffSection({ userId: "x", role: "office", branch: "Mannheim" }, APPLICANT_ID, "address", ADDRESS_FORM, "v")).toMatchObject({ success: false });
     expect(await saveStaffSection(OFFICE, APPLICANT_ID, "address", ADDRESS_FORM, "")).toMatchObject({ success: false, kind: "error" });
     expect(await saveStaffSection(OFFICE, APPLICANT_ID, "address", null, "v")).toMatchObject({ success: false, kind: "error" });
     expect(await saveStaffSection(OFFICE, APPLICANT_ID, "address", [], "v")).toMatchObject({ success: false, kind: "error" });

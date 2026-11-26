@@ -5,6 +5,7 @@ import { ExportHistoryPagination } from "@/components/office/export-history-pagi
 import { getOfficeDocumentUpdateQueue } from "@/lib/office/dashboard-service";
 import { parseExportHistoryPage } from "@/lib/office/export-history-service";
 import { resolveOfficeBranch } from "@/lib/office/session";
+import { canResolveDocumentRequirements } from "@/lib/office/branch-context";
 
 export const metadata: Metadata = {
   title: "Aktualisierung | PowerPeople Office",
@@ -49,7 +50,11 @@ export default async function OfficeUpdatesPage({ searchParams }: OfficeUpdatesP
 
       <FindScope source="updates" basePath="/office/updates" page={page} placeholder="Name der Person suchen">
         <div className="flex flex-col">
-          <DocumentUpdatesList items={items} page={page} />
+          <DocumentUpdatesList
+            items={items}
+            page={page}
+            canResolveDocuments={canResolveDocumentRequirements(session.role)}
+          />
           {queue.length > 0 ? (
             <ExportHistoryPagination page={page} totalCount={queue.length} pageSize={PAGE_SIZE} basePath="/office/updates" />
           ) : null}

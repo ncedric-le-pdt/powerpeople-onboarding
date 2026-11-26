@@ -4,15 +4,19 @@ import { useState } from "react";
 import { Menu, LogOut } from "lucide-react";
 import { officeSignOutAction } from "@/app/office/(dashboard)/actions";
 import { BranchBadge } from "@/components/ui/branch-badge";
+import { AdminBranchSelector } from "@/components/office/admin-branch-selector";
+import type { OfficeRole } from "@/lib/office/branch-context";
 import type { Branch } from "@/lib/data/branches";
 
 type OfficeHeaderProps = {
   fullName: string;
   branch: Branch;
+  /** Defaults to the restricted role: only an Administrator gets the branch selector. */
+  role?: OfficeRole;
   onMenuClick: () => void;
 };
 
-export function OfficeHeader({ fullName, branch, onMenuClick }: OfficeHeaderProps) {
+export function OfficeHeader({ fullName, branch, role = "office", onMenuClick }: OfficeHeaderProps) {
   const [error, setError] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
@@ -41,7 +45,7 @@ export function OfficeHeader({ fullName, branch, onMenuClick }: OfficeHeaderProp
             <Menu className="size-5" aria-hidden="true" />
           </button>
           <span className="font-semibold text-brand-charcoal">PowerPeople Office</span>
-          <BranchBadge branch={branch} />
+          {role === "admin" ? <AdminBranchSelector branch={branch} /> : <BranchBadge branch={branch} />}
         </div>
 
         <div className="flex items-center gap-4">

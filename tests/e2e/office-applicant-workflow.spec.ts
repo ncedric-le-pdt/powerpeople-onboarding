@@ -183,7 +183,7 @@ test.describe("Office applicant review workflow", () => {
     const crossResult = await serviceClient.rpc("office_transition_applicant_workflow", {
       p_applicant_id: otherApplicantId,
       p_target_status: "missing_info_requested",
-      p_office_user_id: "00000000-0000-0000-0000-000000000000",
+      p_office_user_id: await resolveTestOfficeUserId(serviceClient, process.env.TEST_OFFICE_EMAIL!),
       p_clarification_reason: "x",
       p_office_branch: "Mannheim",
     });
