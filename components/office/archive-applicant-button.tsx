@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { reloadPage } from "@/components/staff-edit/reload";
 
 const REASON_MAX_LENGTH = 500;
 
@@ -17,12 +17,12 @@ type ArchiveApplicantButtonProps = {
 
 /** "Archivieren": explicit confirmation with a mandatory reason (audit), loading state, double-submit guard. */
 export function ArchiveApplicantButton({ applicantId, applicantName, action }: ArchiveApplicantButtonProps) {
-  const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [archived, setArchived] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -57,7 +57,9 @@ export function ArchiveApplicantButton({ applicantId, applicantName, action }: A
     }
     setOpen(false);
     setReason("");
-    router.refresh();
+    // A full reload: a router.refresh() here was observed to never apply, leaving the old page (see reload.ts).
+    setArchived(true);
+    reloadPage();
   }
 
   return (
@@ -66,6 +68,7 @@ export function ArchiveApplicantButton({ applicantId, applicantName, action }: A
         type="button"
         variant="secondary"
         aria-label={`${applicantName} archivieren`}
+        disabled={archived}
         onClick={() => {
           setError(null);
           setOpen(true);

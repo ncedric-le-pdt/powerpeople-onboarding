@@ -29,7 +29,7 @@ Locally, parallel files interfere through shared tables and settings: 27 failure
 | export activity, incremental export | setup in another branch with the Mannheim account | setup with an Administrator | setup only |
 | `receipt/render` | 10 s timeout | 30 s for that file; assertions unchanged | one test takes 4 to 6 s alone and exceeded 10 s under load ("Test timed out in 10000ms") |
 
-## Archive browser test that fails locally
+## Archive browser test that failed locally (corrected)
 
 `tests/e2e/lohn-archive-management.spec.ts`, "Office archives an applicant that has not been exported ...".
 
@@ -41,7 +41,7 @@ Locally, parallel files interfere through shared tables and settings: 27 failure
 - **Where:** application (client router behaviour in a production build), not the fixture or the database. The assertion is correct. Why the router drops the request was not determined; the same effect is described in `docs/known-issue-office-verlauf-stale-after-transition.md` and in `components/staff-edit/reload.ts`.
 - **Reproduction:** every local attempt on macOS, also with the untouched baseline application on the baseline database. The baseline CI run (Linux) passed it in both browser projects.
 - **Production:** the same code runs there, so it can occur; how often is unknown. Display only: archiving succeeds. A second click answers that the applicant is already archived.
-- **Proposed correction (not applied, needs approval):** in `components/office/archive-applicant-button.tsx` replace `router.refresh()` with a full reload (`reloadPage()` from `components/staff-edit/reload.ts`). Tried temporarily: all 12 tests of the file passed. The change was reverted.
+- **Correction (approved and applied):** after a confirmed success, `components/office/archive-applicant-button.tsx` reloads the page (`reloadPage()` from `components/staff-edit/reload.ts`) instead of `router.refresh()`, and the "Archivieren" button stays disabled while it reloads. The server action and authorization are unchanged. A failure shows the error and does not reload. The browser specification is unchanged; all 12 tests passed locally in both projects. The component test now expects the reload instead of the refresh and also covers the disabled button and a failed request.
 
 ## Final local results (2026-11-26, macOS, isolated stack)
 
@@ -56,4 +56,29 @@ Locally, parallel files interfere through shared tables and settings: 27 failure
 | Browser, those 8 plus the other 2 of that file | 10 passed |
 | Previous application on M1 | 80 passed (rollback spec and selected previous specs) |
 
-CI results are on the pull request.
+## CI on commit `380d3bb` (before the archive correction)
+
+Run 45817333253: TypeScript, lint (0 errors, 1 older warning), unit 4383 passed, component 1525 passed, build; integration 2934 passed, 5 skipped (parallel files); browser 562 passed. Later commits: see the pull request.
+
+## After the archive correction (local)
+
+TypeScript pass; lint 0 errors, 1 older warning; unit 4383 passed; component 1526 passed; `lohn-archive-management.spec.ts` 12 passed.
+
+The one component failure in the earlier local run did not recur here or in CI. Its test name was not captured, so it stays unexplained.
+
+## Administrator provisioning rehearsal (isolated local stack, 2026-11-26)
+
+`scripts/adm-01/provision-admin.sh`, driven through a terminal against a freshly reset database:
+
+| Case | Result |
+|---|---|
+| passwords differ; short password | refused, nothing created |
+| success (name with apostrophe, umlaut and shell characters) | one sign-in, one active `admin` row without branch, name stored as typed |
+| same address again | refused by Auth, nothing changed |
+| role grant forced to fail | reports the id of the sign-in left without access |
+| API address not local; database container missing | stops before creating anything |
+| provisioned account in the browser | sign-in, branch selection, sign-out, `/office` then redirects to sign-in |
+
+Neither the password nor the application key appeared in the script output. Not rehearsed: the stop for a missing migration, and the server's own `.env.local`.
+
+The rehearsal replaced the earlier hand-typed instructions, which named a `SUPABASE_URL` variable the application's environment file does not use, and whose `\prompt` would have consumed the next pasted line.

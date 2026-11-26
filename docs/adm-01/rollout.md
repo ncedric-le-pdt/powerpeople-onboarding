@@ -28,8 +28,16 @@ Between B and E nobody can resolve a document requirement. Keep that window shor
 3. Apply M1 with `psql -1 -v ON_ERROR_STOP=1`.
 4. Deploy the new application and restart.
 5. Smoke test with an existing Office account.
-6. Provision the Administrator (`provisioning.md`).
+6. Provision the Administrator: `scripts/adm-01/provision-admin.sh` (`provisioning.md`).
 7. Verify: admin chooses a branch; both actions work; an Office account sees neither.
+
+## Vercel deployments
+
+The repository's GitHub integration builds a Vercel **Preview** for every pushed branch and a Vercel **Production** deployment for `main`. Neither is the self-hosted server, and merging does not update that server.
+
+- The build is `next build`: the repository has no install or build hooks, no `vercel.json`, no scheduled jobs and no migration step, and the statically generated pages read no database. Whether the Vercel project overrides the build command is visible only in its settings or build log.
+- **Which database the Preview and Production deployments use is not verified.** Until it is, do not use the preview for functional testing and do not enter data in it. Check the Vercel project's environment variables before merging, because merging also redeploys Vercel Production.
+- Against a database without M1 the new application refuses staff sign-in (state C).
 
 ## Rollback to the previous application (default)
 
