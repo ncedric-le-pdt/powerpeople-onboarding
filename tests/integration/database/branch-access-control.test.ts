@@ -550,7 +550,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
     });
   });
 
-  describe("branch is a closed 5-value enum — no arbitrary values possible", () => {
+  describe("branch is a closed enum — no arbitrary values possible", () => {
     test("update_personal_data rejects an arbitrary p_branch value at the database level", async () => {
       const { applicantId } = await createSyntheticApplicant(client);
       tracker.track(applicantId);

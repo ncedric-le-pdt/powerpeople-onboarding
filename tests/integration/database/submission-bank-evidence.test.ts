@@ -21,6 +21,8 @@ import {
   FORM_VERSION_2026_10_26_V2,
   FORM_VERSION_2026_11_01_V3,
   FORM_VERSION_2026_11_05_V4,
+  FORM_CATALOG_2026_11_05_V4,
+  FORM_VERSION_2026_12_04_V5,
   FORM_CATALOG_2026_11_01_V3,
   ONBOARDING_FORM_VERSION,
   type CatalogField,
@@ -200,18 +202,21 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
         [FORM_VERSION_2026_10_26_V2, false],
         [FORM_VERSION_2026_11_01_V3, false],
         [FORM_VERSION_2026_11_05_V4, false],
+        [FORM_VERSION_2026_12_04_V5, false],
       ]);
       expect(rows[0].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_10_26_V1));
       expect(rows[0].catalog_jcs_sha256).toBe(HASH_V1);
       expect(rows[1].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_10_26_V2));
       expect(rows[1].catalog_jcs_sha256).toBe(HASH_V2);
-      // v3 stays stored exactly as released; v4 is the current catalog.
+      // v3 and v4 stay stored exactly as released; v5 is the current catalog.
       expect(rows[2].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_11_01_V3));
       expect(rows[2].catalog_jcs_sha256).toBe(catalogSha256(FORM_CATALOG_2026_11_01_V3));
-      expect(rows[3].catalog_canonical).toBe(catalogCanonicalText(CURRENT_FORM_CATALOG));
-      expect(rows[3].catalog_jcs_sha256).toBe(catalogSha256(CURRENT_FORM_CATALOG));
+      expect(rows[3].catalog_canonical).toBe(catalogCanonicalText(FORM_CATALOG_2026_11_05_V4));
+      expect(rows[3].catalog_jcs_sha256).toBe(catalogSha256(FORM_CATALOG_2026_11_05_V4));
+      expect(rows[4].catalog_canonical).toBe(catalogCanonicalText(CURRENT_FORM_CATALOG));
+      expect(rows[4].catalog_jcs_sha256).toBe(catalogSha256(CURRENT_FORM_CATALOG));
       expect(HASH_V1).not.toBe(HASH_V2);
-      expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_11_05_V4);
+      expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_12_04_V5);
     });
 
     test("v3 (reworded information_correct) is still submittable by a page rendered before v4 and recorded in the snapshot", async () => {
@@ -230,7 +235,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
       expect(fieldIds).not.toContain("bank.tax_id_other_employer");
     });
 
-    test("the current catalog (v4) is submittable and its snapshot records the new question with the stored answer", async () => {
+    test("the current catalog is submittable and its snapshot records the new question with the stored answer", async () => {
       const a = await applicant(COMMERZBANK_IBAN, COMMERZBANK);
       expectRpcSuccess(
         await submitV2(a.applicantId, a.resumeTokenId, {
@@ -239,7 +244,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("bank identification as submission 
         }),
       );
       const row = (await loadSubmission(a.applicantId))!;
-      expect(row.form_version).toBe(FORM_VERSION_2026_11_05_V4);
+      expect(row.form_version).toBe(FORM_VERSION_2026_12_04_V5);
       const fields = (row.snapshot.sections as Array<{ fields: Array<{ id: string; label: string }> }>).flatMap((section) => section.fields);
       const ids = fields.map((field) => field.id);
       expect(ids[ids.indexOf("bank.tax_id") + 1]).toBe("bank.tax_id_other_employer");

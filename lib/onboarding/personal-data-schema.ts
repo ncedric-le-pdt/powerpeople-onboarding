@@ -120,7 +120,7 @@ export const personalDataSchema = z.object({
     "Bitte wählen Sie eine gültige Option aus.",
   ).refine((value) => value !== "", "Bitte wählen Sie eine gültige Option aus."),
   // Required (branch/Standort ticket): arbitrary strings are rejected —
-  // only the 5 canonical branch names (BRANCH_VALUES_SET) are ever
+  // only the canonical branch names (BRANCH_VALUES_SET) are ever
   // accepted, same optionalFromSet + refine-non-empty composition as
   // every other controlled-choice field on this step. This is
   // client-side validation only; update_personal_data's own

@@ -51,7 +51,7 @@ beforeEach(() => {
 });
 
 describe("Office layout", () => {
-  test.each(["Mannheim", "Hannover", "Frankfurt"])(
+  test.each(["Mannheim", "Hannover", "Frankfurt", "Hamburg"])(
     "renders the branch from the verified session: %s",
     async (branch) => {
       verifyOfficeSession.mockResolvedValue(session(branch));
@@ -79,7 +79,7 @@ describe("Office layout", () => {
 });
 
 describe("Lohn layout", () => {
-  test.each(["Mannheim", "Hannover", "Stuttgart"])(
+  test.each(["Mannheim", "Hannover", "Stuttgart", "Hamburg"])(
     "renders the branch from the verified session: %s",
     async (branch) => {
       verifyLohnSession.mockResolvedValue(session(branch));
