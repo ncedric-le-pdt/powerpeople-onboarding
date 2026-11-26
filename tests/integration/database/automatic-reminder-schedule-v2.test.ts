@@ -278,6 +278,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("automatic reminder schedule v2", (
       expect(await claim(applicantId, "infection_protection")).toBeNull();
       await finalize(first!, "infection_protection", "failed");
       expect(await candidates("infection_protection")).toContain(applicantId);
+      // 20261130000000: a failed Reminder 2 to the same address is retried only after 12 hours
+      expect(await claim(applicantId, "infection_protection")).toBeNull();
+      await dbPool.query("update public.applicant_document_reminders set created_at = now() - interval '12 hours 1 minute' where id = $1", [first]);
       const retry = await claim(applicantId, "infection_protection");
       await finalize(retry!, "infection_protection", "sent");
       expect(await claim(applicantId, "infection_protection")).toBeNull();
