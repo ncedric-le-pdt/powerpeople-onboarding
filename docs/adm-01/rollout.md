@@ -33,11 +33,12 @@ Between B and E nobody can resolve a document requirement. Keep that window shor
 
 ## Vercel deployments
 
-The repository's GitHub integration builds a Vercel **Preview** for every pushed branch and a Vercel **Production** deployment for `main`. Neither is the self-hosted server, and merging does not update that server.
+Production is the self-hosted Ubuntu server (Docker Supabase, nginx, systemd). Vercel is used for preview builds and checks only; it does not host the production application and a merge does not update the server. The Vercel integration also records a "Production" deployment for `main`; it is not the production system.
 
-- The build is `next build`: the repository has no install or build hooks, no `vercel.json`, no scheduled jobs and no migration step, and the statically generated pages read no database. Whether the Vercel project overrides the build command is visible only in its settings or build log.
-- **Which database the Preview and Production deployments use is not verified.** Until it is, do not use the preview for functional testing and do not enter data in it. Check the Vercel project's environment variables before merging, because merging also redeploys Vercel Production.
-- Against a database without M1 the new application refuses staff sign-in (state C).
+- Treat Vercel deployments as untrusted: no functional tests, no applicant data.
+- The only question for a release is whether Vercel can reach the production database. Part A2 of `production-commands.md` answers it: the database is isolated if nginx forwards nothing but `/storage/v1/` to the Supabase gateway and the gateway and database ports (8000, 8443, 5432, 6543) listen on loopback only. Otherwise stop and review. File storage is public by design and requires a key or a signed URL.
+- The build is `next build`: the repository has no install or build hooks, no `vercel.json`, no scheduled jobs and no migration step.
+- Vercel configuration is not changed by this release.
 
 ## Rollback to the previous application (default)
 
