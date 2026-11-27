@@ -16,7 +16,8 @@ export const metadata: Metadata = {
 // layer takes on.
 export default async function OfficeLoginPage() {
   const session = await verifyOfficeSession();
-  if (session.valid) {
+  // An Administrator without a branch is signed in too: /office sends them on to the chooser.
+  if (session.valid || session.reason === "branch_required") {
     redirect("/office");
   }
 

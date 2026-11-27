@@ -14,7 +14,7 @@ vi.mock("@/lib/supabase/admin", () => ({
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 const USER_ID = "22222222-2222-2222-2222-222222222222";
-const OFFICE = { userId: USER_ID, role: "office" as const };
+const OFFICE = { userId: USER_ID, role: "office" as const, branch: "Mannheim" as const };
 const LOHN = { userId: USER_ID, role: "lohn" as const };
 const VERSION = "2026-10-07T12:00:00.123456+00:00";
 
@@ -56,6 +56,7 @@ describe("saving the bank section sends the server-derived identification in the
     expect(updateCall()?.[1]).toEqual({
       p_actor_user_id: USER_ID,
       p_actor_role: role,
+      ...(role === "office" ? { p_office_branch: "Mannheim" } : {}),
       p_applicant_id: APPLICANT_ID,
       p_section: "bank",
       p_values: { account_holder: "Erika Mustermann", iban: "DE02120300000000202051" },

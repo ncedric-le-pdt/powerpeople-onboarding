@@ -8,6 +8,7 @@ import { createSyntheticApplicant, saveValidPersonalData, uploadDocumentOfTypeFo
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { createExportedApplicantForTest } from "../../helpers/lohn-fixtures";
 import { deleteTestLohnUser, ensureTestLohnUser, generateSyntheticLohnEmail } from "../../helpers/lohn-fixtures";
+import { ensureTestAdminUser } from "../../helpers/admin-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { DOCUMENT_REQUIREMENT_DEFINITIONS, deriveApplicableDocumentRequirements } from "@/lib/onboarding/document-requirements";
 
@@ -36,6 +37,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   const otherOfficeEmail = generateSyntheticOfficeEmail();
   const lohnEmail = generateSyntheticLohnEmail();
   let officeUserId: string;
+  let adminId: string;
+  const adminEmail = generateSyntheticOfficeEmail();
   let otherOfficeUserId: string;
   let lohnUserId: string;
 
@@ -43,6 +46,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
+    adminId = (await ensureTestAdminUser(client, dbPool, { email: adminEmail, password: "Test-Password-1!" })).userId;
     otherOfficeUserId = (await ensureTestOfficeUser(client, { email: otherOfficeEmail, password: "Test-Password-1!", branch: "Hannover" })).userId;
     lohnUserId = (await ensureTestLohnUser(client, { email: lohnEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
   });
@@ -61,6 +65,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   });
 
   afterAll(async () => {
+    await deleteTestOfficeUser(client, adminEmail);
     await deleteTestOfficeUser(client, officeEmail);
     await deleteTestOfficeUser(client, otherOfficeEmail);
     await deleteTestLohnUser(client, lohnEmail);
@@ -255,7 +260,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
         await client.rpc("office_complete_document_requirement", {
           p_applicant_id: id,
           p_requirement_id: req,
-          p_office_user_id: officeUserId,
+          p_office_user_id: adminId,
           p_office_branch: "Mannheim",
         }),
       );

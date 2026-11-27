@@ -39,6 +39,7 @@ import {
 import type { OfficeInformationRequestSnapshot, WithSnapshot } from "@/lib/office/information-request-snapshot";
 import { completeDocumentRequirement, type CompleteDocumentRequirementResult } from "@/lib/office/document-completion-service";
 import { markDocumentNotRequired, type MarkDocumentNotRequiredResult } from "@/lib/office/document-not-required-service";
+import { canResolveDocumentRequirements } from "@/lib/office/branch-context";
 import { getOfficeApplicantDetail } from "@/lib/office/applicant-detail-service";
 import {
   authorizeHistoricalReceiptGeneration,
@@ -67,6 +68,7 @@ import {
 } from "@/lib/office/zvoove-export-service";
 
 const NOT_AUTHORIZED_ERROR_MESSAGE = "Diese Aktion ist nicht verfügbar. Bitte melden Sie sich erneut an.";
+const ADMIN_ONLY_ERROR_MESSAGE = "Diese Aktion ist Administratoren vorbehalten.";
 const EXPORT_HISTORY_ERROR_MESSAGE = "Der Exportverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
 const ZVOOVE_EXPORT_HISTORY_ERROR_MESSAGE =
   "Der zvoove-Übertragungsverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.";
@@ -117,7 +119,10 @@ export async function retryRejectionNotificationAction(
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** "Nicht erforderlich": stops reminders for this one requirement; touches no document. */
+/**
+ * "Nicht erforderlich": stops reminders for this one requirement; touches no document.
+ * Administrators only; the database refuses everyone else as well.
+ */
 export async function markDocumentNotRequiredAction(
   applicantId: string,
   requirementId: string,
@@ -125,6 +130,9 @@ export async function markDocumentNotRequiredAction(
   const session = await verifyOfficeSession();
   if (!session.valid) {
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  if (!canResolveDocumentRequirements(session.role)) {
+    return { success: false, error: ADMIN_ONLY_ERROR_MESSAGE };
   }
   if (!UUID_PATTERN.test(String(applicantId)) || !UUID_PATTERN.test(String(requirementId))) {
     return { success: false, error: "Dieses Dokument wurde nicht gefunden." };
@@ -134,9 +142,9 @@ export async function markDocumentNotRequiredAction(
 }
 
 /**
- * "Erledigt": Office closes one outstanding Nachreichung by hand (document
- * received through another channel). Creates no document; stops reminders for
- * this requirement only.
+ * "Erledigt": closes one outstanding Nachreichung by hand (document received
+ * through another channel). Creates no document; stops reminders for this
+ * requirement only. Administrators only; the database refuses everyone else.
  */
 export async function completeDocumentRequirementAction(
   applicantId: string,
@@ -145,6 +153,9 @@ export async function completeDocumentRequirementAction(
   const session = await verifyOfficeSession();
   if (!session.valid) {
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
+  }
+  if (!canResolveDocumentRequirements(session.role)) {
+    return { success: false, error: ADMIN_ONLY_ERROR_MESSAGE };
   }
   if (!UUID_PATTERN.test(String(applicantId)) || !UUID_PATTERN.test(String(requirementId))) {
     return { success: false, error: "Dieses Dokument wurde nicht gefunden." };
@@ -192,7 +203,7 @@ export async function authorizeHistoricalReceiptAction(
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
 
-  return authorizeHistoricalReceiptGeneration(applicantId, session.userId, reason);
+  return authorizeHistoricalReceiptGeneration(applicantId, session.userId, reason, session.branch);
 }
 
 export async function transitionWorkflowAction(
@@ -433,7 +444,7 @@ export async function loadStaffSectionAction(
   if (!session.valid) {
     return { status: "error", message: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
-  return loadStaffSection({ userId: session.userId, role: "office" }, applicantId, section);
+  return loadStaffSection({ userId: session.userId, role: "office", branch: session.branch }, applicantId, section);
 }
 
 export async function saveStaffSectionAction(
@@ -446,7 +457,13 @@ export async function saveStaffSectionAction(
   if (!session.valid) {
     return { success: false, kind: "error", message: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
-  return saveStaffSection({ userId: session.userId, role: "office" }, applicantId, section, values, version);
+  return saveStaffSection(
+    { userId: session.userId, role: "office", branch: session.branch },
+    applicantId,
+    section,
+    values,
+    version,
+  );
 }
 
 export async function getStaffChangeHistoryAction(applicantId: string): Promise<StaffHistoryActionResult> {
@@ -455,7 +472,8 @@ export async function getStaffChangeHistoryAction(applicantId: string): Promise<
     return { success: false, error: NOT_AUTHORIZED_ERROR_MESSAGE };
   }
   try {
-    return { success: true, events: await listStaffChanges({ userId: session.userId, role: "office" }, applicantId) };
+    const actor = { userId: session.userId, role: "office" as const, branch: session.branch };
+    return { success: true, events: await listStaffChanges(actor, applicantId) };
   } catch {
     return { success: false, error: STAFF_HISTORY_ERROR_MESSAGE };
   }

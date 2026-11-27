@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { identifyBankFromIban } from "@/lib/bank/directory";
 import { toIdentificationRpcParams } from "@/lib/bank/resolve";
 import { berlinToday, berlinYear } from "@/lib/utils/berlin-date";
+import type { Branch } from "@/lib/data/branches";
 import {
   STAFF_SECTION_FIELDS,
   isStaffSection,
@@ -25,7 +26,23 @@ import { formatHistoryEvent, type RawHistoryEvent, type StaffHistoryEvent } from
 // lohn_users, resolves the branch and decides editability. Nothing in this
 // module logs a field value.
 
-export type StaffActor = { userId: string; role: StaffRole };
+/**
+ * `role` is the portal the caller acts through, never the account's database
+ * role: the database derives "Administrator" itself. An Office caller passes
+ * the session's effective branch, which the database compares with the
+ * applicant's. Lohn's branch stays derived from its account.
+ */
+export type StaffActor =
+  | { userId: string; role: Extract<StaffRole, "office">; branch: Branch }
+  | { userId: string; role: Extract<StaffRole, "lohn"> };
+
+function actorParams(actor: StaffActor) {
+  return {
+    p_actor_user_id: actor.userId,
+    p_actor_role: actor.role,
+    ...(actor.role === "office" ? { p_office_branch: actor.branch } : {}),
+  };
+}
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -79,8 +96,7 @@ export async function getStaffEditState(actor: StaffActor, applicantId: string):
 
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("staff_get_applicant_edit_state", {
-    p_actor_user_id: actor.userId,
-    p_actor_role: actor.role,
+    ...actorParams(actor),
     p_applicant_id: applicantId,
   });
 
@@ -125,8 +141,7 @@ export async function loadStaffSection(
 
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("staff_get_applicant_section", {
-    p_actor_user_id: actor.userId,
-    p_actor_role: actor.role,
+    ...actorParams(actor),
     p_applicant_id: applicantId,
     p_section: section,
   });
@@ -233,8 +248,7 @@ export async function saveStaffSection(
       : {};
 
   const { data, error } = await supabase.rpc("staff_update_applicant_profile", {
-    p_actor_user_id: actor.userId,
-    p_actor_role: actor.role,
+    ...actorParams(actor),
     p_applicant_id: applicantId,
     p_section: section,
     p_values: validation.values,
@@ -288,8 +302,7 @@ export async function listStaffChanges(actor: StaffActor, applicantId: string): 
 
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("staff_list_applicant_changes", {
-    p_actor_user_id: actor.userId,
-    p_actor_role: actor.role,
+    ...actorParams(actor),
     p_applicant_id: applicantId,
   });
 

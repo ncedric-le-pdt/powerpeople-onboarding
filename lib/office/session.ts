@@ -3,11 +3,28 @@ import { cache } from "react";
 import { isAuthSessionMissingError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { checkOfficeAuthorization } from "@/lib/office/authorization";
+import { readAdminBranchCookie } from "@/lib/office/admin-branch-cookie";
+import { resolveOfficeBranchContext, type OfficeRole } from "@/lib/office/branch-context";
 import type { Branch } from "@/lib/data/branches";
 
-export type VerifyOfficeSessionResult =
-  | { valid: true; userId: string; email: string; fullName: string; branch: Branch }
+export type VerifyOfficeIdentityResult =
+  | { valid: true; userId: string; email: string; fullName: string; role: OfficeRole; assignedBranch: Branch | null }
   | { valid: false };
+
+export type VerifyOfficeSessionResult =
+  | { valid: true; userId: string; email: string; fullName: string; role: OfficeRole; branch: Branch }
+  /** `branch_required`: a signed-in Administrator who has not selected a branch. Nothing may be read or changed. */
+  | { valid: false; reason?: "branch_required" };
+
+async function effectiveBranch(userId: string, role: OfficeRole, assignedBranch: Branch | null) {
+  return resolveOfficeBranchContext({
+    userId,
+    role,
+    assignedBranch,
+    // Browser-controlled, and only ever consulted for an Administrator.
+    selectionCookie: role === "admin" ? await readAdminBranchCookie() : undefined,
+  });
+}
 
 /**
  * Authoritative, request-scoped Office session/authorization check.
@@ -31,7 +48,7 @@ export type VerifyOfficeSessionResult =
  * opposed to proxy.ts's own optimistic getUser() call, which exists only
  * to refresh cookies and redirect early).
  */
-export const verifyOfficeSession = cache(async (): Promise<VerifyOfficeSessionResult> => {
+export const verifyOfficeIdentity = cache(async (): Promise<VerifyOfficeIdentityResult> => {
   const supabase = await createClient("office");
 
   const {
@@ -70,11 +87,45 @@ export const verifyOfficeSession = cache(async (): Promise<VerifyOfficeSessionRe
     userId: user.id,
     email: user.email,
     fullName: authz.fullName,
-    branch: authz.branch,
+    role: authz.role,
+    assignedBranch: authz.branch,
   };
 });
 
-export type ResolveOfficeBranchResult = { valid: true; branch: Branch; userId: string } | { valid: false };
+/**
+ * The gate every protected Office layout, action and route handler uses: the
+ * verified identity plus the one branch this request works in. For an Office
+ * user that is the assigned branch; for an Administrator the validated
+ * selection. Resolved once per request, so a concurrent switch cannot change
+ * the branch halfway through.
+ */
+export const verifyOfficeSession = cache(async (): Promise<VerifyOfficeSessionResult> => {
+  const identity = await verifyOfficeIdentity();
+  if (!identity.valid) {
+    return { valid: false };
+  }
+
+  const context = await effectiveBranch(identity.userId, identity.role, identity.assignedBranch);
+  if (context.status === "branch_required") {
+    return { valid: false, reason: "branch_required" };
+  }
+  if (context.status !== "ok") {
+    return { valid: false };
+  }
+
+  return {
+    valid: true,
+    userId: identity.userId,
+    email: identity.email,
+    fullName: identity.fullName,
+    role: identity.role,
+    branch: context.branch,
+  };
+});
+
+export type ResolveOfficeBranchResult =
+  | { valid: true; branch: Branch; userId: string; role: OfficeRole }
+  | { valid: false };
 
 /**
  * Lightweight branch resolution for pages that need only `branch` to
@@ -104,11 +155,12 @@ export type ResolveOfficeBranchResult = { valid: true; branch: Branch; userId: s
  * effect and eliminates it.
  *
  * This is not a weaker authorization check for the property this
- * function exists to serve: `branch` itself is never taken from the
- * JWT (Supabase Auth's session tokens don't carry it) — it is always a
- * fresh, authoritative read of `office_users.branch` via
- * checkOfficeAuthorization()'s own database query, identical to what
- * verifyOfficeSession() does. getSession() vs getUser() only changes
+ * function exists to serve: neither role nor branch is taken from the
+ * JWT (Supabase Auth's session tokens don't carry them). Both come from a
+ * fresh read of `office_users` via checkOfficeAuthorization()'s own
+ * database query, identical to what verifyOfficeSession() does, so
+ * deactivating an account takes effect on the next request. An
+ * Administrator's branch is the validated selection. getSession() vs getUser() only changes
  * whether *server-side session revocation since the last full
  * navigation* is caught immediately — a narrow window already bounded
  * by the layout's own getUser() check on every full page load, and
@@ -138,5 +190,10 @@ export const resolveOfficeBranch = cache(async (): Promise<ResolveOfficeBranchRe
     return { valid: false };
   }
 
-  return { valid: true, branch: authz.branch, userId: session.user.id };
+  const context = await effectiveBranch(authz.userId, authz.role, authz.branch);
+  if (context.status !== "ok") {
+    return { valid: false };
+  }
+
+  return { valid: true, branch: context.branch, userId: authz.userId, role: authz.role };
 });
