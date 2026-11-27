@@ -93,7 +93,7 @@ describe("ApplicantDocumentsSection", () => {
   });
 
   test("a required, not-yet-uploaded document shows the type label, 'Nicht hochgeladen', and no row actions", () => {
-    render(<ApplicantDocumentsSection applicantId={APPLICANT_ID} documents={[NOT_UPLOADED]} history={[]} />);
+    render(<ApplicantDocumentsSection canResolveDocuments applicantId={APPLICANT_ID} documents={[NOT_UPLOADED]} history={[]} />);
 
     // Scoped to the table — the "Fehlende Dokumente" summary above it
     // (P1-B) names the same document type.
@@ -283,6 +283,7 @@ describe("ApplicantDocumentsSection — missing-documents summary (P1-B)", () =>
   test("Nicht erforderlich: offered per document; a marked document shows the status, keeps its actions and drops from the missing list", () => {
     render(
       <ApplicantDocumentsSection
+        canResolveDocuments
         applicantId={APPLICANT_ID}
         documents={[NOT_UPLOADED, { ...UPLOADED, notRequired: true }]}
         history={[]}
@@ -294,6 +295,22 @@ describe("ApplicantDocumentsSection — missing-documents summary (P1-B)", () =>
     expect(screen.getByText("Nicht erforderlich", { selector: "span" })).toBeInTheDocument();
     // The marked document's own Öffnen action is untouched.
     expect(screen.getByRole("button", { name: "Öffnen" })).toBeInTheDocument();
+  });
+
+  test("an ordinary Office user is offered no Nicht erforderlich, keeps the review actions and sees the status", () => {
+    render(
+      <ApplicantDocumentsSection
+        applicantId={APPLICANT_ID}
+        documents={[NOT_UPLOADED, { ...UPLOADED, notRequired: true }]}
+        history={[]}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Nicht erforderlich" })).not.toBeInTheDocument();
+    expect(screen.getByText("Nicht erforderlich", { selector: "span" })).toBeInTheDocument();
+    for (const name of ["Öffnen", "Als geprüft markieren", "Ablehnen", "Nachreichung anfordern"]) {
+      expect(screen.getByRole("button", { name: new RegExp(name) })).toBeInTheDocument();
+    }
   });
 
   test("a marked missing document is no longer listed as missing", () => {

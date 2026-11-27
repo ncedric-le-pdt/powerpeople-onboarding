@@ -39,12 +39,12 @@ const ITEM: OfficeDocumentUpdateItem = {
 
 describe("DocumentUpdatesList", () => {
   test("shows the empty state", () => {
-    render(<DocumentUpdatesList items={[]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[]} />);
     expect(screen.getByText("Aktuell fehlen keine Dokumente und es gibt keine offenen Nachreichungen.")).toBeInTheDocument();
   });
 
   test("one row per applicant summarizing every document with its state", () => {
-    render(<DocumentUpdatesList items={[ITEM]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[ITEM]} />);
 
     expect(screen.getAllByRole("link")).toHaveLength(1);
     expect(screen.getByText("Anna Muster")).toBeInTheDocument();
@@ -56,17 +56,17 @@ describe("DocumentUpdatesList", () => {
   });
 
   test("flags a failed notification email only on the affected document", () => {
-    render(<DocumentUpdatesList items={[ITEM]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[ITEM]} />);
     expect(screen.getAllByText("E-Mail fehlgeschlagen")).toHaveLength(1);
   });
 
   test("the row links to the normal applicant detail page", () => {
-    render(<DocumentUpdatesList items={[ITEM]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[ITEM]} />);
     expect(screen.getByRole("link", { name: /Anna Muster/ })).toHaveAttribute("href", `/office/applicants/${ID}?from=updates`);
   });
 
   test("a later page is carried so the detail page returns to it", () => {
-    render(<DocumentUpdatesList items={[ITEM]} page={2} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[ITEM]} page={2} />);
 
     expect(screen.getByRole("link", { name: /Anna Muster/ })).toHaveAttribute(
       "href",
@@ -76,7 +76,7 @@ describe("DocumentUpdatesList", () => {
 
   test("an applicant manually set to In Nachreichung shows the workflow status when no document is derived", () => {
     render(
-      <DocumentUpdatesList
+      <DocumentUpdatesList canResolveDocuments
         items={[{ ...ITEM, documents: [], needsReview: false, manualWorkflowStatus: "missing_info_requested" }]}
       />,
     );
@@ -85,7 +85,7 @@ describe("DocumentUpdatesList", () => {
 
   test("the manual workflow status still shows when the only listed document is a missing one", () => {
     render(
-      <DocumentUpdatesList
+      <DocumentUpdatesList canResolveDocuments
         items={[
           {
             ...ITEM,
@@ -103,19 +103,19 @@ describe("DocumentUpdatesList", () => {
   });
 
   test("the manual workflow status is not repeated next to derived Nachreichung rows", () => {
-    render(<DocumentUpdatesList items={[{ ...ITEM, manualWorkflowStatus: "missing_info_requested" }]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[{ ...ITEM, manualWorkflowStatus: "missing_info_requested" }]} />);
     expect(screen.queryByText("In Nachreichung", { exact: true })).not.toBeInTheDocument();
   });
 
   test("Erledigt is offered for every open Fehlt document (not for one awaiting review), one button each", () => {
-    render(<DocumentUpdatesList items={[ITEM]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[ITEM]} />);
     expect(screen.getAllByRole("button", { name: /als erledigt markieren/ })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" })).toHaveTextContent("Erledigt");
   });
 
   test("Erledigt asks for confirmation first and does nothing when cancelled", async () => {
     const user = userEvent.setup();
-    render(<DocumentUpdatesList items={[ITEM]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[ITEM]} />);
 
     await user.click(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" }));
     expect(completeMock).not.toHaveBeenCalled();
@@ -128,7 +128,7 @@ describe("DocumentUpdatesList", () => {
   test("confirming completes exactly that requirement and refreshes the list", async () => {
     completeMock.mockResolvedValue({ success: true });
     const user = userEvent.setup();
-    render(<DocumentUpdatesList items={[ITEM]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[ITEM]} />);
 
     await user.click(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" }));
     await user.click(screen.getByRole("button", { name: "Bestätigen" }));
@@ -141,7 +141,7 @@ describe("DocumentUpdatesList", () => {
   test("a failed completion shows the error and does not refresh", async () => {
     completeMock.mockResolvedValue({ success: false, error: "Für dieses Dokument ist keine Nachreichung mehr offen." });
     const user = userEvent.setup();
-    render(<DocumentUpdatesList items={[ITEM]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[ITEM]} />);
 
     await user.click(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" }));
     await user.click(screen.getByRole("button", { name: "Bestätigen" }));
@@ -165,7 +165,7 @@ describe("DocumentUpdatesList", () => {
     };
 
     test("shows the applicant name, the update type and the submission time in the same list", () => {
-      render(<DocumentUpdatesList items={[ANSWER_ONLY]} />);
+      render(<DocumentUpdatesList canResolveDocuments items={[ANSWER_ONLY]} />);
 
       expect(screen.getByText("Anna Muster")).toBeInTheDocument();
       expect(screen.getAllByText("Antwort auf Informationsanfrage")).toHaveLength(2);
@@ -175,7 +175,7 @@ describe("DocumentUpdatesList", () => {
     });
 
     test("each answer links to its own request on the applicant's detail page", () => {
-      render(<DocumentUpdatesList items={[ANSWER_ONLY]} page={2} />);
+      render(<DocumentUpdatesList canResolveDocuments items={[ANSWER_ONLY]} page={2} />);
 
       const links = screen.getAllByRole("link", { name: "Antwort auf Informationsanfrage" });
       expect(links.map((link) => link.getAttribute("href"))).toEqual([
@@ -185,13 +185,13 @@ describe("DocumentUpdatesList", () => {
     });
 
     test("the applicant row itself still opens the normal detail page", () => {
-      render(<DocumentUpdatesList items={[ANSWER_ONLY]} />);
+      render(<DocumentUpdatesList canResolveDocuments items={[ANSWER_ONLY]} />);
       expect(screen.getByRole("link", { name: "Anna Muster" })).toHaveAttribute("href", `/office/applicants/${ID}?from=updates`);
     });
 
     test("documents and answers of one applicant share a row without disturbing each other", () => {
       render(
-        <DocumentUpdatesList
+        <DocumentUpdatesList canResolveDocuments
           items={[{ ...ITEM, informationResponses: [{ requestId: REQ_NEW, answeredAt: "2026-11-05T10:00:00Z" }] }]}
         />,
       );
@@ -208,7 +208,7 @@ describe("DocumentUpdatesList", () => {
 describe("DocumentUpdatesList reasons", () => {
   test("spells out why each document is on the queue and flags exported applicants", () => {
     render(
-      <DocumentUpdatesList
+      <DocumentUpdatesList canResolveDocuments
         items={[
           {
             ...ITEM,
@@ -251,7 +251,7 @@ describe("DocumentUpdatesList per-document actions", () => {
   };
 
   test("missing and waiting (both Fehlt): Erledigt and Nicht erforderlich; submitted (awaiting review): neither", () => {
-    render(<DocumentUpdatesList items={[MIXED]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[MIXED]} />);
     expect(screen.getByRole("button", { name: "Arbeitserlaubnis als nicht erforderlich markieren" })).toHaveTextContent("Nicht erforderlich");
     expect(screen.getByRole("button", { name: "Arbeitserlaubnis als erledigt markieren" })).toHaveTextContent("Erledigt");
     expect(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" })).toBeInTheDocument();
@@ -263,7 +263,7 @@ describe("DocumentUpdatesList per-document actions", () => {
   test("Erledigt on an automatically identified missing document (never requested) completes only that requirement of that applicant", async () => {
     completeMock.mockResolvedValue({ success: true });
     const user = userEvent.setup();
-    render(<DocumentUpdatesList items={[MIXED, OTHER]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[MIXED, OTHER]} />);
 
     const otherRow = screen.getByText("Bernd Beispiel").closest("li") as HTMLElement;
     await user.click(within(otherRow).getByRole("button", { name: "Arbeitserlaubnis als erledigt markieren" }));
@@ -279,7 +279,7 @@ describe("DocumentUpdatesList per-document actions", () => {
   test("a refused Erledigt shows the error, does not refresh and leaves the confirmation open", async () => {
     completeMock.mockResolvedValue({ success: false, error: "Für dieses Dokument ist keine Nachreichung mehr offen." });
     const user = userEvent.setup();
-    render(<DocumentUpdatesList items={[OTHER]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[OTHER]} />);
 
     await user.click(screen.getByRole("button", { name: "Arbeitserlaubnis als erledigt markieren" }));
     await user.click(screen.getByRole("button", { name: "Bestätigen" }));
@@ -291,7 +291,7 @@ describe("DocumentUpdatesList per-document actions", () => {
   test("Nicht erforderlich acts on exactly the selected applicant and document, asks first, and refreshes", async () => {
     notRequiredMock.mockResolvedValue({ success: true });
     const user = userEvent.setup();
-    render(<DocumentUpdatesList items={[MIXED, OTHER]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[MIXED, OTHER]} />);
 
     const otherRow = screen.getByText("Bernd Beispiel").closest("li") as HTMLElement;
     await user.click(within(otherRow).getByRole("button", { name: "Arbeitserlaubnis als nicht erforderlich markieren" }));
@@ -307,7 +307,7 @@ describe("DocumentUpdatesList per-document actions", () => {
   test("a refused Nicht erforderlich shows the error and does not refresh", async () => {
     notRequiredMock.mockResolvedValue({ success: false, error: "Dieses Dokument wurde nicht gefunden." });
     const user = userEvent.setup();
-    render(<DocumentUpdatesList items={[OTHER]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[OTHER]} />);
 
     await user.click(screen.getByRole("button", { name: "Arbeitserlaubnis als nicht erforderlich markieren" }));
     await user.click(screen.getByRole("button", { name: "Bestätigen" }));
@@ -319,7 +319,7 @@ describe("DocumentUpdatesList per-document actions", () => {
   test("Erledigt on a waiting document of an exported applicant completes only that requirement", async () => {
     completeMock.mockResolvedValue({ success: true });
     const user = userEvent.setup();
-    render(<DocumentUpdatesList items={[MIXED, OTHER]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[MIXED, OTHER]} />);
 
     await user.click(screen.getByRole("button", { name: "Schulbescheinigung als erledigt markieren" }));
     await user.click(screen.getByRole("button", { name: "Bestätigen" }));
@@ -330,8 +330,19 @@ describe("DocumentUpdatesList per-document actions", () => {
   });
 
   test("nothing is completed or waived without a click", () => {
-    render(<DocumentUpdatesList items={[MIXED, OTHER]} />);
+    render(<DocumentUpdatesList canResolveDocuments items={[MIXED, OTHER]} />);
     expect(completeMock).not.toHaveBeenCalled();
     expect(notRequiredMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("DocumentUpdatesList — ordinary Office user", () => {
+  test("offers neither Erledigt nor Nicht erforderlich, while the rows and their status stay", () => {
+    render(<DocumentUpdatesList items={[ITEM]} />);
+
+    expect(screen.queryByRole("button", { name: /Erledigt/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Nicht erforderlich/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("document-actions")).not.toBeInTheDocument();
+    expect(screen.getByRole("link")).toBeInTheDocument();
   });
 });

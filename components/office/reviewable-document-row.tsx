@@ -22,6 +22,8 @@ import type { OfficeReviewedDocumentState } from "@/lib/office/document-review-s
 
 type ReviewableDocumentRowProps = {
   applicantId: string;
+  /** Administrators only: offers "Nicht erforderlich". The server enforces this itself. */
+  canResolveDocuments?: boolean;
   document: OfficeApplicantDocumentItem;
   columnCount: number;
   /** Server-rendered Zvoove export state of this document; null when it could not be loaded. */
@@ -68,6 +70,7 @@ type ReviewedOverride = {
  */
 export function ReviewableDocumentRow({
   applicantId,
+  canResolveDocuments = false,
   document,
   columnCount,
   exportState = null,
@@ -111,7 +114,7 @@ export function ReviewableDocumentRow({
             : formatGermanDateTime(document.uploadedAt)}
         </td>
         <td className="py-2 pr-4">
-          {!document.notRequired && (
+          {canResolveDocuments && !document.notRequired && (
             <div className="mb-1">
               <DocumentNotRequiredButton applicantId={applicantId} requirementId={document.requirementId} />
             </div>

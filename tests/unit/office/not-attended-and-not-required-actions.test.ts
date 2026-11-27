@@ -19,7 +19,8 @@ import { markNotAttendedAction } from "@/app/office/(dashboard)/applicants/actio
 
 const APPLICANT_ID = "11111111-1111-1111-1111-111111111111";
 const REQUIREMENT_ID = "22222222-2222-2222-2222-222222222222";
-const SESSION = { valid: true, userId: "office-user-1", branch: "Mannheim" };
+const SESSION = { valid: true, userId: "office-user-1", branch: "Mannheim", role: "office" };
+const ADMIN_SESSION = { valid: true, userId: "admin-1", branch: "Mannheim", role: "admin" };
 
 beforeEach(() => {
   verifySession.mockReset();
@@ -84,11 +85,11 @@ describe("markDocumentNotRequiredAction", () => {
   });
 
   test("user and branch come only from the session", async () => {
-    verifySession.mockResolvedValue(SESSION);
+    verifySession.mockResolvedValue(ADMIN_SESSION);
     markDoc.mockResolvedValue({ success: true });
     const { markDocumentNotRequiredAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
     expect(await markDocumentNotRequiredAction(APPLICANT_ID, REQUIREMENT_ID)).toEqual({ success: true });
-    expect(markDoc).toHaveBeenCalledWith(APPLICANT_ID, REQUIREMENT_ID, "office-user-1", "Mannheim");
+    expect(markDoc).toHaveBeenCalledWith(APPLICANT_ID, REQUIREMENT_ID, "admin-1", "Mannheim");
   });
 });
 
@@ -110,10 +111,36 @@ describe("completeDocumentRequirementAction (Erledigt)", () => {
 
   test("passes the user and branch of the verified session, never client values", async () => {
     const { completeDocumentRequirementAction } = await import("@/app/office/(dashboard)/applicants/[applicantId]/actions");
-    verifySession.mockResolvedValue({ ...SESSION, branch: "Stuttgart" });
+    verifySession.mockResolvedValue({ ...ADMIN_SESSION, branch: "Stuttgart" });
     completeDoc.mockResolvedValue({ success: true });
     const result = await completeDocumentRequirementAction(APPLICANT_ID, REQUIREMENT_ID);
-    expect(completeDoc).toHaveBeenCalledWith(APPLICANT_ID, REQUIREMENT_ID, "office-user-1", "Stuttgart");
+    expect(completeDoc).toHaveBeenCalledWith(APPLICANT_ID, REQUIREMENT_ID, "admin-1", "Stuttgart");
     expect(result.success).toBe(true);
+  });
+});
+
+describe("the two document actions are Administrator only", () => {
+  const refused = [
+    ["an ordinary Office user", SESSION],
+    ["a session without a role", { valid: true, userId: "x", branch: "Mannheim" }],
+    ["an Administrator without a selected branch", { valid: false, reason: "branch_required" }],
+  ] as const;
+
+  test.each(refused)("%s calling the actions directly reaches no service", async (_label, session) => {
+    verifySession.mockResolvedValue(session);
+    const { markDocumentNotRequiredAction, completeDocumentRequirementAction } = await import(
+      "@/app/office/(dashboard)/applicants/[applicantId]/actions"
+    );
+
+    expect((await markDocumentNotRequiredAction(APPLICANT_ID, REQUIREMENT_ID)).success).toBe(false);
+    expect((await completeDocumentRequirementAction(APPLICANT_ID, REQUIREMENT_ID)).success).toBe(false);
+    expect(markDoc).not.toHaveBeenCalled();
+    expect(completeDoc).not.toHaveBeenCalled();
+  });
+
+  test("an Office user keeps Onboarding nicht erforderlich", async () => {
+    verifySession.mockResolvedValue(SESSION);
+    suppress.mockResolvedValue({ outcome: "suppressed", reminderInFlight: false });
+    expect((await markNotAttendedAction(APPLICANT_ID)).success).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpe
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { completeEuApplicantProfile, createSyntheticApplicant } from "../../helpers/applicant-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { ensureTestAdminUser } from "../../helpers/admin-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
 
@@ -26,12 +27,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
   const officeEmail = generateSyntheticOfficeEmail();
   const otherEmail = generateSyntheticOfficeEmail();
   let officeUserId: string;
+  let adminId: string;
+  const adminEmail = generateSyntheticOfficeEmail();
   let otherBranchUserId: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
+    adminId = (await ensureTestAdminUser(client, dbPool, { email: adminEmail, password: "Test-Password-1!" })).userId;
     otherBranchUserId = (await ensureTestOfficeUser(client, { email: otherEmail, password: "Test-Password-1!", branch: "Hannover" })).userId;
   });
 
@@ -40,6 +44,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
   });
 
   afterAll(async () => {
+    await deleteTestOfficeUser(client, adminEmail);
     await deleteTestOfficeUser(client, officeEmail);
     await deleteTestOfficeUser(client, otherEmail);
     await dbPool.end();
@@ -81,7 +86,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
     );
   }
 
-  const complete = (applicantId: string, requirementId: string, userId = officeUserId, branch = "Mannheim") =>
+  const complete = (applicantId: string, requirementId: string, userId = adminId, branch = "Mannheim") =>
     client.rpc("office_complete_document_requirement", {
       p_applicant_id: applicantId,
       p_requirement_id: requirementId,
@@ -162,7 +167,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
       [school],
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0].completed_by).toBe(officeUserId);
+    expect(rows[0].completed_by).toBe(adminId);
     expect(rows[0].completed_at).toBeInstanceOf(Date);
   });
 
@@ -198,7 +203,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
   test("authorization: another branch, an unknown user and a foreign requirement are refused and write nothing", async () => {
     const a = await submittedWithTwoRequests();
     const b = await submittedWithTwoRequests();
-    expectRpcError(await complete(a.applicantId, a.school, otherBranchUserId, "Hannover"), "P0002");
+    expectRpcError(await complete(a.applicantId, a.school, adminId, "Hannover"), "P0002");
+    // Ordinary Office users, of this branch or naming their own, are refused outright.
+    expectRpcError(await complete(a.applicantId, a.school, officeUserId), "42501");
+    expectRpcError(await complete(a.applicantId, a.school, otherBranchUserId, "Hannover"), "42501");
     expectRpcError(await complete(a.applicantId, a.school, "00000000-0000-0000-0000-000000000001"), "P0002");
     expectRpcError(await complete(a.applicantId, b.school), "P0002");
     const { rows } = await dbPool.query("select count(*)::int as n from public.applicant_document_requirement_completions where applicant_id = any($1::uuid[])", [[a.applicantId, b.applicantId]]);
@@ -344,7 +352,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
       expect(await outcome(applicantId, infection)).toBe("already_completed");
 
       const { rows } = await dbPool.query("select completed_by from public.applicant_document_requirement_completions where requirement_id = $1", [infection]);
-      expect(rows).toEqual([{ completed_by: officeUserId }]);
+      expect(rows).toEqual([{ completed_by: adminId }]);
     });
 
     test("it creates no document and touches no reminder; a reminder claim for it is refused afterwards", async () => {
@@ -363,7 +371,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office Erledigt for a Nachreichung
       const a = await submittedWithTwoRequests();
       const b = await submittedWithTwoRequests();
       const infectionA = await requirementId(a.applicantId, INFECTION);
-      expectRpcError(await complete(a.applicantId, infectionA, otherBranchUserId, "Hannover"), "P0002");
+      expectRpcError(await complete(a.applicantId, infectionA, adminId, "Hannover"), "P0002");
       expectRpcError(await complete(a.applicantId, infectionA, "00000000-0000-0000-0000-000000000001"), "P0002");
       expectRpcError(await complete(b.applicantId, infectionA), "P0002");
       expect(await missingTypes(a.applicantId)).toContain(INFECTION);

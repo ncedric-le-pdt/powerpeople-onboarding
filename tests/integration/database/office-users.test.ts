@@ -151,6 +151,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_users — RLS and grants", 
         status: "authorized",
         userId: authorizedUserId,
         fullName: "RLS Test Office User",
+        role: "office",
         branch: "Mannheim",
       });
     });
@@ -186,6 +187,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_users — RLS and grants", 
           status: "authorized",
           userId: hannoverOffice.userId,
           fullName: "Hannover Test Office User",
+          role: "office",
           branch: "Hannover",
         });
       } finally {

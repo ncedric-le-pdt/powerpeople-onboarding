@@ -3,6 +3,10 @@
 Goal: Hamburg is technically available in production as an empty branch. Nothing about the five existing
 branches changes. Every production step is run by the owner and needs explicit approval.
 
+Every command below runs on the self-hosted Ubuntu server (Docker Supabase, nginx, systemd), the only production
+system. Vercel builds pull request previews and checks only; its "Production" record for `main` is not the
+production system, and a merge does not update the server. This release changes no Vercel or hosting configuration.
+
 `<MERGE_SHA>` is the approved merge commit on `main`.
 
 ## What the release contains
@@ -26,8 +30,7 @@ fdb7ccbef15506b3f6d45ed611b663ec2ad06d6e7117a6f6cb96bd9e9ecadf10  20261204091000
 ## Behaviour of the empty branch
 
 - Applicants **can choose Hamburg** in the public onboarding as soon as the new application runs. There is no
-  Hamburg Office or Lohn account, so such an applicant is visible only to an Administrator (once ADM-01 is live) and
-  to nobody before that. Run the query in step R7 until the accounts exist.
+  Hamburg Office or Lohn account, so such an applicant is visible only to an Administrator. Run the query in step R7 until the accounts exist.
 - Such an applicant has no Zvoove link and cannot be exported to Zvoove (the same as any self-registered applicant).
 - Automatic discovery polls only the offices in `zvoove_office_branches`. With no Hamburg row, no Hamburg candidate
   is listed, imported or invited. The discovery timer is not touched.
@@ -36,20 +39,19 @@ fdb7ccbef15506b3f6d45ed611b663ec2ad06d6e7117a6f6cb96bd9e9ecadf10  20261204091000
 
 ## Order with the other tasks
 
-| Task | Migrations | Relation to BRANCH-01 |
+Confirmed order: SEC-01 A (PR 189), ADM-01 (PR 187), BRANCH-01 (PR 191), NOTIF-01 (PR 190).
+
+| Task | Migrations | State on 2026-11-27 and relation to BRANCH-01 |
 |---|---|---|
 | LCM-01 (PR 188) | `20261130000000` | Applied. Unchanged by this release. Do not deploy before its 2026-11-30 03:30 UTC archive run is verified |
-| ADM-01 (PR 187) | `20261129090000` | **Before** BRANCH-01: its preflight fingerprints all enum labels and counts migration files |
-| SEC-01 A | `20261201090000` | Independent (touches four functions only). Apply on its own schedule, preferably before |
+| SEC-01 A (PR 189) | `20261201090000` | Merged, reported applied. Independent (four functions only) |
+| ADM-01 (PR 187) | `20261129090000` | Merged (`d01451a`), **not yet reported applied**. Its release must be complete before any step below: its checks fingerprint all enum labels and count migration files |
+| BRANCH-01 (PR 191) | `20261204090000`, `20261204091000` | This release |
+| NOTIF-01 (PR 190) | `20261203090000` | After BRANCH-01. It keeps the six-entry `lib/config/branch-notification-recipients.ts` |
 | SEC-01 B | `20261202090000` | Independent |
-| NOTIF-01 | `20261203090000` | Either order. Whichever merges second keeps one `lib/config/branch-notification-recipients.ts` with six entries |
-| BRANCH-01 | `20261204090000`, `20261204091000` | Recommended last |
 
-If BRANCH-01 had to go before ADM-01, ADM-01's preflight expectations (enum fingerprint, file count and aggregate)
-would have to be recalculated first.
-
-The server checkout is reported as `b32a5f5`. A build of a newer commit contains **everything** merged since then:
-every migration listed by step R2 must already be applied, or be applied in R5, before the build is restarted.
+A build of a newer commit contains **everything** merged since the server's checkout: every migration listed by step
+R2 must already be applied, or be applied in R5, before the build is restarted.
 
 ## Steps
 
@@ -62,14 +64,21 @@ cd /home/cedric/powerpeople-onboarding && git rev-parse HEAD && git --no-optiona
 ```bash
 docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' supabase-db psql -U postgres -d postgres -X -P pager=off -v ON_ERROR_STOP=1 <<'SQL'
 select string_agg(enumlabel, ',' order by enumsortorder) as branches from pg_enum where enumtypid = 'public.branch_enum'::regtype;
+select count(*) as adm01_columns from information_schema.columns where table_schema = 'public' and table_name = 'office_users' and column_name in ('role', 'deactivated_at');
 select form_version, legacy_bound from public.onboarding_form_versions order by form_version;
 select zvoove_office_id, branch from public.zvoove_office_branches order by 1;
 select started_at, continuity, outcome from public.zvoove_discovery_sweeps order by started_at desc limit 3;
 SQL
 ```
 
-Expected: five branches without Hamburg; v1 to v4; no Hamburg mapping; recent sweeps successful. Note the checkout
-SHA as `<PREVIOUS_SHA>`.
+Expected: five branches without Hamburg; `adm01_columns` is `2`; v1 to v4; no Hamburg mapping; recent sweeps
+successful. The checkout contains the ADM-01 merge:
+
+```bash
+cd /home/cedric/powerpeople-onboarding && git merge-base --is-ancestor d01451a87d62cbaced0d58772112069b03134b9c HEAD && echo 'ADM-01 CHECKED OUT' || echo 'STOP'
+```
+
+Stop if the ADM-01 release is not complete. Note the checkout SHA as `<PREVIOUS_SHA>`.
 
 ### R2. Fetch and list what the build would bring (changes no file in the checkout)
 
@@ -152,7 +161,7 @@ SQL
 
 Expected: six branches ending in Hamburg; v1 to v5; `0` mappings; new sweeps `healthy` and successful; no Hamburg
 applicants. Then in the browser: sign in with an existing Office and an existing Lohn account (unchanged lists); the
-Standort list of the onboarding form offers six branches; with ADM-01 live, the Administrator can select Hamburg and
+Standort list of the onboarding form offers six branches; the Administrator, if provisioned, can select Hamburg and
 sees empty lists.
 
 ## Rollback

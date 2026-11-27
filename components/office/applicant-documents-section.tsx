@@ -17,6 +17,8 @@ import type { OfficeApplicantDocumentItem } from "@/lib/office/applicant-detail-
 import type { OfficeDocumentHistoryItem } from "@/lib/office/document-review-service";
 
 type ApplicantDocumentsSectionProps = {
+  /** Administrators only: offers "Nicht erforderlich" on a document row. */
+  canResolveDocuments?: boolean;
   applicantId: string;
   documents: OfficeApplicantDocumentItem[];
   history: OfficeDocumentHistoryItem[];
@@ -66,6 +68,7 @@ const TABLE_COLUMN_COUNT = 5;
  */
 export function ApplicantDocumentsSection({
   applicantId,
+  canResolveDocuments = false,
   documents,
   history,
   exportStates = null,
@@ -183,6 +186,7 @@ export function ApplicantDocumentsSection({
                   <Fragment key={rowKey}>
                     <ReviewableDocumentRow
                       applicantId={applicantId}
+                      canResolveDocuments={canResolveDocuments}
                       document={document}
                       columnCount={TABLE_COLUMN_COUNT}
                       lohnRejectionReason={document.documentId ? (lohnRejections[document.documentId] ?? null) : null}

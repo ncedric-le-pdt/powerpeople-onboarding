@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { RECEIPT_GENERATOR_VERSION, renderSubmissionReceipt } from "@/lib/receipt/render";
 import { SnapshotIntegrityError, parseStoredSnapshot } from "@/lib/receipt/snapshot";
@@ -9,6 +9,10 @@ import {
   toStoredEvidence,
   type SnapshotFixtureOptions,
 } from "../../helpers/receipt-snapshot-fixture";
+
+// Each test renders a real PDF with an embedded font and extracts its text again: seconds of CPU even
+// alone (the long-row test about 4-6 s), which exceeds the default 10 s on a loaded machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 async function render(options: SnapshotFixtureOptions = {}) {
   const stored = toStoredEvidence(buildSnapshotFixture(options));

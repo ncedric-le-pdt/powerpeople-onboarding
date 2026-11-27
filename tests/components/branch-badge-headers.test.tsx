@@ -5,6 +5,9 @@ import { BRANCH_VALUES, type Branch } from "@/lib/data/branches";
 import { OfficeHeader } from "@/components/office/office-header";
 import { LohnHeader } from "@/components/lohn/lohn-header";
 
+vi.mock("@/app/office/select-branch/actions", () => ({
+  selectOfficeBranchAction: vi.fn(),
+}));
 vi.mock("@/app/office/(dashboard)/actions", () => ({
   officeSignOutAction: vi.fn(),
 }));

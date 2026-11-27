@@ -10,6 +10,7 @@ import {
   verifyRequiredDocumentsForTest,
 } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { ensureTestAdminUser } from "../../helpers/admin-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { BRANCH_VALUES } from "@/lib/data/branches";
 import { tinyPngFixture, uploadTinyFixture } from "../../helpers/storage";
@@ -35,6 +36,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
   let dbPool: Pool;
   const tracker = new TestApplicantTracker();
   let officeUserId: string;
+  let adminId: string;
+  const adminEmail = generateSyntheticOfficeEmail();
   const officeEmail = generateSyntheticOfficeEmail();
 
   beforeAll(async () => {
@@ -42,6 +45,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
     dbPool = createTestDatabasePool();
     const officeUser = await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!" });
     officeUserId = officeUser.userId;
+    adminId = (await ensureTestAdminUser(client, dbPool, { email: adminEmail, password: "Test-Password-1!" })).userId;
   });
 
   afterEach(async () => {
@@ -49,6 +53,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
   });
 
   afterAll(async () => {
+    await deleteTestOfficeUser(client, adminEmail);
     await deleteTestOfficeUser(client, officeEmail);
   });
 
@@ -80,7 +85,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
     // Ticket T11: document upload/confirm requires applicants.status =
     // 'in_progress' — must happen before submit_applicant_onboarding.
     if (withDocuments) {
-      await verifyRequiredDocumentsForTest(client, applicantId, officeUserId, tracker, branch);
+      await verifyRequiredDocumentsForTest(client, applicantId, actorFor(branch), tracker, branch);
     }
     expectRpcSuccess(
       await client.rpc("submit_applicant_onboarding", {
@@ -94,11 +99,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
     return applicantId;
   }
 
+  /** The Mannheim user acts in Mannheim; setup in another branch needs an account allowed there. */
+  const actorFor = (branch: string) => (branch === "Mannheim" ? officeUserId : adminId);
+
   async function transition(applicantId: string, targetStatus: string, officeBranch: string) {
     return client.rpc("office_transition_applicant_workflow", {
       p_applicant_id: applicantId,
       p_target_status: targetStatus,
-      p_office_user_id: officeUserId,
+      p_office_user_id: actorFor(officeBranch),
       p_clarification_reason: targetStatus === "missing_info_requested" ? "Bitte Steuer-ID nachreichen" : null,
       p_office_branch: officeBranch,
     });
@@ -310,11 +318,22 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
       const { data } = await client.from("applicant_documents").select("status").eq("id", documentId).single();
       expect(data!.status).toBe("uploaded");
 
-      expectRpcSuccess(
+      // Naming the record's branch is not enough: the Mannheim account may not act in Hannover.
+      expectRpcError(
         await client.rpc("office_verify_applicant_document", {
           p_applicant_id: applicantId,
           p_document_id: documentId,
           p_office_user_id: officeUserId,
+          p_office_branch: "Hannover",
+        }),
+        "P0002",
+      );
+
+      expectRpcSuccess(
+        await client.rpc("office_verify_applicant_document", {
+          p_applicant_id: applicantId,
+          p_document_id: documentId,
+          p_office_user_id: actorFor("Hannover"),
           p_office_branch: "Hannover",
         }),
       );
@@ -425,7 +444,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Branch/Standort access control", (
     function recordExport(applicantId: string, filename: string, officeBranch: string) {
       return client.rpc("office_record_applicant_export", {
         p_applicant_id: applicantId,
-        p_office_user_id: officeUserId,
+        p_office_user_id: actorFor(officeBranch),
         p_generated_filename: filename,
         p_office_branch: officeBranch,
       });

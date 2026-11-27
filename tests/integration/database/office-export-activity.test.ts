@@ -11,6 +11,7 @@ import {
   verifyRequiredDocumentsForTest,
 } from "../../helpers/applicant-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
+import { ensureTestAdminUser } from "../../helpers/admin-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import type { Branch } from "@/lib/data/branches";
 
@@ -69,6 +70,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
   let dbPool: Pool;
   const tracker = new TestApplicantTracker();
   let officeUserId: string;
+  let adminId: string;
+  const adminEmail = generateSyntheticOfficeEmail();
   let officeUserFullName: string;
   const officeEmail = generateSyntheticOfficeEmail();
 
@@ -82,6 +85,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
       fullName: officeUserFullName,
     });
     officeUserId = officeUser.userId;
+    adminId = (await ensureTestAdminUser(client, dbPool, { email: adminEmail, password: "Test-Password-1!" })).userId;
   });
 
   afterEach(async () => {
@@ -100,6 +104,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
   });
 
   afterAll(async () => {
+    await deleteTestOfficeUser(client, adminEmail);
     await deleteTestOfficeUser(client, officeEmail);
   });
 
@@ -385,8 +390,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("office_list_export_activity", () =
     });
 
     test("this branch does not see another branch's ZIP rows", async () => {
-      const { applicantId } = await exportReadyApplicant("Hannover");
-      await recordZipExport(applicantId, "hannover-only.zip", "Hannover");
+      const { applicantId } = await exportReadyApplicant("Hannover", adminId);
+      await recordZipExport(applicantId, "hannover-only.zip", "Hannover", adminId);
 
       expect(await itemsFor(applicantId, "Hannover")).toHaveLength(1);
       expect(await itemsFor(applicantId, "Mannheim")).toHaveLength(0);
