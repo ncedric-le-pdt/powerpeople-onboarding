@@ -110,7 +110,7 @@ sudo ss -ltnp | grep -E ':(8000|8443|5432|6543|3000)\b'
 
 ## B. ADM-01 release preflight
 
-For production as reported on 2026-11-26: checkout `b32a5f5`; `20261130000000_reminder2_archive_hold.sql` (LCM-01, PR #188) applied by hand at 21:25:37 UTC; production-only function `rls_auto_enable()`; **no migration ledger**. Nothing here reads or creates one, and Part B changes nothing. Run it immediately before the migration, before the merged code is pulled. SEC-01 A changes privileges only, so these expectations hold whether or not it has been applied.
+For production as reported on 2026-11-26: checkout `b32a5f5`; `20261130000000_reminder2_archive_hold.sql` (LCM-01, PR #188) applied by hand at 21:25:37 UTC; production-only function `rls_auto_enable()`; **no migration ledger**. Nothing here reads or creates one, and Part B changes nothing. Run it immediately before the migration, before the merged code is pulled. SEC-01 A (PR #189) was applied on 2026-11-27 with database verification passed (owner report). It changes privileges only and leaves these expectations unchanged.
 
 ### B1. Checkout and migration files
 
@@ -257,27 +257,65 @@ docker inspect "$(docker ps --format '{{.Names}} {{.Image}}' | awk 'tolower($2) 
 
 A setting that is not printed is not set, and its default applies.
 
-## C. Applying M1 (only after merge and explicit approval)
+## C. Release (only after merge and explicit approval)
 
-After the server backup and after the merged code is in the checkout:
+Run in bash, in this order, and stop at the first failure or unexpected value. CI on the merge commit must have passed. Between C4 and C6 nobody can use "Erledigt" or "Nicht erforderlich" (`rollout.md`), so keep that window short and away from the scheduled reminder and archive runs. No timer or setting changes. `M` below is the full merge commit of PR #187; it is filled in after the merge.
+
+### C1. Read-only preflight
+
+Run B1, B2 and B3 now, before the checkout moves. B2 must end with `PREFLIGHT OK`.
+
+### C2. Backup
+
+Continue only on `BACKUP OK`.
 
 ```bash
-cd /home/cedric/powerpeople-onboarding && sha256sum supabase/migrations/20261129090000_office_admin_role.sql && ls supabase/migrations/*.sql | wc -l && (export LC_ALL=C; cat supabase/migrations/*.sql | sha256sum)
+(
+set -euo pipefail
+trap 'rc=$?; [ "$rc" -eq 0 ] || echo "BACKUP FAILED (exit $rc)"' EXIT
+umask 077
+D="$HOME/backups/pp-before-adm01-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$HOME/backups"
+mkdir "$D"
+docker exec supabase-db pg_dump -U postgres -Fc postgres > "$D/full.dump"
+test -s "$D/full.dump"
+docker exec -i supabase-db pg_restore -f /dev/null < "$D/full.dump"
+docker exec -i supabase-db pg_restore --list < "$D/full.dump" > "$D/toc.list"
+grep -q ' TABLE DATA public applicants ' "$D/toc.list"
+rows="$(docker exec -i supabase-db pg_restore -a -n public -t applicants -f - < "$D/full.dump" | awk '/^COPY public\.applicants /{c=1; next} c && /^\\\.$/{c=0} c{n++} END{print n+0}')"
+test "$rows" -gt 0
+( cd "$D" && sha256sum full.dump > full.dump.sha256 && sha256sum -c full.dump.sha256 )
+echo "BACKUP OK: $D (applicants rows in archive: $rows)"
+)
+```
+
+### C3. Check out the exact merge commit
+
+```bash
+cd /home/cedric/powerpeople-onboarding && M=REPLACE_WITH_MERGE_COMMIT && git fetch origin && git diff --quiet b32a5f591fe94b489353af73ffe27e549b2f263b "$M" -- package.json package-lock.json && git checkout --detach "$M" && sha256sum supabase/migrations/20261129090000_office_admin_role.sql && ls supabase/migrations/*.sql | wc -l && (export LC_ALL=C; cat supabase/migrations/*.sql | sha256sum)
 ```
 
 | Expected | Value |
 |---|---|
 | M1 file | `0a2989cded2e9bb35ea7c4adcaba0ca9ec706d61471f7b68eb5656c89cc10620` |
-| files and aggregate, without SEC-01 A in `main` | `153`, `e7c5f421aacf539c57468d803b7a211c9096ad9ed3c4e84243f62b9ceeae0e70` |
-| files and aggregate, with SEC-01 A in `main` | `154`, `50769adc3e3b450c0d0fd7ce671160c3b2d7724f2f7feebec2866a6242649522` |
+| migration files | `154` |
+| aggregate SHA-256 | `50769adc3e3b450c0d0fd7ce671160c3b2d7724f2f7feebec2866a6242649522` |
 
-A merge that brings further commits changes the counts and aggregates. Apply **only this file**, once, in one transaction, and only after `PREFLIGHT OK`. Never re-apply the LCM-01 file and never use a tool that applies all pending migrations (M1 runs after LCM-01 although its number is lower). SEC-01 A is applied separately (`docs/sec-01a/rollout.md`).
+No output and a failure means the dependencies differ or the commit is missing: stop. The dependencies are unchanged, so there is no `npm ci`. A merge that brings further commits changes the count and aggregate.
+
+### C4. Apply M1
+
+Apply **only this file**, once. Never re-apply the LCM-01 or SEC-01 A file and never use a tool that applies all pending migrations (M1 runs after both although its number is lower). One transaction, bounded lock and statement timeouts. Expect `APPLY OK`.
 
 ```bash
-docker exec -i supabase-db psql -U postgres -d postgres -X -1 -v ON_ERROR_STOP=1 < /home/cedric/powerpeople-onboarding/supabase/migrations/20261129090000_office_admin_role.sql
+date '+%Y-%m-%d %H:%M:%S' > ~/adm01.applied && docker exec -i -e PGOPTIONS='-c lock_timeout=5s -c statement_timeout=60s' supabase-db psql -U postgres -d postgres -X -1 -v ON_ERROR_STOP=1 < /home/cedric/powerpeople-onboarding/supabase/migrations/20261129090000_office_admin_role.sql && echo 'APPLY OK' || echo 'APPLY FAILED'
 ```
 
-An error means nothing was applied. A second run fails on the first changed column and leaves the database unchanged. Then check the result; the last row must read `PREFLIGHT OK`:
+`APPLY FAILED` means nothing was applied: return the checkout with `git checkout --detach b32a5f591fe94b489353af73ffe27e549b2f263b` and stop. A second run after success fails on the first changed column and leaves the database unchanged.
+
+### C5. Check the database
+
+The last row must read `PREFLIGHT OK`:
 
 ```bash
 docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=60000' supabase-db psql -U postgres -d postgres -X -P pager=off -v ON_ERROR_STOP=1 <<'ADM01_AFTER'
@@ -338,4 +376,36 @@ select 'VERDICT', '0 stops', count(*) filter (where actual is distinct from expe
        case when count(*) filter (where actual is distinct from expected) = 0 then 'PREFLIGHT OK' else 'PREFLIGHT FAILED' end from checks;
 rollback;
 ADM01_AFTER
+```
+
+### C6. Build and restart
+
+```bash
+cd /home/cedric/powerpeople-onboarding && npm run build && echo 'BUILD OK' || echo 'BUILD FAILED'
+```
+
+Restart only on `BUILD OK`:
+
+```bash
+sudo systemctl restart powerpeople-onboarding.service && sleep 10 && systemctl is-active powerpeople-onboarding.service
+```
+
+Expect `active`. Then the smoke test and provisioning of `rollout.md`, steps 5 to 7. On a failed build or restart follow the rollback in `rollout.md`.
+
+### C7. Log check
+
+About 30 minutes after applying. `INCONCLUSIVE` means the query worked and there is nothing to judge yet: repeat later. It is not a failure.
+
+```bash
+(
+since="$(cat ~/adm01.applied)" && [ -n "$since" ] || { echo 'CHECK FAILED: apply time unknown'; exit 2; }
+sudo systemctl cat powerpeople-onboarding.service >/dev/null || { echo 'CHECK FAILED: service not found'; exit 2; }
+log="$(sudo journalctl -q -u powerpeople-onboarding.service --since "$since" --no-pager)" || { echo 'CHECK FAILED: journal query failed'; exit 2; }
+[ -n "$log" ] || { echo "INCONCLUSIVE: query worked, no log lines since $since"; exit 3; }
+total="$(printf '%s\n' "$log" | wc -l)"
+hits="$(printf '%s\n' "$log" | grep -cE '42501|PGRST202')"; rc=$?
+[ "$rc" -le 1 ] || { echo 'CHECK FAILED: search failed'; exit 2; }
+[ "$hits" -eq 0 ] || { echo "ERRORS FOUND: $hits lines since $since"; exit 1; }
+echo "OK: no 42501 or PGRST202 in $total log lines since $since"
+)
 ```

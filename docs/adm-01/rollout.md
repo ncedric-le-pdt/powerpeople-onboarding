@@ -24,9 +24,9 @@ Between B and E nobody can resolve a document requirement. Keep that window shor
 ## Rollout
 
 1. Run the checks in `production-commands.md`; review. Part A (security) does not depend on this release.
-2. Back up the database.
-3. Apply M1 by hand and compare the database state (`production-commands.md`, part C). There is no migration ledger; do not create one or use `supabase db push`. The LCM-01 migration `20261130000000` is already applied (reported 2026-11-26); apply only M1 and never that file again.
-4. Deploy the new application and restart.
+2. Back up the database (part C, C2).
+3. Check out the exact merge commit and apply M1 by hand (C3 to C5). There is no migration ledger; do not create one or use `supabase db push`. The LCM-01 migration `20261130000000` and the SEC-01 A migration `20261201090000` are already applied (owner reports, 2026-11-26 and 2026-11-27); apply only M1.
+4. Build and restart (C6), later the log check (C7).
 5. Smoke test with an existing Office account.
 6. Provision the Administrator: `scripts/adm-01/provision-admin.sh` (`provisioning.md`).
 7. Verify: admin chooses a branch; both actions work; an Office account sees neither.
@@ -54,7 +54,7 @@ Production is the self-hosted Ubuntu server (Docker Supabase, nginx, systemd). V
    select count(*) from public.office_users where role = 'admin' and deactivated_at is null;
    ```
 
-3. Deploy the previous application and restart.
+3. Deploy the previous application and restart: `git checkout --detach b32a5f591fe94b489353af73ffe27e549b2f263b && npm run build`, then restart the service. Dependencies are unchanged.
 4. Keep the schema.
 
 **While rolled back the Administrator-only restriction stays active: nobody can use "Erledigt" or "Nicht erforderlich" for documents.** Office users still see the buttons of the old application and get an error. Everything else works.

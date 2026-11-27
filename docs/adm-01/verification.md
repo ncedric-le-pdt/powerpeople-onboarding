@@ -96,3 +96,10 @@ The rehearsal replaced the earlier hand-typed instructions, which named a `SUPAB
 ## Final Part B and Part C commands (isolated database, 2026-11-26)
 
 Run as documented on `b32a5f5` plus the LCM-01 file, with the reported legacy grants, a stand-in `rls_auto_enable()` and no ledger table: B2 `PREFLIGHT OK`, also after SEC-01 A; M1 applied by the Part C command; the after-check `PREFLIGHT OK`. B2 reports `PREFLIGHT FAILED` after M1 and without the LCM-01 file. CI on `8c7007b` (main merged): all checks passed.
+
+## SEC-01 A in production (owner report, 2026-11-27)
+
+Merge commit `adbb1345d1fdab84b782aae97f8994e480d36b82`, CI passed. Database verification after applying the migration passed completely.
+
+Application log check: **pending operational observation**, not a deployment failure. `systemctl cat` needed `sudo`; after that correction the journal query succeeded and returned `INCONCLUSIVE: no log lines since 2026-11-27 01:47:28`. Repeat the check once the service has logged entries.
+
