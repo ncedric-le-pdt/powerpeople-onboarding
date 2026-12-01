@@ -78,7 +78,7 @@ describe("personalDataSchema — salutation (Anrede)", () => {
 });
 
 describe("personalDataSchema — branch", () => {
-  test.each(["Mannheim", "Hannover", "Stuttgart", "Frankfurt", "Berlin"])(
+  test.each(["Mannheim", "Hannover", "Stuttgart", "Frankfurt", "Berlin", "Hamburg"])(
     "accepts the canonical branch %s",
     (branch) => {
       expect(personalDataSchema.safeParse({ ...validPayload, branch }).success).toBe(true);

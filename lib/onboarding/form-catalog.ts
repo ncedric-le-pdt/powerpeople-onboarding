@@ -40,8 +40,11 @@ export const FORM_VERSION_2026_11_01_V3 = "2026-11-01-v3";
 //       Everything else is identical to v3.
 export const FORM_VERSION_2026_11_05_V4 = "2026-11-05-v4";
 
+//   v5  v4 plus the Standort option "Hamburg". Wording and declarations are unchanged.
+export const FORM_VERSION_2026_12_04_V5 = "2026-12-04-v5";
+
 /** The version the applicant UI renders and the submission records. */
-export const ONBOARDING_FORM_VERSION = FORM_VERSION_2026_11_05_V4;
+export const ONBOARDING_FORM_VERSION = FORM_VERSION_2026_12_04_V5;
 
 export type CatalogOption = { value: string; label: string };
 
@@ -711,8 +714,18 @@ function buildCatalogV4(): FormCatalog {
 
 export const FORM_CATALOG_2026_11_05_V4: FormCatalog = buildCatalogV4();
 
+function buildCatalogV5(): FormCatalog {
+  const catalog = structuredClone(FORM_CATALOG_2026_11_05_V4);
+  const branch = catalog.sections.flatMap((section) => section.fields).find((field) => field.id === "personal.branch");
+  if (!branch?.options) throw new Error("form catalog v4 has no personal.branch options to extend");
+  branch.options.push({ value: "Hamburg", label: "Hamburg" });
+  return catalog;
+}
+
+export const FORM_CATALOG_2026_12_04_V5: FormCatalog = buildCatalogV5();
+
 /** The catalog the applicant UI renders and the submission records. */
-export const CURRENT_FORM_CATALOG: FormCatalog = FORM_CATALOG_2026_11_05_V4;
+export const CURRENT_FORM_CATALOG: FormCatalog = FORM_CATALOG_2026_12_04_V5;
 
 // Released versions, newest last. The seed migration of each version carries its catalog;
 // `legacyBound` marks the version whose wording equals what the first deployed application
@@ -722,4 +735,5 @@ export const RELEASED_FORM_CATALOGS: { version: string; catalog: FormCatalog; le
   { version: FORM_VERSION_2026_10_26_V2, catalog: FORM_CATALOG_2026_10_26_V2, legacyBound: false },
   { version: FORM_VERSION_2026_11_01_V3, catalog: FORM_CATALOG_2026_11_01_V3, legacyBound: false },
   { version: FORM_VERSION_2026_11_05_V4, catalog: FORM_CATALOG_2026_11_05_V4, legacyBound: false },
+  { version: FORM_VERSION_2026_12_04_V5, catalog: FORM_CATALOG_2026_12_04_V5, legacyBound: false },
 ];

@@ -12,6 +12,8 @@ import {
   FORM_VERSION_2026_11_01_V3,
   FORM_CATALOG_2026_11_05_V4,
   FORM_VERSION_2026_11_05_V4,
+  FORM_CATALOG_2026_12_04_V5,
+  FORM_VERSION_2026_12_04_V5,
   HAS_SECONDARY_QUESTION_V4,
   SHORT_TERM_DAYS_QUESTION_V4,
   TAX_ID_OTHER_EMPLOYER_QUESTION_V4,
@@ -49,6 +51,7 @@ const PINNED_CATALOG_SHA256: Record<string, string> = {
   "2026-10-26-v2": "fc19b81d62bd3b5717fe4fd1df2d0c5c925e93c6c2fc7fdb51d6d95fd783fe28",
   "2026-11-01-v3": "f526f3e92b5a223a1a4a19042e37051c40e8955edc09d964547116cbd5955e6c",
   "2026-11-05-v4": "7fd3c11d739a5b16db2a2a748d2e4512fc7d7eec65ebd17d786bde0e31c7c28b",
+  "2026-12-04-v5": "b28810743e92e4ab786d1398cb24b4e692d29c5715c2d3711b48aa26a20d79ce",
 };
 
 const ROOT = process.cwd();
@@ -195,7 +198,14 @@ describe("options equal the lists the forms use today (v1 is the deployed wordin
   test("personal data", () => {
     expect(optionsOf("personal.salutation").options).toEqual(plain(SALUTATION_OPTIONS));
     expect(optionsOf("personal.gender").options).toEqual(plain(GENDER_OPTIONS));
-    expect(optionsOf("personal.branch").options).toEqual(plain(BRANCH_OPTIONS));
+    // v1 to v4 were released with five branches; the current list is checked against v5 below.
+    expect(optionsOf("personal.branch").options!.map((option) => option.value)).toEqual([
+      "Mannheim",
+      "Hannover",
+      "Stuttgart",
+      "Frankfurt",
+      "Berlin",
+    ]);
     expect(optionsOf("personal.marital_status").options).toEqual(plain(MARITAL_STATUS_OPTIONS));
     expect(optionsOf("personal.marital_status").legacy_options).toEqual(
       minus(MARITAL_STATUS_DISPLAY_OPTIONS, MARITAL_STATUS_OPTIONS),
@@ -293,7 +303,8 @@ describe("catalog wording equals the wording in the applicant forms", () => {
   test("v1 and v2 carry the original confirmations; v3 only rewords information_correct", () => {
     for (const entry of RELEASED_FORM_CATALOGS) {
       expect(entry.catalog.privacy_notice).toEqual(FORM_CATALOG_2026_10_26_V1.privacy_notice);
-      if (entry.version === FORM_VERSION_2026_11_01_V3 || entry.version === FORM_VERSION_2026_11_05_V4) continue;
+      const reworded = [FORM_VERSION_2026_11_01_V3, FORM_VERSION_2026_11_05_V4, FORM_VERSION_2026_12_04_V5];
+      if (reworded.includes(entry.version)) continue;
       expect(entry.catalog.declarations).toEqual(FORM_CATALOG_2026_10_26_V1.declarations);
     }
     expect(FORM_CATALOG_2026_10_26_V2.declarations).toEqual(FORM_CATALOG_2026_10_26_V1.declarations);
@@ -389,14 +400,15 @@ describe("catalog 2026-10-26-v2 (bank identification)", () => {
     "bank.identification_origin",
   ];
 
-  test("v1 is untouched and v4 is the current version", () => {
-    expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_11_05_V4);
-    expect(CURRENT_FORM_CATALOG).toBe(FORM_CATALOG_2026_11_05_V4);
+  test("v1 is untouched and v5 is the current version", () => {
+    expect(ONBOARDING_FORM_VERSION).toBe(FORM_VERSION_2026_12_04_V5);
+    expect(CURRENT_FORM_CATALOG).toBe(FORM_CATALOG_2026_12_04_V5);
     expect(RELEASED_FORM_CATALOGS.map((entry) => [entry.version, entry.legacyBound])).toEqual([
       [FORM_VERSION_2026_10_26_V1, true],
       [FORM_VERSION_2026_10_26_V2, false],
       [FORM_VERSION_2026_11_01_V3, false],
       [FORM_VERSION_2026_11_05_V4, false],
+      [FORM_VERSION_2026_12_04_V5, false],
     ]);
   });
 
@@ -543,6 +555,27 @@ describe("catalog 2026-11-05-v4 (Steuer-ID question, employment wording)", () =>
       expect(next.source).toEqual(field.source);
       expect(next.applies_when).toEqual(field.applies_when);
       expect(next.type).toBe(field.type);
+    }
+  });
+});
+
+describe("catalog 2026-12-04-v5 (Standort Hamburg)", () => {
+  const branchOptionsOf = (catalog: FormCatalog) =>
+    allFields(catalog).find((field) => field.id === "personal.branch")!.options!;
+
+  test("the current catalog offers exactly the branches the Personal Data step offers", () => {
+    expect(branchOptionsOf(CURRENT_FORM_CATALOG)).toEqual(BRANCH_OPTIONS.map(({ value, label }) => ({ value, label })));
+  });
+
+  test("v5 is v4 plus the Hamburg option and nothing else", () => {
+    const expected = structuredClone(FORM_CATALOG_2026_11_05_V4);
+    branchOptionsOf(expected).push({ value: "Hamburg", label: "Hamburg" });
+    expect(FORM_CATALOG_2026_12_04_V5).toEqual(expected);
+  });
+
+  test("no earlier released version was given the new option", () => {
+    for (const entry of RELEASED_FORM_CATALOGS.filter((e) => e.version !== FORM_VERSION_2026_12_04_V5)) {
+      expect(branchOptionsOf(entry.catalog).map((option) => option.value), entry.version).not.toContain("Hamburg");
     }
   });
 });

@@ -3,7 +3,7 @@
 // (rendering), so there's exactly one place that defines what's allowed.
 //
 // branch/Standort (urgent access-control ticket): value === label,
-// exactly like gender/marital status below — the 5 branch names are
+// exactly like gender/marital status below — the branch names are
 // already the display text. BRANCH_VALUES itself lives in
 // lib/data/branches.ts (the single canonical source, also imported by
 // the Office authorization layer), not duplicated here.
