@@ -60,7 +60,7 @@ def main(directory):
                                 f"{os.path.basename(path)}:{number}"))
     entries.sort(key=lambda e: e[0])
     if not entries:
-        sys.exit("No access log lines were understood. Check the log format (nginx-config/) before drawing conclusions.")
+        sys.exit("No access log lines were understood. Check the log format (nginx-config.txt) before drawing conclusions.")
 
     # Which accounts signed in from which address: the auth server sees only the application, so a sign-in request in
     # the web log is matched to the sign-in the auth server recorded within a few seconds of it.

@@ -62,8 +62,9 @@ Leads the script reports:
   Production sizes differ with data volume and web server compression. Treat clearly larger redirects, above all on
   applicant pages, as the strongest signal, and compare them with the smaller ones in the same log.
 - **B, successful Lohn response to an address that only signed in to Office.**
-- **C, applicant page of a branch that no account signed in from that address belongs to.** An honest request of this
-  kind is answered 404.
+- **C, applicant page of a branch that no account signed in from that address belongs to.** An honest full page load of
+  this kind is answered 404; in-application navigation is answered 200 even then, and likewise an Office account's
+  redirected navigation under B. Check stale links and moved applicants.
 
 Limits, to be stated in any conclusion:
 

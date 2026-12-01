@@ -19,7 +19,7 @@ mkdir "$DIR/nginx" "$DIR/logs" "$DIR/db"
 
 # 1. Web server logs, including rotated ones, with their timestamps. These rotate away first.
 cp -a /var/log/nginx/. "$DIR/nginx/"
-nginx -T > "$DIR/nginx-config.txt" 2>/dev/null  # configuration only: no key or password files
+nginx -T > "$DIR/nginx-config.txt" 2>/dev/null || echo "WARNING: nginx -T failed"  # configuration only, no key files
 
 # 2. Application and Supabase logs. Container logs disappear when a container is recreated.
 journalctl -u powerpeople-onboarding.service --no-pager -o short-iso | gzip > "$DIR/logs/app-journal.log.gz"
