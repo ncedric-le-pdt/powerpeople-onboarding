@@ -1,9 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import { runAutomaticReminders } from "@/lib/applicants/reminder-service";
+import { runLohnRejectionNotificationSweep } from "@/lib/lohn/rejection-branch-notification-service";
 
 // Node APIs (crypto.timingSafeEqual) — this route can never run on the
 // Edge runtime, same reasoning as the Office export route.
 export const runtime = "nodejs";
+
+// The calling unit gives up after 120 s (curl --max-time). No branch
+// notification send starts later than this after the request began.
+const NOTIFICATION_SEND_CUTOFF_MS = 90_000;
 
 function jsonError(message: string, status: number): Response {
   return Response.json({ error: message }, { status });
@@ -65,6 +70,16 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError("Unauthorized.", 401);
   }
 
-  const summary = await runAutomaticReminders();
-  return Response.json(summary);
+  // The Lohn rejection branch notifications share this timer for their
+  // retries. They run after the reminders, also when the reminders throw,
+  // and never throw themselves, so neither job can change the other's result.
+  const sendBefore = Date.now() + NOTIFICATION_SEND_CUTOFF_MS;
+  let summary;
+  let branchRejectionNotifications;
+  try {
+    summary = await runAutomaticReminders();
+  } finally {
+    branchRejectionNotifications = await runLohnRejectionNotificationSweep({ sendBefore });
+  }
+  return Response.json({ ...summary, branchRejectionNotifications });
 }

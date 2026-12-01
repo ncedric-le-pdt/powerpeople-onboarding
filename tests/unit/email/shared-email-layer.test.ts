@@ -5,6 +5,7 @@ import { buildDocumentRejectionEmail } from "@/lib/email/templates/document-reje
 import { buildDocumentReminderEmail, buildInfectionProtectionReminderEmail } from "@/lib/email/templates/document-reminder";
 import { buildInformationRequestEmail } from "@/lib/email/templates/information-request";
 import { buildInvitationReminderEmail } from "@/lib/email/templates/invitation-reminder";
+import { buildLohnRejectionBranchEmail } from "@/lib/email/templates/lohn-rejection-branch";
 import { buildOfficeMissingDocumentsRequestEmail } from "@/lib/email/templates/office-missing-documents-request";
 import { buildZvooveInvitationEmail } from "@/lib/email/templates/zvoove-invitation";
 import { extractEmailAddress, isSafeEmailUrl, resolveEmailSender } from "@/lib/email/config";
@@ -38,6 +39,16 @@ const ALL_TEMPLATES = {
   belehrungInitial: () => buildBelehrungInvitationEmail({ kind: "initial", linkUrl: URL_, expiresAt: new Date("2026-12-01T10:00:00Z"), firstName: "Eva" }),
   belehrungResend: () => buildBelehrungInvitationEmail({ kind: "resend", linkUrl: URL_, expiresAt: null, firstName: null }),
   belehrungReminder: () => buildBelehrungInvitationEmail({ kind: "reminder", linkUrl: URL_, expiresAt: null, firstName: null }),
+  lohnRejectionBranch: () =>
+    buildLohnRejectionBranchEmail({
+      applicantName: "Eva Muster",
+      branch: "Mannheim",
+      documentLabel: "Aufenthaltstitel",
+      rejectionReason: "Unscharf",
+      lohnStaffName: "Lena Lohn",
+      rejectedAt: "01.12.2026, 11:00",
+      officeUrl: URL_,
+    }),
 };
 
 describe("every email type renders through the shared layout", () => {

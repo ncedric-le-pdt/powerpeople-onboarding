@@ -12,6 +12,8 @@ type RejectDocumentDialogProps = {
   onSubmit: () => void;
   isSubmitting: boolean;
   error: string | null;
+  /** Portal-specific information about where the reason goes; shown with the field. */
+  recipientNotice?: string;
 };
 
 // Native <dialog> — showModal()/close() give focus trapping, Escape-to-
@@ -30,6 +32,7 @@ export function RejectDocumentDialog({
   onSubmit,
   isSubmitting,
   error,
+  recipientNotice,
 }: RejectDocumentDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   // One dialog instance is mounted per document row (see
@@ -42,6 +45,7 @@ export function RejectDocumentDialog({
   // row's label/textarea pairing unambiguous.
   const titleId = `reject-document-dialog-title-${documentId}`;
   const reasonId = `rejection-reason-${documentId}`;
+  const noticeId = `rejection-reason-notice-${documentId}`;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -88,8 +92,14 @@ export function RejectDocumentDialog({
             value={reason}
             onChange={(event) => onReasonChange(event.target.value)}
             disabled={isSubmitting}
+            aria-describedby={recipientNotice ? noticeId : undefined}
             className="rounded-lg border border-brand-border px-4 py-2.5 text-brand-charcoal outline-none transition focus:border-brand-pink focus:ring-2 focus:ring-brand-pink/30 disabled:cursor-not-allowed disabled:opacity-60"
           />
+          {recipientNotice && (
+            <p id={noticeId} className="text-sm text-brand-muted">
+              {recipientNotice}
+            </p>
+          )}
         </div>
 
         {error && (
