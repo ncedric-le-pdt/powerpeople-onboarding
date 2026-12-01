@@ -66,17 +66,18 @@ describe("Lohn rejection branch email", () => {
 });
 
 describe("branch recipients", () => {
-  test("each of the five branches has exactly its own mailbox", () => {
+  test("each of the six branches has exactly its own mailbox", () => {
     expect(Object.fromEntries(BRANCH_VALUES.map((b) => [b, resolveBranchNotificationRecipient(b)]))).toEqual({
       Mannheim: "mannheim@power-people.eu",
       Berlin: "berlin@power-people.eu",
       Hannover: "hannover@power-people.eu",
       Stuttgart: "stuttgart@power-people.eu",
       Frankfurt: "frankfurt@power-people.eu",
+      Hamburg: "hamburg@power-people.eu",
     });
   });
 
-  test.each(["Hamburg", "Bremen", "mannheim", "", "toString", "__proto__"])("%j has no recipient and no fallback", (branch) => {
+  test.each(["Bremen", "mannheim", "", "toString", "__proto__"])("%j has no recipient and no fallback", (branch) => {
     expect(resolveBranchNotificationRecipient(branch)).toBeNull();
   });
 });

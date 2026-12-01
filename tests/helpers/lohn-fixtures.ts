@@ -88,7 +88,12 @@ export async function createExportedApplicantForTest(
   client: SupabaseClient,
   tracker: import("./test-data").TestApplicantTracker,
   officeUserId: string,
-  options: { eu?: boolean } = {},
+  /**
+   * `branch` and `zvooveOfficeId` default to Mannheim and the seeded office
+   * 100. Another branch needs an office the caller has mapped to it, an
+   * Office user of that branch, and `eu: true`.
+   */
+  options: { eu?: boolean; branch?: Branch; zvooveOfficeId?: number } = {},
 ): Promise<{
   applicantId: string;
   firstName: string;
@@ -97,6 +102,12 @@ export async function createExportedApplicantForTest(
 }> {
   const fixtures = await import("./applicant-fixtures");
   const { expectRpcSuccess } = await import("./rpc");
+
+  const branch = options.branch ?? "Mannheim";
+  const zvooveOfficeId = options.zvooveOfficeId ?? 100;
+  if (branch !== "Mannheim" && !options.eu) {
+    throw new Error("createExportedApplicantForTest: a branch other than Mannheim needs eu: true");
+  }
 
   const { applicantId } = await fixtures.createSyntheticApplicant(client);
   tracker.track(applicantId);
@@ -111,6 +122,10 @@ export async function createExportedApplicantForTest(
     );
   }
 
+  if (branch !== "Mannheim") {
+    expectRpcSuccess(await fixtures.saveValidPersonalData(client, applicantId, { nationality: "Deutschland", branch }));
+  }
+
   const uploaded = await fixtures.uploadRequiredDocumentsForTest(client, applicantId, tracker);
   if (!options.eu) {
     uploaded.push({
@@ -118,7 +133,7 @@ export async function createExportedApplicantForTest(
       documentType: "residence_permit",
     });
   }
-  await fixtures.officeVerifyDocumentsForTest(client, applicantId, uploaded.map((d) => d.documentId), officeUserId);
+  await fixtures.officeVerifyDocumentsForTest(client, applicantId, uploaded.map((d) => d.documentId), officeUserId, branch);
 
   expectRpcSuccess(
     await client.rpc("submit_applicant_onboarding", {
@@ -134,7 +149,7 @@ export async function createExportedApplicantForTest(
       p_applicant_id: applicantId,
       p_target_status: "export_ready",
       p_office_user_id: officeUserId,
-      p_office_branch: "Mannheim",
+      p_office_branch: branch,
     }),
   );
   expectRpcSuccess(
@@ -143,14 +158,14 @@ export async function createExportedApplicantForTest(
       p_personalnummer: `${Math.floor(1_000_000_000 + Math.random() * 8_999_999_999)}`,
       p_resource_type: "candidate",
       p_zvoove_resource_id: "300000001",
-      p_zvoove_office_id: 100,
+      p_zvoove_office_id: zvooveOfficeId,
     }),
   );
 
   const claim = expectRpcSuccess(
     await client.rpc("zvoove_export_acquire_claim", {
       p_applicant_id: applicantId,
-      p_office_branch: "Mannheim",
+      p_office_branch: branch,
       p_office_user_id: officeUserId,
     }),
   ) as Array<{ export_claim_token: string }>;

@@ -12,6 +12,9 @@ import {
 import type { OfficeApplicantCurrentStatus } from "@/lib/office/applicants-list-service";
 import { staffFieldLabel, type StaffRole } from "@/lib/staff-edit/field-registry";
 
+/** The role recorded with a change: the portal, or "admin" for an Administrator account. */
+export type StaffHistoryRole = StaffRole | "admin";
+
 export type RawHistoryField = {
   field_key: string;
   previous_value: unknown;
@@ -23,7 +26,7 @@ export type RawHistoryEvent = {
   event_id: string;
   created_at: string;
   actor_name: string;
-  actor_role: StaffRole;
+  actor_role: StaffHistoryRole;
   fields: RawHistoryField[];
 };
 
@@ -32,12 +35,16 @@ export type StaffHistoryEvent = {
   id: string;
   createdAt: string;
   actorName: string;
-  actorRole: StaffRole;
+  actorRole: StaffHistoryRole;
   actorRoleLabel: string;
   fields: Array<{ label: string; previous: string | null; next: string | null; changedOnly: boolean }>;
 };
 
-export const STAFF_ROLE_LABELS: Record<StaffRole, string> = { office: "Office", lohn: "Lohn" };
+export const STAFF_ROLE_LABELS: Record<StaffHistoryRole, string> = {
+  office: "Office",
+  lohn: "Lohn",
+  admin: "Administrator",
+};
 
 function displayValueFor(key: string, value: unknown): string {
   if (value === null || value === undefined) return NOT_SPECIFIED_LABEL;

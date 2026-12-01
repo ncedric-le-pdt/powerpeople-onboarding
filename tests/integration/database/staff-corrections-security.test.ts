@@ -258,7 +258,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Staff Bearbeiten — privileges, i
     test("an event cannot be written outside the function: the table constraints hold for the owner too", async () => {
       const id = await createSubmittedApplicant(client, tracker);
       await expect(
-        pool.query("insert into public.applicant_change_events (applicant_id, actor_user_id, actor_role, actor_name) values ($1, $2, 'admin', 'x')", [id, officeUserId]),
+        pool.query("insert into public.applicant_change_events (applicant_id, actor_user_id, actor_role, actor_name) values ($1, $2, 'root', 'x')", [id, officeUserId]),
       ).rejects.toThrow();
       await expect(
         pool.query("insert into public.applicant_change_events (applicant_id, actor_user_id, actor_role, actor_name) values ($1, $2, 'office', '  ')", [id, officeUserId]),

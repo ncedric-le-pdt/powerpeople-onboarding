@@ -430,11 +430,30 @@ describe.skipIf(!hasIsolatedTestEnvironment)("zvoove_resolve_document_export_by_
   });
 
   describe("authorization, branch and claim fencing", () => {
-    test("an Office user of ANOTHER branch cannot resolve, even holding a valid claim of their own", async () => {
+    test("an Office user of ANOTHER branch can neither claim nor resolve", async () => {
       const ctx = await uncertainDocument();
-      const claim = await acquire(ctx.applicantId, "documents_only", berlinUserId);
+      // Another branch's account can no longer take a claim here at all ...
+      expectRpcError(
+        await client.rpc("zvoove_export_acquire_claim", {
+          p_applicant_id: ctx.applicantId,
+          p_office_branch: "Mannheim",
+          p_office_user_id: berlinUserId,
+          p_scope: "documents_only",
+        }),
+        "P0002",
+      );
+      // ... and cannot resolve under a claim somebody else holds.
+      const claim = await acquire(ctx.applicantId, "documents_only");
       const before = await row(ctx.rowId);
 
+      expectRpcError(await resolve(claim, ctx, { p_resolved_by: berlinUserId }), "P0002");
+
+      // The resolution checks the branch itself too: even if the pending attempt named the other account (which
+      // only the database owner can arrange now), resolving is refused.
+      await dbPool.query("update public.applicant_zvoove_export_attempts set initiated_by = $2 where claim_token = $1", [
+        claim,
+        berlinUserId,
+      ]);
       expectRpcError(await resolve(claim, ctx, { p_resolved_by: berlinUserId }), "P0002");
 
       expect(await row(ctx.rowId)).toEqual(before);

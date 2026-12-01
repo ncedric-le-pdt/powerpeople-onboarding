@@ -10,6 +10,7 @@ import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/a
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { ensureTestLohnUser, generateSyntheticLohnEmail } from "../../helpers/lohn-fixtures";
 import { expectRpcSuccess } from "../../helpers/rpc";
+import { BRANCH_VALUES, type Branch } from "@/lib/data/branches";
 
 // LCM-01 standalone correction (supabase/migrations/20261130000000_reminder2_archive_hold.sql): an outstanding
 // Reminder 2 protects an exported applicant from automatic archiving for a bounded time, and a failed Reminder 2
@@ -64,10 +65,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
   }
 
   /** A submitted applicant with a current successful export; the Infektionsschutz document is outstanding. */
-  async function exported(submittedAt: Date) {
+  async function exported(submittedAt: Date, branch: Branch = "Mannheim") {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
-    expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland" }));
+    expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland", branch }));
     expectRpcSuccess(await client.rpc("seed_applicant_document_requirements", { p_applicant_id: applicantId }));
     await dbPool.query("update public.applicants set status = 'submitted', submitted_at = $2 where id = $1", [applicantId, submittedAt]);
     await backdated((c) => c.query("update public.applicant_profiles set updated_at = $2 where applicant_id = $1", [applicantId, submittedAt]));
@@ -172,6 +173,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
     }
     throw new Error("archive job stayed locked");
   }
+
+  describe("every branch", () => {
+    test.each(BRANCH_VALUES)("%s: an outstanding Reminder 2 holds archiving, then releases it", async (branch) => {
+      const submitted = new Date("2098-11-24T10:00:00Z");
+      const id = await exported(submitted, branch);
+      await reminder(id, "standard", "sent", new Date("2098-11-25T21:47:00Z"));
+      const sixDaysLater = new Date("2098-11-30T03:30:00Z");
+      expect(await holdUntil(id)).not.toBeNull();
+      expect(await isDue(id, sixDaysLater)).toBe(false);
+      await reminder(id, "infection_protection", "sent", new Date("2098-11-30T21:47:00Z"));
+      expect(await isDue(id, new Date("2098-12-04T03:30:00Z"))).toBe(true);
+    });
+  });
 
   // ------------------------------------------------------------------------------------------------ the production case
   describe("the four production-like applicants", () => {

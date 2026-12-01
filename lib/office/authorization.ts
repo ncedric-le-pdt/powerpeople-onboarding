@@ -1,8 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Branch } from "@/lib/data/branches";
+import type { OfficeRole } from "@/lib/office/branch-context";
 
 export type OfficeAuthorizationResult =
-  | { status: "authorized"; userId: string; fullName: string; branch: Branch }
+  /** `branch` is the account's assigned branch: always set for "office", always null for "admin". */
+  | { status: "authorized"; userId: string; fullName: string; role: OfficeRole; branch: Branch | null }
   | { status: "unauthorized" };
 
 /**
@@ -32,7 +34,7 @@ export async function checkOfficeAuthorization(
 ): Promise<OfficeAuthorizationResult> {
   const { data, error } = await supabase
     .from("office_users")
-    .select("id, full_name, branch")
+    .select("id, full_name, branch, role")
     .eq("id", userId)
     .maybeSingle();
 
@@ -41,7 +43,11 @@ export async function checkOfficeAuthorization(
     throw new Error("office_users lookup failed", { cause: error });
   }
 
-  if (!data) {
+  // A deactivated account is hidden by the table's own-row policy, so it
+  // arrives here as "no row". An unknown role, or an Office account without a
+  // branch, is denied as well.
+  const role = data?.role;
+  if (!data || (role !== "office" && role !== "admin") || (role === "office" && !data.branch)) {
     return { status: "unauthorized" };
   }
 
@@ -49,10 +55,9 @@ export async function checkOfficeAuthorization(
     status: "authorized",
     userId: data.id,
     fullName: data.full_name,
-    // office_users.branch is NOT NULL (public.branch_enum) — a trusted
-    // database value, not browser input, so no runtime validation
-    // beyond the type assertion, matching this function's existing
-    // trust posture for full_name.
-    branch: data.branch as Branch,
+    role,
+    // A trusted database value (public.branch_enum), not browser input. An
+    // Administrator never has an assigned branch; see branch-context.ts.
+    branch: role === "admin" ? null : (data.branch as Branch),
   };
 }

@@ -4,10 +4,12 @@ import {
   checkOfficeAuthorization,
   type OfficeAuthorizationResult,
 } from "@/lib/office/authorization";
+import { clearAdminBranchCookie } from "@/lib/office/admin-branch-cookie";
+import type { OfficeRole } from "@/lib/office/branch-context";
 import type { Branch } from "@/lib/data/branches";
 
 export type SignInOfficeUserResult =
-  | { status: "success"; userId: string; fullName: string; branch: Branch }
+  | { status: "success"; userId: string; fullName: string; role: OfficeRole; branch: Branch | null }
   | { status: "invalid_credentials" }
   | { status: "unauthorized" } // authenticated, not an office user, sign-out confirmed
   | { status: "error" }; // infra failure — also covers "couldn't confirm the session was closed"
@@ -26,6 +28,8 @@ export async function signInOfficeUser(
   email: string,
   password: string,
 ): Promise<SignInOfficeUserResult> {
+  // A new sign-in never inherits an earlier branch selection.
+  await clearAdminBranchCookie();
   const supabase = await createClient("office");
 
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
@@ -76,12 +80,20 @@ export async function signInOfficeUser(
     return { status: "unauthorized" };
   }
 
-  return { status: "success", userId: authz.userId, fullName: authz.fullName, branch: authz.branch };
+  return {
+    status: "success",
+    userId: authz.userId,
+    fullName: authz.fullName,
+    role: authz.role,
+    branch: authz.branch,
+  };
 }
 
 export type SignOutOfficeUserResult = { status: "success" } | { status: "error" };
 
 export async function signOutOfficeUser(): Promise<SignOutOfficeUserResult> {
+  // Cleared first: even a failed sign-out leaves no branch selected.
+  await clearAdminBranchCookie();
   const supabase = await createClient("office");
 
   const { error } = await supabase.auth.signOut();

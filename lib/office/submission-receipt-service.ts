@@ -118,6 +118,7 @@ export async function authorizeHistoricalReceiptGeneration(
   applicantId: string,
   officeUserId: string,
   reason: string,
+  officeBranch: Branch,
 ): Promise<OfficeHistoricalReceiptAuthorizationResult> {
   if (!UUID_PATTERN.test(applicantId) || !UUID_PATTERN.test(officeUserId)) {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
@@ -126,6 +127,7 @@ export async function authorizeHistoricalReceiptGeneration(
     p_applicant_id: applicantId,
     p_authorized_by: officeUserId,
     p_reason: reason,
+    p_office_branch: officeBranch,
   });
   if (error) {
     console.error("Failed to authorize historical receipt generation", { code: error.code ?? "UNKNOWN" });

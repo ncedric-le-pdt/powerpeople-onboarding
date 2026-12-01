@@ -136,7 +136,7 @@ describe("deliverLohnRejectionNotification", () => {
 
   test.each([
     [{ ...ROW, branch: null }, "BRANCH_MISSING"],
-    [{ ...ROW, branch: "Hamburg" }, "BRANCH_UNMAPPED"],
+    [{ ...ROW, branch: "Bremen" }, "BRANCH_UNMAPPED"],
     [{ ...ROW, rejection_reason: null }, "INCOMPLETE_FACTS"],
   ])("blocks without sending (%#)", async (row, code) => {
     database({ claims: [row] });

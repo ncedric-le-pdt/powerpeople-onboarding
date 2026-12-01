@@ -23,11 +23,11 @@ export default async function OfficeDashboardLayout({
   const session = await verifyOfficeSession();
 
   if (!session.valid) {
-    redirect("/office/login");
+    redirect(session.reason === "branch_required" ? "/office/select-branch" : "/office/login");
   }
 
   return (
-    <OfficeShell fullName={session.fullName} branch={session.branch}>
+    <OfficeShell fullName={session.fullName} branch={session.branch} role={session.role}>
       {children}
     </OfficeShell>
   );

@@ -12,6 +12,7 @@ const BRANCH_NOTIFICATION_RECIPIENTS: Record<Branch, string> = {
   Hannover: "hannover@power-people.eu",
   Stuttgart: "stuttgart@power-people.eu",
   Frankfurt: "frankfurt@power-people.eu",
+  Hamburg: "hamburg@power-people.eu",
 };
 
 export function resolveBranchNotificationRecipient(branch: string): string | null {
