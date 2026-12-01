@@ -33,8 +33,8 @@ type PageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-// Read-only counterpart of the Office Belehrungen dashboard. The /lohn layout decides who reaches this page;
-// every RPC re-resolves the caller's branch from lohn_users and fails closed for anyone else. There are no
+// Read-only counterpart of the Office Belehrungen dashboard. The page gates itself with the verified Lohn session;
+// every RPC also resolves the caller's branch from lohn_users and fails closed for anyone else. There are no
 // actions here: no invitations, no mapping edits, no exports. A failed summary or card list throws to
 // app/lohn/error.tsx; the three monitoring tabs show an explicit error state in place.
 export default async function LohnBelehrungenPage({ searchParams }: PageProps) {
