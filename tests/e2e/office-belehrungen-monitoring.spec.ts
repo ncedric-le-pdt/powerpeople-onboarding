@@ -38,8 +38,9 @@ test.describe("Office Belehrungen dashboard & monitoring", () => {
     // The overview no longer has an Exportiert table: the not yet invited applicants are not listed there.
     await page.goto("/office/belehrungen");
     await expect(page.getByText(waiting.personalnummer)).toHaveCount(0);
-    await expect(page.getByText(failed.personalnummer)).toHaveCount(0);
-    await expect(page.getByText(accepted.personalnummer)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Belehrung senden" })).toHaveCount(0);
+    // the overview opens on Geschickt, where the accepted invitation is listed
+    await expect(page.getByText(accepted.personalnummer)).toBeVisible();
 
     await page.goto("/office/belehrungen?view=geschickt");
     await expect(page.getByText(accepted.personalnummer)).toBeVisible();

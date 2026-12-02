@@ -139,7 +139,7 @@ test.describe("Lohn archive", () => {
 
     // Löschprüfung: review note, selection, a Löschen button that is disabled
     await page.goto(`/lohn/archive?view=deletion_review&search=${marker}`);
-    await expect(page.getByRole("note")).toContainText("keine Freigabe zur Löschung");
+    await expect(page.getByRole("note").filter({ hasText: "keine Freigabe zur Löschung" })).toBeVisible();
     await expect(page.getByRole("row", { name: new RegExp(`${marker}Carla Archiv`) })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: /Handoff|Übergabe/ })).toHaveCount(0); // retention_handoff_enabled is false
     await expect(page.getByTestId("bulk-action-delete")).toBeDisabled(); // selection exists, Löschen never works yet
