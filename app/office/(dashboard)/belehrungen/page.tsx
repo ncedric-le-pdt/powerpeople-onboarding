@@ -6,6 +6,7 @@ import { BelehrungenAutomaticExceptions } from "@/components/office/belehrungen-
 import { BelehrungenEmployeeTable } from "@/components/office/belehrungen-employee-table";
 import { BelehrungenPagination } from "@/components/office/belehrungen-pagination";
 import { BelehrungenMonitorTabs } from "@/components/belehrungen/monitor-tabs";
+import { canResolveTransferErrors } from "@/lib/office/branch-context";
 import { InvitationsSection, OshProblemsSection, WaitingSection } from "@/components/belehrungen/monitor-tables";
 import {
   getOfficeBelehrungenCounts,
@@ -60,7 +61,7 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
 
   // Plain async helpers, not async components: the page resolves everything before returning its tree.
   const body = isMonitorView(view)
-    ? await MonitorView({ branch: session.branch, view, page })
+    ? await MonitorView({ branch: session.branch, view, page, canResolve: canResolveTransferErrors(session.role) })
     : await CardView({ branch: session.branch, view, page });
 
   return (
@@ -117,10 +118,12 @@ async function MonitorView({
   branch,
   view,
   page,
+  canResolve,
 }: {
   branch: Parameters<typeof listOfficeBelehrungen>[0];
   view: "einladungen" | "wartet_auf_mitarbeiter" | "osh_fehler";
   page: number;
+  canResolve: boolean;
 }) {
   const common = { basePath: OFFICE_BELEHRUNGEN_PATH, detailBasePath: OFFICE_BELEHRUNGEN_PATH, view } as const;
   switch (view) {
@@ -129,6 +132,6 @@ async function MonitorView({
     case "wartet_auf_mitarbeiter":
       return <WaitingSection {...common} view="wartet_auf_mitarbeiter" load={await listOfficeBelehrungWaiting(branch, page)} />;
     case "osh_fehler":
-      return <OshProblemsSection {...common} view="osh_fehler" load={await listOfficeBelehrungOshProblems(branch, page)} />;
+      return <OshProblemsSection {...common} view="osh_fehler" canResolve={canResolve} load={await listOfficeBelehrungOshProblems(branch, page)} />;
   }
 }

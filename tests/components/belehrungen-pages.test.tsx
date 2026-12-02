@@ -33,6 +33,7 @@ vi.mock("@/lib/office/belehrungen-service", () => ({
   getOfficeBelehrungEmployee: employeeMock,
   getOfficeBelehrungProgress: progressMock,
 }));
+vi.mock("@/lib/office/belehrung-transfer-resolution-service", () => ({ listBelehrungTransferResolutions: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/lib/belehrungen/completion/service", () => ({ getOfficeCompletionDocument: completionMock }));
 vi.mock("@/lib/zvoove/outbound/completion-export-rpc", () => ({ getOfficeCompletionExport: exportMock }));
 vi.mock("@/lib/office/belehrung-osh-status", () => ({ getOfficeBelehrungOshStatus: oshMock }));
@@ -44,6 +45,7 @@ vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({
   sendInvitationsAction: vi.fn(),
   correctInvitationEmailAction: vi.fn(),
   retryBelehrungCompletionExportAction: vi.fn(),
+  resolveBelehrungTransferErrorAction: vi.fn(),
 }));
 vi.mock("@/lib/belehrungen/config", () => ({ resolveBelehrungenSendMode: () => "preview" }));
 vi.mock("@/lib/office/session", () => ({ resolveOfficeBranch: resolveMock }));
@@ -499,6 +501,40 @@ describe("Belehrungen monitoring tabs (Office)", () => {
     expect(within(section).queryAllByRole("button").filter((b) => !(b as HTMLButtonElement).disabled)).toHaveLength(0);
     expect(within(section).queryAllByRole("checkbox")).toHaveLength(0);
     expect(within(section).queryByText(/erneut senden|Retry|Wiederholen/i)).not.toBeInTheDocument();
+  });
+
+  describe("Übertragungsfehler: Typ column and the Erledigt action", () => {
+    const rowBase = {
+      applicantId: APPLICANT_ID, firstName: "Erika", lastName: "Muster", personalnummer: "100234",
+      identityMismatch: false, completedAt: null, attempts: 2,
+    };
+    const osh = { ...rowBase, kind: "osh" as const, exportId: "o1", training: "sicherheit" as const, status: "failed", reason: "export_failed" as const, errorCode: "post_http_500", blockReason: null, validFrom: "2026-11-18", validTo: "2027-11-18" };
+    const completion = { ...rowBase, kind: "completion" as const, exportId: "c1", training: null, status: "blocked_identity", reason: "blocked" as const, errorCode: null, blockReason: "identity_mismatch", validFrom: null, validTo: null };
+
+    test("OSH and completion-document errors are told apart in the Typ column", async () => {
+      oshProblemsMock.mockResolvedValue(ok([osh, completion]));
+      await renderList({ view: "osh_fehler" });
+      const rows = screen.getAllByTestId("monitor-row");
+      expect(rows.map((r) => r.getAttribute("data-kind"))).toEqual(["osh", "completion"]);
+      expect(within(rows[0]).getByTestId("transfer-kind")).toHaveTextContent("OSH-Termine");
+      expect(within(rows[1]).getByTestId("transfer-kind")).toHaveTextContent("Belehrungsnachweis (PDF)");
+      expect(within(rows[1]).getByText(/Personalnummer in zvoove stimmt nicht/)).toBeInTheDocument();
+      expect(within(rows[1]).queryByText(/OSH-Einträge/)).toBeNull();
+    });
+
+    test("an ordinary Office account sees no Erledigt action", async () => {
+      resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim", userId: "office-user-1", role: "office" });
+      oshProblemsMock.mockResolvedValue(ok([osh, completion]));
+      await renderList({ view: "osh_fehler" });
+      expect(screen.queryAllByTestId("resolve-transfer-error")).toHaveLength(0);
+    });
+
+    test("an Administrator sees one Erledigt action per error row", async () => {
+      resolveMock.mockResolvedValue({ valid: true, branch: "Mannheim", userId: "admin-1", role: "admin" });
+      oshProblemsMock.mockResolvedValue(ok([osh, completion]));
+      await renderList({ view: "osh_fehler" });
+      expect(screen.getAllByTestId("resolve-transfer-error")).toHaveLength(2);
+    });
   });
 
   test("OSH-Fehler: a blocked record is 'Gesperrt', separate from 'Übertragung fehlgeschlagen', with its German reason and no raw code", async () => {

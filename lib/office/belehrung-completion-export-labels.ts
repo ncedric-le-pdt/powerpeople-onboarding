@@ -9,7 +9,8 @@ export type CompletionExportLedgerStatus =
   | "blocked_employee"
   | "blocked_identity"
   | "failed"
-  | "reconciliation_required";
+  | "reconciliation_required"
+  | "manually_resolved";
 
 export const COMPLETION_EXPORT_STATUS_LABELS: Record<CompletionExportLedgerStatus, string> = {
   pending: "Ausstehend",
@@ -19,6 +20,7 @@ export const COMPLETION_EXPORT_STATUS_LABELS: Record<CompletionExportLedgerStatu
   blocked_identity: "Identitätsprüfung fehlgeschlagen",
   failed: "Übertragung fehlgeschlagen",
   reconciliation_required: "Übertragung fehlgeschlagen",
+  manually_resolved: "Manuell erledigt (nicht übertragen)",
 };
 
 export const COMPLETION_EXPORT_EMPLOYEE_MESSAGE =
@@ -69,6 +71,8 @@ export function completionExportDetail(view: CompletionExportViewInput): string 
       return (view.lastErrorCode && ERROR_CODE_TEXT[view.lastErrorCode]) || "Technischer Fehler bei der Übertragung.";
     case "pending":
       return view.lastErrorCode && ERROR_CODE_TEXT[view.lastErrorCode] ? ERROR_CODE_TEXT[view.lastErrorCode] : null;
+    case "manually_resolved":
+      return "Von der Administration als erledigt markiert. Der Nachweis wurde nicht an zvoove übertragen.";
     default:
       return null;
   }

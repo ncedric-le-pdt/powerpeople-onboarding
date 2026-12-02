@@ -78,6 +78,7 @@ export const OSH_STATUS_LABELS: Record<OshLedgerStatus, string> = {
   exported: "Übertragen",
   failed: "Fehlgeschlagen",
   reconciliation_required: "Manuelle Prüfung erforderlich",
+  manually_resolved: "Manuell erledigt",
 };
 
 export const OSH_PROBLEM_LABELS: Record<BelehrungOshProblemReason, { title: string; action: string }> = {
@@ -111,6 +112,16 @@ export const OSH_PROBLEM_LABELS: Record<BelehrungOshProblemReason, { title: stri
     action:
       "Die Übertragung ist fehlgeschlagen, ohne dass zvoove etwas gespeichert hat. Sie wird automatisch erneut versucht; bei wiederholtem Fehler bitte die Systemadministration informieren.",
   },
+};
+
+/** What to do about a failed Belehrungsnachweis (PDF) transfer; the OSH texts above speak about OSH records. */
+export const COMPLETION_PROBLEM_ACTIONS: Partial<Record<BelehrungOshProblemReason, string>> = {
+  reconciliation_required:
+    "Der Ausgang der Übertragung des Nachweises ist unklar. Er wird nie automatisch erneut gesendet: Bitte die Dateien der Person in zvoove prüfen.",
+  blocked:
+    "Der Nachweis wird nicht übertragen, bis der Grund geklärt ist (siehe unten). Auf der Detailseite der Person kann die Übertragung nach der Klärung erneut angestoßen werden.",
+  export_failed:
+    "Die Übertragung des Nachweises ist fehlgeschlagen, ohne dass zvoove etwas gespeichert hat. Sie wird automatisch erneut versucht; auf der Detailseite der Person kann sie auch manuell angestoßen werden.",
 };
 
 const OSH_ERROR_CODE_HINTS: { match: RegExp; text: string }[] = [

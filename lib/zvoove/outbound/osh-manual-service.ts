@@ -104,6 +104,7 @@ export async function previewManualOshExport(branch: string, exportIds: string[]
     }
     if (row.status === "exported") rows.push({ ...base, state: "exported" });
     else if (row.status === "in_flight") rows.push({ ...base, state: "in_flight" });
+    else if (row.status === "manually_resolved") rows.push({ ...base, state: "manually_resolved" });
     else if (row.status === "reconciliation_required") rows.push({ ...base, state: "reconcile" });
     else {
       const exhausted = row.status === "failed" && row.attempts >= OSH_MAX_AUTOMATIC_ATTEMPTS;
@@ -152,7 +153,7 @@ export async function executeManualOshExport(input: {
     }
     let action: OshManualAction = "export";
     let outcome: ManualOshRowResult["outcome"];
-    if (row.status === "exported" || row.status === "in_flight") {
+    if (row.status === "exported" || row.status === "in_flight" || row.status === "manually_resolved") {
       outcome = "not_eligible";
     } else if (row.status === "reconciliation_required") {
       // Never re-sent: a read-only comparison with zvoove is the only manual action.

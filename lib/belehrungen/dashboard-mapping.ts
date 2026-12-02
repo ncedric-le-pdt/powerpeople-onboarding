@@ -67,8 +67,12 @@ const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : nu
 
 const TRAININGS = ["sicherheit", "folgebelehrung"] as const satisfies readonly OshTraining[];
 const OSH_STATUSES = [
-  "pending", "in_flight", "exported", "failed", "reconciliation_required",
+  "pending", "in_flight", "exported", "failed", "reconciliation_required", "manually_resolved",
 ] as const satisfies readonly OshLedgerStatus[];
+
+const COMPLETION_STATUSES = [
+  "pending", "in_flight", "exported", "blocked_employee", "blocked_identity", "failed", "reconciliation_required", "manually_resolved",
+] as const;
 
 export function mapClassicList(
   data: unknown,
@@ -146,14 +150,17 @@ export function mapWaitingList(data: unknown, page: number, pageSize: number = B
 
 export function mapOshProblemList(data: unknown, page: number, pageSize: number = BELEHRUNGEN_PAGE_SIZE) {
   const { items, total } = parseListRows(data);
-  const rows: BelehrungOshProblemRow[] = items.map((item) => ({
+  const rows: BelehrungOshProblemRow[] = items.map((item) => {
+    const kind = oneOf(item.kind, ["osh", "completion"] as const);
+    return {
+    kind,
     exportId: str(item.export_id),
     applicantId: str(item.applicant_id),
     firstName: strOrNull(item.first_name),
     lastName: strOrNull(item.last_name),
     personalnummer: str(item.personalnummer),
-    training: oneOf(item.training, TRAININGS),
-    status: oneOf(item.status, OSH_STATUSES),
+    training: kind === "osh" ? oneOf(item.training, TRAININGS) : null,
+    status: kind === "osh" ? oneOf(item.status, OSH_STATUSES) : oneOf(item.status, COMPLETION_STATUSES),
     reason: oneOf<BelehrungOshProblemReason>(item.reason, [
       "reconciliation_required", "mapping_missing", "mapping_invalid", "identity_changed", "blocked", "export_failed",
     ]),
@@ -162,8 +169,9 @@ export function mapOshProblemList(data: unknown, page: number, pageSize: number 
     identityMismatch: item.identity_mismatch === true,
     blockReason: strOrNull(item.block_reason),
     completedAt: strOrNull(item.completed_at),
-    validFrom: str(item.valid_from),
-    validTo: str(item.valid_to),
-  }));
+    validFrom: kind === "osh" ? str(item.valid_from) : null,
+    validTo: kind === "osh" ? str(item.valid_to) : null,
+    };
+  });
   return { items: rows, totalCount: total, page, pageSize };
 }

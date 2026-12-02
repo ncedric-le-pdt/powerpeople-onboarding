@@ -6,7 +6,13 @@ import type { OshType } from "../schemas/osh";
 // Thin wrappers over the belehrung_osh_exports ledger functions (migration 20261119210000). No business
 // logic and never a raw error text: shape translation only.
 
-export type OshExportStatus = "pending" | "in_flight" | "exported" | "failed" | "reconciliation_required";
+export type OshExportStatus =
+  | "pending"
+  | "in_flight"
+  | "exported"
+  | "failed"
+  | "reconciliation_required"
+  | "manually_resolved";
 
 export type OshExportRow = {
   id: string;
