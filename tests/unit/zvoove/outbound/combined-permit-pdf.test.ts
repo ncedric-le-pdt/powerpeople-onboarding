@@ -151,6 +151,27 @@ describe("combinePermitFilesToPdf", () => {
     expect(error.message).toBe(reason);
   });
 
+  // Stored before uploads were content-checked: the image library must never be
+  // handed anything but the declared format.
+  test.each([
+    ["SVG", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')],
+    ["GIF", Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64")],
+  ])("%s declared as PNG or JPEG is refused", async (_name, bytes) => {
+    for (const mimeType of ["image/png", "image/jpeg"]) {
+      const error = await combinePermitFilesToPdf([{ bytes, mimeType }]).catch((e) => e);
+      expect(error).toBeInstanceOf(CombinedPdfError);
+      expect(error.reason).toBe("unreadable_file");
+    }
+  });
+
+  test("a picture above the pixel limit is refused rather than decoded", async () => {
+    const huge = await sharp({ create: { width: 12_000, height: 10_100, channels: 3, background: "#fff" }, limitInputPixels: false })
+      .png()
+      .toBuffer();
+
+    await expect(combinePermitFilesToPdf([{ bytes: huge, mimeType: "image/png" }])).rejects.toBeInstanceOf(CombinedPdfError);
+  }, 60_000);
+
   test("an encrypted PDF is refused rather than exported unreadable", async () => {
     // minimal trailer with /Encrypt — pdf-lib refuses to load it
     const encrypted = Buffer.from(

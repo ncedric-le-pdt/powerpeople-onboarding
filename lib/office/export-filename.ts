@@ -1,4 +1,5 @@
 import "server-only";
+import { cleanNameText, truncateToBytes } from "@/lib/uploads/safe-filename";
 
 // No stable internal applicant number exists anywhere in this project's
 // schema (confirmed by inspection before writing this file — no
@@ -9,14 +10,16 @@ import "server-only";
 // ever introduced, it belongs inserted here, not duplicated at each
 // call site.
 
-const INVALID_FILENAME_CHARS = /[\\/:*?"<>|]/g;
+/** Per name segment, so that first + last + date stay well below filesystem limits. */
+const MAX_SEGMENT_BYTES = 80;
 const WHITESPACE_RUN = /\s+/g;
 
 const FALLBACK_FIRST_NAME = "Bewerber";
 const FALLBACK_LAST_NAME = "Unbekannt";
 
 /**
- * Strips characters invalid in Windows/macOS/Linux filenames and
+ * Strips characters invalid in Windows/macOS/Linux filenames (and invisible
+ * ones, leading dots and excess length) and
  * collapses internal whitespace to underscores — umlauts (ä/ö/ü/ß) are
  * left as-is, since UTF-8 filenames are valid on every platform this
  * portal targets and transliterating would make the file name less
@@ -28,7 +31,7 @@ function sanitizeNameSegment(value: string | null, fallback: string): string {
   if (trimmed === "") {
     return fallback;
   }
-  const cleaned = trimmed.replace(INVALID_FILENAME_CHARS, "").replace(WHITESPACE_RUN, "_");
+  const cleaned = truncateToBytes(cleanNameText(trimmed, ""), MAX_SEGMENT_BYTES).trim().replace(WHITESPACE_RUN, "_");
   return cleaned === "" ? fallback : cleaned;
 }
 

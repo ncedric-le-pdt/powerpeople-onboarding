@@ -4,6 +4,8 @@ import { toPublicStorageUrl } from "@/lib/supabase/urls";
 import { DOCUMENT_REQUIREMENT_DEFINITIONS, isActiveDocumentType } from "@/lib/onboarding/document-requirements";
 import { ALLOWED_DOCUMENT_MIME_TYPES, MAX_DOCUMENT_FILE_SIZE_BYTES } from "@/lib/onboarding/document-limits";
 import { toDocumentSide, type DocumentSide } from "@/lib/onboarding/document-sides";
+import { inspectUploadContent, MAX_IMAGE_PIXELS, type FileContentRejection } from "@/lib/uploads/file-content";
+import { safeDocumentFilename } from "@/lib/uploads/safe-filename";
 
 const GENERIC_ERROR_MESSAGE =
   "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.";
@@ -345,7 +347,9 @@ export async function prepareDocumentUpload(
   const { data, error } = await supabase.rpc("prepare_document_upload", {
     p_applicant_id: applicantId,
     p_requirement_id: input.requirementId,
-    p_original_filename: input.originalFilename,
+    // The stored name is shown to staff and reused in exports: never the raw
+    // browser value.
+    p_original_filename: safeDocumentFilename(input.originalFilename, input.mimeType),
     p_mime_type: input.mimeType,
     p_file_size: input.fileSize,
     p_replaced_document_id: input.replacedDocumentId ?? null,
@@ -605,11 +609,21 @@ const UPLOAD_NOT_RECEIVED_MESSAGE =
 const UPLOAD_MISMATCH_MESSAGE =
   "Die hochgeladene Datei stimmt nicht mit der ausgewählten Datei überein. Bitte laden Sie sie erneut hoch.";
 
+const CONTENT_REJECTION_MESSAGES: Record<FileContentRejection, string> = {
+  type_mismatch:
+    "Der Inhalt der Datei passt nicht zum Dateityp. Erlaubt sind echte PDF-, JPG- oder PNG-Dateien. Eine umbenannte Datei reicht nicht; bitte speichern oder fotografieren Sie das Dokument neu.",
+  damaged:
+    "Die Datei ist beschädigt oder unvollständig. Bitte speichern oder fotografieren Sie das Dokument neu und laden Sie es erneut hoch.",
+  image_too_large: `Das Bild hat zu viele Bildpunkte (höchstens ${MAX_IMAGE_PIXELS / 1_000_000} Megapixel). Bitte verkleinern Sie es und laden Sie es erneut hoch.`,
+};
+
 /**
- * Verifies the Storage object behind a pending_upload row exists and
- * matches the size / content type recorded at prepare time. Returns an
- * accurate applicant-facing error (object missing vs. metadata mismatch)
- * instead of the generic message, and logs the reason for operators.
+ * Verifies the Storage object behind a pending_upload row exists, matches the
+ * size / content type recorded at prepare time, and that its bytes really are
+ * a file of that type within the image limits (lib/uploads/file-content.ts).
+ * Returns an accurate applicant-facing error (object missing vs. metadata
+ * mismatch vs. content) instead of the generic message, and logs the reason
+ * for operators.
  */
 async function verifyStoredObject(
   row: OwnedDocumentRow,
@@ -649,6 +663,32 @@ async function verifyStoredObject(
       contentTypeValid,
     });
     return { success: false, error: UPLOAD_MISMATCH_MESSAGE };
+  }
+
+  // Everything above is what the uploader declared to Storage. The size was
+  // just bounded, so reading the object here is bounded too.
+  const { data: blob, error: downloadError } = await supabase.storage
+    .from(DOCUMENT_BUCKET)
+    .download(row.storagePath);
+
+  if (downloadError || !blob) {
+    console.error(`Failed to read stored ${logLabel}`, {
+      code: storageErrorCode(downloadError),
+    });
+    return { success: false, error: UPLOAD_NOT_RECEIVED_MESSAGE };
+  }
+
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (bytes.length !== row.fileSize) {
+    console.error(`Stored ${logLabel} metadata mismatch`, { code: "METADATA_MISMATCH", sizeValid: false });
+    return { success: false, error: UPLOAD_MISMATCH_MESSAGE };
+  }
+
+  const content = inspectUploadContent(bytes, row.mimeType);
+  if (!content.ok) {
+    // The reason only: never the name or any content.
+    console.error(`Stored ${logLabel} content rejected`, { code: "CONTENT_REJECTED", reason: content.reason });
+    return { success: false, error: CONTENT_REJECTION_MESSAGES[content.reason] };
   }
 
   return { success: true };

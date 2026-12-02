@@ -7,6 +7,7 @@ import { sha256Hex } from "./document-bytes";
 import { evaluateDocumentEligibility, type ExportablePair } from "./document-eligibility";
 import { combinedExportFilename, controlledExportFilename, type DocumentSide } from "@/lib/onboarding/document-sides";
 import { buildCombinedPermit, loadSource } from "./document-source";
+import { safeDocumentFilename } from "@/lib/uploads/safe-filename";
 import { candidateKontaktTypeFor, employeeDocumentRouteFor, type CandidateKontaktType } from "./document-routing";
 import { exportDocumentToCandidate, listCandidateFileIdentities } from "./candidate-document-adapter";
 import { exportDocumentToEmployee, listEmployeeDocuments } from "./employee-document-adapter";
@@ -164,7 +165,11 @@ async function prepareDocument(
         side: source.side,
         mimeType: sentMimeType,
         documentId: doc.documentId,
-      }) ?? (sentMimeType === source.mimeType ? source.originalFilename : source.originalFilename.replace(/\.[A-Za-z0-9]{1,5}$/, "") + ".jpg"),
+      }) ??
+      safeDocumentFilename(
+        sentMimeType === source.mimeType ? source.originalFilename : source.originalFilename.replace(/\.[A-Za-z0-9]{1,5}$/, "") + ".jpg",
+        sentMimeType,
+      ),
     mimeType: sentMimeType,
     expectedSize: sentBytes.length,
     documentIds: [doc.documentId],
