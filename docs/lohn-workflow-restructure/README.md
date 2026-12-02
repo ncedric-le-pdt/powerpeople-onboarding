@@ -197,6 +197,18 @@ rolled back, against the migrated schema.
 
 ## Limits, stated plainly
 
+- **Older rollback scripts are stale after this release.** `docs/applicant-lifecycle-v2-rollback.sql` and
+  `docs/rollout-lcm-01-reminder2-hold/rollback.sql` replace `internal_applicants_due_for_auto_archive` with an older body and
+  would silently undo the Lohn archive rule. Use this folder's `rollback.sql` instead.
+- The Reminder 2 archive hold is still evaluated but can no longer change the outcome (the outstanding Infektionsschutz
+  document it protects already blocks archiving). Harmless; the hold function stays.
+- `skipped_in_flight` of the archive job is now almost always 0 because selection excludes in-flight applicants.
+- `internal_office_lifecycle_preview` now reports the job's own selection (new key `excluded_not_due_lohn_rule`).
+- Belehrungen overview (Task 8): the Exportiert box and table are gone from the Office overview (Administrator view is the same
+  page). The only place with row selection and "Belehrung senden" in bulk was that table, so bulk manual invitations are no
+  longer reachable there; the per-applicant invitation panel, automatic invitations, Übertragungsfehler and all export data are
+  unchanged. A stale `?view=exportiert` link shows Geschickt.
+
 - "Noch nicht hochgeladen" lists only applicants Lohn has already processed (a Lohn completion exists). Applicants waiting for
   the first Lohn review keep the Exportiert queue as before.
 - An applicant that was in Erledigt and has a missing required document moves to "Noch nicht hochgeladen". That is the intended

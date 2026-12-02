@@ -776,3 +776,91 @@ revoke all on function public.trg_lohn_archive_clock() from public, anon, authen
 create trigger trg_lohn_archive_clock
   before insert on public.applicant_archives
   for each row execute function public.trg_lohn_archive_clock();
+
+-- =======================================================================
+-- 8) The dry-run preview reports the same selection as the job
+-- =======================================================================
+-- internal_office_lifecycle_preview counted "eligible" with the previous rule. It now asks the job's own selection
+-- (internal_applicants_due_for_auto_archive) after the existing buckets and reports the rest as excluded_not_due_lohn_rule.
+create or replace function public.internal_office_lifecycle_preview(
+  p_now timestamptz default now(),
+  p_applicant_ids uuid[] default null
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_days integer;
+  v_ret_days integer;
+  v_result jsonb;
+begin
+  select coalesce((select s.value::integer from public.applicant_lifecycle_settings s where s.key = 'office_inactivity_archive_days'), 5) into v_days;
+  select coalesce((select s.value::integer from public.applicant_lifecycle_settings s where s.key = 'retention_handoff_days'), 30) into v_ret_days;
+
+  with exported as (
+    select a.id as applicant_id,
+           (select max(t.resolved_at) from public.applicant_zvoove_export_attempts t
+             where t.applicant_id = a.id and t.status in ('success', 'already_current') and t.resolved_at is not null) as completed_at
+    from public.applicants a
+    where p_applicant_ids is null or a.id = any(p_applicant_ids)
+  ),
+  ex as (
+    select e.applicant_id, e.completed_at,
+           exists (select 1 from public.applicant_archives ar where ar.applicant_id = e.applicant_id) as archived,
+           public.internal_applicant_qualifying_activity(e.applicant_id) as last_activity,
+           coalesce((select s.in_flight from public.internal_applicant_export_state(e.applicant_id) s), false) as in_flight,
+           public.internal_applicant_export_currency(e.applicant_id) as currency
+    from exported e
+    where e.completed_at is not null
+  ),
+  classified as (
+    select ex.*,
+      case
+        when ex.archived then 'already_archived'
+        when ex.in_flight then 'export_in_flight'
+        when ex.currency <> 'current' then 'export_not_current'
+        when coalesce(ex.last_activity, ex.completed_at) + make_interval(days => v_days) > p_now then 'recent_activity'
+        -- the Lohn rule: not completed by Lohn, open requirements / requests / documents awaiting review, completion
+        -- younger than five days, effective-date floor, Reminder 2 hold: exactly what the job's selection decides
+        when not exists (
+          select 1 from public.internal_applicants_due_for_auto_archive(p_now, v_days, array[ex.applicant_id])
+        ) then 'not_due'
+        else 'eligible'
+      end as bucket
+    from ex
+  ),
+  issues as (
+    select distinct i.applicant_id
+    from (select b from unnest(enum_range(null::public.branch_enum)) b) br
+    cross join lateral public.internal_office_document_issue_rows(br.b, p_applicant_ids, true) i
+  )
+  select jsonb_build_object(
+    'inactivity_days', v_days,
+    'exported', (select count(*) from classified),
+    'eligible', (select count(*) from classified where bucket = 'eligible'),
+    'already_archived', (select count(*) from classified where bucket = 'already_archived'),
+    'excluded_recent_activity', (select count(*) from classified where bucket = 'recent_activity'),
+    'excluded_export_in_flight', (select count(*) from classified where bucket = 'export_in_flight'),
+    'excluded_export_not_current', (select count(*) from classified where bucket = 'export_not_current'),
+    'excluded_not_due_lohn_rule', (select count(*) from classified where bucket = 'not_due'),
+    'with_unresolved_document_issues', (select count(*) from classified c where c.applicant_id in (select applicant_id from issues)),
+    'eligible_with_unresolved_document_issues',
+      (select count(*) from classified c where c.bucket = 'eligible' and c.applicant_id in (select applicant_id from issues)),
+    'retention_days', v_ret_days,
+    'would_enter_retention_handoff', (
+      select count(*) from public.applicant_archives ar
+      where (p_applicant_ids is null or ar.applicant_id = any(p_applicant_ids))
+        and ar.archived_at + make_interval(days => v_ret_days) <= p_now),
+    'archived_total', (
+      select count(*) from public.applicant_archives ar where p_applicant_ids is null or ar.applicant_id = any(p_applicant_ids))
+  ) into v_result;
+
+  return v_result;
+end;
+$$;
+
+revoke all on function public.internal_office_lifecycle_preview(timestamptz, uuid[]) from public, anon, authenticated;
+grant execute on function public.internal_office_lifecycle_preview(timestamptz, uuid[]) to service_role;

@@ -625,12 +625,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       ) as Record<string, number>;
       expect(preview).toMatchObject({
         exported: 4,
-        eligible: 3,
+        eligible: 1,
         excluded_recent_activity: 1,
+        excluded_not_due_lohn_rule: 2,
+        eligible_with_unresolved_document_issues: 0,
         inactivity_days: 5,
       });
       // The preview's eligible set equals what the job would archive.
-      expect((await runAuto([ok, issue, request, recent], new Date())).archived).toBe(3);
+      expect((await runAuto([ok, issue, request, recent], new Date())).archived).toBe(1);
     });
 
     test("retention handoff and deletion stay disabled and the batch limit is unchanged", async () => {

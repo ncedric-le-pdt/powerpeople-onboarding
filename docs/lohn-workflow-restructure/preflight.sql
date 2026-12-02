@@ -14,7 +14,7 @@ select p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as s
 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'public'
   and p.proname in ('internal_applicants_due_for_auto_archive', 'information_request_lookup', 'information_request_submit_answer',
-                    'lohn_get_review_counts', 'lohn_list_reviews', 'office_complete_document_requirement', 'office_set_document_not_required')
+                    'lohn_get_review_counts', 'lohn_list_reviews', 'internal_office_lifecycle_preview', 'office_complete_document_requirement', 'office_set_document_not_required')
 order by 1;
 
 \echo '== settings today (the release changes none; it adds lohn_archive_rule_effective_at)'
