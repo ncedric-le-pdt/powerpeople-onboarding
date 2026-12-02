@@ -168,7 +168,18 @@ test.describe("Lohn session authorization cannot be steered from the cookie", ()
       const results: { path: string; rsc: boolean; status: number; leaked: boolean }[] = [];
       for (const path of paths) {
         for (const rsc of [false, true]) {
-          const response = await context.request.get(path, { maxRedirects: 0, headers: rsc ? { RSC: "1" } : {} });
+          const headers: Record<string, string> = rsc ? { RSC: "1" } : {};
+          let response = await context.request.get(path, { maxRedirects: 0, headers });
+          // Next 16.4 answers a server component request without its `_rsc` hash with a 307 to the same URL plus the
+          // hash (the browser's own navigations always send it). Follow only that redirect; any other (a sign-in
+          // redirect, for instance) is the response under test.
+          const location = response.headers().location;
+          if (rsc && response.status() === 307 && location) {
+            const target = new URL(location, response.url());
+            if (target.pathname === new URL(path, response.url()).pathname && target.searchParams.has("_rsc")) {
+              response = await context.request.get(target.pathname + target.search, { maxRedirects: 0, headers });
+            }
+          }
           const body = await response.text();
           // A find response lists matching rows by id, so any match is a disclosure.
           const leaked = path.startsWith("/api/") ? /"total":\s*[1-9]/.test(body) : body.includes(marker);
