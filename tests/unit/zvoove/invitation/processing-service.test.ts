@@ -411,28 +411,33 @@ describe("runZvooveInvitationProcessingPass", () => {
     expect(fromMock).not.toHaveBeenCalled();
   });
 
-  test("reconciles, then lists pending/failed/claimed candidates honoring the limit", async () => {
+  test("reconciles, then lists claimable invitations honoring the limit", async () => {
     rpcMock.mockResolvedValueOnce({ data: [{ id: "new-invitation" }], error: null }); // reconcile
-    const inMock = vi.fn(() => ({ limit: vi.fn(() => Promise.resolve({ data: [], error: null })) }));
-    fromMock.mockReturnValueOnce({ select: () => ({ in: inMock }) });
+    rpcMock.mockResolvedValueOnce({ data: [], error: null }); // list claimable
 
     const summary = await runZvooveInvitationProcessingPass(5);
 
     expect(rpcMock).toHaveBeenNthCalledWith(1, "zvoove_invitation_reconcile");
-    expect(inMock).toHaveBeenCalledWith("status", ["pending", "failed", "claimed"]);
+    expect(rpcMock).toHaveBeenNthCalledWith(2, "zvoove_invitation_list_claimable", { p_limit: 5 });
+    expect(fromMock).not.toHaveBeenCalled();
     expect(summary.reconciledCount).toBe(1);
     expect(summary.attempted).toBe(0);
   });
 
+  test("processes the invitations in the order the database returned them", async () => {
+    rpcMock.mockResolvedValueOnce({ data: [], error: null }); // reconcile
+    rpcMock.mockResolvedValueOnce({ data: [{ id: "oldest" }, { id: "middle" }, { id: "newest" }], error: null }); // list claimable
+    rpcMock.mockResolvedValue({ data: [], error: null }); // every claim finds nothing
+
+    await runZvooveInvitationProcessingPass(20);
+
+    const claimed = rpcMock.mock.calls.filter(([name]) => name === "claim_zvoove_invitation").map(([, args]) => args.p_id);
+    expect(claimed).toEqual(["oldest", "middle", "newest"]);
+  });
+
   test("one invitation throwing does not stop the batch — every outcome is tallied", async () => {
     rpcMock.mockResolvedValueOnce({ data: [], error: null }); // reconcile
-    fromMock.mockReturnValueOnce({
-      select: () => ({
-        in: () => ({
-          limit: () => Promise.resolve({ data: [{ id: "a" }, { id: "b" }], error: null }),
-        }),
-      }),
-    });
+    rpcMock.mockResolvedValueOnce({ data: [{ id: "a" }, { id: "b" }], error: null }); // list claimable
 
     // First invitation ("a"): claim throws.
     rpcMock.mockImplementationOnce(() => {
@@ -448,11 +453,9 @@ describe("runZvooveInvitationProcessingPass", () => {
     expect(summary.outcomes.not_claimable).toBe(1);
   });
 
-  test("a list-query failure returns a summary with zero attempted rather than throwing", async () => {
+  test("a list failure returns a summary with zero attempted rather than throwing", async () => {
     rpcMock.mockResolvedValueOnce({ data: [], error: null }); // reconcile
-    fromMock.mockReturnValueOnce({
-      select: () => ({ in: () => ({ limit: () => Promise.resolve({ data: null, error: { code: "UNKNOWN" } }) }) }),
-    });
+    rpcMock.mockResolvedValueOnce({ data: null, error: { code: "UNKNOWN" } }); // list claimable
 
     const summary = await runZvooveInvitationProcessingPass();
 

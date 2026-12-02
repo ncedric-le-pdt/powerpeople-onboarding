@@ -305,11 +305,10 @@ const DEFAULT_BATCH_LIMIT = 20;
  * invitation's failure — even an unexpected exception — never stops the
  * batch; every outcome is tallied and the pass continues.
  *
- * The listing query includes 'claimed' alongside 'pending'/'failed'
- * because claim_zvoove_invitation, not this query, is the sole
- * authoritative gate on staleness — attempting to claim a row that
- * turns out to still be freshly/legitimately claimed by another worker
- * simply returns "not_claimable", exactly like the equivalent T4
+ * The listing (zvoove_invitation_list_claimable) mirrors claim_zvoove_invitation's
+ * eligibility, so it also includes stale 'claimed' rows. claim_zvoove_invitation
+ * remains the sole authoritative gate: a row another worker claimed in the
+ * meantime simply returns "not_claimable", exactly like the equivalent T4
  * listing query already tolerates for concurrent workers.
  */
 export async function runZvooveInvitationProcessingPass(
@@ -325,11 +324,10 @@ export async function runZvooveInvitationProcessingPass(
   const reconciledCount = reconcileResult.success ? reconcileResult.createdCount : 0;
 
   const supabase = createAdminClient();
-  const { data: rows, error } = await supabase
-    .from("applicant_invitations")
-    .select("id")
-    .in("status", ["pending", "failed", "claimed"])
-    .limit(limit);
+  // Only rows claim_zvoove_invitation could claim right now, oldest attempt first. A plain table read would
+  // keep rows that can never be claimed again (applicant no longer in progress, archived, suppressed) and rows
+  // inside the failed back-off in the batch, where enough of them would crowd out new invitations.
+  const { data: rows, error } = await supabase.rpc("zvoove_invitation_list_claimable", { p_limit: limit });
 
   if (error) {
     console.error("zvoove_invitation_list_pending_failed", { code: error.code ?? "UNKNOWN" });
