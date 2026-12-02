@@ -156,7 +156,6 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office authorization guard (catalo
     const { rows } = await pool.query<{ name: string }>(
       `select p.proname as name from pg_proc p
         where p.pronamespace = 'public'::regnamespace
-          and p.proname <> 'set_updated_at'
           and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))
           and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')`,
     );
