@@ -170,6 +170,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen transfer error resolut
     expect((await pool.query(`select 1 from public.belehrung_transfer_resolutions where osh_export_id = $1`, [row.id])).rowCount).toBe(0);
   });
 
+  test("removing the Administrator's account later does not touch the immutable audit", async () => {
+    const { applicantId } = await seed();
+    const row = await reconRow(applicantId);
+    const email = generateSyntheticOfficeEmail();
+    const temp = await ensureTestAdminUser(client, pool, { email, password: "Test-Password-1!", fullName: "Temp Admin" });
+    await resolve({ exportId: row.id as string, user: temp.userId });
+    await deleteTestOfficeUser(client, email);
+    const audit = (await pool.query(`select resolved_by from public.belehrung_transfer_resolutions where osh_export_id = $1`, [row.id])).rows;
+    expect(audit).toEqual([{ resolved_by: temp.userId }]);
+  });
+
   test("a deactivated Administrator is refused", async () => {
     const { applicantId } = await seed();
     const row = await reconRow(applicantId);

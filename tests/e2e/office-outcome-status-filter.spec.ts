@@ -50,13 +50,13 @@ test.describe("Bewerber: operational outcome status filter", () => {
     await expect(page.getByLabel("Bewerberstatus").locator("option", { hasText: "Nicht angetreten" })).toHaveCount(1);
     await expect(page.getByLabel("Bewerberstatus").locator("option", { hasText: "Manuell erledigt" })).toHaveCount(1);
     // concluded applicants are not active work
-    await page.getByLabel("Suche").fill(na.lastName);
+    await page.getByLabel("Suche", { exact: true }).fill(na.lastName);
     await page.getByRole("button", { name: "Suchen" }).click();
     await expect(page.getByText(na.lastName)).toHaveCount(0);
 
     await page.getByLabel("Bewerberstatus").selectOption({ label: "Nicht angetreten" });
     await expect(page).toHaveURL(/status=nicht_angetreten/);
-    await page.getByLabel("Suche").fill(na.lastName);
+    await page.getByLabel("Suche", { exact: true }).fill(na.lastName);
     await page.getByRole("button", { name: "Suchen" }).click();
     await expect(page.getByText(na.lastName).first()).toBeVisible();
 
@@ -80,7 +80,7 @@ test.describe("Bewerber: operational outcome status filter", () => {
     await expect(page.getByTestId("dashboard-closed-links").getByRole("link", { name: "Manuell erledigt" })).toHaveAttribute("href", "/office/applicants?status=manuell_erledigt");
 
     await page.goto("/office/applicants");
-    await page.getByLabel("Suche").fill(me.lastName);
+    await page.getByLabel("Suche", { exact: true }).fill(me.lastName);
     const suggestion = page.getByRole("option").filter({ hasText: me.lastName });
     await expect(suggestion).toBeVisible({ timeout: 10_000 });
     await expect(suggestion.getByTestId("suggestion-outcome")).toHaveText("Manuell erledigt");

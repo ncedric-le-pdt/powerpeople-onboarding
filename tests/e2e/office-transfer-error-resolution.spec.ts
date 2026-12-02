@@ -42,7 +42,17 @@ test.describe("Übertragungsfehler: Erledigt", () => {
 
   test.afterEach(async ({ dbPool, tracker }) => {
     const ids = tracker.getTrackedApplicantIds();
-    if (ids.length > 0) await dbPool.query("delete from public.belehrung_transfer_resolutions where applicant_id = any($1::uuid[])", [ids]).catch(() => undefined);
+    if (ids.length > 0) {
+      // the audit is immutable: fixture cleanup bypasses the guard trigger for this session only
+      const conn = await dbPool.connect();
+      try {
+        await conn.query("set session_replication_role = replica");
+        await conn.query("delete from public.belehrung_transfer_resolutions where applicant_id = any($1::uuid[])", [ids]);
+      } finally {
+        await conn.query("reset session_replication_role").catch(() => undefined);
+        conn.release();
+      }
+    }
     await cleanupDashboardData(dbPool, ids);
   });
 
@@ -74,7 +84,7 @@ test.describe("Übertragungsfehler: Erledigt", () => {
     await row.getByTestId("resolve-transfer-error").click();
 
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("nicht an zvoove übertragen");
+    await expect(dialog).toContainText("als an zvoove übertragen");
     await dialog.getByRole("button", { name: "Als erledigt markieren" }).click();
     await expect(dialog.getByRole("alert")).toContainText("Grund");
     await dialog.getByLabel("Grund (Pflichtfeld)").fill("In zvoove von Hand geprüft");

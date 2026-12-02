@@ -58,7 +58,9 @@ create table public.belehrung_transfer_resolutions (
   previous_block_reason text,
   previous_attempts integer not null,
   reason text not null check (length(btrim(reason, E' \t\r\n')) between 1 and 500),
-  resolved_by uuid references auth.users (id) on delete set null,
+  -- The Administrator's account id, kept as a plain value (no foreign key): the audit is immutable, so a
+  -- cascading ON DELETE SET NULL from a removed account would be refused (same choice as belehrung_osh_manual_events).
+  resolved_by uuid not null,
   resolved_at timestamptz not null default now(),
   constraint belehrung_transfer_resolutions_one_target check (
     (kind = 'osh' and osh_export_id is not null and completion_export_id is null)
