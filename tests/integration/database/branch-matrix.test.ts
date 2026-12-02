@@ -267,13 +267,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("every branch: workflow and isolati
       }
     });
 
-    test("is due for automatic archiving under the same rule", async () => {
+    const dueIn30Days = async () => {
       const inThirtyDays = new Date(Date.now() + 30 * 24 * 3600 * 1000);
       const { rows } = await pool.query(
         "select 1 from public.internal_applicants_due_for_auto_archive($1, 5, array[$2]::uuid[])",
         [inThirtyDays, applicants[branch].applicantId],
       );
-      expect(rows).toHaveLength(1);
+      return rows.length;
+    };
+
+    test("is not due for automatic archiving before Lohn has completed it, however long it waits", async () => {
+      expect(await dueIn30Days()).toBe(0);
     });
 
     test("Lohn review, then archive (Lohn only) and restore", async () => {
@@ -284,6 +288,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("every branch: workflow and isolati
       expectRpcSuccess(
         await client.rpc("lohn_complete_applicant_review", { ...target, p_acknowledged_document_ids: [documentId] }),
       );
+      // completed by Lohn with nothing outstanding: due under the Lohn rule in every branch (the rule's effective date
+      // is the migration time, so the clock is the completion: five days after it)
+      expect(await dueIn30Days()).toBe(1);
 
       // An exported applicant is Lohn's to archive, in every branch.
       expect(
