@@ -19,8 +19,10 @@ export type VerifyLohnSessionResult =
  * Unauthenticated and unauthorized (no lohn_users row — including a
  * perfectly valid Office user) both return { valid: false }; an
  * infrastructure failure throws so it surfaces via app/lohn/error.tsx
- * rather than rendering as a denial. The branch always comes from a
- * fresh lohn_users read, never from the JWT or the browser.
+ * rather than rendering as a denial. The identity is the account the
+ * Auth server returns for the session's access token; the branch comes
+ * from a fresh lohn_users read. Neither is taken from the cookie, which
+ * the browser can edit.
  */
 export const verifyLohnSession = cache(async (): Promise<VerifyLohnSessionResult> => {
   const supabase = await createClient("lohn");
@@ -36,6 +38,22 @@ export const verifyLohnSession = cache(async (): Promise<VerifyLohnSessionResult
   }
 
   if (!user) {
+    return { valid: false };
+  }
+
+  // The cookie carries its own copy of the user object, which the Auth server never signs. A copy naming another
+  // account than the access token belongs to has been altered: the whole session is refused. The copy is only
+  // compared, never used. Neither id is logged.
+  const {
+    data: { session },
+    error: sessionError,
+  } = await supabase.auth.getSession();
+  if (sessionError) {
+    console.error("Supabase stored session read failed, code:", sessionError.code);
+    throw new Error("Lohn session check failed");
+  }
+  if (session?.user.id !== user.id) {
+    console.warn("Lohn session rejected: stored user does not match the access token");
     return { valid: false };
   }
 
@@ -61,31 +79,12 @@ export const verifyLohnSession = cache(async (): Promise<VerifyLohnSessionResult
 export type ResolveLohnUserResult = { valid: true; userId: string } | { valid: false };
 
 /**
- * Lightweight user-id resolution for Server Component pages — the Lohn
- * counterpart of resolveOfficeBranch() (see its comment for why a page
- * must not call getUser() a second time next to the layout's own
- * verifyLohnSession()). It uses getSession() (local JWT verification
- * only) and is never the authorization gate: the layout decides who
- * reaches a page, and every lohn_* RPC independently resolves the
- * caller's branch from lohn_users by this id and fails closed (42501) for
- * anyone who is not a Lohn user.
+ * User-id resolution for Server Component pages. Each page must gate itself: the layout's redirect does not stop
+ * a page from rendering. This is verifyLohnSession() reduced to the id, so pages, actions and routes share one
+ * authorization decision; cache() lets the layout and the page of one request share one round trip. Never derive
+ * an id from the stored session.
  */
-export const resolveLohnUser = cache(async (): Promise<ResolveLohnUserResult> => {
-  const supabase = await createClient("lohn");
-
-  const {
-    data: { session },
-    error,
-  } = await supabase.auth.getSession();
-
-  if (error) {
-    console.error("Supabase auth.getSession() failed, code:", error.code);
-    throw new Error("Lohn user resolution failed");
-  }
-
-  if (!session) {
-    return { valid: false };
-  }
-
-  return { valid: true, userId: session.user.id };
-});
+export async function resolveLohnUser(): Promise<ResolveLohnUserResult> {
+  const session = await verifyLohnSession();
+  return session.valid ? { valid: true, userId: session.userId } : { valid: false };
+}

@@ -42,8 +42,8 @@ type LohnReviewListPageProps = {
 
 /** Shared server component behind /lohn/exported, /lohn/recent and /lohn/completed. */
 export async function LohnReviewListPage({ state, rawPage, rawSearch }: LohnReviewListPageProps) {
-  // The layout decides who reaches this page; the RPC re-resolves the
-  // caller's branch from lohn_users and fails closed for a non-Lohn id.
+  // This page gates itself (a layout redirect does not stop it rendering);
+  // the RPC also resolves the caller's branch from lohn_users.
   const user = await resolveLohnUser();
   if (!user.valid) {
     return null;

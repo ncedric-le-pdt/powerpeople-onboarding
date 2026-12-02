@@ -27,8 +27,8 @@ const DELETION_REVIEW_NOTE =
 
 /**
  * Lohn Archiv (Archiv, Aufbewahrung, Löschprüfung): archive management belongs to Lohn. Data and actions are
- * branch-scoped in the database from lohn_users (lohn_* RPCs). The layout decides who reaches this page; the RPCs
- * re-resolve the caller and fail closed for a non-Lohn id. Row actions (Wiederherstellen, Prüfung abschließen) are
+ * branch-scoped in the database from lohn_users (lohn_* RPCs). The page gates itself with the verified Lohn session;
+ * the RPCs also resolve the caller and fail closed for a non-Lohn id. Row actions (Wiederherstellen, Prüfung abschließen) are
  * server actions that re-verify the Lohn session.
  */
 export default async function LohnArchivePage({ searchParams }: LohnArchivePageProps) {
