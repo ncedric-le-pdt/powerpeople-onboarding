@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { PDFDocument, type PDFImage } from "pdf-lib";
 import sharp from "sharp";
+import { hasImageSignature, MAX_IMAGE_PIXELS } from "@/lib/uploads/file-content";
 
 // Front + back of a permit document -> ONE PDF (Vorseite first).
 //
@@ -46,7 +47,8 @@ export const JPEG_QUALITY = 85;
 /**
  * Re-encodes a stored JPEG/PNG for the export. The source bytes are only read.
  * `expectedFormat` guards against a file whose content is not what its stored
- * type claims (sharp would otherwise happily decode e.g. an SVG).
+ * type claims: the signature is checked first, so no other decoder (SVG, TIFF,
+ * HEIF, ...) ever parses applicant bytes. The pixel limit bounds memory.
  */
 export type ImageProfile = { maxEdgePx: number; quality: number };
 export const DEFAULT_IMAGE_PROFILE: ImageProfile = { maxEdgePx: MAX_IMAGE_EDGE_PX, quality: JPEG_QUALITY };
@@ -58,7 +60,10 @@ export const REDUCED_IMAGE_PROFILES: readonly ImageProfile[] = [
 ];
 
 export async function normalizeImage(bytes: Buffer, expectedFormat: "jpeg" | "png", profile: ImageProfile = DEFAULT_IMAGE_PROFILE): Promise<Buffer> {
-  const input = sharp(bytes);
+  if (!hasImageSignature(bytes, expectedFormat)) {
+    throw new CombinedPdfError("unreadable_file");
+  }
+  const input = sharp(bytes, { limitInputPixels: MAX_IMAGE_PIXELS });
   if ((await input.metadata()).format !== expectedFormat) {
     throw new CombinedPdfError("unreadable_file");
   }

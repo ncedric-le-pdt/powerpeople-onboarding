@@ -7,6 +7,7 @@ import { buildExportZipFilename } from "@/lib/office/export-filename";
 import { isActiveDocumentType } from "@/lib/onboarding/document-requirements";
 import { controlledExportFilename, toDocumentSide } from "@/lib/onboarding/document-sides";
 import type { Branch } from "@/lib/data/branches";
+import { safeDocumentFilename } from "@/lib/uploads/safe-filename";
 
 const GENERIC_ERROR_MESSAGE = "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es erneut.";
 const NOT_EXPORT_READY_ERROR_MESSAGE =
@@ -73,10 +74,15 @@ export async function loadOwnedDocumentStorageRows(
  * create two same-named entries and most archive tools only ever surface
  * one on extraction. Appends " (2)", " (3)", ... before the extension on
  * any repeat; the first occurrence of a name is never renamed.
+ *
+ * Names that differ only in case or Unicode form collide too: Windows and
+ * macOS would extract "Foto.jpg" and "foto.jpg" onto the same file. So
+ * `usedNames` holds comparison keys, not the names themselves.
  */
 export function dedupeFilename(filename: string, usedNames: Set<string>): string {
-  if (!usedNames.has(filename)) {
-    usedNames.add(filename);
+  const key = (name: string) => name.normalize("NFC").toLowerCase();
+  if (!usedNames.has(key(filename))) {
+    usedNames.add(key(filename));
     return filename;
   }
 
@@ -86,11 +92,11 @@ export function dedupeFilename(filename: string, usedNames: Set<string>): string
 
   let counter = 2;
   let candidate = `${base} (${counter})${extension}`;
-  while (usedNames.has(candidate)) {
+  while (usedNames.has(key(candidate))) {
     counter += 1;
     candidate = `${base} (${counter})${extension}`;
   }
-  usedNames.add(candidate);
+  usedNames.add(key(candidate));
   return candidate;
 }
 
@@ -169,12 +175,16 @@ export async function collectApplicantDocuments(
     const fileBuffer = Buffer.from(await fileBlob.arrayBuffer());
     // A Vorseite/Rückseite is named for what it is ("Aufenthaltstitel-
     // Vorseite.jpg"), not after the applicant's scanner; every other
-    // document keeps its original name.
+    // document keeps its original name, made safe as a ZIP entry — rows
+    // stored before upload-time sanitising may hold any string.
     const side = toDocumentSide(row.side);
     const sidedName = side
       ? controlledExportFilename({ documentType: row.document_type ?? "", side, mimeType: row.mime_type ?? "", documentId: row.id })
       : null;
-    const filename = dedupeFilename(sidedName ?? row.original_filename, usedDocumentNames);
+    const filename = dedupeFilename(
+      sidedName ?? safeDocumentFilename(row.original_filename, row.mime_type ?? ""),
+      usedDocumentNames,
+    );
     collected.push({ filename, buffer: fileBuffer });
   }
 
