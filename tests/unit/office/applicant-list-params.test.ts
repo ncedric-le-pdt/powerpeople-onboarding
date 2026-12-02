@@ -170,3 +170,28 @@ describe("TASK3 Verlauf view param", () => {
     expect(buildApplicantListHref(parseApplicantListParams({}), {})).toBe("/office/applicants");
   });
 });
+
+describe("operational outcome status filters", () => {
+  test("?status=nicht_angetreten / manuell_erledigt select the outcome view and leave the onboarding status empty", () => {
+    expect(parseApplicantListParams({ status: "nicht_angetreten" })).toMatchObject({ status: null, view: "nicht_angetreten" });
+    expect(parseApplicantListParams({ status: "manuell_erledigt" })).toMatchObject({ status: null, view: "manuell_erledigt" });
+  });
+
+  test("the outcome wins over the Verlauf view; Verlauf alone stays history; onboarding statuses are unchanged", () => {
+    expect(parseApplicantListParams({ status: "nicht_angetreten", ansicht: "verlauf" }).view).toBe("nicht_angetreten");
+    expect(parseApplicantListParams({ ansicht: "verlauf" }).view).toBe("history");
+    expect(parseApplicantListParams({ status: "submitted" })).toMatchObject({ status: "submitted" });
+    expect(parseApplicantListParams({ status: "submitted" }).view).toBeUndefined();
+    expect(parseApplicantListParams({ status: "bogus" })).toMatchObject({ status: null });
+    expect(parseApplicantListParams({ status: "bogus" }).view).toBeUndefined();
+  });
+
+  test("buildApplicantListHref round-trips an outcome through ?status= and keeps the other filters", () => {
+    const parsed = parseApplicantListParams({ status: "manuell_erledigt", search: "anna", currentStatus: "employed" });
+    const href = buildApplicantListHref(parsed, {});
+    expect(href).toBe("/office/applicants?search=anna&status=manuell_erledigt&currentStatus=employed");
+    expect(parseApplicantListParams(Object.fromEntries(new URL(href, "http://x").searchParams))).toMatchObject({ view: "manuell_erledigt", search: "anna" });
+    // leaving the outcome
+    expect(buildApplicantListHref(parsed, { view: undefined })).toBe("/office/applicants?search=anna&currentStatus=employed");
+  });
+});

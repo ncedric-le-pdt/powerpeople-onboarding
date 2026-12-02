@@ -46,12 +46,16 @@ export async function searchApplicantSuggestionsAction(
   }
 
   try {
-    const result = await listOfficeApplicants(session.branch, {
-      search: trimmed,
-      page: 1,
-      pageSize: SUGGESTIONS_PAGE_SIZE,
-    });
-    return { success: true, items: result.items };
+    // Active applicants first, then concluded ones ("Nicht angetreten" / "Manuell erledigt", both representations):
+    // a concluded applicant must stay findable by name. Both reads are the branch-scoped list RPC; archived
+    // applicants are not part of the Office area (the Archiv belongs to Lohn).
+    const [active, closed] = await Promise.all([
+      listOfficeApplicants(session.branch, { search: trimmed, page: 1, pageSize: SUGGESTIONS_PAGE_SIZE }),
+      listOfficeApplicants(session.branch, { search: trimmed, page: 1, pageSize: SUGGESTIONS_PAGE_SIZE, operationalView: "history" }),
+    ]);
+    const seen = new Set(active.items.map((item) => item.applicantId));
+    const merged = [...active.items, ...closed.items.filter((item) => !seen.has(item.applicantId))].slice(0, SUGGESTIONS_PAGE_SIZE);
+    return { success: true, items: merged };
   } catch {
     return { success: false, error: GENERIC_ERROR_MESSAGE };
   }

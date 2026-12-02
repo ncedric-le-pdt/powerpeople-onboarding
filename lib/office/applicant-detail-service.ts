@@ -146,7 +146,7 @@ export type OfficeApplicantDetail = {
   /** Canonical lifecycle location while archived: Archiv, Aufbewahrung or Löschprüfung. */
   lifecycleStage?: "archive" | "retention" | "deletion_review" | null;
   remainingArchiveDays?: number | null;
-  archiveSource?: "auto_export" | "manual" | null;
+  archiveSource?: "auto_export" | "manual" | "auto_outcome" | null;
   archiveReason?: string | null;
 };
 

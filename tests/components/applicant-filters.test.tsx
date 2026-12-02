@@ -114,4 +114,35 @@ describe("ApplicantFilters", () => {
 
     expect(pushMock).toHaveBeenCalledWith("/office/applicants?search=anna&status=submitted");
   });
+
+  describe("operational outcomes in the Bewerberstatus filter", () => {
+    test("offers Nicht angetreten and Manuell erledigt next to the onboarding statuses", () => {
+      render(<ApplicantFilters current={BASE_PARAMS} />);
+      const options = Array.from((screen.getByLabelText("Bewerberstatus") as HTMLSelectElement).options).map((o) => o.textContent);
+      expect(options).toEqual(expect.arrayContaining(["Nicht angetreten", "Manuell erledigt"]));
+    });
+
+    test("selecting an outcome navigates straight to it (status param, page 1, other filters kept)", async () => {
+      pushMock.mockClear();
+      const user = userEvent.setup();
+      render(<ApplicantFilters current={{ ...BASE_PARAMS, page: 4, search: "anna" }} />);
+      await user.selectOptions(screen.getByLabelText("Bewerberstatus"), "Nicht angetreten");
+      expect(pushMock).toHaveBeenCalledWith("/office/applicants?search=anna&status=nicht_angetreten");
+      pushMock.mockClear();
+      await user.selectOptions(screen.getByLabelText("Bewerberstatus"), "Manuell erledigt");
+      expect(pushMock).toHaveBeenCalledWith("/office/applicants?search=anna&status=manuell_erledigt");
+    });
+
+    test("the active outcome is shown as selected, and picking an onboarding status or Alle leaves the outcome", async () => {
+      pushMock.mockClear();
+      const user = userEvent.setup();
+      render(<ApplicantFilters current={{ ...BASE_PARAMS, view: "manuell_erledigt" }} />);
+      expect((screen.getByLabelText("Bewerberstatus") as HTMLSelectElement).value).toBe("manuell_erledigt");
+      await user.selectOptions(screen.getByLabelText("Bewerberstatus"), "Eingereicht");
+      expect(pushMock).toHaveBeenCalledWith("/office/applicants?status=submitted");
+      pushMock.mockClear();
+      await user.selectOptions(screen.getByLabelText("Bewerberstatus"), "Alle");
+      expect(pushMock).toHaveBeenCalledWith("/office/applicants");
+    });
+  });
 });

@@ -300,7 +300,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Belehrungen transfer error resolut
     expect(del.code).toBe("P0006");
     const list = expectRpcSuccess(await client.rpc("office_list_belehrung_transfer_resolutions", { p_applicant_id: applicantId, p_office_branch: BRANCH })) as Array<Record<string, unknown>>;
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ kind: "osh", training: "sicherheit", previous_status: "reconciliation_required", resolved_by_name: "Admin Tester" });
+    expect(list[0]).toMatchObject({ kind: "osh", training: "sicherheit", previous_status: "reconciliation_required", resolved_by: adminUserId });
     expectRpcError(await client.rpc("office_list_belehrung_transfer_resolutions", { p_applicant_id: applicantId, p_office_branch: OTHER_BRANCH }), "P0002");
   });
 

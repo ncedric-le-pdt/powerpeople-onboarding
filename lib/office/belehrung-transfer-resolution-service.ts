@@ -46,7 +46,8 @@ export type BelehrungTransferResolution = {
   previousErrorCode: string | null;
   reason: string;
   resolvedAt: string;
-  resolvedByName: string | null;
+  /** The Administrator's account id (names are not read here: no function outside the authorization helpers reads office_users). */
+  resolvedBy: string | null;
 };
 
 type ResolutionRow = {
@@ -56,7 +57,7 @@ type ResolutionRow = {
   previous_error_code: string | null;
   reason: string;
   resolved_at: string;
-  resolved_by_name: string | null;
+  resolved_by: string | null;
 };
 
 /** Resolutions of one applicant (Belehrungen detail page). null = could not be loaded; [] = none. */
@@ -79,6 +80,6 @@ export async function listBelehrungTransferResolutions(
     previousErrorCode: r.previous_error_code,
     reason: r.reason,
     resolvedAt: r.resolved_at,
-    resolvedByName: r.resolved_by_name,
+    resolvedBy: r.resolved_by,
   }));
 }

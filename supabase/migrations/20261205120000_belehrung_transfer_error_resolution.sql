@@ -549,7 +549,7 @@ returns table (
   previous_error_code text,
   reason text,
   resolved_at timestamptz,
-  resolved_by_name text
+  resolved_by uuid
 )
 language plpgsql
 stable
@@ -565,10 +565,9 @@ begin
     raise exception 'belehrung employee not found' using errcode = 'P0002';
   end if;
   return query
-  select r.kind, o.training, r.previous_status, r.previous_error_code, r.reason, r.resolved_at, u.full_name
+  select r.kind, o.training, r.previous_status, r.previous_error_code, r.reason, r.resolved_at, r.resolved_by
     from public.belehrung_transfer_resolutions r
     left join public.belehrung_osh_exports o on o.id = r.osh_export_id
-    left join public.office_users u on u.id = r.resolved_by
    where r.applicant_id = p_applicant_id
    order by r.resolved_at desc, r.id;
 end;

@@ -22,7 +22,7 @@ export function BelehrungenTransferResolutions({ items }: { items: BelehrungTran
             – Manuell erledigt, nicht an zvoove übertragen
             <span className="block text-brand-muted">
               {formatGermanDateTime(item.resolvedAt)}
-              {item.resolvedByName ? ` · ${item.resolvedByName}` : ""}
+              {" · Administrator"}
               {item.previousErrorCode ? ` · ursprünglicher Fehler: ${item.previousErrorCode}` : ""}
             </span>
             <span className="block text-brand-muted">Grund: {item.reason}</span>

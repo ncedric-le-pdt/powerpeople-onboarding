@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Select } from "@/components/ui/select";
 import { ApplicantSearchAutocomplete } from "@/components/office/applicant-search-autocomplete";
 import { APPLICANT_STATUS_LABELS, CURRENT_STATUS_LABELS, OFFICE_WORKFLOW_STATUS_LABELS } from "@/lib/office/applicant-labels";
-import { buildApplicantListHref, type ApplicantListParams } from "@/lib/office/applicant-list-params";
+import { buildApplicantListHref, isOutcomeView, OUTCOME_FILTER_VALUES, type ApplicantListParams } from "@/lib/office/applicant-list-params";
 import type { OfficeApplicantCurrentStatus, OfficeApplicantStatus } from "@/lib/office/applicants-list-service";
 import type { OfficeWorkflowStatus } from "@/lib/office/applicant-workflow-service";
 
@@ -17,6 +17,9 @@ const STATUS_OPTIONS = [
     value,
     label,
   })),
+  // Operational outcomes: concluded applicants, reachable directly (no need to find the Verlauf link).
+  { value: OUTCOME_FILTER_VALUES[0], label: "Nicht angetreten" },
+  { value: OUTCOME_FILTER_VALUES[1], label: "Manuell erledigt" },
 ];
 
 const CURRENT_STATUS_OPTIONS = [
@@ -55,8 +58,19 @@ export function ApplicantFilters({ current }: ApplicantFiltersProps) {
   const router = useRouter();
 
   function handleStatusChange(event: ChangeEvent<HTMLSelectElement>) {
-    const value = event.target.value as OfficeApplicantStatus | "";
-    router.push(buildApplicantListHref(current, { status: value ? value : null, page: 1 }));
+    const value = event.target.value as OfficeApplicantStatus | (typeof OUTCOME_FILTER_VALUES)[number] | "";
+    if (value === "nicht_angetreten" || value === "manuell_erledigt") {
+      router.push(buildApplicantListHref(current, { status: null, view: value, page: 1 }));
+      return;
+    }
+    // An onboarding status (or "Alle") replaces an outcome filter; the Verlauf view stays as it is.
+    router.push(
+      buildApplicantListHref(current, {
+        status: value ? value : null,
+        view: isOutcomeView(current.view) ? undefined : current.view,
+        page: 1,
+      }),
+    );
   }
 
   function handleCurrentStatusChange(event: ChangeEvent<HTMLSelectElement>) {
@@ -76,7 +90,7 @@ export function ApplicantFilters({ current }: ApplicantFiltersProps) {
       <div className="sm:w-56">
         <Select
           label="Bewerberstatus"
-          value={current.status ?? ALL_VALUE}
+          value={isOutcomeView(current.view) ? current.view : (current.status ?? ALL_VALUE)}
           onChange={handleStatusChange}
           options={STATUS_OPTIONS}
         />
