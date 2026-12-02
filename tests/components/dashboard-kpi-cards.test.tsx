@@ -12,21 +12,21 @@ const COUNTS: OfficeDashboardCounts = {
 };
 
 describe("DashboardKpiCards", () => {
-  test("renders exactly three cards — Neu, Aktualisierung, Exportbereit — never a separate In Nachreichung/Nachgereicht card", () => {
+  test("renders exactly three cards — Neu, Nachreichung offen, Exportbereit — never a separate In Nachreichung/Nachgereicht card", () => {
     render(<DashboardKpiCards counts={COUNTS} aktualisierungCount={5} />);
 
     expect(screen.getByText("Neu")).toBeInTheDocument();
-    expect(screen.getByText("Aktualisierung")).toBeInTheDocument();
+    expect(screen.getByText("Nachreichung offen")).toBeInTheDocument();
     expect(screen.getByText("Exportbereit")).toBeInTheDocument();
     expect(screen.queryByText("In Nachreichung")).not.toBeInTheDocument();
     expect(screen.queryByText("Nachgereicht")).not.toBeInTheDocument();
     expect(screen.getAllByRole("link")).toHaveLength(3);
   });
 
-  test("Aktualisierung's count is the document-update queue size, not a workflow-status sum", () => {
+  test("Nachreichung offen's count is the document-update queue size, not a workflow-status sum", () => {
     render(<DashboardKpiCards counts={COUNTS} aktualisierungCount={5} />);
 
-    const aktualisierungLink = screen.getByRole("link", { name: /Aktualisierung/ });
+    const aktualisierungLink = screen.getByRole("link", { name: /Nachreichung offen/ });
     expect(aktualisierungLink).toHaveTextContent("5");
   });
 
@@ -37,14 +37,14 @@ describe("DashboardKpiCards", () => {
     expect(newLink).toHaveTextContent("0");
   });
 
-  test("Neu and Exportbereit link to the applicant list filtered by their single workflow status; Aktualisierung opens the dedicated queue page", () => {
+  test("Neu and Exportbereit link to the applicant list filtered by their single workflow status; Nachreichung offen opens the dedicated queue page", () => {
     render(<DashboardKpiCards counts={COUNTS} aktualisierungCount={5} />);
 
     expect(screen.getByRole("link", { name: /Neu/ })).toHaveAttribute(
       "href",
       "/office/applicants?workflowStatus=new",
     );
-    expect(screen.getByRole("link", { name: /Aktualisierung/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Nachreichung offen/ })).toHaveAttribute(
       "href",
       "/office/updates",
     );

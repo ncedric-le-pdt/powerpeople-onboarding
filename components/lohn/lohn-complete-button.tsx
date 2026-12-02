@@ -11,7 +11,7 @@ type LohnCompleteButtonProps = {
   seenDocumentIds: string[];
   /** Server-derived (lohn_get_review_progress): false while a current document is still unchecked. */
   canComplete: boolean;
-  /** True once Lohn has completed this applicant before (state Aktualisiert): wording changes, behavior does not. */
+  /** True once Lohn has completed this applicant before (state Nachreichung offen): wording changes, behavior does not. */
   alreadyCompletedBefore: boolean;
 };
 

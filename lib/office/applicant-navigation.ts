@@ -31,7 +31,7 @@ export type ApplicantNavigationContext =
 export type ApplicantBackLink = { href: string; label: string };
 
 const PAGE_SOURCE_BACK_LINKS: Record<ApplicantNavigationPageSource, { path: string; label: string }> = {
-  updates: { path: "/office/updates", label: "Zurück zur Aktualisierung" },
+  updates: { path: "/office/updates", label: "Zurück zu Nachreichung offen" },
   "export-history": { path: "/office/export-history", label: "Zurück zum Exportverlauf" },
   invitations: { path: "/office/invitations", label: "Zurück zu Einladungen" },
   "communication-history": { path: "/office/communication-history", label: "Zurück zum Kommunikationsverlauf" },

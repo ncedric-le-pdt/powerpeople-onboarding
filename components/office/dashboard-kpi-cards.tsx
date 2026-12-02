@@ -39,7 +39,7 @@ export function DashboardKpiCards({ counts, aktualisierungCount }: DashboardKpiC
       count: counts.new,
       href: buildApplicantListHref(BASE_LIST_PARAMS, { workflowStatus: ["new"] }),
     },
-    { key: "aktualisierung", label: "Aktualisierung", count: aktualisierungCount, href: "/office/updates" },
+    { key: "aktualisierung", label: "Nachreichung offen", count: aktualisierungCount, href: "/office/updates" },
     {
       key: "export_ready",
       label: OFFICE_WORKFLOW_STATUS_LABELS.export_ready,

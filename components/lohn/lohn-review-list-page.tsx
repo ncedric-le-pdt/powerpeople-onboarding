@@ -12,7 +12,9 @@ import {
 import { FindScope } from "@/components/office/find-in-table";
 import { resolveLohnUser } from "@/lib/lohn/session";
 
-const PAGE_COPY: Record<LohnReviewState, { title: string; description: string; empty: string; path: string }> = {
+type ListedState = Exclude<LohnReviewState, "pending">;
+
+const PAGE_COPY: Record<ListedState, { title: string; description: string; empty: string; path: string }> = {
   exported: {
     title: "Exportiert",
     description: "Von Office nach Zvoove exportiert und noch von Lohn zu prüfen, älteste zuletzt.",
@@ -20,10 +22,9 @@ const PAGE_COPY: Record<LohnReviewState, { title: string; description: string; e
     path: "/lohn/exported",
   },
   recent: {
-    title: "Aktualisiert",
-    description:
-      "Bereits erledigt, aber seitdem wurde ein weiteres Dokument nach Zvoove exportiert. Neueste Aktivität zuerst.",
-    empty: "Keine neuen Exporte seit der letzten Erledigung.",
+    title: "Nachreichung offen",
+    description: "Bereits bearbeitet, aber seitdem wurde ein Dokument hochgeladen, das Lohn noch prüfen muss. Neueste zuerst.",
+    empty: "Keine hochgeladenen Dokumente zur Prüfung.",
     path: "/lohn/recent",
   },
   completed: {
@@ -35,7 +36,7 @@ const PAGE_COPY: Record<LohnReviewState, { title: string; description: string; e
 };
 
 type LohnReviewListPageProps = {
-  state: LohnReviewState;
+  state: ListedState;
   rawPage: string | string[] | undefined;
   rawSearch?: string | string[] | undefined;
 };
@@ -60,7 +61,7 @@ export function LohnReviewListView({
   result,
   search,
 }: {
-  state: LohnReviewState;
+  state: ListedState;
   result: LohnReviewList;
   search: string | null;
 }) {

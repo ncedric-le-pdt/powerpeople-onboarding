@@ -27,7 +27,7 @@ type OfficeNavItem = {
 const NAV_ITEMS: OfficeNavItem[] = [
   { label: "Dashboard", href: "/office", icon: LayoutDashboard },
   { label: "Bewerber:innen", href: "/office/applicants", icon: Users },
-  { label: "Aktualisierung", href: "/office/updates", icon: RefreshCw },
+  { label: "Nachreichung offen", href: "/office/updates", icon: RefreshCw },
   { label: "Einladungen", href: "/office/invitations", icon: Mail },
   { label: "Exportverlauf", href: "/office/export-history", icon: History },
   { label: "Kommunikationsverlauf", href: "/office/communication-history", icon: MessageSquare },
