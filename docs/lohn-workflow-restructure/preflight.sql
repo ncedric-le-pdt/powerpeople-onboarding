@@ -113,6 +113,15 @@ begin
     end if;
   end loop;
 
+  -- 6b. the production settings the release is designed for (it changes none of them)
+  for r in select * from (values ('retention_handoff_enabled', 'false'), ('retention_deletion_enabled', 'false'),
+      ('auto_archive_enabled', 'true'), ('lifecycle_routing_enabled', 'true'), ('office_inactivity_archive_days', '5'),
+      ('retention_handoff_days', '30')) as e(k, v) loop
+    if (select s.value from public.applicant_lifecycle_settings s where s.key = r.k) is distinct from r.v then
+      v_problems := v_problems || ('setting ' || r.k || ' is not ' || r.v);
+    end if;
+  end loop;
+
   -- 7. archive source values the trigger relies on
   if not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('public.applicant_archives') and pg_get_constraintdef(c.oid) like '%auto_export%' and pg_get_constraintdef(c.oid) like '%manual%') then
     v_problems := v_problems || 'applicant_archives.source constraint does not list auto_export and manual'::text;

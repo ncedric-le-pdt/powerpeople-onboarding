@@ -147,45 +147,126 @@ docker exec -i supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 < 
 Expectation to confirm from its output before approving: every applicant that leaves Erledigt (section 2) is a real open
 requirement; section 5 lists the archived applicants the old code still showed; section 4 "immediately due with floor" is 0.
 
-## Deployment (owner, after approval and green CI)
+## Deployment (owner, after final authorization and green CI)
 
-Order: database first, then application. The new database functions are compatible with the previous build (columns are only
-added, the old fields keep their names); the previous build then simply does not show the second table. Do not apply
-while the daily archive run executes (`systemctl list-timers 'powerpeople-applicant-archive*'`).
+`M` = merge commit of PR #196 (CI on `main` green). Stop at any unexpected output. Settings verified by the owner on the
+morning of the release and unchanged by it: `auto_archive_enabled=true`, `lifecycle_routing_enabled=true`,
+`office_inactivity_archive_days=5`, `retention_handoff_days=30`, `retention_handoff_enabled=false`,
+`retention_deletion_enabled=false`. Do not run while the daily archive run executes
+(`systemctl list-timers 'powerpeople-applicant-archive*'`). Order: database, then application (the new functions are compatible
+with the previous build; it just does not show the second table). The migration is applied on its own: **do not use a tool that
+applies "all pending" migrations.**
 
-1. Preview, then preflight (read only; must end with `PREFLIGHT OK`):
-
-```bash
-docker exec -i supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 < docs/lohn-workflow-restructure/preflight.sql
-```
-
-2. Backup as for earlier releases (`~/backups/pp-before-<tag>-<UTC>/` with checksum).
-3. Apply in one transaction:
+**0. Preflight snapshot** (read only): timers, commit, space.
 
 ```bash
-docker exec -i supabase-db psql -U postgres -d postgres -X -1 -v ON_ERROR_STOP=1 < supabase/migrations/20261206090000_lohn_nachreichung_offen_and_archive_rule.sql
+cd /home/cedric/powerpeople-onboarding && git rev-parse HEAD && git --no-optional-locks status --porcelain | head -n 20 && systemctl is-active powerpeople-onboarding.service && cat .next/BUILD_ID && echo && df -h "$HOME"
+for u in $(systemctl list-unit-files 'powerpeople-*.timer' --no-legend | awk '{print $1}'); do echo "$u $(systemctl is-enabled "$u") $(systemctl is-active "$u")"; done | tee ~/lohnrestructure-timers.before
 ```
 
-4. Verify (read only): blocks 1 to 8; block 2 must equal the preflight settings, block 3 both `true`, block 6 empty, block 7
-   `due_now = 0`.
+Expect eight timers, `powerpeople-zvoove-discovery.timer enabled active`.
+
+**1. Existing applicant impact preview and ownership/ACL preflight** (read only; the second must end with `PREFLIGHT OK`):
 
 ```bash
-docker exec -i supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 < docs/lohn-workflow-restructure/verify.sql
+git fetch origin && git diff --quiet HEAD M -- package.json package-lock.json next.config.ts deploy || echo "build inputs differ: review"
+git show M:docs/lohn-workflow-restructure/production-impact-preview.sql | docker exec -i supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1
+git show M:docs/lohn-workflow-restructure/preflight.sql | docker exec -i supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1
 ```
 
-5. Application: the build, switch and restart procedure of `docs/sec-01-hf/rollout.md` section 3 with this release's merge commit
-   (build beside the running application, `git diff --quiet` guard for `package.json`, `supabase`, `deploy`, switch,
-   restart, health requests for `/start`, `/office/login`, `/lohn/login`). **No timer, service, nginx, environment or package
-   change.** Compare the timer snapshot before and after: all eight timers, above all `powerpeople-zvoove-discovery.timer`
-   (enabled, active, every 10 seconds), must be unchanged. Never call a job route by hand.
-6. After the deployment (reading only): a Lohn account opens Dashboard, Nachreichung offen (both tables), Erledigt, Archiv
-   (no Aufbewahrung box; notice only if legacy rows exist); an Office account sees "Nachreichung offen" and no
-   "Zuletzt exportiert". After the first daily run: `verify.sql` block 8 equals the earlier counts, and
-   `select * from applicant_lifecycle_job_runs order by started_at desc limit 3` shows no failures.
+Expectations to confirm from the preview: every applicant that leaves Erledigt (section 2) has a real open requirement; section 5 lists the archived applicants the old code still showed; section 4 "immediately due with floor" is 0.
 
-Frankfurt is not activated by this release.
+**2. Database backup and integrity check.**
+
+```bash
+(
+set -euo pipefail
+D="$HOME/backups/pp-before-lohnrestructure-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -m 700 -p "$D"
+docker exec supabase-db pg_dump -U postgres -d postgres -Fc > "$D/db.dump"
+(cd "$D" && sha256sum db.dump > db.dump.sha256 && sha256sum -c db.dump.sha256)
+docker exec -i supabase-db pg_restore --list < "$D/db.dump" | wc -l
+docker exec supabase-db psql -U postgres -d postgres -X -At -c "select 'applicants',count(*) from public.applicants union all select 'archives',count(*) from public.applicant_archives union all select 'lohn_completions',count(*) from public.lohn_review_completions union all select 'waivers',count(*) from public.applicant_document_requirement_waivers union all select 'completions',count(*) from public.applicant_document_requirement_completions union all select 'info_requests',count(*) from public.applicant_information_requests" | tee "$D/counts.before"
+echo "BACKUP OK $D"
+)
+```
+
+Expect `sha256sum: OK`, a non-trivial `pg_restore --list` line count and `BACKUP OK`.
+
+**3. Separate production build beside the running application** (nothing changes for users yet; expect `BUILD OK`):
+
+```bash
+(
+set -euo pipefail
+M=<M>
+APP=/home/cedric/powerpeople-onboarding
+B="$HOME/pp-build-lohnrestructure"
+cd "$APP"
+git fetch origin
+git diff --quiet HEAD "$M" -- package.json package-lock.json next.config.ts deploy
+test ! -e "$B"
+mkdir -m 700 "$B"
+git archive "$M" | tar -x -C "$B"
+for f in .env .env.local .env.production .env.production.local; do if [ -f "$f" ]; then cp -p "$f" "$B/$f"; fi; done
+cp -a node_modules "$B/node_modules"
+cd "$B"
+npm run build
+test -s .next/BUILD_ID
+test "$(find .next -type l -lname "$B*" | wc -l)" -eq 0
+echo "BUILD OK $(cat .next/BUILD_ID)"
+)
+```
+
+**4. Apply the migration in one transaction, then verify** (read only; compare `verify.sql` block 2 with step 1 and expect block 3 `true`/`true`, block 6 empty, block 7 `due_now = 0`):
+
+```bash
+git show M:supabase/migrations/20261206090000_lohn_nachreichung_offen_and_archive_rule.sql | docker exec -i supabase-db psql -U postgres -d postgres -X -1 -v ON_ERROR_STOP=1
+git show M:docs/lohn-workflow-restructure/verify.sql | docker exec -i supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1
+```
+
+**5. Switch the application and restart** (the previous build is kept):
+
+```bash
+sudo -v && (
+set -euo pipefail
+M=<M>
+cd /home/cedric/powerpeople-onboarding
+B="$HOME/pp-build-lohnrestructure"
+P="$HOME/pp-next-before-lohnrestructure"
+test -s "$B/.next/BUILD_ID"
+test ! -e "$P"
+git rev-parse HEAD > ~/lohnrestructure.previous-commit
+git checkout --detach "$M"
+date '+%Y-%m-%d %H:%M:%S' > ~/lohnrestructure.restarted
+mv .next "$P"
+mv "$B/.next" .next
+sudo systemctl restart powerpeople-onboarding.service
+echo "SWITCHED to $(cat .next/BUILD_ID)"
+)
+sleep 10; systemctl is-active powerpeople-onboarding.service; for p in /start /office/login /lohn/login; do curl -s -o /dev/null -w "$p %{http_code}\n" --max-time 30 "http://127.0.0.1:3000$p"; done
+for u in $(systemctl list-unit-files 'powerpeople-*.timer' --no-legend | awk '{print $1}'); do echo "$u $(systemctl is-enabled "$u") $(systemctl is-active "$u")"; done | diff ~/lohnrestructure-timers.before - && echo 'TIMERS UNCHANGED'
+```
+
+Expect `active`, `200` three times and `TIMERS UNCHANGED` (the Zvoove discovery timer still enabled and active). Never call a job route by hand. Then `rm -rf ~/pp-build-lohnrestructure` (it holds the environment file).
+
+**6. Post-deployment functional verification** (reading only unless stated; Mannheim operations continue untouched):
+
+- Lohn account: dashboard card reads "Nachreichung offen"; the page shows "Hochgeladen" above "Noch nicht hochgeladen" with counts; no
+  "Aktualisiert"; Archiv has no Aufbewahrung box (a notice only if legacy rows exist; its number equals preview section 3);
+  Erledigt no longer lists anyone from preview section 2.
+- Office account: sidebar and page read "Nachreichung offen"; dashboard has no "Zuletzt exportiert"; Belehrungen overview has
+  Geschickt, Offen, Abgegeben and the Übertragungsfehler tab; an employee page still offers "Belehrung senden".
+- Ordinary Office account: "Erledigt" / "Nicht erforderlich" still not offered (Administrator only).
+- Optional write check, with the owner's approval and a test applicant only: resolve one outstanding requirement as Lohn.
+- After the first daily archive run: `verify.sql` block 8 counts equal the earlier counts plus only the applicants due by their
+  own clock; `select job, mode, evaluated, archived, routed, failed from applicant_lifecycle_job_runs order by started_at desc limit 4`
+  shows `failed = 0`; settings unchanged.
 
 ## Rollback
+
+**Never use `docs/applicant-lifecycle-v2-rollback.sql` or `docs/rollout-lcm-01-reminder2-hold/rollback.sql` after this release.** Both
+replace `internal_applicants_due_for_auto_archive` with an older body and would silently undo the Lohn archive rule (and
+reopen archiving of applicants with open work). Only this folder's `rollback.sql` is compatible.
 
 Application first (never to `dd4ac97` or earlier: that would reopen the SEC-01-HF defect; use the merge commit of PR #192,
 `2f4e674`, or its successor on `main` that precedes this release), then `rollback.sql`. The script restores the five
