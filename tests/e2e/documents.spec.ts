@@ -80,6 +80,34 @@ test.describe("Document upload lifecycle", () => {
     await expect(page.getByText("Hochgeladen", { exact: true })).toBeVisible();
   });
 
+  test("a file that is not what its name says is refused with a German explanation and not kept", async ({
+    page,
+    context,
+    baseURL,
+    serviceClient,
+    tracker,
+  }) => {
+    const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
+    tracker.track(applicant.applicantId);
+    await seedToDocuments(serviceClient, applicant.applicantId);
+
+    await page.goto(`/onboarding/${applicant.resumeTokenId}/documents`);
+    await uploadInfection(page, {
+      name: "scan.png",
+      mimeType: "image/png",
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'),
+    });
+
+    await expect(page.getByText(/Der Inhalt der Datei passt nicht zum Dateityp/)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/speichern oder fotografieren Sie das Dokument neu/)).toBeVisible();
+    await expect(page.getByText("scan.png")).toHaveCount(0);
+    await expect(page.getByText("Hochgeladen", { exact: true })).toHaveCount(0);
+
+    // The same applicant can still upload a real file afterwards.
+    await uploadInputFor(page, INFECTION).setInputFiles(tinyPng("echt.png"));
+    await expect(page.getByText("echt.png")).toBeVisible({ timeout: 15_000 });
+  });
+
   test("download opens the signed URL in a new tab", async ({ page, context, baseURL, serviceClient, tracker }) => {
     const applicant = await createAndLoginApplicant(context, serviceClient, baseURL!);
     tracker.track(applicant.applicantId);

@@ -1,8 +1,8 @@
 # SEC-01 V2 (dependencies) and V3 (uploads and ZIP), 2026-12-01
 
-Branch `PP.Cedric/sec-01-v2-v3-security-ffa1d5`, based on `main` = `dd4ac97`. Nothing merged, deployed or changed in
-production. No production system was contacted. SEC-01-HF (`PP.Cedric/sec-01-hf-lohn-session`) changes
-`lib/lohn/session.ts` and its own tests and docs; no file is changed by both branches.
+Branch `PP.Cedric/sec-01-v2-v3-security-ffa1d5`, synchronised with `main` including SEC-01-HF (`2f4e674`, PR #192). The
+Lohn session fix is untouched: `git diff origin/main -- lib/lohn` is empty. Nothing merged, deployed or changed in
+production. No production system was contacted.
 
 ## 1. Production findings and mitigation
 
@@ -43,7 +43,7 @@ Before: 9 in production dependencies, 23 in total. After: `npm audit` reports 0.
 | Area | Change |
 |---|---|
 | Content | Confirming an upload or replacement now reads the stored object and checks signature, structure and image dimensions (`lib/uploads/file-content.ts`). A refused file stays unconfirmed |
-| Limits | Existing size limit (9 MB default, 10 MB hard cap) unchanged. New: 120 megapixels, 30,000 px per edge; the same pixel limit bounds `sharp` |
+| Limits | Existing size limit (9 MB default, 10 MB hard cap) unchanged. New: **50 megapixels** (lowered from 120 after measuring, see below), 30,000 px per edge; the same pixel limit bounds `sharp` |
 | Names | Sanitised when stored, and again when written to a ZIP or sent to zvoove, so older rows are covered (`lib/uploads/safe-filename.ts`) |
 | ZIP | One path component per document; applicant folder names cleaned and bounded; collisions detected ignoring case and Unicode form |
 | Overwrite | Local Storage refuses a second PUT to a used signed URL, with and without `x-upsert` (tested) |
@@ -68,22 +68,67 @@ The application reads no ZIP file from outside, so archive safety concerns only 
 - Production Storage may run another version than the local one. Check the overwrite refusal there with a synthetic
   applicant (needs approval).
 
+### Existing documents and ZIP safety
+
+Download URLs and Office/Lohn views read stored rows and objects as before; nothing in the confirm path touches
+already-confirmed files, and the ZIP and Zvoove paths sanitise names at write time, so old rows with odd names still
+export. Verified by the document browser specs (Office download and review) and `tests/unit/office/export-zip-safety.test.ts`:
+hostile names produce one safe entry each, none dropped, every entry unique ignoring case (13 documents in, 13 out).
+
+### Image limit and memory (4 GB server)
+
+A flat 120 MP picture is under 1 MB, so the file-size cap does not bound decoding; the pixel limit does. Measured
+(sharp 0.35.6, the export's own pipeline, peak process memory):
+
+| Image | one at a time | four at once |
+|---|---|---|
+| 120 MP JPEG | 151 MB | 370 MB |
+| 120 MP PNG | 260 MB | 713 MB |
+| 120 MP interlaced PNG (worst case) | 595 MB | 1,647 MB |
+| 50 MP interlaced PNG, Linux, four at once | | 825 to 950 MB (Debian 11 and 12, arm64 and x64) |
+
+120 MP was too generous: one hostile PNG cost ~0.6 GB and a few at once could exhaust a 4 GB host that also runs
+the database and the application. The limit is now 50 MP. It still covers an A4 scan at 600 dpi (35 MP) and a 48 MP
+phone photo; with the 9 MB cap, real photographs are far below it. Concurrency: image processing is sequential inside
+one export; only separate exports (staff action and the timer) can overlap. That bounds realistic peak to one to two
+images, about 250 to 500 MB in the worst accepted case. Not added: a global image-processing semaphore (residual risk).
+
+### Legitimate files
+
+`tests/unit/uploads/file-content-real-files.test.ts` runs the check over files as real writers produce them: baseline,
+progressive, mozjpeg, greyscale and CMYK JPEG; EXIF orientation and ICC; JPEG with a second picture appended (phone
+depth map); interlaced, palette, alpha, greyscale and 16-bit PNG; PDFs from pdf-lib, macOS Quartz (`sips`,
+`cupsfilter`), incremental updates, CRLF and NUL padding after `%%EOF`, BOM or blank lines before the header, PDF 1.3.
+All accepted. Only a print-job header before `%PDF-` is refused. Not tested: files from physical scanners and phones
+(none available); the rules follow the formats' specifications.
+
+### German messages
+
+Three rejection texts (content type, damaged, too many pixels), each says what is wrong and how to fix it (save or
+photograph the document again, reduce the picture). A browser test uploads a disguised file and checks the text, that
+nothing is listed, and that a real file can be uploaded afterwards.
+
 ## 4. Verification (local, macOS, isolated Supabase)
 
 | Check | Result |
 |---|---|
 | `npm ci`, `npm audit` | clean install, 0 vulnerabilities |
 | `tsc --noEmit`; lint | passed; 0 errors, 2 warnings (one new rule hint in `admin-branch-channel.ts` from the ESLint upgrade, one existing unused import) |
-| Unit and component tests | 6114 passed |
+| Unit and component tests | 6155 passed (366 files) |
 | Integration, parallel | 3069 passed, 21 failed in 10 files, 5 skipped |
 | Those 10 files, serial, fresh database | 227 passed. The shared database makes the parallel run unreliable; the full suite was not rerun serially |
 | Browser suite on a production build, one worker | 562 passed, 4 failed: `recovery.spec.ts` reads the mailbox port from `config.toml` (54324), which another session's process held |
 | `recovery.spec.ts` rerun against the isolated mailbox | 22 passed (port changed for the run only, then restored) |
 | Running build | `/_next/image` 404; logo served directly; start page renders without console errors |
 
-Not verified: Linux build and `sharp` binaries (CI covers this), real zvoove calls (mocked), real e-mail.
+Final synchronised commit, local: `tsc` clean, lint 0 errors / 2 warnings, 6155 unit and component tests, audit 0,
+upload integration test 6 of 6, document browser specs (`documents`, `office-document-review`, `document-sides`) 48 of 48.
+Linux: `npm ci`, the sharp smoke test and 1,120 upload/export unit tests pass in Debian 12 (glibc 2.36, arm64); the
+sharp smoke test passes on Debian 11 (glibc 2.31) and 12, arm64 and x64.
 
-## 5. Deployment notes (not performed)
+Not verified: real zvoove calls (mocked), real e-mail, the production host's glibc and Node.
+
+## 5. Deployment notes (not performed; full plan in `deployment-plan.md`, scan in `scan-plan.md`)
 
 No migration, no configuration or timer change. `npm ci` and a build are required (new native `sharp` binaries for the
 server's platform); `sharp` 0.35 needs glibc 2.28 or later on Linux: not checked on the server. Rollback is the previous

@@ -9,11 +9,13 @@
 // Pure — no Node-only or server-only dependency.
 
 /**
- * Highest pixel count accepted for a picture (width x height). Above the largest
- * common phone sensors (108 MP) and an A4 scan at 1000 dpi; far below what a
- * small file would need to exhaust the server's memory when decoded.
+ * Highest pixel count accepted for a picture (width x height). Covers an A4 scan
+ * at 600 dpi (35 MP) and a 48 MP phone photo; the 9 MB upload limit already keeps
+ * real photographs well below this. A flat 120 MP picture is under 1 MB, and
+ * decoding one took ~600 MB (interlaced PNG, measured), so the limit is what
+ * bounds memory on a 4 GB server, not the file size.
  */
-export const MAX_IMAGE_PIXELS = 120_000_000;
+export const MAX_IMAGE_PIXELS = 50_000_000;
 /** Highest width or height accepted for a picture. */
 export const MAX_IMAGE_EDGE_PX_UPLOAD = 30_000;
 
