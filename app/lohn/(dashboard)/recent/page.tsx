@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
-import { LohnReviewListPage } from "@/components/lohn/lohn-review-list-page";
+import { LohnNachreichungPage } from "@/components/lohn/lohn-nachreichung-page";
 
 export const metadata: Metadata = {
-  title: "Aktualisiert | PowerPeople Lohn",
+  title: "Nachreichung offen | PowerPeople Lohn",
 };
 
 type PageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export default async function LohnAktualisiertPage({ searchParams }: PageProps) {
-  const { page, search } = await searchParams;
-  return <LohnReviewListPage state="recent" rawPage={page} rawSearch={search} />;
+export default async function LohnNachreichungOffenPage({ searchParams }: PageProps) {
+  const { page, offen, search } = await searchParams;
+  return <LohnNachreichungPage rawPage={page} rawOffenPage={offen} rawSearch={search} />;
 }

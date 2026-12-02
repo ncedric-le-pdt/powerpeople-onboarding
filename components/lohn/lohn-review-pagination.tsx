@@ -7,6 +7,10 @@ type LohnReviewPaginationProps = {
   totalCount: number;
   pageSize: number;
   search?: string | null;
+  /** Query parameter that carries this table's page (default "page"). */
+  pageParam?: string;
+  /** Other query parameters to keep (e.g. the page of a second table on the same route). */
+  preserve?: Record<string, string>;
 };
 
 const buttonClassName =
@@ -14,11 +18,12 @@ const buttonClassName =
 const enabledClassName = "bg-white text-brand-charcoal ring-1 ring-inset ring-brand-border hover:bg-brand-bg-secondary";
 const disabledClassName = "bg-brand-bg-secondary text-brand-muted cursor-not-allowed";
 
-export function LohnReviewPagination({ basePath, page, totalCount, pageSize, search }: LohnReviewPaginationProps) {
+export function LohnReviewPagination({ basePath, page, totalCount, pageSize, search, pageParam = "page", preserve }: LohnReviewPaginationProps) {
   const hrefFor = (target: number) => {
     const params = new URLSearchParams();
     if (search) params.set("search", search);
-    if (target > 1) params.set("page", String(target));
+    for (const [key, value] of Object.entries(preserve ?? {})) params.set(key, value);
+    if (target > 1) params.set(pageParam, String(target));
     const query = params.toString();
     return query ? `${basePath}?${query}` : basePath;
   };

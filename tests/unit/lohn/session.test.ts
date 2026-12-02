@@ -104,9 +104,10 @@ describe("every Lohn entry point goes through the verified session", () => {
     // The list pages delegate to a shared component that gates itself; /lohn/login is the guest page.
     const ungated = lohn
       .filter((file) => /\/(page\.tsx|route\.ts)$/.test(file))
-      .filter((file) => !read(file).match(GATE) && !/<LohnReviewListPage /.test(read(file)));
+      .filter((file) => !read(file).match(GATE) && !/<LohnReviewListPage /.test(read(file)) && !/<LohnNachreichungPage /.test(read(file)));
     expect(ungated).toEqual([]);
     expect(read("components/lohn/lohn-review-list-page.tsx").match(GATE)).toHaveLength(1);
+    expect(read("components/lohn/lohn-nachreichung-page.tsx").match(GATE)).toHaveLength(1);
   });
 
   test("every server action gates itself, apart from signing in and out", () => {

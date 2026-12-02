@@ -8,7 +8,7 @@ import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClie
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
-import { ensureTestLohnUser, generateSyntheticLohnEmail } from "../../helpers/lohn-fixtures";
+import { ensureTestLohnUser, generateSyntheticLohnEmail, markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 import { expectRpcSuccess } from "../../helpers/rpc";
 import { BRANCH_VALUES, type Branch } from "@/lib/data/branches";
 
@@ -29,10 +29,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
   const officeEmail = generateSyntheticOfficeEmail();
   let officeUserId: string;
   let lohnUserId: string;
+  let originalEffectiveAt: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
+    originalEffectiveAt = await openLohnArchiveRuleWindow(dbPool);
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
     lohnUserId = (await ensureTestLohnUser(client, { email: generateSyntheticLohnEmail(), password: "Test-Password-1!", branch: "Mannheim" })).userId;
   });
@@ -42,6 +44,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
   });
 
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(dbPool, originalEffectiveAt);
     await deleteTestOfficeUser(client, officeEmail);
     await dbPool.end();
   });
@@ -64,8 +67,11 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
     }
   }
 
-  /** A submitted applicant with a current successful export; the Infektionsschutz document is outstanding. */
-  async function exported(submittedAt: Date, branch: Branch = "Mannheim") {
+  /**
+   * A submitted applicant with a current successful export, completed by Lohn long ago (Lohn archive rule,
+   * 20261206090000); the Infektionsschutz document is outstanding, which is what the Reminder 2 hold is about.
+   */
+  async function exported(submittedAt: Date, branch: Branch = "Mannheim", options: { resolved?: boolean } = {}) {
     const { applicantId } = await createSyntheticApplicant(client);
     tracker.track(applicantId);
     expectRpcSuccess(await saveValidPersonalData(client, applicantId, { nationality: "Deutschland", branch }));
@@ -73,6 +79,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
     await dbPool.query("update public.applicants set status = 'submitted', submitted_at = $2 where id = $1", [applicantId, submittedAt]);
     await backdated((c) => c.query("update public.applicant_profiles set updated_at = $2 where applicant_id = $1", [applicantId, submittedAt]));
     await exportAttempt(applicantId, "success", at(submittedAt, HOUR));
+    // resolved: the document is waived ("Nicht erforderlich", before the completion), so nothing is outstanding and no hold exists
+    await markLohnCompleted(dbPool, applicantId, { waiveRequirements: options.resolved === true });
     return applicantId;
   }
 
@@ -107,6 +115,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
 
   const isDue = async (id: string, now: Date) =>
     ((await dbPool.query("select 1 from public.internal_applicants_due_for_auto_archive($1, 5, array[$2]::uuid[])", [now, id])).rowCount ?? 0) > 0;
+
+  /** The Reminder 2 clause of the archive selection on its own: no hold, or the hold has ended by `now`. */
+  const holdReleased = async (id: string, now: Date) => {
+    const until = await holdUntil(id);
+    return until === null || until.getTime() <= now.getTime();
+  };
 
   const isArchived = async (id: string) =>
     ((await dbPool.query("select 1 from public.applicant_archives where applicant_id = $1", [id])).rowCount ?? 0) > 0;
@@ -183,7 +197,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       expect(await holdUntil(id)).not.toBeNull();
       expect(await isDue(id, sixDaysLater)).toBe(false);
       await reminder(id, "infection_protection", "sent", new Date("2098-11-30T21:47:00Z"));
-      expect(await isDue(id, new Date("2098-12-04T03:30:00Z"))).toBe(true);
+      expect(await holdReleased(id, new Date("2098-12-03T21:46:59Z"))).toBe(false);
+      expect(await holdReleased(id, new Date("2098-12-04T03:30:00Z"))).toBe(true);
+      // the outstanding Infektionsschutz document keeps blocking on its own (Lohn archive rule, 20261206090000)
+      expect(await isDue(id, new Date("2098-12-04T03:30:00Z"))).toBe(false);
     });
   });
 
@@ -203,25 +220,36 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       return ids;
     }
 
-    test("survive the 30 November run; after Reminder 2 on 30 November they are archived on 4 December", async () => {
+    test("survive the 30 November run; after Reminder 2 on 30 November the hold ends on 4 December, but the outstanding document still blocks archiving", async () => {
       const ids = await four();
       expect((await runJob(ids, run("11-30"))).archived).toBe(0);
       for (const id of ids) await reminder(id, "infection_protection", "sent", new Date("2098-11-30T21:47:00Z"));
       for (const day of ["12-01", "12-02", "12-03"]) {
-        for (const id of ids) expect(await isDue(id, run(day))).toBe(false);
+        for (const id of ids) expect(await holdReleased(id, run(day))).toBe(false);
       }
-      expect((await runJob(ids, run("12-04"))).archived).toBe(4);
-      // a repeated timer execution changes nothing
+      for (const id of ids) expect(await holdReleased(id, run("12-04"))).toBe(true);
+      // Lohn archive rule (20261206090000): outstanding documents block, whatever the hold says
+      expect((await runJob(ids, run("12-04"))).archived).toBe(0);
       expect((await runJob(ids, run("12-04"))).evaluated).toBe(0);
       const events = await dbPool.query("select count(*)::int as n from public.applicant_archive_events where applicant_id = any($1::uuid[])", [ids]);
-      expect(events.rows[0].n).toBe(4);
+      expect(events.rows[0].n).toBe(0);
     });
 
-    test("if Reminder 2 only fails, the hold ends on its own and they are archived on 3 December", async () => {
+    test("if Reminder 2 only fails, the hold ends on its own on 3 December; with the document resolved they are archived then", async () => {
       const ids = await four();
       for (const id of ids) await reminder(id, "infection_protection", "failed", new Date("2098-11-30T21:47:00Z"));
       for (const day of ["11-30", "12-01", "12-02"]) {
-        for (const id of ids) expect(await isDue(id, run(day))).toBe(false);
+        for (const id of ids) expect(await holdReleased(id, run(day))).toBe(false);
+      }
+      for (const id of ids) expect(await holdReleased(id, run("12-03"))).toBe(true);
+      expect((await runJob(ids, run("12-03"))).archived).toBe(0); // the document is still outstanding
+      // Lohn resolved the documents ("Nicht erforderlich", dated before the submissions so the clock is unchanged): nothing holds them any more
+      for (const id of ids) {
+        await dbPool.query(
+          `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id, waived_at)
+           select r.id, r.applicant_id, '2098-11-23T00:00:00Z' from public.applicant_document_requirements r where r.applicant_id = $1`,
+          [id],
+        );
       }
       expect((await runJob(ids, run("12-03"))).archived).toBe(4);
     });
@@ -247,13 +275,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       ["sent: sent + 3 days", "sent", at(R1, 5 * DAY), at(R1, 8 * DAY)],
     ];
 
-    test.each(cases)("%s, due exactly at the end and not a second earlier", async (_label, status, when, end) => {
+    test.each(cases)("%s, the hold ends exactly at the end and not a second earlier", async (_label, status, when, end) => {
       const id = await exported(SUB);
       await reminder(id, "standard", "sent", R1);
       if (status) await reminder(id, "infection_protection", status, when);
       expect((await holdUntil(id))?.toISOString()).toBe(end.toISOString());
-      expect(await isDue(id, at(end, -1000))).toBe(false);
-      expect(await isDue(id, end)).toBe(true);
+      expect(await holdReleased(id, at(end, -1000))).toBe(false);
+      expect(await holdReleased(id, end)).toBe(true);
     });
 
     test("never later than submission + 21 days", async () => {
@@ -264,13 +292,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       await reminder(lateR2, "standard", "sent", at(SUB, 14 * DAY));
       await reminder(lateR2, "infection_protection", "sent", at(SUB, 19.5 * DAY));
       expect((await holdUntil(lateR2))?.toISOString()).toBe(at(SUB, 21 * DAY).toISOString());
-      expect(await isDue(lateR2, at(SUB, 21 * DAY))).toBe(true);
+      expect(await holdReleased(lateR2, at(SUB, 21 * DAY))).toBe(true);
     });
 
-    test("a job outage cannot extend it: long after the end the applicant is simply due", async () => {
+    test("a job outage cannot extend it: long after the end the hold is simply over (the outstanding document still blocks archiving)", async () => {
       const id = await exported(SUB);
       await reminder(id, "standard", "sent", R1);
-      expect(await isDue(id, at(SUB, 200 * DAY))).toBe(true);
+      expect(await holdReleased(id, at(SUB, 200 * DAY))).toBe(true);
+      expect(await isDue(id, at(SUB, 200 * DAY))).toBe(false); // Lohn archive rule (20261206090000)
     });
   });
 
@@ -324,14 +353,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
         [await requirement(id), id, at(R1, HOUR)],
       );
       expect(await holdUntil(id)).toBeNull();
-      expect(await isDue(id, NOW)).toBe(true);
+      // Erledigt is a resolution: Lohn archive rule 20261206090000 restarts the five days at the completion (R1 + 1h)
+      expect(await isDue(id, NOW)).toBe(false);
+      expect(await isDue(id, at(R1, HOUR + 5 * DAY - 1000))).toBe(false);
+      expect(await isDue(id, at(R1, HOUR + 5 * DAY))).toBe(true);
     });
 
     test("a suppression introduced during the hold ends it", async () => {
       const id = await held();
       await dbPool.query("insert into public.applicant_onboarding_suppressions (applicant_id) values ($1)", [id]);
       expect(await holdUntil(id)).toBeNull();
-      expect(await isDue(id, NOW)).toBe(true);
+      expect(await isDue(id, NOW)).toBe(false); // no hold any more, but the outstanding document still blocks (20261206090000)
     });
 
     test.each(["nicht_angetreten", "manuell_erledigt"])("the outcome %s introduced during the hold ends it", async (outcome) => {
@@ -344,7 +376,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       const id = await exported(SUB);
       await reminder(id, "standard", "sent", R1, { version: 1 });
       expect(await holdUntil(id)).toBeNull();
-      expect(await isDue(id, NOW)).toBe(true);
+      expect(await isDue(id, NOW)).toBe(false); // no hold, but the outstanding document blocks (20261206090000)
     });
 
     test("pre-V2: an old sent Infektionsschutz row blocks Reminder 2 for good, so there is no hold", async () => {
@@ -359,7 +391,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
         const id = await exported(SUB);
         if (status) await reminder(id, "standard", status, R1);
         expect(await holdUntil(id)).toBeNull();
-        expect(await isDue(id, NOW)).toBe(true);
+        expect(await isDue(id, NOW)).toBe(false); // no hold, but the outstanding document blocks (20261206090000)
       }
     });
 
@@ -371,7 +403,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
 
     test("stale export data stays unarchivable before and after the hold", async () => {
       // Real past dates: the later data change must really be newer than the export.
-      const id = await exported(ago(30 * DAY));
+      const id = await exported(ago(30 * DAY), "Mannheim", { resolved: true });
       await reminder(id, "standard", "sent", ago(29 * DAY));
       expect(await isDue(id, new Date())).toBe(true);
       await dbPool.query("update public.applicant_profiles set first_name = first_name || 'x' where applicant_id = $1", [id]);
@@ -385,11 +417,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       expect(await isDue(id, new Date("2099-06-01T00:00:00Z"))).toBe(false);
     });
 
-    test("an in-flight export is still skipped by the job after the hold", async () => {
-      const id = await held();
+    test("an in-flight export is still never archived by the job after the hold", async () => {
+      const id = await exported(SUB, "Mannheim", { resolved: true });
+      await reminder(id, "standard", "sent", R1);
+      expect(await isDue(id, at(SUB, 30 * DAY))).toBe(true);
       await exportAttempt(id, "pending", at(SUB, 2 * HOUR));
+      // the Lohn archive rule excludes it at selection (not evaluated at all); it is never archived
       const result = await runJob([id], at(SUB, 30 * DAY));
-      expect(result.skipped_in_flight).toBe(1);
+      expect(result.evaluated).toBe(0);
+      expect(result.archived).toBe(0);
       expect(await isArchived(id)).toBe(false);
     });
   });
@@ -446,8 +482,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       await finalize(first!, "sent");
       expect(await isCandidate(id)).toBe(false);
       expect(await claim(id)).toBeNull();
-      expect(await isDue(id, at(new Date(), 2 * DAY))).toBe(false);
-      expect(await isDue(id, at(new Date(), 3 * DAY + HOUR))).toBe(true);
+      expect(await holdReleased(id, at(new Date(), 2 * DAY))).toBe(false);
+      expect(await holdReleased(id, at(new Date(), 3 * DAY + HOUR))).toBe(true);
     });
 
     test("definitely rejected: repeated job runs add no attempt for 12 hours, then one", async () => {
@@ -491,8 +527,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       const first = await claim(id);
       expect(await isCandidate(id)).toBe(false);
       expect(await claim(id)).toBeNull();
-      expect(await isDue(id, at(new Date(), 2 * DAY))).toBe(false);
-      expect(await isDue(id, at(new Date(), 3 * DAY + HOUR))).toBe(true);
+      expect(await holdReleased(id, at(new Date(), 2 * DAY))).toBe(false);
+      expect(await holdReleased(id, at(new Date(), 3 * DAY + HOUR))).toBe(true);
       await age(first!, "2 days");
       expect(await isCandidate(id)).toBe(false);
       expect(await rowsOf(id)).toEqual(["claimed"]);
@@ -503,7 +539,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
   describe("claim and archive running at the same time", () => {
     // The hold from Reminder 1 has ended here, so only the claim or the archive decides the outcome.
     async function holdOver() {
-      const id = await exported(ago(10 * DAY));
+      // resolved: due on the Lohn rule (an outstanding document would block archiving on its own)
+      const id = await exported(ago(10 * DAY), "Mannheim", { resolved: true });
       await reminder(id, "standard", "sent", ago(8 * DAY));
       expect(await isDue(id, new Date())).toBe(true);
       return id;
@@ -517,7 +554,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
       return false;
     }
 
-    test("claim first: the job skips the uncommitted claim, and after the commit the claim holds the applicant", async () => {
+    test("claim first: the job skips the uncommitted claim; after the commit an outstanding document keeps blocking the archive", async () => {
       const id = await holdOver();
       const claimer = await dbPool.connect();
       try {
@@ -531,9 +568,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
         await claimer.query("rollback").catch(() => undefined);
         claimer.release();
       }
+      expect(await rowsOf(id)).toEqual(["claimed"]);
+
+      // Lohn archive rule (20261206090000): the Reminder 2 claim no longer protects an applicant by itself (its hold needs an
+      // outstanding document, and an outstanding document already blocks automatic archiving). Re-open the document:
+      await dbPool.query("delete from public.applicant_document_requirement_waivers where applicant_id = $1", [id]);
+      expect(await holdUntil(id)).not.toBeNull();
       expect((await runJob([id], new Date())).evaluated).toBe(0);
       expect(await isArchived(id)).toBe(false);
-      expect(await rowsOf(id)).toEqual(["claimed"]);
     });
 
     test("archive first: the claim waits for the archive to commit and then records nothing", async () => {
@@ -571,16 +613,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
         const archived = await isArchived(id);
         const rows = await rowsOf(id);
         expect(rows.length <= 1).toBe(true);
+        // The job skips an applicant a claim holds (skipped_other); the others are archived. archived_at is the job's
+        // transaction start, so a claim that committed during the run may carry a later created_at: no ordering is
+        // inferred here. A claim attempted after the archive committed is refused ('archive first' test).
         if (!archived) expect(rows).toEqual(["claimed"]);
-        if (archived && rows.length === 1) {
-          const { rows: order } = await dbPool.query(
-            `select r.created_at <= ar.archived_at as claimed_first from public.applicant_document_reminders r
-             join public.applicant_archives ar on ar.applicant_id = r.applicant_id
-             where r.applicant_id = $1 and r.reminder_category = 'infection_protection'`,
-            [id],
-          );
-          expect(order[0].claimed_first).toBe(true);
-        }
       }
     });
   });
@@ -636,7 +672,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Reminder 2 archive hold", () => {
         expect({ ...row, fingerprint: null }).toEqual({ ...before, fingerprint: null });
       }
       await c.query(script("supabase/migrations/20261130000000_reminder2_archive_hold.sql"));
-      expect((await c.query(PROPERTIES)).rows).toEqual(applied);
+      // Re-applying this migration alone restores its own selection body; the deployed one is the later Lohn rule
+      // (20261206090000), so only that function's fingerprint differs. Everything else, incl. its grants, is identical.
+      const norm = (rows: Record<string, unknown>[]) => rows.map((r) => (r.proname === "internal_applicants_due_for_auto_archive" ? { ...r, fingerprint: null } : r));
+      expect(norm((await c.query(PROPERTIES)).rows)).toEqual(norm(applied));
     } finally {
       await c.query("rollback").catch(() => undefined);
       c.release();

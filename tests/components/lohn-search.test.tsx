@@ -28,6 +28,7 @@ const ITEM: LohnReviewListItem = {
   lastCompletedAt: null,
   lastDocumentExportAt: null,
   newDocumentCount: 0,
+  outstandingCount: 0,
   activityAt: "2026-10-01T10:00:00Z",
   personalnummer: "100123",
 };
@@ -111,10 +112,10 @@ describe("LohnReviewListView", () => {
     expect(screen.queryByTestId("lohn-search-total")).toBeNull();
   });
 
-  test("titles the recent list Aktualisiert", () => {
+  test("titles the recent list Nachreichung offen", () => {
     render(
       <LohnReviewListView state="recent" search={null} result={{ items: [], totalCount: 0, page: 1, pageSize: 25 }} />,
     );
-    expect(screen.getByRole("heading", { name: "Aktualisiert" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Nachreichung offen" })).toBeInTheDocument();
   });
 });

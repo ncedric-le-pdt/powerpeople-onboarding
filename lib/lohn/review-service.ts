@@ -36,13 +36,28 @@ export function isValidLohnUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
 }
 
-export type LohnReviewState = "exported" | "recent" | "completed";
+/**
+ * "exported" = awaiting the first Lohn review, "recent" = Hochgeladen (uploaded documents await review),
+ * "pending" = processed by Lohn with only outstanding requirements (Noch nicht hochgeladen), "completed" = Erledigt.
+ */
+export type LohnReviewState = "exported" | "recent" | "pending" | "completed";
 
 export function isLohnReviewState(value: string): value is LohnReviewState {
   return value === "exported" || value === "recent" || value === "completed";
 }
 
-export type LohnReviewCounts = { exported: number; recent: number; completed: number };
+export type LohnReviewCounts = {
+  exported: number;
+  /** Hochgeladen: applicants with uploaded documents awaiting Lohn review. */
+  recent: number;
+  completed: number;
+  /** Applicants whose only open work is outstanding requirements. */
+  pending: number;
+  /** Nachreichung offen: distinct applicants in Hochgeladen and/or Noch nicht hochgeladen. */
+  nachreichung: number;
+  /** Outstanding requirements (rows of Noch nicht hochgeladen). */
+  outstandingItems: number;
+};
 
 export type LohnReviewListItem = {
   applicantId: string;
@@ -55,6 +70,7 @@ export type LohnReviewListItem = {
   newDocumentCount: number;
   activityAt: string | null;
   personalnummer: string | null;
+  outstandingCount: number;
 };
 
 export type LohnReviewList = {
@@ -75,6 +91,7 @@ type ListRpcItem = {
   new_document_count: number;
   activity_at: string | null;
   personalnummer?: string | null;
+  outstanding_count?: number;
 };
 
 export const LOHN_SEARCH_MAX_LENGTH = 100;
@@ -103,7 +120,14 @@ export async function getLohnReviewCounts(lohnUserId: string): Promise<LohnRevie
     throw new Error("Failed to load lohn review counts");
   }
 
-  const row = ((data ?? []) as { exported_count: number | string; recent_count: number | string; completed_count: number | string }[])[0];
+  const row = ((data ?? []) as {
+    exported_count: number | string;
+    recent_count: number | string;
+    completed_count: number | string;
+    pending_count: number | string;
+    nachreichung_count: number | string;
+    outstanding_item_count: number | string;
+  }[])[0];
   if (!row) {
     throw new Error("Failed to load lohn review counts");
   }
@@ -112,6 +136,9 @@ export async function getLohnReviewCounts(lohnUserId: string): Promise<LohnRevie
     exported: Number(row.exported_count),
     recent: Number(row.recent_count),
     completed: Number(row.completed_count),
+    pending: Number(row.pending_count),
+    nachreichung: Number(row.nachreichung_count),
+    outstandingItems: Number(row.outstanding_item_count),
   };
 }
 
@@ -152,9 +179,192 @@ export async function listLohnReviews(
     newDocumentCount: item.new_document_count,
     activityAt: item.activity_at,
     personalnummer: item.personalnummer ?? null,
+    outstandingCount: item.outstanding_count ?? 0,
   }));
 
   return { items, totalCount: Number(row.total_count), page, pageSize };
+}
+
+export type LohnOutstandingReason =
+  | "missing"
+  | "requested"
+  | "rejected_by_office"
+  | "rejected_by_lohn"
+  | "awaiting_applicant";
+
+/** One outstanding requirement of an applicant Lohn has already processed ("Noch nicht hochgeladen"). */
+export type LohnOutstandingItem = {
+  kind: "document" | "information_request";
+  applicantId: string;
+  firstName: string | null;
+  lastName: string | null;
+  personalnummer: string | null;
+  requirementId: string | null;
+  requestId: string | null;
+  documentType: string | null;
+  reason: LohnOutstandingReason;
+  /** Since when the requirement is open (request / rejection / submission time). */
+  since: string | null;
+  notificationFailed: boolean;
+  /** The question of an information request. */
+  message: string | null;
+};
+
+export type LohnOutstandingList = {
+  items: LohnOutstandingItem[];
+  /** Requirements (rows). */
+  totalCount: number;
+  /** Distinct applicants behind them. */
+  applicantCount: number;
+  page: number;
+  pageSize: number;
+};
+
+type OutstandingRpcItem = {
+  kind: "document" | "information_request";
+  applicant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  personalnummer: string | null;
+  requirement_id: string | null;
+  request_id: string | null;
+  document_type: string | null;
+  reason: LohnOutstandingReason;
+  since: string | null;
+  notification_failed: boolean | null;
+  message: string | null;
+};
+
+export async function listLohnOutstandingRequirements(
+  lohnUserId: string,
+  page: number,
+  pageSize: number = LOHN_LIST_PAGE_SIZE,
+  search: string | null = null,
+): Promise<LohnOutstandingList> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase.rpc("lohn_list_outstanding_requirements", {
+    p_lohn_user_id: lohnUserId,
+    p_page: page,
+    p_page_size: pageSize,
+    p_search: search,
+  });
+
+  if (error) {
+    console.error("Failed to list lohn outstanding requirements", { code: error.code ?? "UNKNOWN" });
+    throw new Error("Failed to list lohn outstanding requirements");
+  }
+
+  const row = ((data ?? []) as { items: unknown; total_count: number | string; applicant_count: number | string }[])[0];
+  if (!row) {
+    throw new Error("Failed to list lohn outstanding requirements");
+  }
+
+  const items = ((row.items ?? []) as OutstandingRpcItem[]).map((item) => ({
+    kind: item.kind,
+    applicantId: item.applicant_id,
+    firstName: item.first_name,
+    lastName: item.last_name,
+    personalnummer: item.personalnummer ?? null,
+    requirementId: item.requirement_id,
+    requestId: item.request_id,
+    documentType: item.document_type,
+    reason: item.reason,
+    since: item.since,
+    notificationFailed: item.notification_failed === true,
+    message: item.message,
+  }));
+
+  return { items, totalCount: Number(row.total_count), applicantCount: Number(row.applicant_count), page, pageSize };
+}
+
+export type LohnRequirementResolution = "not_required" | "done_externally";
+export type LohnResolveRequirementResult = { success: true; changed: boolean } | { success: false; error: string };
+
+const RESOLVE_REASON_ERROR_MESSAGE = "Bitte geben Sie einen Grund mit 5 bis 500 Zeichen an.";
+const RESOLVE_STALE_ERROR_MESSAGE =
+  "Diese Anforderung ist nicht mehr offen. Bitte laden Sie die Seite neu.";
+const MIN_RESOLUTION_REASON_LENGTH = 5;
+const MAX_RESOLUTION_REASON_LENGTH = 500;
+
+function mapResolveError(code: string | undefined): string {
+  if (code === "P0004") return RESOLVE_REASON_ERROR_MESSAGE;
+  if (code === "P0003" || code === "P0002") return RESOLVE_STALE_ERROR_MESSAGE;
+  return GENERIC_ERROR_MESSAGE;
+}
+
+/**
+ * "Nicht erforderlich" / "Erledigt" for one outstanding document requirement. The reason is mandatory and stored
+ * with the actor; branch and Lohn authorization are enforced by the database from the verified Lohn user id.
+ */
+export async function resolveLohnRequirement(
+  lohnUserId: string,
+  applicantId: string,
+  requirementId: string,
+  resolution: LohnRequirementResolution,
+  reason: string,
+): Promise<LohnResolveRequirementResult> {
+  const trimmed = reason.trim();
+  if (!isValidLohnUuid(applicantId) || !isValidLohnUuid(requirementId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+  if (trimmed.length < MIN_RESOLUTION_REASON_LENGTH || trimmed.length > MAX_RESOLUTION_REASON_LENGTH) {
+    return { success: false, error: RESOLVE_REASON_ERROR_MESSAGE };
+  }
+
+  const { data, error } = await createAdminClient().rpc("lohn_resolve_outstanding_requirement", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_requirement_id: requirementId,
+    p_resolution: resolution,
+    p_reason: trimmed,
+  });
+
+  if (error) {
+    console.error("Failed to resolve lohn requirement", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: mapResolveError(error.code) };
+  }
+  const outcome = ((data ?? []) as { outcome: string }[])[0]?.outcome;
+  if (outcome !== "marked" && outcome !== "completed" && outcome !== "already_marked" && outcome !== "already_completed") {
+    console.error("Failed to resolve lohn requirement", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+  return { success: true, changed: outcome === "marked" || outcome === "completed" };
+}
+
+/** The same for an information request that still waits for the applicant's answer. */
+export async function closeLohnInformationRequest(
+  lohnUserId: string,
+  applicantId: string,
+  requestId: string,
+  resolution: LohnRequirementResolution,
+  reason: string,
+): Promise<LohnResolveRequirementResult> {
+  const trimmed = reason.trim();
+  if (!isValidLohnUuid(applicantId) || !isValidLohnUuid(requestId)) {
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+  if (trimmed.length < MIN_RESOLUTION_REASON_LENGTH || trimmed.length > MAX_RESOLUTION_REASON_LENGTH) {
+    return { success: false, error: RESOLVE_REASON_ERROR_MESSAGE };
+  }
+
+  const { data, error } = await createAdminClient().rpc("lohn_close_information_request", {
+    p_lohn_user_id: lohnUserId,
+    p_applicant_id: applicantId,
+    p_request_id: requestId,
+    p_resolution: resolution,
+    p_reason: trimmed,
+  });
+
+  if (error) {
+    console.error("Failed to close lohn information request", { code: error.code ?? "UNKNOWN" });
+    return { success: false, error: mapResolveError(error.code) };
+  }
+  const outcome = ((data ?? []) as { outcome: string }[])[0]?.outcome;
+  if (outcome !== "closed" && outcome !== "already_closed") {
+    console.error("Failed to close lohn information request", { code: "UNEXPECTED_RESPONSE_SHAPE" });
+    return { success: false, error: GENERIC_ERROR_MESSAGE };
+  }
+  return { success: true, changed: outcome === "closed" };
 }
 
 export type LohnApplicantReview = {

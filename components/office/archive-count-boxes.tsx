@@ -7,6 +7,8 @@ type ArchiveCountBoxesProps = {
   params: ArchiveListParams;
   /** Page the boxes link to; defaults to the Office Archiv. */
   basePath?: string;
+  /** Lohn: no Aufbewahrung box in the normal lifecycle (Archiv -> Löschprüfung). Legacy rows stay reachable via ?view=retention. */
+  hideRetention?: boolean;
 };
 
 /**
@@ -15,15 +17,18 @@ type ArchiveCountBoxesProps = {
  * whose handoff is ready for review with nothing unresolved and no hold. The counts come from the same
  * database scope as the tables, with the same search / outcome filter. None of the boxes deletes anything.
  */
-export function ArchiveCountBoxes({ overview, params, basePath }: ArchiveCountBoxesProps) {
-  const boxes: { view: ArchiveView; label: string; count: number; hint: string }[] = [
+export function ArchiveCountBoxes({ overview, params, basePath, hideRetention = false }: ArchiveCountBoxesProps) {
+  const allBoxes: { view: ArchiveView; label: string; count: number; hint: string }[] = [
     { view: "archive", label: "Archiv", count: overview.archiveTotal, hint: "Inaktiv ab 5 Tagen, bis Tag 35" },
     { view: "retention", label: "Aufbewahrung", count: overview.retentionTotal, hint: "Offene Punkte oder Aufbewahrungspflicht" },
     { view: "deletion_review", label: "Löschprüfung", count: overview.deletionReviewTotal, hint: "Alles erledigt · keine Löschung" },
   ];
+  const boxes = allBoxes.filter((box) => !(hideRetention && box.view === "retention"));
+  const archiveHint = hideRetention ? "Nach 5 Tagen Erledigt, 30 Tage lang" : undefined;
   return (
-    <div className="grid gap-4 sm:grid-cols-3" role="navigation" aria-label="Archivansicht">
-      {boxes.map((box) => {
+    <div className={clsx("grid gap-4", hideRetention ? "sm:grid-cols-2" : "sm:grid-cols-3")} role="navigation" aria-label="Archivansicht">
+      {boxes.map((rawBox) => {
+        const box = rawBox.view === "archive" && archiveHint ? { ...rawBox, hint: archiveHint } : rawBox;
         const active = params.view === box.view;
         return (
           <Link

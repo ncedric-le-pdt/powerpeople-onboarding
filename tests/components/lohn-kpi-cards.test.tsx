@@ -6,14 +6,14 @@ import { LohnReviewRows } from "@/components/lohn/lohn-review-rows";
 import type { LohnReviewListItem } from "@/lib/lohn/review-service";
 
 describe("LohnKpiCards", () => {
-  test("shows Exportiert, Aktualisiert and Erledigt with their counts, each linking to its list", () => {
-    render(<LohnKpiCards counts={{ exported: 4, recent: 2, completed: 9 }} />);
+  test("shows Exportiert, Nachreichung offen and Erledigt with their counts, each linking to its list", () => {
+    render(<LohnKpiCards counts={{ exported: 4, recent: 2, completed: 9, pending: 3, nachreichung: 5, outstandingItems: 7 }} />);
 
     expect(screen.getByRole("link", { name: /Exportiert/ })).toHaveAttribute("href", "/lohn/exported");
-    expect(screen.getByRole("link", { name: /Aktualisiert/ })).toHaveAttribute("href", "/lohn/recent");
+    expect(screen.getByRole("link", { name: /Nachreichung offen/ })).toHaveAttribute("href", "/lohn/recent");
     expect(screen.getByRole("link", { name: /Erledigt/ })).toHaveAttribute("href", "/lohn/completed");
     expect(screen.getByRole("link", { name: /Exportiert/ })).toHaveTextContent("4");
-    expect(screen.getByRole("link", { name: /Aktualisiert/ })).toHaveTextContent("2");
+    expect(screen.getByRole("link", { name: /Nachreichung offen/ })).toHaveTextContent("5");
     expect(screen.getByRole("link", { name: /Erledigt/ })).toHaveTextContent("9");
     expect(screen.getAllByRole("link")).toHaveLength(3);
   });
@@ -28,6 +28,7 @@ const BASE: LohnReviewListItem = {
   lastCompletedAt: null,
   lastDocumentExportAt: null,
   newDocumentCount: 0,
+  outstandingCount: 0,
   activityAt: "2026-10-01T10:00:00Z",
   personalnummer: null,
 };
@@ -38,7 +39,7 @@ describe("LohnReviewRows", () => {
     expect(screen.getByRole("link", { name: /Anna Beispiel/ })).toHaveAttribute("href", "/lohn/applicants/app-1");
   });
 
-  test("describes each state differently, and counts new documents for Aktualisiert", () => {
+  test("describes each state differently, and counts new documents for Nachreichung offen", () => {
     render(
       <LohnReviewRows
         items={[
@@ -55,7 +56,7 @@ describe("LohnReviewRows", () => {
     expect(screen.getByText(/^Erledigt /)).toBeInTheDocument();
   });
 
-  test("Aktualisiert rows show the new-document count as a badge, with the date as plain metadata", () => {
+  test("Nachreichung-offen rows show the new-document count as a badge, with the date as plain metadata", () => {
     render(<LohnReviewRows items={[{ ...BASE, state: "recent", newDocumentCount: 2 }, { ...BASE, applicantId: "app-5" }]} />);
     const badge = screen.getByTestId("lohn-new-documents-badge");
     expect(badge).toHaveTextContent(/^2 neue Dokumente$/);

@@ -58,7 +58,7 @@ describe("LohnCompleteButton", () => {
     expect(mockedComplete).not.toHaveBeenCalled();
   });
 
-  test("a Aktualisiert applicant keeps its wording when blocked", () => {
+  test("a Nachreichung-offen applicant keeps its wording when blocked", () => {
     render(<LohnCompleteButton applicantId="a1" seenDocumentIds={[]} canComplete={false} alreadyCompletedBefore />);
     expect(screen.getByRole("button", { name: "Neue Dokumente als erledigt markieren" })).toBeDisabled();
   });

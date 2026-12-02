@@ -292,11 +292,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office dashboard summary", () => {
 
     test("a successful direct export appears with the attempt's completion timestamp", async () => {
       const { applicantId } = await submittedApplicant(true);
-      await addAttempt(applicantId, "success", "2026-11-18T10:00:00Z");
+      // Far-future timestamp so this export is among the six newest of the shared database whatever other data exists.
+      await addAttempt(applicantId, "success", "2098-11-18T10:00:00Z");
 
       const item = (await dashboardSummary()).exported_applicants.find((i) => i.applicant_id === applicantId);
       expect(item).toBeDefined();
-      expect(new Date(item!.exported_at).toISOString()).toBe("2026-11-18T10:00:00.000Z");
+      expect(new Date(item!.exported_at).toISOString()).toBe("2098-11-18T10:00:00.000Z");
     });
 
     test("pending, failed, uncertain and unresolved attempts are not successful exports", async () => {

@@ -64,10 +64,10 @@ export function DocumentUpdatesList({ items, page = 1, search = null, canResolve
   if (items.length === 0) {
     return (
       <Card className="flex min-h-[160px] flex-col items-center justify-center gap-2 text-center">
-        <h2 className="text-base font-semibold text-brand-charcoal">{search ? "Keine Ergebnisse" : "Keine Aktualisierungen"}</h2>
+        <h2 className="text-base font-semibold text-brand-charcoal">{search ? "Keine Ergebnisse" : "Keine offene Nachreichung"}</h2>
         <p className="max-w-sm text-sm text-brand-muted">
           {search
-            ? "Keine offene Aktualisierung passt zu dieser Suche."
+            ? "Keine offene Nachreichung passt zu dieser Suche."
             : "Aktuell fehlen keine Dokumente und es gibt keine offenen Nachreichungen."}
         </p>
       </Card>

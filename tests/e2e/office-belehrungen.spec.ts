@@ -44,9 +44,11 @@ test.describe("Office Belehrungen", () => {
 
     await expect(page).toHaveURL(/\/office\/belehrungen$/);
     await expect(page.getByRole("heading", { name: "Belehrungen", level: 1 })).toBeVisible();
-    for (const label of ["Exportiert", "Geschickt", "Noch offen", "Abgegeben"]) {
+    for (const label of ["Geschickt", "Offen", "Abgegeben"]) {
       await expect(page.getByRole("link", { name: new RegExp(`^\\d+\\s*${label}$`) })).toBeVisible();
     }
+    // the Exportiert box and table are gone from the overview (export data stays in the applicant details)
+    await expect(page.getByRole("link", { name: /^\d+\s*Exportiert$/ })).toHaveCount(0);
   });
 
   test("Geschickt, Noch offen and Abgegeben show their empty states and a zero count", async ({ page }) => {
@@ -54,7 +56,7 @@ test.describe("Office Belehrungen", () => {
 
     const views: [string, string, string][] = [
       ["geschickt", "Geschickt", "Noch keine Belehrung verschickt"],
-      ["noch_offen", "Noch offen", "Keine offenen Belehrungen"],
+      ["noch_offen", "Offen", "Keine offenen Belehrungen"],
       ["abgegeben", "Abgegeben", "Noch keine Belehrung abgegeben"],
     ];
     for (const [view, label, emptyTitle] of views) {

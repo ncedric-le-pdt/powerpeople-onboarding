@@ -8,6 +8,7 @@ import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { expectRpcSuccess } from "../../helpers/rpc";
+import { markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 import { randomBytes, randomUUID } from "node:crypto";
 
 // Release-safety checks for applicant lifecycle v2: deployment guard, behaviour while the Gate B timer is active,
@@ -26,10 +27,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2: release sa
   const tracker = new TestApplicantTracker();
   const officeEmail = generateSyntheticOfficeEmail();
   let officeUserId: string;
+  let originalEffectiveAt: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
+    originalEffectiveAt = await openLohnArchiveRuleWindow(dbPool);
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
   });
   afterEach(async () => {
@@ -39,6 +42,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2: release sa
     await tracker.cleanup(client, dbPool);
   });
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(dbPool, originalEffectiveAt);
     await deleteTestOfficeUser(client, officeEmail);
     await dbPool.end();
   });
@@ -113,25 +117,33 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2: release sa
         c.release();
       }
     });
-    test("with the timer's setting off the job only evaluates the newly qualifying applicants and archives none", async () => {
-      // the corrected rule makes this applicant eligible although it has open Office work
-      const id = await submitted();
-      await dbPool.query(
-        `insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, scope, resolved_resource_type, resolved_zvoove_resource_id, resolved_at, created_at)
-         values ($1, 'p-1', 'success', 'full', 'candidate', 'z-1', now() - interval '59 days', now() - interval '59 days')`,
-        [id],
-      );
-      const c = await dbPool.connect();
-      try {
-        await c.query("set session_replication_role = replica");
-        await c.query("update public.applicant_profiles set updated_at = now() - interval '61 days' where applicant_id = $1", [id]);
-      } finally {
-        await c.query("reset session_replication_role").catch(() => undefined);
-        c.release();
-      }
-      const run = (expectRpcSuccess(await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 100, p_applicant_ids: [id] })) as { mode: string; evaluated: number; archived: number }[])[0];
+    test("with the timer's setting off the job only evaluates the Lohn-completed qualifying applicants and archives none", async () => {
+      // 20261206090000: an exported applicant is selected only when Lohn completed it AND nothing is outstanding.
+      const exportOld = async (id: string) => {
+        await dbPool.query(
+          `insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, scope, resolved_resource_type, resolved_zvoove_resource_id, resolved_at, created_at)
+           values ($1, 'p-1', 'success', 'full', 'candidate', 'z-1', now() - interval '59 days', now() - interval '59 days')`,
+          [id],
+        );
+        const c = await dbPool.connect();
+        try {
+          await c.query("set session_replication_role = replica");
+          await c.query("update public.applicant_profiles set updated_at = now() - interval '61 days' where applicant_id = $1", [id]);
+        } finally {
+          await c.query("reset session_replication_role").catch(() => undefined);
+          c.release();
+        }
+      };
+      const open = await submitted(); // Lohn completed, but a required document is still outstanding: not selected
+      await exportOld(open);
+      await markLohnCompleted(dbPool, open, { waiveRequirements: false });
+      const settled = await submitted(); // Lohn completed, everything resolved: selected, but the timer is off
+      await exportOld(settled);
+      await markLohnCompleted(dbPool, settled);
+      const run = (expectRpcSuccess(await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 100, p_applicant_ids: [open, settled] })) as { mode: string; evaluated: number; archived: number }[])[0];
       expect(run).toMatchObject({ mode: "evaluate", evaluated: 1, archived: 0 });
-      expect(await stage(id)).toBeUndefined();
+      expect(await stage(open)).toBeUndefined();
+      expect(await stage(settled)).toBeUndefined();
     });
   });
 
@@ -333,8 +345,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2: release sa
         c.release();
       }
       const v2 = (await dbPool.query("select pg_get_functiondef('public.internal_applicants_due_for_auto_archive(timestamptz, integer, uuid[])'::regprocedure) d")).rows[0].d as string;
-      expect(v2).not.toContain("internal_applicant_has_open_office_work");
-      expect(v2).toContain("internal_applicant_qualifying_activity");
+      // the deployed rule is the Lohn rule (20261206090000), which supersedes both the Gate B and the v2 selection
+      expect(v2).toContain("internal_lohn_work_states");
+      expect(v2).toContain("internal_lohn_completed_since");
       // the rollback of the script itself: v2 rules are back
       expect((await dbPool.query("select reactivates from public.applicant_office_activity_event_types where event_type = 'office_document_approved'")).rows[0].reactivates).toBe(false);
     });

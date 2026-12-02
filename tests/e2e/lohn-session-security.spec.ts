@@ -104,7 +104,9 @@ test.describe("Lohn session authorization cannot be steered from the cookie", ()
   }) => {
     const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
     const open = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
-    const done = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
+    // EU applicant: no permit requirement, so after Lohn completes it nothing is outstanding and it lists under Erledigt
+    // (a non-EU fixture would have a missing work permit and list under Nachreichung offen instead)
+    const done = await createExportedApplicantForTest(serviceClient, tracker, officeUserId, { eu: true });
     const archived = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
     // Two values nobody else has. The first name marks "this response contains the applicant"; the surname is only
     // ever the search term, so a page echoing the search box back does not count as a disclosure.
