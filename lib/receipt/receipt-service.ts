@@ -47,9 +47,21 @@ type ClaimRow = {
   snapshot_sha256: string | null;
 };
 
-async function readEvidence(applicantId: string): Promise<StoredSubmissionEvidence | null> {
+/**
+ * Reads the snapshot only through a live generation claim: the database returns it for this
+ * receipt while (and only while) the caller holds the unexpired claim token, so a wrong applicant id
+ * or a stale/foreign token yields nothing. `expectedSubmissionId` (from the claim) is cross-checked.
+ */
+async function readEvidence(
+  receiptId: string,
+  claimToken: string,
+  expectedSubmissionId: string | null,
+): Promise<StoredSubmissionEvidence | null> {
   const supabase = createAdminClient();
-  const { data, error } = await supabase.rpc("get_applicant_submission_for_receipt", { p_applicant_id: applicantId });
+  const { data, error } = await supabase.rpc("get_submission_evidence_for_claim", {
+    p_receipt_id: receiptId,
+    p_claim_token: claimToken,
+  });
   if (error) {
     console.error("receipt_snapshot_read_failed", { code: error.code ?? "UNKNOWN" });
     return null;
@@ -65,6 +77,10 @@ async function readEvidence(applicantId: string): Promise<StoredSubmissionEviden
       }[]
     | null)?.[0];
   if (!row) return null;
+  if (expectedSubmissionId !== null && row.submission_id !== expectedSubmissionId) {
+    console.error("receipt_snapshot_submission_mismatch");
+    return null;
+  }
   return {
     submissionId: row.submission_id,
     submittedAt: row.submitted_at,
@@ -144,7 +160,7 @@ export async function generateSubmissionReceipt(
   let uploadedPath: string | null = null;
 
   try {
-    const evidence = await readEvidence(applicantId);
+    const evidence = await readEvidence(receiptId, claimToken, claim.submission_id);
     if (!evidence) {
       await failAttempt(receiptId, claimToken, "snapshot_unavailable");
       return { status: "failed", failureCode: "snapshot_unavailable" };
