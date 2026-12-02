@@ -1,6 +1,6 @@
 -- Manual resolution & operational-outcome lifecycle: READ-ONLY production verification.
--- Aggregate counts only; no names, ids, e-mail addresses or free text are selected. Run BEFORE the migrations
--- (20261205120000, 20261205130000): it uses only objects that exist on production today (lifecycle v2 and earlier).
+-- Aggregate counts only; no names, ids, e-mail addresses or free text are selected. Run AFTER the Lohn workflow restructure (PR #196, migration 20261206090000) and BEFORE
+-- this work's migrations (20261205120000, 20261206100000): it uses only objects that exist then (the Lohn work states of #196, lifecycle v2).
 --
 --   psql -v ON_ERROR_STOP=1 -X -q -f phase-a-prod-verification.sql        (inside the supabase-db container)
 --
@@ -35,73 +35,98 @@ from concluded
 group by 2, 3, 4, 5, 6
 order by 2, 3, 4, 5, 6;
 
--- 3. affected applicants that are currently NOT archived, and how the new 5-day rule treats each of them
+-- 3. affected applicants that are currently NOT archived, by owner, and how the outcome rule treats each of them.
+--    Owner: "lohn" = in a Lohn queue (exported to Lohn: internal_lohn_work_states, PR #196), else "office".
+--    Office-owned: eligible when the decision clock + archive days has passed.
+--    Lohn-owned: additionally Lohn "Erledigt" (state completed), no open Office work, and the days count from the later of
+--    the decision and the Lohn completion. A Lohn-owned applicant that Lohn has not completed is never archived by this rule.
 with s as (
   select coalesce((select value::integer from public.applicant_lifecycle_settings where key = 'office_inactivity_archive_days'), 5) as arch_days,
          coalesce((select value::integer from public.applicant_lifecycle_settings where key = 'retention_handoff_days'), 30) as ret_days
-), concluded as (
+), base as (
   select a.id,
          case when o.applicant_id is not null then 'post_submission_outcome' else 'pre_submission_mark' end as representation,
          coalesce(o.outcome, 'nicht_angetreten') as outcome,
          coalesce(o.decided_at, sup.suppressed_at) as closure_at,
          a.status::text as applicant_status,
-         exists (select 1 from public.applicant_profiles p where p.applicant_id = a.id and p.branch is not null) as has_branch
+         p.branch as branch
   from public.applicants a
   left join public.applicant_operational_outcomes o on o.applicant_id = a.id
   left join public.applicant_onboarding_suppressions sup on sup.applicant_id = a.id
+  left join public.applicant_profiles p on p.applicant_id = a.id
   where (o.applicant_id is not null or sup.applicant_id is not null)
     and not exists (select 1 from public.applicant_archives ar where ar.applicant_id = a.id)
 ), clocked as (
+  select b.*,
+         (select ls.state from public.internal_lohn_work_states(b.branch, array[b.id]) ls) as lohn_state,
+         greatest(b.closure_at, public.internal_applicant_qualifying_activity(b.id)) as clock,
+         greatest(b.closure_at, public.internal_applicant_qualifying_activity(b.id), public.internal_lohn_completed_since(b.id)) as lohn_clock,
+         public.internal_applicant_has_unresolved_partial_export(b.id) as partial_export,
+         public.internal_applicant_has_open_office_work(b.id) as open_work
+  from base b
+), classified as (
   select c.*,
-         greatest(c.closure_at, public.internal_applicant_qualifying_activity(c.id)) as clock,
-         public.internal_applicant_has_unresolved_partial_export(c.id) as partial_export
-  from concluded c
+         case when c.lohn_state is null then 'office' else 'lohn' end as owner,
+         case
+           when c.applicant_status = 'archived' then 'legacy_status_archived'
+           when c.branch is null then 'no_branch'
+           when c.partial_export then 'unresolved_partial_export'
+           when c.lohn_state is not null and c.lohn_state <> 'completed' then 'lohn_not_completed'
+           when c.lohn_state = 'completed' and c.open_work then 'lohn_open_office_work'
+           when c.lohn_state is null and c.clock + make_interval(hours => (select arch_days from s) * 24) > now() then 'holding_period'
+           when c.lohn_state = 'completed' and c.lohn_clock + make_interval(hours => (select arch_days from s) * 24) > now() then 'holding_period'
+           else 'eligible_now'
+         end as bucket
+  from clocked c
 )
-select '3 non-archived concluded' as section, representation, outcome,
+select '3 non-archived concluded by owner' as section, representation, outcome, owner,
        count(*) as non_archived,
-       count(*) filter (where applicant_status = 'archived') as legacy_status_archived_excluded,
-       count(*) filter (where applicant_status <> 'archived' and not has_branch) as no_branch_excluded,
-       count(*) filter (where applicant_status <> 'archived' and has_branch and partial_export) as unresolved_partial_export_excluded,
-       count(*) filter (where applicant_status <> 'archived' and has_branch and not partial_export
-                          and clock + make_interval(hours => (select arch_days from s) * 24) > now()) as still_holding,
-       count(*) filter (where applicant_status <> 'archived' and has_branch and not partial_export
-                          and clock + make_interval(hours => (select arch_days from s) * 24) <= now()) as archive_eligible_now
-from clocked
-group by 2, 3
-order by 2, 3;
+       count(*) filter (where bucket = 'legacy_status_archived') as legacy_status_archived_excluded,
+       count(*) filter (where bucket = 'no_branch') as no_branch_excluded,
+       count(*) filter (where bucket = 'unresolved_partial_export') as unresolved_partial_export_excluded,
+       count(*) filter (where bucket = 'lohn_not_completed') as lohn_not_completed_excluded,
+       count(*) filter (where bucket = 'lohn_open_office_work') as lohn_open_work_excluded,
+       count(*) filter (where bucket = 'holding_period') as still_holding,
+       count(*) filter (where bucket = 'eligible_now') as archive_eligible_now
+from classified
+group by 2, 3, 4
+order by 2, 3, 4;
 
--- 4. of the applicants that are archive-eligible now: how many would immediately belong to a LATER stage
---    (inactivity since the decision already >= archive days + handoff days, credited like every archived applicant)
+-- 4. applicants that would be archived by the next run, and the stage they would be in afterwards.
+--    The Archiv clock of an outcome archive is the archive time (inactive_since = archive time - archive days), exactly
+--    like every automatic archive since the Lohn workflow restructure, so nobody is archived straight into a later stage:
+--    immediate_later_stage is computed from the settings and is 0 as long as retention_handoff_days > 0.
 with s as (
   select coalesce((select value::integer from public.applicant_lifecycle_settings where key = 'office_inactivity_archive_days'), 5) as arch_days,
          coalesce((select value::integer from public.applicant_lifecycle_settings where key = 'retention_handoff_days'), 30) as ret_days
-), eligible as (
-  select a.id,
+), base as (
+  select a.id, p.branch,
          greatest(coalesce(o.decided_at, sup.suppressed_at), public.internal_applicant_qualifying_activity(a.id)) as clock
   from public.applicants a
   left join public.applicant_operational_outcomes o on o.applicant_id = a.id
   left join public.applicant_onboarding_suppressions sup on sup.applicant_id = a.id
+  join public.applicant_profiles p on p.applicant_id = a.id and p.branch is not null
   where (o.applicant_id is not null or sup.applicant_id is not null)
     and a.status <> 'archived'
     and not exists (select 1 from public.applicant_archives ar where ar.applicant_id = a.id)
-    and exists (select 1 from public.applicant_profiles p where p.applicant_id = a.id and p.branch is not null)
     and not public.internal_applicant_has_unresolved_partial_export(a.id)
 ), due as (
-  select e.*, e.clock + make_interval(hours => ((select arch_days from s) + (select ret_days from s)) * 24) <= now() as later_stage
-  from eligible e
-  where e.clock + make_interval(hours => (select arch_days from s) * 24) <= now()
+  select b.id,
+         (select ls.state from public.internal_lohn_work_states(b.branch, array[b.id]) ls) as lohn_state,
+         b.clock, public.internal_lohn_completed_since(b.id) as completed_since,
+         public.internal_applicant_has_open_office_work(b.id) as open_work
+  from base b
 )
-select '4 eligible now by stage' as section,
-       count(*) as archive_eligible_now,
-       count(*) filter (where not later_stage) as would_stay_in_archiv,
-       count(*) filter (where later_stage and (public.internal_applicant_has_open_office_work(id, true)
-                                               or exists (select 1 from public.applicant_retention_holds h where h.applicant_id = id and h.released_at is null)
-                                               or public.internal_applicant_has_unresolved_partial_export(id)
-                                               or coalesce((select x.in_flight from public.internal_applicant_export_state(id) x), false))) as later_stage_retention,
-       count(*) filter (where later_stage and not (public.internal_applicant_has_open_office_work(id, true)
-                                               or exists (select 1 from public.applicant_retention_holds h where h.applicant_id = id and h.released_at is null)
-                                               or public.internal_applicant_has_unresolved_partial_export(id)
-                                               or coalesce((select x.in_flight from public.internal_applicant_export_state(id) x), false))) as later_stage_loeschpruefung
+select '4 eligible now and resulting stage' as section,
+       count(*) filter (where (lohn_state is null and clock + make_interval(hours => (select arch_days from s) * 24) <= now())
+                           or (lohn_state = 'completed' and not open_work
+                               and greatest(clock, completed_since) + make_interval(hours => (select arch_days from s) * 24) <= now())) as archive_eligible_now,
+       count(*) filter (where lohn_state is null
+                          and clock + make_interval(hours => (select arch_days from s) * 24) <= now()) as office_owned,
+       count(*) filter (where lohn_state = 'completed' and not open_work
+                          and greatest(clock, completed_since) + make_interval(hours => (select arch_days from s) * 24) <= now()) as lohn_owned,
+       (select case when ret_days <= 0 then 'later stage immediately' else 'none: Archiv for the full retention_handoff_days from the archive time' end from s) as stage_after_archive,
+       (select (ret_days <= 0)::int from s) * count(*) as immediate_later_stage
 from due;
 
 -- 5. concluded applicants with a successful direct export that the EXISTING export rule would already archive on the

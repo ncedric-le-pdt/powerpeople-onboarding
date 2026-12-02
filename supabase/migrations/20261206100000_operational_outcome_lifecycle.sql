@@ -21,10 +21,12 @@
 --  3  internal_applicants_due_for_auto_archive (the export-based rule) is NOT redefined. The job simply leaves
 --     concluded applicants to the outcome rule, so their holding period starts at the decision, not at an older
 --     export. Applicants without an outcome are processed exactly as before.
---  4  inactive_since of an 'auto_outcome' archive row is the clock above, so the stage boundaries (archive until
---     +35 days, then Aufbewahrung / Löschprüfung) follow the decision. Applicants decided long ago are credited
---     their historical inactivity exactly like every archived applicant under lifecycle v2: they may be archived
---     and immediately qualify for a later stage (see the preview in docs/manual-resolution).
+--  4  Ownership. Office-owned concluded applicants (not in a Lohn queue) are due at decision + archive days. Lohn-owned
+--     ones (exported, in a Lohn queue) additionally need the Lohn rule: Lohn "Erledigt", no open Office work, and the
+--     archive days counted from the later of decision and Lohn completion. Nobody bypasses Lohn's archive eligibility.
+--  4b inactive_since of an 'auto_outcome' row = archive time - archive days, the same archive clock as every automatic
+--     archive after the Lohn workflow restructure: Archiv lasts 30 days from the archive timestamp. No historical
+--     credit, so no existing applicant is moved to a later stage by this migration.
 --  5  Archiv, Aufbewahrung, Löschprüfung show and filter the effective outcome (both representations); the
 --     Bewerber list accepts the outcomes as explicit views (p_operational_view 'nicht_angetreten' |
 --     'manuell_erledigt'); an archived applicant is never returned by any of them.
@@ -142,9 +144,10 @@ begin
     if public.internal_applicant_closure_at(p_applicant_id) is null then
       return 'not_closed';
     end if;
-    -- The inactivity clock of a concluded applicant starts at the decision (or at later applicant-originated
-    -- activity / an explicit restore), never at the submission or the export.
-    v_since := least(p_now, public.internal_applicant_outcome_clock(p_applicant_id));
+    -- Same archive clock as every other automatic archive since the Lohn workflow restructure: Archiv lasts 30 days
+    -- from the archive timestamp (inactive_since = archive time - archive days). The decision only decides WHEN the
+    -- applicant becomes eligible, never how much Archiv time is credited: nobody jumps to a later stage.
+    v_since := p_now - make_interval(days => public.internal_lifecycle_archive_days());
   else
     v_since := coalesce(public.internal_applicant_inactive_since(p_applicant_id, p_now), p_now);
   end if;
@@ -161,8 +164,30 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
--- 3) Eligibility of concluded applicants
+-- 3) Eligibility of concluded applicants: Office-owned vs Lohn-owned
 -- ---------------------------------------------------------------------
+-- The Lohn state of an applicant (internal_lohn_work_states: exported | recent | pending | completed), or null when the
+-- applicant is not in a Lohn queue (never exported to Lohn, or archived). Not in a Lohn queue = Office-owned.
+create function public.internal_applicant_lohn_state(p_applicant_id uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select ls.state
+  from public.applicant_profiles p
+  cross join lateral public.internal_lohn_work_states(p.branch, array[p_applicant_id]) ls
+  where p.applicant_id = p_applicant_id and p.branch is not null;
+$$;
+
+revoke all on function public.internal_applicant_lohn_state(uuid) from public, anon, authenticated, service_role;
+
+-- Office-owned (not in a Lohn queue): due when the decision clock + archive days has passed.
+-- Lohn-owned (exported, in a Lohn queue): the Lohn archive rule applies on top: Lohn must have completed the applicant
+-- ("Erledigt": nothing to review, nothing outstanding), no open Office work, and the five days count from the later of
+-- the decision and the Lohn completion (internal_lohn_completed_since also carries the rule's effective-date floor and
+-- applicant-originated activity). A Lohn-owned applicant therefore cannot be archived early or while work is open.
 create function public.internal_applicants_due_for_outcome_archive(
   p_now timestamptz,
   p_days integer,
@@ -176,6 +201,7 @@ set search_path = ''
 as $$
   select a.id, public.internal_applicant_closure_at(a.id)
   from public.applicants a
+  cross join lateral (select public.internal_applicant_lohn_state(a.id) as lohn_state) o
   where public.internal_applicant_closure_at(a.id) is not null
     and (p_applicant_ids is null or a.id = any(p_applicant_ids))
     and a.status <> 'archived'
@@ -183,12 +209,19 @@ as $$
     -- Archiv lists only applicants with a profile branch: an archive row without one could never be found again.
     and exists (select 1 from public.applicant_profiles p where p.applicant_id = a.id and p.branch is not null)
     and not public.internal_applicant_has_unresolved_partial_export(a.id)
-    and public.internal_applicant_outcome_clock(a.id) + make_interval(hours => p_days * 24) <= p_now
+    and (
+      (o.lohn_state is null
+        and public.internal_applicant_outcome_clock(a.id) + make_interval(hours => p_days * 24) <= p_now)
+      or
+      (o.lohn_state = 'completed'
+        and not public.internal_applicant_has_open_office_work(a.id)
+        and greatest(public.internal_applicant_outcome_clock(a.id), public.internal_lohn_completed_since(a.id))
+            + make_interval(hours => p_days * 24) <= p_now)
+    )
   order by public.internal_applicant_closure_at(a.id), a.id;
 $$;
 
 revoke all on function public.internal_applicants_due_for_outcome_archive(timestamptz, integer, uuid[]) from public, anon, authenticated, service_role;
-
 
 
 -- ---------------------------------------------------------------------

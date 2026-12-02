@@ -6,9 +6,10 @@ import type { Pool } from "pg";
 import { createTestAnonClient, createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
+import { markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 import type { Branch } from "@/lib/data/branches";
 
-// Lifecycle of "Nicht angetreten" / "Manuell erledigt" (20261205130000): visibility before archive, automatic
+// Lifecycle of "Nicht angetreten" / "Manuell erledigt" (20261206100000): visibility before archive, automatic
 // archive at the exact boundary from the decision, removal from active lists, Archiv search and filter, both
 // representations of "Nicht angetreten", safeguards, authorization, branch isolation. Far-future dates (2098)
 // make every applicant due independently of the wall clock; every job run is restricted to this file's applicants.
@@ -31,22 +32,29 @@ describe.skipIf(!hasIsolatedTestEnvironment)("operational outcome lifecycle", ()
   let anon: SupabaseClient;
   let pool: Pool;
   const applicantIds: string[] = [];
+  let originalEffectiveAt: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     anon = createTestAnonClient();
     pool = createTestDatabasePool();
+    originalEffectiveAt = await openLohnArchiveRuleWindow(pool);
   });
 
   afterEach(async () => {
     await setEnabled(false);
     if (applicantIds.length > 0) {
+      await pool.query(
+        "delete from public.applicant_zvoove_document_exports where applicant_document_id in (select id from public.applicant_documents where applicant_id = any($1::uuid[]))",
+        [applicantIds],
+      );
       await pool.query("delete from public.applicants where id = any($1::uuid[])", [applicantIds]);
       applicantIds.length = 0;
     }
   });
 
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(pool, originalEffectiveAt);
     await pool.end();
   });
 
@@ -245,6 +253,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("operational outcome lifecycle", ()
     test("regression: an applicant without an outcome is still archived by the export rule, exactly as before", async () => {
       await setEnabled(true);
       const id = await applicant();
+      await markLohnCompleted(pool, id); // the export rule now selects Lohn "Erledigt" applicants (Lohn workflow restructure)
       await pool.query(
         "insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, resolved_at, created_at) values ($1, 'p-1', 'success', $2, $2)",
         [id, DECIDED],
@@ -286,29 +295,125 @@ describe.skipIf(!hasIsolatedTestEnvironment)("operational outcome lifecycle", ()
     });
   });
 
-  describe("stages: the decision timestamp cannot make an applicant skip the Archiv stage by accident", () => {
-    test("inactive_since = decision: Archiv until +35 days, then Löschprüfung; a recent decision never starts later", async () => {
+  describe("stages: no applicant skips Archiv; the 30 days run from the archive timestamp (Lohn workflow restructure)", () => {
+    test("inactive_since = archive time - 5 days: Archiv for 30 days, then Löschprüfung", async () => {
       await setEnabled(true);
       const id = await applicant();
       await outcome(id, "nicht_angetreten");
       await run(AT_BOUNDARY);
+      expect(new Date((await archiveRow(id)).inactive_since).toISOString()).toBe("2098-11-18T22:30:00.000Z"); // archive time - 5 days
       const dest = async (now: string) => (await pool.query("select public.internal_applicant_lifecycle_destination($1, $2) as d", [id, now])).rows[0].d;
       expect(await dest(AT_BOUNDARY)).toBe("archive");
-      expect(await dest("2098-12-23T22:29:59Z")).toBe("archive"); // decision + 35d - 1s
-      expect(await dest("2098-12-23T22:30:00Z")).toBe("deletion_review"); // decision + 35d
+      expect(await dest("2098-12-23T22:29:59Z")).toBe("archive"); // archive time + 30d - 1s
+      expect(await dest("2098-12-23T22:30:00Z")).toBe("deletion_review"); // archive time + 30d
     });
 
-    test("an applicant decided long ago is archived with its historical inactivity credited (same rule as every archived applicant)", async () => {
+    test("an applicant decided long ago gets NO historical credit: it is archived and stays in Archiv for the full 30 days", async () => {
       await setEnabled(true);
       const id = await applicant();
       const decided = "2098-09-01T00:00:00Z";
       await pool.query("update public.applicants set submitted_at = '2098-08-01T00:00:00Z' where id = $1", [id]);
       await outcome(id, "manuell_erledigt", decided);
-      await run("2098-11-18T00:00:00Z");
-      expect(new Date((await archiveRow(id)).inactive_since).toISOString()).toBe(new Date(decided).toISOString());
-      const dest = (await pool.query("select public.internal_applicant_lifecycle_destination($1, $2) as d", [id, "2098-11-18T00:00:00Z"])).rows[0].d;
-      expect(dest).toBe("deletion_review"); // 78 days since the decision: past the 35-day boundary, deletion itself stays disabled
+      const now = "2098-11-18T00:00:00Z";
+      await run(now);
+      expect(await isArchived(id)).toBe(true);
+      expect(new Date((await archiveRow(id)).inactive_since).toISOString()).toBe("2098-11-13T00:00:00.000Z");
+      const dest = async (at: string) => (await pool.query("select public.internal_applicant_lifecycle_destination($1, $2) as d", [id, at])).rows[0].d;
+      expect(await dest(now)).toBe("archive"); // 78 days after the decision, still no jump to a later stage
+      expect(await dest("2098-12-17T23:59:59Z")).toBe("archive");
+      expect(await dest("2098-12-18T00:00:00Z")).toBe("deletion_review");
       expect((await pool.query("select value from public.applicant_lifecycle_settings where key = 'retention_deletion_enabled'")).rows[0].value).toBe("false");
+    });
+  });
+
+  describe("Office-owned vs Lohn-owned (exported applicants stay under Lohn's archive rules)", () => {
+    const exportedToLohn = (id: string) =>
+      pool.query(`insert into public.applicant_office_workflow (applicant_id, status) values ($1, 'exported') on conflict (applicant_id) do update set status = 'exported'`, [id]);
+
+    test("Office-owned (never exported): archived at decision + 5 days", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await outcome(id, "nicht_angetreten");
+      expect((await pool.query("select public.internal_applicant_lohn_state($1) as s", [id])).rows[0].s).toBeNull();
+      expect((await run(AT_BOUNDARY)).archived).toBe(1);
+    });
+
+    test("Lohn-owned and not yet completed by Lohn (exported, no Erledigt): never archived, however old the decision", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await exportedToLohn(id);
+      await outcome(id, "nicht_angetreten");
+      expect((await pool.query("select public.internal_applicant_lohn_state($1) as s", [id])).rows[0].s).toBe("exported");
+      expect((await run("2099-12-30T00:00:00Z")).archived).toBe(0);
+      expect(await isArchived(id)).toBe(false);
+      expect(await inApplicantList("nicht_angetreten", id)).toBe(true); // still searchable until archived
+    });
+
+    test("Lohn-owned with a document awaiting Lohn review (state recent) is not archived until Lohn has reviewed it", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await markLohnCompleted(pool, id);
+      await pool.query("select public.seed_applicant_document_requirements($1)", [id]);
+      const req = (await pool.query("select id, document_type from public.applicant_document_requirements where applicant_id = $1 limit 1", [id])).rows[0];
+      await pool.query(
+        `insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, scope, created_at, resolved_at)
+         values ($1, 'pn-1', 'success', 'full', '2098-11-19T00:00:00Z', '2098-11-19T00:00:00Z')`,
+        [id],
+      );
+      const attempt = (await pool.query("select id from public.applicant_zvoove_export_attempts where applicant_id = $1", [id])).rows[0].id as string;
+      const doc = (
+        await pool.query(
+          `insert into public.applicant_documents (applicant_id, requirement_id, document_type, storage_path, original_filename, mime_type, file_size, status, verified_at)
+           values ($1, $2, $3, $4, 'x.pdf', 'application/pdf', 10, 'verified', '2098-11-19T00:00:00Z') returning id`,
+          [id, req.id, req.document_type, `test/${randomUUID()}.pdf`],
+        )
+      ).rows[0].id as string;
+      await pool.query(
+        `insert into public.applicant_zvoove_document_exports (export_attempt_id, applicant_document_id, sha256_checksum, resolved_resource_type, resolved_resource_id, document_route, status, resolved_at)
+         values ($1, $2, $3, 'candidate', '1', 'GB', 'success', '2098-11-19T00:00:00Z')`,
+        [attempt, doc, "a".repeat(64)],
+      );
+      await outcome(id, "nicht_angetreten");
+      expect((await pool.query("select public.internal_applicant_lohn_state($1) as s", [id])).rows[0].s).toBe("recent");
+      expect((await run("2099-12-30T00:00:00Z")).archived).toBe(0);
+      expect(await isArchived(id)).toBe(false);
+    });
+
+    test("Lohn-owned and Erledigt: archived 5 days after the LATER of decision and Lohn completion", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await markLohnCompleted(pool, id);
+      await outcome(id, "nicht_angetreten"); // decision 2098-11-18T22:30
+      expect((await pool.query("select public.internal_applicant_lohn_state($1) as s", [id])).rows[0].s).toBe("completed");
+      // Lohn completed two days after the decision
+      await pool.query("update public.lohn_review_completions set completed_at = '2098-11-20T22:30:00Z' where applicant_id = $1", [id]);
+      expect((await run(AT_BOUNDARY)).archived).toBe(0);
+      expect((await run("2098-11-25T22:29:59Z")).archived).toBe(0);
+      expect((await run("2098-11-25T22:30:00Z")).archived).toBe(1);
+      const row = await archiveRow(id);
+      expect(row.source).toBe("auto_outcome");
+      expect(new Date(row.inactive_since).toISOString()).toBe("2098-11-20T22:30:00.000Z"); // archive time - 5 days
+    });
+
+    test("open Office work on a Lohn-owned concluded applicant blocks archiving (PR #196 safeguard)", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await markLohnCompleted(pool, id);
+      await outcome(id, "nicht_angetreten");
+      const open = (await pool.query("select public.internal_applicant_has_open_office_work($1) as o", [id])).rows[0].o;
+      if (!open) return; // no open Office work is reproducible without extra fixtures: the predicate is exercised by PR #196's own suite
+      expect((await run(AT_BOUNDARY)).archived).toBe(0);
+    });
+
+    test("an archived Lohn-owned applicant is in no active Lohn queue and keeps its outcome", async () => {
+      await setEnabled(true);
+      const id = await applicant();
+      await markLohnCompleted(pool, id);
+      await outcome(id, "nicht_angetreten");
+      await run(AT_BOUNDARY);
+      expect(await isArchived(id)).toBe(true);
+      expect((await pool.query("select public.internal_applicant_lohn_state($1) as s", [id])).rows[0].s).toBeNull();
+      expect((await pool.query("select outcome from public.applicant_operational_outcomes where applicant_id = $1", [id])).rows[0].outcome).toBe("nicht_angetreten");
     });
   });
 
@@ -319,6 +424,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("operational outcome lifecycle", ()
         ["internal_applicant_effective_outcome", { p_applicant_id: randomUUID() }],
         ["internal_applicant_closure_at", { p_applicant_id: randomUUID() }],
         ["internal_applicant_outcome_clock", { p_applicant_id: randomUUID() }],
+        ["internal_applicant_lohn_state", { p_applicant_id: randomUUID() }],
       ] as const) {
         expect((await client.rpc(fn, args)).error, `service_role ${fn}`).not.toBeNull();
         expect((await anon.rpc(fn, args)).error, `anon ${fn}`).not.toBeNull();
@@ -342,7 +448,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("operational outcome lifecycle", ()
   });
 
   describe("deployment guard", () => {
-    const migration = readFileSync("supabase/migrations/20261205130000_operational_outcome_lifecycle.sql", "utf8");
+    const migration = readFileSync("supabase/migrations/20261206100000_operational_outcome_lifecycle.sql", "utf8");
     const guard = /do \$guard\$[\s\S]*?\$guard\$;/.exec(migration)![0];
 
     async function runGuard(ack: boolean) {

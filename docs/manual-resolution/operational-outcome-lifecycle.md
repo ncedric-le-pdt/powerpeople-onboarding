@@ -1,6 +1,8 @@
 # "Nicht angetreten" / "Manuell erledigt": lifecycle, visibility, search
 
-Migration `20261205130000_operational_outcome_lifecycle.sql` (applies on top of `20261205120000`). No data is changed by applying it.
+Migration `20261206100000_operational_outcome_lifecycle.sql` (applies after PR #196's `20261206090000` and this work's `20261205120000`). No data is changed by applying it.
+
+**Depends on PR #196** (Lohn workflow restructure): it uses `internal_lohn_work_states` and `internal_lohn_completed_since`. Deploy #196 first.
 
 ## Investigation result (why applicants could not be found)
 1. **Bewerber / dashboard.** Setting an outcome removes the applicant from the default Bewerber list and every dashboard box
@@ -25,22 +27,30 @@ applicants are **not** archived (not silently: preview section 3 counts them as 
 ## Lifecycle (existing mechanism, new eligibility rule)
 1. Outcome recorded (`decided_at` / `suppressed_at` is the authoritative decision timestamp).
 2. Visible and searchable in Bewerber through the status filter "Nicht angetreten" / "Manuell erledigt" (and Verlauf), found by name, also
-   in the search suggestions (which show the outcome).
-3. `office_inactivity_archive_days` (5) after the clock, the existing job `internal_run_applicant_auto_archive` archives through the
-   audited `internal_archive_applicant`, source `auto_outcome`. Clock = the decision, or later applicant-originated activity / explicit restore.
-   Safeguards re-checked under the applicant lock: still concluded, not archived, no unresolved partial export, no export in flight.
-4. Archived applicants leave every Bewerber/dashboard list; no outcome filter returns an archived applicant.
-5. Archiv / Aufbewahrung / Löschprüfung (Lohn area; Archiv belongs to Lohn) show the effective outcome (both representations) and filter by it.
-6. The outcome row is never changed by archiving. Then the unchanged retention flow applies (35 days from the clock: Aufbewahrung or Löschprüfung;
-   deletion stays disabled: `retention_deletion_enabled` is untouched).
+   in the search suggestions (which show the outcome). Concluded applicants stay searchable until archived.
+3. `office_inactivity_archive_days` (5) after the clock the existing job `internal_run_applicant_auto_archive` archives through the
+   audited `internal_archive_applicant`, source `auto_outcome`. Safeguards re-checked under the applicant lock: still concluded, not archived,
+   no unresolved partial export, no export in flight. Who is eligible depends on **ownership** (below).
+4. Archived applicants leave every Bewerber, dashboard and Lohn queue; no outcome filter returns an archived applicant.
+5. Archiv / Löschprüfung (Lohn area; Archiv belongs to Lohn) show the effective outcome (both representations) and filter by it.
+6. The outcome row is never changed by archiving. Then the unchanged flow applies: **30 days from the archive timestamp** to Löschprüfung (PR #196's
+   archive clock); deletion stays disabled (`retention_deletion_enabled` untouched).
 
-The export-based rule function is **not redefined**. The job just leaves concluded applicants to the outcome rule, so their holding period starts at the decision
-and not at an older export. Applicants without an outcome are processed exactly as before.
+## Ownership (Office-owned vs Lohn-owned)
+| | Definition | Eligible for the outcome archive |
+|---|---|---|
+| Office-owned | not in a Lohn queue (`internal_lohn_work_states`): never exported to Lohn, incl. all pre-submission marks | decision clock + 5 days |
+| Lohn-owned | exported, in a Lohn queue | **only** when Lohn state is `completed` ("Erledigt"), no open Office work, and 5 days after the **later** of decision and Lohn completion (`internal_lohn_completed_since`, which also carries PR #196's effective-date floor and applicant activity) |
 
-## Stage semantics (no accidental skipping)
-`inactive_since` of an `auto_outcome` row is the clock (decision), so Archiv lasts until clock + 35 days. An applicant decided long ago is credited
-its historical inactivity exactly like every archived applicant under lifecycle v2: it can be archived and immediately belong to Aufbewahrung /
-Löschprüfung (preview section 4 counts them). A recent decision can never start later than the decision.
+A Lohn-owned concluded applicant that Lohn has not completed, or that still has documents awaiting Lohn review, is never archived by this rule; it stays in its
+Lohn queue and stays searchable. Concluded applicants never carry outstanding requirements (those queries exclude outcomes), so the Lohn "Noch nicht hochgeladen"
+state does not occur for them. The export-based rule function is **not redefined** here (PR #196 owns it and already excludes outcome applicants); the job loop
+leaves concluded applicants to the outcome rule.
+
+## Archive clock vs historical credit (PR #196)
+`inactive_since` of an `auto_outcome` row = archive time − 5 days: the same clock the `trg_lohn_archive_clock` trigger gives `auto_export`/`manual` archives.
+The decision timestamp only decides **when** an applicant becomes eligible, never how much Archiv time is credited. So an applicant decided long ago is archived and
+then stays in Archiv for the full 30 days; **no existing applicant is moved to Löschprüfung (or any later stage) by this migration or its first run**.
 
 ## Reactivation
 Applicant-originated activity after the decision restarts the clock (not archived at the old boundary); a submission removes a pre-submission mark;
@@ -52,11 +62,13 @@ No new API-facing function. The five new functions are internal (no role may exe
 Invitation and reminder suppression read the same tables as before.
 
 ## Rollout (production, existing active jobs: nothing has to be stopped)
-1. Run `phase-a-prod-verification.sql` (read-only, aggregates only) before deploying. Sections 3 and 4 give: affected applicants, currently non-archived,
-   eligible now under the 5-day rule, and how many would immediately belong to a later stage; section 6 the legacy `status = archived` rows without an archive row (not repaired here).
+Order: PR #196 (its migration) -> read-only preview (below) -> `20261205120000` -> `20261206100000`.
+1. Run `phase-a-prod-verification.sql` (read-only, aggregates only). Sections 2 to 4: affected applicants by storage mechanism, not archived, by owner (Office/Lohn), eligible now,
+   excluded (no branch, Lohn not completed, partial export, legacy `status = archived`), later stage (0 by construction). Section 6: legacy `status = archived` rows without an archive row (not repaired here).
+   Section 7: applicants without a branch (pre-submission marks among them are reported, not archived, not changed).
 2. The migration guard refuses to apply while `auto_archive_enabled = 'true'` and applicants would be archived by the next run, unless acknowledged:
    `set lifecycle.ack_outcome_archive = 'yes'` in the migration session. Acknowledgment text to record with the deploy:
-   *"I reviewed preview sections 3 and 4 dated <date>: N applicants (A Nicht angetreten, B Manuell erledigt, C pre-submission) will be archived by the next auto-archive run, M of them directly into Aufbewahrung/Löschprüfung; nothing is deleted."*
+   *"I reviewed preview sections 3 and 4 dated <date>: N applicants (A office-owned, B Lohn-owned; outcomes: X Nicht angetreten, Y Manuell erledigt, Z pre-submission) will be archived by the next auto-archive run into Archiv; none moves to a later stage; nothing is deleted."*
 3. No timer, no setting (`auto_archive_enabled`, `export_archive_days`, `office_inactivity_archive_days`, `retention_handoff_*`, `retention_deletion_enabled`) changes.
 
 ## Rollback
