@@ -35,12 +35,11 @@ test.describe("Office Belehrungen dashboard & monitoring", () => {
     const failed = await seedDashboardApplicant(serviceClient, dbPool, tracker, { branch: "Mannheim", zvooveOfficeId: MANNHEIM_OFFICE, state: "failed" });
     await loginOffice(page);
 
+    // The overview no longer has an Exportiert table: the not yet invited applicants are not listed there.
     await page.goto("/office/belehrungen");
-    await expect(page.getByText(waiting.personalnummer)).toBeVisible();
-    await expect(page.getByText(failed.personalnummer)).toBeVisible();
+    await expect(page.getByText(waiting.personalnummer)).toHaveCount(0);
+    await expect(page.getByText(failed.personalnummer)).toHaveCount(0);
     await expect(page.getByText(accepted.personalnummer)).toHaveCount(0);
-    // The send action stays available for the actionable applicants.
-    await expect(page.getByRole("button", { name: "Belehrung senden" })).toBeVisible();
 
     await page.goto("/office/belehrungen?view=geschickt");
     await expect(page.getByText(accepted.personalnummer)).toBeVisible();
@@ -94,7 +93,7 @@ test.describe("Office Belehrungen dashboard & monitoring", () => {
     await expect(page.getByRole("link", { name: /Übertragungsfehler/ })).toHaveAttribute("aria-current", "page");
 
     await page.goto("/office/belehrungen?view=evil&page=-1");
-    await expect(page.getByRole("heading", { name: "Exportiert", level: 2 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Geschickt", level: 2 })).toBeVisible();
   });
 
   test("the monitoring tabs need an Office login", async ({ page }) => {

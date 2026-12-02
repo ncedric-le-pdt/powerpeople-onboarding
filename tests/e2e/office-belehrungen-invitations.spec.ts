@@ -132,7 +132,9 @@ test.describe("Office Belehrungen invitations (preview mode)", () => {
     expect(rows.rows[0]).toEqual({ cycles: 0, tokens: 0 });
   });
 
-  test("bulk review from the list: selected count, eligible recipient, missing e-mail identified, no double submission", async ({ page, dbPool }) => {
+  // The Exportiert table (the only place with row selection) was removed from the overview; the component and its
+  // component tests remain. The single-applicant invitation panel above is unchanged.
+  test.skip("bulk review from the list: selected count, eligible recipient, missing e-mail identified, no double submission", async ({ page, dbPool }) => {
     const { rows } = await dbPool.query(
       `select p.first_name, p.last_name from public.applicant_profiles p where p.applicant_id = $1`,
       [applicantId],
