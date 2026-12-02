@@ -8,7 +8,7 @@ import { resolveOfficeBranch } from "@/lib/office/session";
 import { canResolveDocumentRequirements } from "@/lib/office/branch-context";
 
 export const metadata: Metadata = {
-  title: "Aktualisierung | PowerPeople Office",
+  title: "Nachreichung offen | PowerPeople Office",
 };
 
 const PAGE_SIZE = 25;
@@ -42,7 +42,7 @@ export default async function OfficeUpdatesPage({ searchParams }: OfficeUpdatesP
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-xl font-semibold text-brand-charcoal">Aktualisierung</h1>
+        <h1 className="text-xl font-semibold text-brand-charcoal">Nachreichung offen</h1>
         <p className="mt-1 text-sm text-brand-muted">
           Bewerber:innen mit Dokumenten in Nachreichung, zur Prüfung nachgereichten Dokumenten oder Antworten auf Informationsanfragen. Auch archivierte Personen erscheinen hier, solange etwas offen ist.
         </p>

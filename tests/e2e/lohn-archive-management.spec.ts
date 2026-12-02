@@ -235,13 +235,15 @@ test.describe("Lohn archive management", () => {
     await page.goto(`/lohn/archive?search=${marker}`);
     await expect(page.getByRole("heading", { name: "Archiv", exact: true })).toBeVisible();
 
-    // one canonical location: 45 days of inactivity put the applicant in Aufbewahrung, not in Archiv
+    // one canonical location: 45 days of inactivity put the applicant in the legacy Aufbewahrung stage, not in Archiv.
+    // Lohn has no Aufbewahrung box any more; the row stays reachable through the legacy notice.
     await expect(page.getByTestId("archive-box-archive-count")).toHaveText("0");
-    await expect(page.getByTestId("archive-box-retention-count")).toHaveText("1");
+    await expect(page.getByTestId("archive-box-retention")).toHaveCount(0);
+    await expect(page.getByTestId("legacy-retention-notice")).toContainText("1 Person");
 
-    await page.getByTestId("archive-box-retention").click();
+    await page.getByRole("link", { name: "Altbestand ansehen" }).click();
     await expect(page).toHaveURL(/view=retention/);
-    await expect(page.getByTestId("archive-box-retention")).toHaveAttribute("aria-current", "page");
+    await expect(page.getByTestId("legacy-retention-banner")).toBeVisible();
     const retentionRow = page.getByRole("row", { name: new RegExp(`${marker}Anna Retention`) });
     await expect(retentionRow).toBeVisible();
     await expect(retentionRow).toContainText("Infektionsschutz"); // the missing document
@@ -259,7 +261,6 @@ test.describe("Lohn archive management", () => {
     await expect(dialog).toBeHidden();
 
     // The recorded decision is history; the document is still missing, so the applicant stays in Aufbewahrung
-    await expect(page.getByTestId("archive-box-retention-count")).toHaveText("1");
     await expect(page.getByTestId("archive-box-archive-count")).toHaveText("0");
     const afterRow = page.getByRole("row", { name: new RegExp(`${marker}Anna Retention`) });
     await expect(afterRow).toBeVisible();
@@ -290,7 +291,7 @@ test.describe("Lohn archive management", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Wiederherstellen" }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
     await expect(page.getByTestId("archive-box-archive-count")).toHaveText("0");
-    await expect(page.getByTestId("archive-box-retention-count")).toHaveText("0");
+    await expect(page.getByRole("row", { name: new RegExp(`${marker}Anna Retention`) })).toHaveCount(0);
     const kept = await dbPool.query("select count(*)::int as n from public.applicant_retention_reviews where applicant_id = $1", [applicant.applicantId]);
     expect(kept.rows[0].n).toBe(1);
   });
@@ -330,9 +331,9 @@ test.describe("Lohn archive management", () => {
     await loginLohn(page);
     await page.goto(`/lohn/archive?search=${marker}`);
 
-    // three boxes, same scope as the tables
+    // two boxes (Archiv, Löschprüfung), same scope as the tables
     await expect(page.getByTestId("archive-box-archive-count")).toHaveText("0");
-    await expect(page.getByTestId("archive-box-retention-count")).toHaveText("0");
+    await expect(page.getByTestId("archive-box-retention")).toHaveCount(0);
     await expect(page.getByTestId("archive-box-deletion_review-count")).toHaveText("2");
     await expect(page.getByTestId("archive-box-deletion_review")).toContainText("Löschprüfung");
     await expectNoSidewaysPageScroll(page);
@@ -385,7 +386,7 @@ test.describe("Lohn archive management", () => {
     await dbPool.query("insert into public.applicant_retention_holds (applicant_id, reason) values ($1, 'Rechtsstreit')", [firstId]);
     await page.goto(`/lohn/archive?search=${marker}&view=deletion_review`);
     await expect(page.getByTestId("archive-box-deletion_review-count")).toHaveText("1");
-    await expect(page.getByTestId("archive-box-retention-count")).toHaveText("1");
+    await expect(page.getByTestId("legacy-retention-notice")).toContainText("1 Person");
     await expect(page.getByText(`${marker}A Pruefung`)).toHaveCount(0);
     await expect(page.getByRole("row", { name: new RegExp(`${marker}B Zweite`) })).toBeVisible();
     await expect(count).toHaveText("Keine Person ausgewählt");
@@ -395,7 +396,7 @@ test.describe("Lohn archive management", () => {
     await loginLohn(page);
     await page.goto(`/lohn/archive?view=retention&search=${randomUUID()}`);
     await expect(page.getByText("Keine Ergebnisse")).toBeVisible();
-    await expect(page.getByTestId("archive-box-retention-count")).toHaveText("0");
+    await expect(page.getByTestId("archive-box-retention")).toHaveCount(0);
     await page.goto(`/lohn/archive?view=deletion_review&search=${randomUUID()}`);
     await expect(page.getByText("Keine Ergebnisse")).toBeVisible();
     await expect(page.getByTestId("archive-box-deletion_review-count")).toHaveText("0");

@@ -39,8 +39,8 @@ beforeEach(() => {
 
 describe("read functions", () => {
   test("counts: maps the RPC row; the caller supplies only the user id (never a branch)", async () => {
-    rpcMock.mockResolvedValue({ data: [{ exported_count: "3", recent_count: 1, completed_count: 7 }], error: null });
-    expect(await getLohnReviewCounts(USER)).toEqual({ exported: 3, recent: 1, completed: 7 });
+    rpcMock.mockResolvedValue({ data: [{ exported_count: "3", recent_count: 1, completed_count: 7, pending_count: "2", nachreichung_count: 3, outstanding_item_count: "5" }], error: null });
+    expect(await getLohnReviewCounts(USER)).toEqual({ exported: 3, recent: 1, completed: 7, pending: 2, nachreichung: 3, outstandingItems: 5 });
     expect(rpcMock).toHaveBeenCalledWith("lohn_get_review_counts", { p_lohn_user_id: USER });
   });
 

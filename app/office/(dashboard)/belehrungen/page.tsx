@@ -21,7 +21,9 @@ import {
   BELEHRUNGEN_VIEW_LABELS,
   OFFICE_BELEHRUNGEN_PATH,
   isMonitorView,
-  parseBelehrungenAnyView,
+  parseOfficeBelehrungenView,
+  OFFICE_BELEHRUNGEN_VIEWS,
+  LOHN_BELEHRUNGEN_VIEW_LABELS,
   parseBelehrungenPage,
 } from "@/lib/office/belehrungen-types";
 import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
@@ -51,7 +53,7 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
   }
 
   const params = await searchParams;
-  const view = parseBelehrungenAnyView(params.view);
+  const view = parseOfficeBelehrungenView(params.view);
   const page = parseBelehrungenPage(params.page);
 
   const [dashboardCounts, exceptions] = await Promise.all([
@@ -74,7 +76,7 @@ export default async function OfficeBelehrungenPage({ searchParams }: OfficeBele
         </Link>
       </div>
 
-      <BelehrungenCards counts={dashboardCounts.counts} activeView={view} />
+      <BelehrungenCards counts={dashboardCounts.counts} activeView={view} views={OFFICE_BELEHRUNGEN_VIEWS} labels={LOHN_BELEHRUNGEN_VIEW_LABELS} />
       <BelehrungenMonitorTabs counts={dashboardCounts.monitor} activeView={view} basePath={OFFICE_BELEHRUNGEN_PATH} />
 
       <BelehrungenAutomaticExceptions exceptions={exceptions} />

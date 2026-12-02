@@ -114,7 +114,7 @@ describe("Belehrungen dashboard page", () => {
     expect(screen.queryByTestId("automatic-exceptions")).not.toBeInTheDocument();
   });
 
-  test("opens on Exportiert, scoped to the session branch, with the four database-backed cards", async () => {
+  test("opens on Geschickt, scoped to the session branch, with the three database-backed cards and no Exportiert", async () => {
     listMock.mockResolvedValue({
       items: [
         {
@@ -138,19 +138,22 @@ describe("Belehrungen dashboard page", () => {
     await renderList();
 
     expect(countsMock).toHaveBeenCalledWith("Mannheim");
-    expect(listMock).toHaveBeenCalledWith("Mannheim", "exportiert", 1);
-    expect(screen.getByRole("link", { name: /Exportiert/ })).toHaveTextContent("2");
+    expect(listMock).toHaveBeenCalledWith("Mannheim", "geschickt", 1);
+    expect(screen.queryByRole("link", { name: /Exportiert/ })).toBeNull();
+    expect(screen.getAllByRole("link").filter((a) => /^\d+(Geschickt|Offen|Abgegeben)$/.test(a.textContent ?? ""))).toHaveLength(3);
     expect(screen.getByRole("link", { name: "Erika Muster" })).toHaveAttribute(
       "href",
       `/office/belehrungen/${APPLICANT_ID}`,
     );
   });
 
-  test("an unknown ?view= falls back to Exportiert; a malformed ?page= to page 1", async () => {
+  test("an unknown or stale ?view= (also exportiert) falls back to Geschickt; a malformed ?page= to page 1", async () => {
     listMock.mockResolvedValue({ items: [], totalCount: 0, page: 1, pageSize: 25 });
     await renderList({ view: "evil", page: "-3" });
-
-    expect(listMock).toHaveBeenCalledWith("Mannheim", "exportiert", 1);
+    expect(listMock).toHaveBeenCalledWith("Mannheim", "geschickt", 1);
+    listMock.mockClear();
+    await renderList({ view: "exportiert" });
+    expect(listMock).toHaveBeenCalledWith("Mannheim", "geschickt", 1);
   });
 
   test.each([
@@ -631,7 +634,7 @@ describe("Belehrungen monitoring tabs (Office)", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.queryByText(/^Keine Übertragungsfehler$|^Noch keine Einladung versendet$|^Niemand wartet/)).not.toBeInTheDocument();
     // The cards and tabs stay usable.
-    expect(screen.getByRole("link", { name: /Exportiert/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Geschickt/ })).toBeInTheDocument();
   });
 
   test.each([

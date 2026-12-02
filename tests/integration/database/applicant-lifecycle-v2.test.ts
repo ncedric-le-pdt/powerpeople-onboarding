@@ -5,7 +5,7 @@ import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpe
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
-import { createExportedApplicantForTest } from "../../helpers/lohn-fixtures";
+import { createExportedApplicantForTest, markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 import { expectRpcSuccess } from "../../helpers/rpc";
 
 // Applicant lifecycle v2 (20261125090000): Bewerber:innen -> Archiv -> Aufbewahrung | Löschprüfung, with the
@@ -26,10 +26,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2", () => {
   const otherEmail = generateSyntheticOfficeEmail();
   let officeUserId: string;
   let otherUserId: string;
+  let originalEffectiveAt: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
+    originalEffectiveAt = await openLohnArchiveRuleWindow(dbPool);
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
     otherUserId = (await ensureTestOfficeUser(client, { email: otherEmail, password: "Test-Password-1!", branch: "Hannover" })).userId;
   });
@@ -50,6 +52,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2", () => {
   });
 
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(dbPool, originalEffectiveAt);
     await deleteTestOfficeUser(client, officeEmail);
     await deleteTestOfficeUser(client, otherEmail);
     await dbPool.end();
@@ -164,6 +167,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2", () => {
       await dbPool.query("update public.applicants set submitted_at = now() - make_interval(days => $2, hours => 2) where id = $1", [applicantId, inactiveDays]);
       await dbPool.query("update public.applicant_documents set uploaded_at = now() - make_interval(days => $2, hours => 2) where applicant_id = $1", [applicantId, inactiveDays]);
       await dbPool.query("delete from public.applicant_office_activity_events where applicant_id = $1", [applicantId]);
+      // automatic archiving only takes Lohn "Erledigt" applicants; the completion is old, the activity clock above decides
+      await markLohnCompleted(dbPool, applicantId, { waiveRequirements: false });
       return applicantId;
     }
     const runAuto = async (ids: string[]) => {
@@ -171,26 +176,30 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2", () => {
       return (expectRpcSuccess(await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 100, p_applicant_ids: ids })) as { archived: number }[])[0];
     };
 
-    test("an applicant inactive for 50 days is archived with that history, so Löschprüfung does not wait another 30 days", async () => {
+    test("an applicant inactive for 50 days is archived as a Lohn archive: the 30 archive days start at the archive timestamp, then Löschprüfung", async () => {
       const id = await quietExported(50);
-      await waiveAll(id);
       expect((await runAuto([id])).archived).toBe(1);
-      const row = (await dbPool.query("select inactive_since, lifecycle_stage from public.applicant_archives where applicant_id = $1", [id])).rows[0];
-      expect(Date.now() - new Date(row.inactive_since).getTime()).toBeGreaterThan(49.5 * DAY);
-      expect(row.lifecycle_stage).toBe("archive"); // archived first, routed by the routing job
+      const row = (await dbPool.query("select inactive_since, archived_at, lifecycle_stage from public.applicant_archives where applicant_id = $1", [id])).rows[0];
+      // 20261206090000: the historical inactivity is no longer credited, inactive_since = archived_at - 5 days
+      expect(Math.abs(new Date(row.archived_at).getTime() - new Date(row.inactive_since).getTime() - 5 * DAY)).toBeLessThan(1000);
+      expect(row.lifecycle_stage).toBe("archive");
+      expect((await route([id])).routed).toBe(0); // no Löschprüfung on day 0 of the archive
+      expect(await stage(id)).toBe("archive");
+      // 31 days later the archive period (30 days from archived_at) is over
+      await dbPool.query("update public.applicant_archives set archived_at = archived_at - interval '31 days', inactive_since = inactive_since - interval '31 days' where applicant_id = $1", [id]);
       expect((await route([id])).routed).toBe(1);
       expect(await stage(id)).toBe("deletion_review");
       expect((await events(id)).map((e) => e.event_type)).toEqual(["archived", "stage_changed"]);
     });
 
-    test("an applicant inactive for 20 days is archived with 15 days credited and 15 remaining", async () => {
+    test("an applicant inactive for 20 days is archived with 0 days credited and 30 remaining (Lohn archive clock)", async () => {
       const id = await quietExported(20);
       expect((await runAuto([id])).archived).toBe(1);
       const state = expectRpcSuccess(await client.rpc("office_get_archive_states", { p_applicant_ids: [id], p_office_branch: "Mannheim" })) as {
         lifecycle_stage: string; credited_archive_days: string; remaining_archive_days: string }[];
       expect(state[0].lifecycle_stage).toBe("archive");
-      expect(Math.round(Number(state[0].credited_archive_days))).toBe(15);
-      expect(Math.round(Number(state[0].remaining_archive_days))).toBe(15);
+      expect(Math.round(Number(state[0].credited_archive_days))).toBe(0);
+      expect(Math.round(Number(state[0].remaining_archive_days))).toBe(30);
       expect((await route([id])).routed).toBe(0); // still inside the archive period
     });
 
@@ -469,6 +478,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2", () => {
     async function quiet(): Promise<string> {
       const id = await submitted();
       await dbPool.query("update public.applicants set submitted_at = now() - interval '40 days' where id = $1", [id]);
+      // Lohn completed it long ago (requirements waived before that), so only the qualifying-activity clock decides
+      await markLohnCompleted(dbPool, id);
       return id;
     }
 
@@ -484,10 +495,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2", () => {
       );
       await dbPool.query("insert into public.applicant_zvoove_export_attempts (applicant_id, personalnummer, status, resolved_at, created_at) values ($1, 'p-1', 'success', now(), now())", [id]);
       expect(await qualifying(id)).toBe(base);
-      // after archiving: still the same value, and the archive row keeps its inactivity start
+      // after archiving: the qualifying activity is still the same value; a Lohn archive (20261206090000) starts its
+      // 30 archive days at the archive timestamp (inactive_since = archived_at - 5 days), not at the old activity
       await archive(id);
-      const stored = (await dbPool.query("select inactive_since from public.applicant_archives where applicant_id = $1", [id])).rows[0].inactive_since as Date;
-      expect(Math.abs(stored.getTime() - base)).toBeLessThan(1000);
+      const row = (await dbPool.query("select inactive_since, archived_at from public.applicant_archives where applicant_id = $1", [id])).rows[0];
+      const stored = row.inactive_since as Date;
+      expect(Math.abs(stored.getTime() - (new Date(row.archived_at).getTime() - 5 * DAY))).toBeLessThan(1000);
+      expect(await qualifying(id)).toBe(base);
       await dbPool.query("select public.internal_record_office_activity($1, 'office_document_approved')", [id]);
       expect((await dbPool.query("select inactive_since from public.applicant_archives where applicant_id = $1", [id])).rows[0].inactive_since).toEqual(stored);
     });
@@ -578,6 +592,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant lifecycle v2", () => {
         await c.query("reset session_replication_role").catch(() => undefined);
         c.release();
       }
+      await markLohnCompleted(dbPool, applicantId, { waiveRequirements: false });
       await dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'auto_archive_enabled'");
       const run = (expectRpcSuccess(await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 100, p_applicant_ids: [applicantId] })) as { archived: number }[])[0];
       expect(run.archived).toBe(1);

@@ -850,6 +850,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Staff Bearbeiten — database laye
     test("Lohn may edit after Erledigt; the review is not reopened, and the indication is derived from timestamps", async () => {
       const id = await submitted();
       await exportApplicant(client, id, office.userId);
+      // nothing outstanding, so the completed applicant is in Erledigt (an outstanding requirement would list it under
+      // Nachreichung offen instead)
+      await pool.query(
+        `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id)
+         select r.id, r.applicant_id from public.applicant_document_requirements r where r.applicant_id = $1 on conflict do nothing`,
+        [id],
+      );
 
       // an edit BEFORE the completion does not show the indication
       await saveSection(client, lohn, id, "personal", { last_name: "VorErledigt" }, pool);

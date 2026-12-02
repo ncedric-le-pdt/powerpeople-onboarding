@@ -113,7 +113,7 @@ describe("getApplicantBackLink", () => {
   test("Aktualisierung → /office/updates (keeping its page)", () => {
     expect(getApplicantBackLink({ source: "updates", page: 1 })).toEqual({
       href: "/office/updates",
-      label: "Zurück zur Aktualisierung",
+      label: "Zurück zu Nachreichung offen",
     });
     expect(getApplicantBackLink({ source: "updates", page: 2 }).href).toBe("/office/updates?page=2");
   });

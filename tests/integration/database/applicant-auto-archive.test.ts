@@ -6,6 +6,7 @@ import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpe
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 import { createSyntheticApplicant, saveValidPersonalData } from "../../helpers/applicant-fixtures";
+import { markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 
@@ -21,10 +22,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
   const officeEmail = generateSyntheticOfficeEmail();
   let officeUserId: string;
   const applicantIds: string[] = [];
+  let originalEffectiveAt: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
+    originalEffectiveAt = await openLohnArchiveRuleWindow(dbPool);
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
   });
 
@@ -37,6 +40,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
   });
 
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(dbPool, originalEffectiveAt);
     await deleteTestOfficeUser(client, officeEmail);
     await dbPool.end();
   });
@@ -57,13 +61,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     // The inactivity clock starts at the last QUALIFYING activity (here: the submission). The fixtures submit at the
     // moment of their export, so the 5 days run from that instant. Exports themselves are not activity.
     await dbPool.query("update public.applicants set status = 'submitted', submitted_at = $2 where id = $1", [applicantId, EXPORT]);
-    // Unresolved document work does not block automatic archiving; the fixture has none only to keep it simple.
-    await dbPool.query(
-      `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id)
-       select r.id, r.applicant_id from public.applicant_document_requirements r where r.applicant_id = $1
-       on conflict do nothing`,
-      [applicantId],
-    );
+    // Automatic archiving only selects applicants Lohn completed ("Erledigt"). The completion is long ago, so the
+    // qualifying-activity clock (the submission above) stays the one the tests measure; requirements are waived
+    // before it, because outstanding documents now block archiving.
+    await markLohnCompleted(dbPool, applicantId);
     return applicantId;
   }
 
@@ -178,7 +179,9 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     await attempt(id, "pending", null);
     const result = await run(AT_BOUNDARY);
     expect(await isArchived(id)).toBe(false);
-    expect(result.skipped_in_flight).toBeGreaterThanOrEqual(1);
+    // the Lohn archive rule already excludes an applicant with an in-flight export at selection (it is not even evaluated)
+    expect(result.evaluated).toBe(0);
+    expect(result.archived).toBe(0);
 
     await dbPool.query("update public.applicant_zvoove_export_attempts set status = 'failed', resolved_at = now() where applicant_id = $1 and status = 'pending'", [id]);
     await run(AT_BOUNDARY);
@@ -192,7 +195,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
     await attempt(id, "verification_failed", "2098-11-19T08:00:00Z");
     const blocked = await run(AT_BOUNDARY);
     expect(await isArchived(id)).toBe(false);
-    expect(blocked.skipped_in_flight).toBe(1);
+    expect(blocked.evaluated).toBe(0); // excluded at selection by the Lohn archive rule, not counted as skipped_in_flight
     expect(blocked.archived).toBe(0);
 
     // a later success resolves the uncertainty; the clock is NOT restarted by it (exports are not activity)
@@ -236,10 +239,10 @@ describe.skipIf(!hasIsolatedTestEnvironment)("applicant auto-archive job", () =>
       exporter.release();
     }
 
-    // Once the attempt is committed it is an in-flight export and the authoritative archive step refuses.
+    // Once the attempt is committed it is an in-flight export: excluded at selection (the archive step would refuse too).
     const after = await run(AT_BOUNDARY);
     expect(after.archived).toBe(0);
-    expect(after.skipped_in_flight).toBe(1);
+    expect(after.evaluated).toBe(0);
     expect(await isArchived(id)).toBe(false);
   });
 

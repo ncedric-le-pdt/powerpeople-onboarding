@@ -71,10 +71,10 @@ export default async function LohnDashboardPage({ searchParams }: PageProps) {
       {counts.recent > 0 && (
         <Card className="p-4 text-sm text-brand-charcoal sm:p-5">
           {counts.recent === 1
-            ? "Bei 1 bereits erledigten Bewerber:in wurde seitdem ein weiteres Dokument exportiert."
-            : `Bei ${counts.recent} bereits erledigten Bewerber:innen wurde seitdem ein weiteres Dokument exportiert.`}{" "}
+            ? "Bei 1 bereits bearbeiteten Bewerber:in wurde seitdem ein Dokument hochgeladen, das Lohn noch prüfen muss."
+            : `Bei ${counts.recent} bereits bearbeiteten Bewerber:innen wurde seitdem ein Dokument hochgeladen, das Lohn noch prüfen muss.`}{" "}
           <Link href="/lohn/recent" className="font-semibold text-brand-pink underline-offset-2 hover:underline">
-            Zu „Aktualisiert“
+            Zu „Nachreichung offen“
           </Link>
         </Card>
       )}

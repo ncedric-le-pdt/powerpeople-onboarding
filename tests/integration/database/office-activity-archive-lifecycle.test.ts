@@ -6,7 +6,7 @@ import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpe
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, saveValidPersonalData, uploadDocumentOfTypeForTest } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
-import { createExportedApplicantForTest } from "../../helpers/lohn-fixtures";
+import { createExportedApplicantForTest, markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 import { deleteTestLohnUser, ensureTestLohnUser, generateSyntheticLohnEmail } from "../../helpers/lohn-fixtures";
 import { ensureTestAdminUser } from "../../helpers/admin-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
@@ -41,10 +41,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   const adminEmail = generateSyntheticOfficeEmail();
   let otherOfficeUserId: string;
   let lohnUserId: string;
+  let originalEffectiveAt: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
+    originalEffectiveAt = await openLohnArchiveRuleWindow(dbPool);
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
     adminId = (await ensureTestAdminUser(client, dbPool, { email: adminEmail, password: "Test-Password-1!" })).userId;
     otherOfficeUserId = (await ensureTestOfficeUser(client, { email: otherOfficeEmail, password: "Test-Password-1!", branch: "Hannover" })).userId;
@@ -65,6 +67,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   });
 
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(dbPool, originalEffectiveAt);
     await deleteTestOfficeUser(client, adminEmail);
     await deleteTestOfficeUser(client, officeEmail);
     await deleteTestOfficeUser(client, otherOfficeEmail);
@@ -139,6 +142,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   // day before it (otherwise the export would, correctly, not be current: data newer than the export).
   // Triggers are bypassed for this session only to backdate the fixture row.
   async function ageExport(id: string, daysAgo: number) {
+    // Automatic archiving only takes applicants Lohn completed: an old completion that never decides the clock.
+    await markLohnCompleted(dbPool, id, { waiveRequirements: false });
     // The clock starts at qualifying activity (submission, applicant upload): date it before the export too.
     await dbPool.query("update public.applicants set submitted_at = now() - make_interval(days => $2 + 1) where id = $1", [id, daysAgo]);
     await dbPool.query("update public.applicant_documents set uploaded_at = now() - make_interval(days => $2 + 1) where applicant_id = $1", [id, daysAgo]);
@@ -478,7 +483,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
     });
   });
 
-  describe("automatic archive is blocked by unresolved Office work (20261124090000)", () => {
+  describe("automatic archive is blocked by unresolved Office work (20261124090000, Lohn rule 20261206090000)", () => {
     /** An exported applicant whose export is current and whose last activity is 30 days old: due on inactivity alone. */
     async function quietExported(): Promise<string> {
       const id = await exported();
@@ -532,17 +537,15 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       expect(await isArchived(id)).toBe(true);
     });
 
-    test("an unresolved document issue does not block automatic archiving; the issue stays in Aktualisierung after archiving", async () => {
+    test("an unresolved document issue blocks automatic archiving; resolving it restarts the five-day clock from the resolution", async () => {
       const id = await quietExported();
       await addMissingDocumentIssue(id);
       expect((await entry(id))?.documents.length).toBeGreaterThan(0);
-      expect(await due(id)).toBe(true);
-      expect((await runAuto([id], new Date())).archived).toBe(1);
-      expect(await isArchived(id)).toBe(true);
-      expect((await entry(id))?.documents.length).toBeGreaterThan(0);
-      expect(await entry(id)).toMatchObject({ lifecycle_stage: "archive" });
+      expect(await due(id)).toBe(false);
+      expect((await runAuto([id], new Date(Date.now() + 400 * DAY))).archived).toBe(0);
+      expect(await isArchived(id)).toBe(false);
 
-      // Nicht erforderlich on every open document: the canonical issue logic sees no issue any more.
+      // Nicht erforderlich on every open document: no issue any more, but the clock starts at the resolution.
       await dbPool.query(
         `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id)
          select r.id, r.applicant_id from public.applicant_document_requirements r
@@ -551,9 +554,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
         [id],
       );
       expect(await entry(id)).toBeUndefined();
+      expect(await due(id, "now()")).toBe(false);
+      expect(await due(id, "now() + interval '4 days'")).toBe(false);
+      expect(await due(id, "now() + interval '5 days 1 minute'")).toBe(true);
+      expect((await runAuto([id], new Date(Date.now() + 5 * DAY + 60_000))).archived).toBe(1);
+      expect(await isArchived(id)).toBe(true);
     });
 
-    test("an information request, awaiting or answered, does not block automatic archiving either", async () => {
+    test("an information request, awaiting or answered but not resolved, blocks automatic archiving; a resolved one does not and resolving restarts the clock", async () => {
       const awaiting = await quietExported();
       const answered = await quietExported();
       const resolved = await quietExported();
@@ -561,14 +569,19 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       const answeredId = await addInformationRequest(answered, "answered");
       await addInformationRequest(resolved, "resolved");
 
-      expect(await due(awaiting)).toBe(true);
-      expect(await due(answered)).toBe(true);
+      expect(await due(awaiting)).toBe(false);
+      expect(await due(answered)).toBe(false);
       expect(await due(resolved)).toBe(true);
-      expect((await runAuto([awaiting, answered, resolved], new Date())).archived).toBe(3);
-      // the answered request is still an open issue: Office sees it in Aktualisierung while archived
+      expect((await runAuto([awaiting, answered, resolved], new Date())).archived).toBe(1);
+      expect(await isArchived(resolved)).toBe(true);
+      expect(await isArchived(awaiting)).toBe(false);
+      expect(await isArchived(answered)).toBe(false);
+      // the answered request is still an open issue until Office resolves it; then the five days start
       expect((await entry(answered))?.information_responses.length).toBe(1);
       await dbPool.query("update public.applicant_information_requests set resolved_at = now() where id = $1", [answeredId]);
       expect(await entry(answered)).toBeUndefined();
+      expect(await due(answered, "now() + interval '4 days'")).toBe(false);
+      expect(await due(answered, "now() + interval '5 days 1 minute'")).toBe(true);
     });
 
     test("the five-day inactivity rule runs from the last applicant activity, not from Office work", async () => {
@@ -612,12 +625,14 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
       ) as Record<string, number>;
       expect(preview).toMatchObject({
         exported: 4,
-        eligible: 3,
+        eligible: 1,
         excluded_recent_activity: 1,
+        excluded_not_due_lohn_rule: 2,
+        eligible_with_unresolved_document_issues: 0,
         inactivity_days: 5,
       });
       // The preview's eligible set equals what the job would archive.
-      expect((await runAuto([ok, issue, request, recent], new Date())).archived).toBe(3);
+      expect((await runAuto([ok, issue, request, recent], new Date())).archived).toBe(1);
     });
 
     test("retention handoff and deletion stay disabled and the batch limit is unchanged", async () => {

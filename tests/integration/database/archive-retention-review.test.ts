@@ -12,6 +12,7 @@ import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 // retention reviews and their system hold, "Prüfung abschließen", restore, deletion-gate fail-closed.
 // Real database predicates and transitions; nothing is mocked.
 
+import { markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
 const DAY = 24 * 3600 * 1000;
 
@@ -31,10 +32,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
   const otherEmail = generateSyntheticOfficeEmail();
   let officeUserId: string;
   let otherOfficeUserId: string;
+  let originalEffectiveAt: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
+    originalEffectiveAt = await openLohnArchiveRuleWindow(dbPool);
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
     otherOfficeUserId = (await ensureTestOfficeUser(client, { email: otherEmail, password: "Test-Password-1!", branch: "Hannover" })).userId;
   });
@@ -45,6 +48,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
   });
 
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(dbPool, originalEffectiveAt);
     await deleteTestOfficeUser(client, officeEmail);
     await deleteTestOfficeUser(client, otherEmail);
     await dbPool.end();
@@ -535,7 +539,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
 
   // -------------------------------------------- unchanged archive rules
 
-  test("missing documents do not block automatic archiving: the 5-day inactivity rule applies, and the inactivity start is stored", async () => {
+  test("missing documents block automatic archiving; once resolved the 5-day rule runs from the resolution, and the archive clock starts at the archive timestamp", async () => {
     const id = await submitted();
     await dbPool.query(
       `insert into public.applicant_zvoove_export_attempts
@@ -546,7 +550,16 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1b: Archive / Retention re
     await dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'auto_archive_enabled'");
     const run = (days: number) =>
       client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 100, p_now: new Date(Date.now() + days * DAY).toISOString(), p_applicant_ids: [id] });
-    // The document is still missing, but five days of inactivity are what counts.
+    // Lohn completed it long ago, but the document is still missing: outstanding documents block (20261206090000).
+    await markLohnCompleted(dbPool, id, { waiveRequirements: false });
+    expect((expectRpcSuccess(await run(400)) as { archived: number }[])[0].archived).toBe(0);
+    expect(await isArchived(id)).toBe(false);
+    // "Nicht erforderlich" resolves it: the five days start now.
+    await dbPool.query(
+      `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id)
+       select r.id, r.applicant_id from public.applicant_document_requirements r where r.applicant_id = $1 on conflict do nothing`,
+      [id],
+    );
     expect((expectRpcSuccess(await run(4.9)) as { archived: number }[])[0].archived).toBe(0);
     expect(await isArchived(id)).toBe(false);
     expect((expectRpcSuccess(await run(5.1)) as { archived: number }[])[0].archived).toBe(1);

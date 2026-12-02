@@ -29,6 +29,14 @@ export const LOHN_BELEHRUNGEN_VIEW_LABELS: Record<BelehrungenView, string> = {
   abgegeben: "Abgegeben",
 };
 
+/**
+ * Office overview: the same three workflow cards as Lohn (Geschickt / Offen / Abgegeben). The Exportiert card and table are
+ * gone from the overview; the underlying export data, history and applicant details are untouched. A stale
+ * `?view=exportiert` link falls back to Geschickt.
+ */
+export const OFFICE_BELEHRUNGEN_VIEWS = LOHN_BELEHRUNGEN_VIEWS;
+export const parseOfficeBelehrungenView = parseLohnBelehrungenView;
+
 /** Lohn variant of parseBelehrungenAnyView: a missing or `exportiert` view falls back to Geschickt. */
 export function parseLohnBelehrungenView(raw: string | string[] | undefined): BelehrungenAnyView {
   const view = parseBelehrungenAnyView(raw);

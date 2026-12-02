@@ -128,8 +128,17 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Office authorization guard (catalo
       [...bodies]
         .filter(([, all]) => all.some((body) => new RegExp(`(insert\\s+into|update|delete\\s+from)\\s+public\\.${table}\\b`, "i").test(body)))
         .map(([name]) => name);
-    expect(writers("applicant_document_requirement_completions")).toEqual(["office_complete_document_requirement"]);
-    expect(writers("applicant_document_requirement_waivers")).toEqual(["office_set_document_not_required"]);
+    // Office side: only the Administrator-only functions. Lohn side (20261206090000): one function, which authorizes
+    // through the Lohn user's own branch and never through an Office helper (checked below).
+    expect(writers("applicant_document_requirement_completions").sort()).toEqual(["lohn_resolve_outstanding_requirement", "office_complete_document_requirement"]);
+    expect(writers("applicant_document_requirement_waivers").sort()).toEqual(["lohn_resolve_outstanding_requirement", "office_set_document_not_required"]);
+  });
+
+  test("the Lohn resolution function authorizes through lohn_users only and records the actor as 'lohn'", () => {
+    const body = bodies.get("lohn_resolve_outstanding_requirement")![0];
+    expect(body).toContain("internal_lohn_user_branch(p_lohn_user_id)");
+    expect(body).not.toMatch(/office_users|internal_office_actor|p_office_branch/);
+    expect(body).toMatch(/'lohn'/);
   });
 
   test.each([

@@ -27,6 +27,8 @@ export type ArchiveListViewProps = {
   readOnly?: boolean;
   /** retention_handoff_enabled; the Löschprüfung table shows the handoff status only while it is on. */
   handoffEnabled?: boolean;
+  /** Lohn: Aufbewahrung is not a stage of the normal lifecycle; rows already there are reachable through a notice. */
+  hideRetentionBox?: boolean;
   params: ArchiveListParams;
   result: { items: ArchivedApplicantItem[]; totalCount: number };
   overview: ArchiveOverview;
@@ -45,6 +47,7 @@ export function ArchiveListView({
   detailLink,
   readOnly = false,
   handoffEnabled = false,
+  hideRetentionBox = false,
   params,
   result,
   overview,
@@ -63,7 +66,27 @@ export function ArchiveListView({
         <p className="mt-1 text-sm text-brand-muted">{intro}</p>
       </div>
 
-      <ArchiveCountBoxes overview={overview} params={params} basePath={basePath} />
+      <ArchiveCountBoxes overview={overview} params={params} basePath={basePath} hideRetention={hideRetentionBox} />
+
+      {hideRetentionBox && overview.retentionTotal > 0 && !retention ? (
+        <p role="note" data-testid="legacy-retention-notice" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          {overview.retentionTotal === 1
+            ? "1 Person befindet sich noch im früheren Status Aufbewahrung (Altbestand, offene Prüfung). "
+            : `${overview.retentionTotal} Personen befinden sich noch im früheren Status Aufbewahrung (Altbestand, offene Prüfung). `}
+          <Link href={buildArchiveHref(params, { view: "retention", page: 1 }, basePath)} className="font-semibold underline underline-offset-2">
+            Altbestand ansehen
+          </Link>
+        </p>
+      ) : null}
+
+      {hideRetentionBox && retention ? (
+        <p role="note" data-testid="legacy-retention-banner" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          Altbestand: Diese Personen waren bereits in der Aufbewahrung. Neue Archivierungen gehen nach 30 Tagen direkt in die Löschprüfung.{" "}
+          <Link href={buildArchiveHref(params, { view: "archive", page: 1 }, basePath)} className="font-semibold underline underline-offset-2">
+            Zurück zum Archiv
+          </Link>
+        </p>
+      ) : null}
 
       {deletionReview ? (
         <p role="note" className="rounded-xl border border-brand-border bg-white px-4 py-3 text-sm text-brand-muted">

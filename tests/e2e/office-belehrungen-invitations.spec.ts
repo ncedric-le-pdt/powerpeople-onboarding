@@ -132,37 +132,29 @@ test.describe("Office Belehrungen invitations (preview mode)", () => {
     expect(rows.rows[0]).toEqual({ cycles: 0, tokens: 0 });
   });
 
-  test("bulk review from the list: selected count, eligible recipient, missing e-mail identified, no double submission", async ({ page, dbPool }) => {
-    const { rows } = await dbPool.query(
-      `select p.first_name, p.last_name from public.applicant_profiles p where p.applicant_id = $1`,
-      [applicantId],
-    );
-    const name = `${rows[0].first_name} ${rows[0].last_name}`;
+  test("overview without Exportiert: no table, no row selection, no bulk send; the individual invitation stays available and needs an Office login", async ({ page, browser }) => {
     await loginOffice(page);
     await page.goto("/office/belehrungen");
+    for (const label of ["Geschickt", "Offen", "Abgegeben"]) {
+      await expect(page.getByRole("link", { name: new RegExp(`^\\d+\\s*${label}$`) })).toBeVisible();
+    }
+    await expect(page.getByRole("link", { name: /^\d+\s*Exportiert$/ })).toHaveCount(0);
+    // the exported, not yet invited employee is not listed and nothing offers bulk selection
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Belehrung senden" })).toHaveCount(0);
+    await expect(page.getByText(`e2e-inv-${applicantId.slice(0, 8)}`)).toHaveCount(0);
 
-    const send = page.getByRole("button", { name: "Belehrung senden" });
-    await expect(send).toBeDisabled();
-    await page.getByRole("checkbox", { name: `${name} auswählen` }).check();
-    await expect(page.getByTestId("selection-summary")).toContainText("1 ausgewählt");
-    await send.click();
+    // the individual manual invitation is still there on the employee's own page
+    await page.goto(`/office/belehrungen/${applicantId}`);
+    await expect(page.getByRole("button", { name: "Belehrung senden" })).toBeEnabled();
 
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.getByTestId("invitation-review")).toContainText("1 Mitarbeiter ausgewählt");
-    await expect(dialog.getByTestId("eligible-count")).toHaveText("1");
-    await expect(dialog.getByTestId("skipped-count")).toHaveText("0");
-    await dialog.getByRole("button", { name: "Abbrechen" }).click();
-    await expect(dialog).toBeHidden();
-
-    // A missing e-mail address is identified and cannot be sent to.
-    await dbPool.query(`update public.applicants set email = '   ' where id = $1`, [applicantId]);
-    await page.reload();
-    await page.getByRole("checkbox", { name: `${name} auswählen` }).check();
-    await send.click();
-    await expect(dialog.getByTestId("eligible-count")).toHaveText("0");
-    await expect(dialog.getByTestId("skipped-count")).toHaveText("1");
-    await expect(dialog.getByText("Keine E-Mail-Adresse")).toBeVisible();
-    await expect(dialog.getByRole("button", { name: /kein Versand/ })).toBeDisabled();
+    // and without a session the employee page and the overview are not reachable
+    const anonymous = await browser.newPage();
+    await anonymous.goto(`/office/belehrungen/${applicantId}`);
+    await expect(anonymous).toHaveURL(/\/office\/login$/);
+    await anonymous.goto("/office/belehrungen");
+    await expect(anonymous).toHaveURL(/\/office\/login$/);
+    await anonymous.close();
   });
 
   test("email correction: invitation e-mail shown apart from the original, who/when recorded, applicant e-mail untouched", async ({ page, dbPool }) => {

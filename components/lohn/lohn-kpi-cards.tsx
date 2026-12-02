@@ -5,11 +5,11 @@ type LohnKpiCardsProps = {
   counts: LohnReviewCounts;
 };
 
-/** Exportiert / Aktualisiert / Erledigt — each card opens its full list. */
+/** Exportiert / Nachreichung offen / Erledigt — each card opens its full list. */
 export function LohnKpiCards({ counts }: LohnKpiCardsProps) {
   const cards = [
     { key: "exported", label: "Exportiert", count: counts.exported, href: "/lohn/exported" },
-    { key: "recent", label: "Aktualisiert", count: counts.recent, href: "/lohn/recent" },
+    { key: "recent", label: "Nachreichung offen", count: counts.nachreichung, href: "/lohn/recent" },
     { key: "completed", label: "Erledigt", count: counts.completed, href: "/lohn/completed" },
   ];
 

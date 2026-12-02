@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpers/database";
 import { expectRpcSuccess } from "../../helpers/rpc";
+import { markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 import { deleteTestOfficeUser, ensureTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
 
 const hasIsolatedTestEnvironment = process.env.TEST_ENVIRONMENT === "true";
@@ -34,10 +35,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
   const applicantIds: string[] = [];
   let counter = 0;
 
+  let originalRuleDate = "";
+
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
+    originalRuleDate = await openLohnArchiveRuleWindow(dbPool);
   });
 
   afterEach(async () => {
@@ -60,6 +64,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
   });
 
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(dbPool, originalRuleDate);
     await deleteTestOfficeUser(client, officeEmail);
     await dbPool.end();
   });
@@ -152,8 +157,13 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
       (expectRpcSuccess(await client.rpc("office_get_dashboard_summary", { p_office_branch: "Mannheim" })) as { exported_applicants: { applicant_id: string }[] }[])[0]
         .exported_applicants
     ).some((i) => i.applicant_id === id);
-  const due = async (id: string) =>
-    ((await dbPool.query("select 1 from public.internal_applicants_due_for_auto_archive($1, 10, array[$2]::uuid[])", [NOW, id])).rowCount ?? 0) > 0;
+  // The export state decides eligibility here; the Lohn rule additionally needs the applicant to be Erledigt (an old Lohn
+  // completion, nothing outstanding), which is added right before the check.
+  const due = async (id: string) => {
+    await markLohnCompleted(dbPool, id);
+    const result = await dbPool.query("select 1 from public.internal_applicants_due_for_auto_archive($1, 10, array[$2]::uuid[])", [NOW, id]);
+    return (result.rowCount ?? 0) > 0;
+  };
   const archive = async (id: string) =>
     (await dbPool.query("select public.internal_archive_applicant($1, 'auto_export', null) as r", [id])).rows[0].r as string;
 
@@ -200,7 +210,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
     expect(await listedOnDashboard(a)).toBe(expected.listed);
     const isDue = await due(a);
     // dashboard and archive selection move together; the archive additionally refuses unresolved exports
-    if (hasCompletion) expect(isDue).toBe(expected.listed);
+    // (the Lohn rule also leaves out an export in flight at selection time, so it is never even evaluated)
+    if (hasCompletion) expect(isDue).toBe(expected.listed && expected.archive !== "export_in_flight");
     else expect(isDue).toBe(false);
     if (expected.archive === "archived") {
       // an archive of an applicant without a completed export (failed only) is allowed by the archive function itself
@@ -230,6 +241,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("partial_success export attempts", 
     await dbPool.query("update public.applicant_lifecycle_settings set value = 'true' where key = 'auto_archive_enabled'");
     const unresolved = await seed([{ status: "success", at: T(1) }, { status: "partial_success", at: T(2) }]);
     const resolved = await seed([{ status: "partial_success", at: T(1) }, { status: "success", at: T(2) }]);
+    await markLohnCompleted(dbPool, unresolved);
+    await markLohnCompleted(dbPool, resolved);
     const run = (
       expectRpcSuccess(
         await client.rpc("internal_run_applicant_auto_archive", { p_batch_size: 10, p_now: NOW, p_applicant_ids: [unresolved, resolved] }),

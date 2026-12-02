@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DashboardNewSection } from "@/components/office/dashboard-new-section";
 import { DashboardExportReadySection } from "@/components/office/dashboard-export-ready-section";
-import { DashboardExportedSection } from "@/components/office/dashboard-exported-section";
 import type { OfficeApplicantListItem } from "@/lib/office/applicants-list-service";
 
 const { actionMock, refreshMock } = vi.hoisted(() => ({ actionMock: vi.fn(), refreshMock: vi.fn() }));
@@ -91,8 +90,8 @@ describe("dashboard rows: Nicht angetreten / Manuell erledigt", () => {
     actionMock.mockReturnValue(new Promise((r) => (resolve = r)));
     const user = userEvent.setup();
     render(
-      <DashboardExportedSection
-        items={[{ applicantId: A, firstName: "Anna", lastName: "Muster", exportedAt: "2026-08-01T10:00:00Z" }]}
+      <DashboardNewSection
+        items={[NEW_ITEMS[0]]}
         actions={{ [A]: { canMarkNichtAngetreten: true, canMarkManuellErledigt: false } }}
       />,
     );

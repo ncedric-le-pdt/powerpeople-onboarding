@@ -167,10 +167,11 @@ test.describe("Office dashboard overview", () => {
     await expect(exportSection.getByText(`${marker}ExportReady Test`)).toBeVisible();
     await expect(exportSection.getByText(`${marker}Exported Test`)).toHaveCount(0);
 
-    // Zuletzt exportiert shows the exported applicant, and only that one.
-    const exportedSection = sectionByHeading("Zuletzt exportiert");
-    await expect(exportedSection.getByText(`${marker}Exported Test`)).toBeVisible();
-    await expect(exportedSection.getByText(`${marker}ExportReady Test`)).toHaveCount(0);
+    // A completed stage no longer keeps the applicant in an active Office queue: the "Zuletzt exportiert" list is
+    // gone and the fully exported applicant appears in no dashboard section (it stays in the applicant list and the
+    // export history).
+    await expect(page.getByRole("heading", { name: "Zuletzt exportiert", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("main").getByText(`${marker}Exported Test`)).toHaveCount(0);
 
     // Clicking an item in Neu eingereicht opens the correct applicant
     // detail page, and its back link returns to the dashboard.

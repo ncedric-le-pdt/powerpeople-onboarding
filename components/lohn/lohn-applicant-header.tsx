@@ -6,19 +6,22 @@ import type { LohnApplicantReview, LohnReviewState } from "@/lib/lohn/review-ser
 
 const STATE_LABELS: Record<LohnReviewState, string> = {
   exported: "Exportiert",
-  recent: "Aktualisiert",
+  recent: "Nachreichung offen",
+  pending: "Nachreichung offen",
   completed: "Erledigt",
 };
 
 const STATE_BACK: Record<LohnReviewState, { href: string; label: string }> = {
   exported: { href: "/lohn/exported", label: "Zurück zu Exportiert" },
-  recent: { href: "/lohn/recent", label: "Zurück zu Aktualisiert" },
+  recent: { href: "/lohn/recent", label: "Zurück zu Nachreichung offen" },
+  pending: { href: "/lohn/recent", label: "Zurück zu Nachreichung offen" },
   completed: { href: "/lohn/completed", label: "Zurück zu Erledigt" },
 };
 
 const STATE_STYLES: Record<LohnReviewState, string> = {
   exported: "bg-brand-pink/10 text-brand-pink",
   recent: "bg-amber-100 text-amber-800",
+  pending: "bg-amber-100 text-amber-800",
   completed: "bg-emerald-100 text-emerald-800",
 };
 

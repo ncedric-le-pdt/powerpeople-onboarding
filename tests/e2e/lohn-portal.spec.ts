@@ -116,7 +116,7 @@ test.describe("Lohn portal", () => {
     await loginLohn(page);
     await expect(page).toHaveURL(/\/lohn$/, { timeout: 15_000 });
     await expect(page.getByRole("heading", { name: "Lohn Dashboard" })).toBeVisible();
-    for (const label of ["Exportiert", "Aktualisiert", "Erledigt"]) {
+    for (const label of ["Exportiert", "Nachreichung offen", "Erledigt"]) {
       await expect(page.getByRole("link", { name: new RegExp(label) }).first()).toBeVisible();
     }
 
@@ -165,6 +165,18 @@ test.describe("Lohn portal", () => {
     await expect(page.getByText(/Zuletzt erledigt:.*Lena Lohn/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Als erledigt markieren" })).toHaveCount(0);
 
+    // The non-EU fixture has no uploaded work permit: it is an outstanding requirement, so the applicant is processed
+    // but not yet in Erledigt. It is listed under Nachreichung offen / Noch nicht hochgeladen ...
+    await page.goto("/lohn/completed");
+    await expect(page.locator(`a[href="/lohn/applicants/${applicant.applicantId}"]`)).toHaveCount(0);
+    await page.goto("/lohn/recent");
+    const openRow = page.getByTestId("nachreichung-offen").locator(`[data-record-id="${applicant.applicantId}"]`);
+    await expect(openRow).toContainText("Arbeitserlaubnis");
+    // ... and resolving that requirement (Nicht erforderlich, with a reason) makes it eligible for Erledigt.
+    await openRow.getByRole("button", { name: /Nicht erforderlich/ }).click();
+    await page.getByLabel(/Grund/).fill("Arbeitserlaubnis liegt in der Personalakte");
+    await page.getByRole("button", { name: "Als nicht erforderlich speichern" }).click();
+    await expect(openRow).toHaveCount(0);
     await page.goto("/lohn/completed");
     await expect(page.locator(`a[href="/lohn/applicants/${applicant.applicantId}"]`)).toBeVisible();
     await page.goto("/lohn/exported");
@@ -186,7 +198,8 @@ test.describe("Lohn portal", () => {
     tracker,
   }) => {
     const officeUserId = await resolveTestOfficeUserId(serviceClient, OFFICE_EMAIL);
-    const applicant = await createExportedApplicantForTest(serviceClient, tracker, officeUserId);
+    // EU applicant: no permit requirement, so nothing is outstanding and completion leads to Erledigt
+    const applicant = await createExportedApplicantForTest(serviceClient, tracker, officeUserId, { eu: true });
     await dbPool.query(
       `delete from public.applicant_zvoove_document_exports
         where applicant_document_id in (select id from public.applicant_documents where applicant_id = $1)`,

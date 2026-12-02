@@ -51,6 +51,7 @@ export default async function LohnArchivePage({ searchParams }: LohnArchivePageP
       findSource={LOHN_ARCHIVE_SOURCE}
       detailLink={LOHN_ARCHIVE_DETAIL_LINK}
       handoffEnabled={handoffEnabled}
+      hideRetentionBox
       params={params}
       result={result}
       overview={overview}

@@ -208,3 +208,60 @@ export async function createExportedApplicantForTest(
 
   return { applicantId, firstName: (profile?.first_name as string) ?? "", documents, requirementIds };
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lohn-based automatic archive (20261206090000_lohn_nachreichung_offen_and_archive_rule.sql): only applicants Lohn has
+// completed ("Erledigt") are due. Archive tests that measure the qualifying-activity clock make their applicants
+// "completed long ago" so that clock stays the deciding one.
+// ---------------------------------------------------------------------------------------------------------------
+type QueryablePool = { query: (text: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> };
+
+/** Moves the rule's effective date far into the past; returns the previous value to restore in afterAll. */
+export async function openLohnArchiveRuleWindow(pool: QueryablePool): Promise<string> {
+  const previous = (await pool.query("select value from public.applicant_lifecycle_settings where key = 'lohn_archive_rule_effective_at'")).rows[0].value as string;
+  await setLohnArchiveRuleEffectiveAt(pool, "2000-01-01T00:00:00Z");
+  return previous;
+}
+
+export async function setLohnArchiveRuleEffectiveAt(pool: QueryablePool, value: string): Promise<void> {
+  await pool.query("update public.applicant_lifecycle_settings set value = $1 where key = 'lohn_archive_rule_effective_at'", [value]);
+}
+
+/**
+ * Makes an applicant a Lohn "Erledigt" one: workflow 'exported' and an old Lohn completion. With waiveRequirements all
+ * of its document requirements are waived BEFORE that completion (a waiver after it would restart the five-day clock).
+ */
+export async function markLohnCompleted(
+  pool: QueryablePool,
+  applicantId: string,
+  options: { waiveRequirements?: boolean; completedDaysAgo?: number; branch?: string } = {},
+): Promise<void> {
+  // Default: 1990, i.e. before every clock a test sets (some use fixed dates back to 2000), so it never decides.
+  const completedAt = options.completedDaysAgo === undefined ? new Date("1990-01-01T00:00:00Z") : new Date(Date.now() - options.completedDaysAgo * 24 * 3600 * 1000);
+  if (options.waiveRequirements !== false) {
+    await pool.query(
+      `insert into public.applicant_document_requirement_waivers (requirement_id, applicant_id, waived_at)
+       select r.id, r.applicant_id, $2::timestamptz from public.applicant_document_requirements r where r.applicant_id = $1
+       on conflict do nothing`,
+      [applicantId, new Date(completedAt.getTime() - 24 * 3600 * 1000).toISOString()],
+    );
+  }
+  await pool.query(
+    `insert into public.applicant_office_workflow (applicant_id, status) values ($1, 'exported')
+     on conflict (applicant_id) do update set status = 'exported'`,
+    [applicantId],
+  );
+  const completion = await pool.query(
+    `insert into public.lohn_review_completions (applicant_id, branch, completed_at)
+     values ($1, coalesce($3::public.branch_enum, (select branch from public.applicant_profiles where applicant_id = $1)), $2) returning id`,
+    [applicantId, completedAt.toISOString(), options.branch ?? null],
+  );
+  // Documents that were exported to Zvoove are acknowledged by that completion (otherwise they would await Lohn review).
+  await pool.query(
+    `insert into public.lohn_acknowledged_documents (applicant_document_id, applicant_id, completion_id, acknowledged_at)
+     select d.id, d.applicant_id, $2, $3::timestamptz from public.applicant_documents d
+      where d.applicant_id = $1 and exists (select 1 from public.applicant_zvoove_document_exports de where de.applicant_document_id = d.id)
+     on conflict do nothing`,
+    [applicantId, completion.rows[0].id, completedAt.toISOString()],
+  );
+}
