@@ -117,7 +117,9 @@ test.describe("Lohn archive", () => {
     await expect(page.getByText(`${marker}Hanno`)).toHaveCount(0);
     await expect(annaRow.getByRole("button", { name: /wiederherstellen/ })).toBeVisible();
     await expect(page.getByTestId("archive-box-archive-count")).toHaveText("1");
-    await expect(page.getByTestId("archive-box-retention-count")).toHaveText("1");
+    // Aufbewahrung is not a stage of the normal Lohn lifecycle: no box; rows already there stay reachable by a notice
+    await expect(page.getByTestId("archive-box-retention")).toHaveCount(0);
+    await expect(page.getByTestId("legacy-retention-notice")).toContainText("1 Person");
     await expect(page.getByTestId("archive-box-deletion_review-count")).toHaveText("1");
 
     // find-in-table on the shared component, backed by the Lohn endpoint
@@ -125,9 +127,10 @@ test.describe("Lohn archive", () => {
     await expect(page.getByTestId("find-counter")).toHaveText("1 / 1");
     await expect(annaRow).toHaveAttribute("data-find-active", "true");
 
-    // Aufbewahrung: open issue is explained
-    await page.getByTestId("archive-box-retention").click();
+    // Altbestand Aufbewahrung: open issue is explained
+    await page.getByRole("link", { name: "Altbestand ansehen" }).click();
     await expect(page).toHaveURL(/view=retention/);
+    await expect(page.getByTestId("legacy-retention-banner")).toBeVisible();
     const berta = page.getByRole("row", { name: new RegExp(`${marker}Berta Archiv`) });
     await expect(berta).toBeVisible();
     await expect(berta).toContainText("Prüfung offen");

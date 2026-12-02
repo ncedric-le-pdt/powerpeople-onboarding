@@ -112,11 +112,11 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     await page.goto("/office");
     // (The applicant may legitimately appear in "Neu eingereicht" on a fresh
     // database; what must be absent is the queue itself.)
-    await expect(page.getByRole("heading", { name: "Aktualisierung", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Nachreichung offen", exact: true })).toHaveCount(0);
     await expect(page.getByText("Fehlt", { exact: true })).toHaveCount(0);
     await page.getByRole("main").locator('a[href="/office/updates"]').click();
     await expect(page).toHaveURL(/\/office\/updates$/);
-    await expect(page.getByRole("heading", { name: "Aktualisierung", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Nachreichung offen", exact: true })).toBeVisible();
 
     // Normal applicant, nothing rejected: not in the queue.
     await page.goto("/office/updates");
@@ -143,7 +143,7 @@ test.describe("Office dashboard Aktualisierung queue", () => {
     // Aktualisierung, not to Bewerber:innen.
     await openRow().click();
     await expect(page).toHaveURL(/\/office\/applicants\/[0-9a-f-]+\?from=updates$/);
-    await page.getByRole("link", { name: "Zurück zur Aktualisierung" }).click();
+    await page.getByRole("link", { name: "Zurück zu Nachreichung offen" }).click();
     await expect(page).toHaveURL(/\/office\/updates$/);
 
     // The email failed → visible on the same row.

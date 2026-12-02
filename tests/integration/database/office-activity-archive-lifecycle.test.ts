@@ -6,7 +6,7 @@ import { createTestDatabasePool, createTestServiceRoleClient } from "../../helpe
 import { TestApplicantTracker } from "../../helpers/test-data";
 import { createSyntheticApplicant, saveValidPersonalData, uploadDocumentOfTypeForTest } from "../../helpers/applicant-fixtures";
 import { ensureTestOfficeUser, deleteTestOfficeUser, generateSyntheticOfficeEmail } from "../../helpers/office-fixtures";
-import { createExportedApplicantForTest } from "../../helpers/lohn-fixtures";
+import { createExportedApplicantForTest, markLohnCompleted, openLohnArchiveRuleWindow, setLohnArchiveRuleEffectiveAt } from "../../helpers/lohn-fixtures";
 import { deleteTestLohnUser, ensureTestLohnUser, generateSyntheticLohnEmail } from "../../helpers/lohn-fixtures";
 import { ensureTestAdminUser } from "../../helpers/admin-fixtures";
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
@@ -41,10 +41,12 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   const adminEmail = generateSyntheticOfficeEmail();
   let otherOfficeUserId: string;
   let lohnUserId: string;
+  let originalEffectiveAt: string;
 
   beforeAll(async () => {
     client = createTestServiceRoleClient();
     dbPool = createTestDatabasePool();
+    originalEffectiveAt = await openLohnArchiveRuleWindow(dbPool);
     officeUserId = (await ensureTestOfficeUser(client, { email: officeEmail, password: "Test-Password-1!", branch: "Mannheim" })).userId;
     adminId = (await ensureTestAdminUser(client, dbPool, { email: adminEmail, password: "Test-Password-1!" })).userId;
     otherOfficeUserId = (await ensureTestOfficeUser(client, { email: otherOfficeEmail, password: "Test-Password-1!", branch: "Hannover" })).userId;
@@ -65,6 +67,7 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   });
 
   afterAll(async () => {
+    await setLohnArchiveRuleEffectiveAt(dbPool, originalEffectiveAt);
     await deleteTestOfficeUser(client, adminEmail);
     await deleteTestOfficeUser(client, officeEmail);
     await deleteTestOfficeUser(client, otherOfficeEmail);
@@ -139,6 +142,8 @@ describe.skipIf(!hasIsolatedTestEnvironment)("Package 1: Office activity, archiv
   // day before it (otherwise the export would, correctly, not be current: data newer than the export).
   // Triggers are bypassed for this session only to backdate the fixture row.
   async function ageExport(id: string, daysAgo: number) {
+    // Automatic archiving only takes applicants Lohn completed: an old completion that never decides the clock.
+    await markLohnCompleted(dbPool, id, { waiveRequirements: false });
     // The clock starts at qualifying activity (submission, applicant upload): date it before the export too.
     await dbPool.query("update public.applicants set submitted_at = now() - make_interval(days => $2 + 1) where id = $1", [id, daysAgo]);
     await dbPool.query("update public.applicant_documents set uploaded_at = now() - make_interval(days => $2 + 1) where applicant_id = $1", [id, daysAgo]);
