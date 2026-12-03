@@ -1,6 +1,6 @@
 -- Manual resolution & operational-outcome lifecycle: READ-ONLY production verification.
 -- Aggregate counts only; no names, ids, e-mail addresses or free text are selected. Run AFTER the Lohn workflow restructure (PR #196, migration 20261206090000) and BEFORE
--- this work's migrations (20261205120000, 20261206100000): it uses only objects that exist then (the Lohn work states of #196, lifecycle v2).
+-- this work's migrations (20261206095000, 20261206100000): it uses only objects that exist then (the Lohn work states of #196, lifecycle v2).
 --
 --   psql -v ON_ERROR_STOP=1 -X -q -f phase-a-prod-verification.sql        (inside the supabase-db container)
 --

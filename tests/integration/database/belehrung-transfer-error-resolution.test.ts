@@ -11,7 +11,7 @@ import { deleteTestLohnUser, ensureTestLohnUser, generateSyntheticLohnEmail } fr
 import { expectRpcError, expectRpcSuccess } from "../../helpers/rpc";
 import type { Branch } from "@/lib/data/branches";
 
-// Manual resolution of Belehrungen transfer errors (20261205120000): authorization, branch scope, mandatory
+// Manual resolution of Belehrungen transfer errors (20261206095000): authorization, branch scope, mandatory
 // reason, list and counter, audit, no false export, no retry, stale recovery, concurrency with the worker.
 // Own branch (Hannover) and office id so the exact count assertions are not disturbed by other files.
 

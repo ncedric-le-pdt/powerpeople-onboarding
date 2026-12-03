@@ -1,6 +1,6 @@
 # "Nicht angetreten" / "Manuell erledigt": lifecycle, visibility, search
 
-Migration `20261206100000_operational_outcome_lifecycle.sql` (applies after PR #196's `20261206090000` and this work's `20261205120000`). No data is changed by applying it.
+Migration `20261206100000_operational_outcome_lifecycle.sql` (applies after PR #196's `20261206090000` and this work's `20261206095000`). No data is changed by applying it.
 
 **Depends on PR #196** (Lohn workflow restructure): it uses `internal_lohn_work_states` and `internal_lohn_completed_since`. Deploy #196 first.
 
@@ -62,15 +62,44 @@ No new API-facing function. The five new functions are internal (no role may exe
 Invitation and reminder suppression read the same tables as before.
 
 ## Rollout (production, existing active jobs: nothing has to be stopped)
-Order: PR #196 (its migration) -> read-only preview (below) -> `20261205120000` -> `20261206100000`.
-1. Run `phase-a-prod-verification.sql` (read-only, aggregates only). Sections 2 to 4: affected applicants by storage mechanism, not archived, by owner (Office/Lohn), eligible now,
-   excluded (no branch, Lohn not completed, partial export, legacy `status = archived`), later stage (0 by construction). Section 6: legacy `status = archived` rows without an archive row (not repaired here).
-   Section 7: applicants without a branch (pre-submission marks among them are reported, not archived, not changed).
-2. The migration guard refuses to apply while `auto_archive_enabled = 'true'` and applicants would be archived by the next run, unless acknowledged:
-   `set lifecycle.ack_outcome_archive = 'yes'` in the migration session. Acknowledgment text to record with the deploy:
-   *"I reviewed preview sections 3 and 4 dated <date>: N applicants (A office-owned, B Lohn-owned; outcomes: X Nicht angetreten, Y Manuell erledigt, Z pre-submission) will be archived by the next auto-archive run into Archiv; none moves to a later stage; nothing is deleted."*
-3. No timer, no setting (`auto_archive_enabled`, `export_archive_days`, `office_inactivity_archive_days`, `retention_handoff_*`, `retention_deletion_enabled`) changes.
+PR #196 is deployed (migration `20261206090000`). Order: read-only preview and ownership preflight (below) -> `20261206095000` -> `20261206100000`.
+Both migrations are ordered after #196's; `20261206095000` (transfer-error resolution) is independent of it.
+
+### 1. Read-only checks (no data change; run now)
+Both files are in the repository; run them from a checkout containing the PR head (`<commit>`), on the production host. `PGOPTIONS` forces a read-only session in addition to the files' own setting.
+```bash
+# integrity of what is executed
+git show <commit>:docs/manual-resolution/phase-a-prod-verification.sql | shasum -a 256
+git show <commit>:docs/manual-resolution/ownership-acl-preflight.sql | shasum -a 256
+
+# impact preview: aggregates only (applicants by outcome, not archived, by owner Office/Lohn, eligible now, later stage, no branch, legacy archived without row, ledgers)
+git show <commit>:docs/manual-resolution/phase-a-prod-verification.sql | docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 -P pager=off
+
+# ownership and ACL preflight: every touched object, its owner and ACL; any BLOCKER row means "do not run as postgres, use the wrapper"
+git show <commit>:docs/manual-resolution/ownership-acl-preflight.sql | docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 -P pager=off
+```
+Preview sections: 2 storage mechanisms; 3 not archived, by owner, with the reason each excluded applicant is excluded (no branch, Lohn not completed, partial export, legacy `status = archived`, holding period); 4 eligible now and the resulting stage (`immediate_later_stage` is 0 by design); 5 overlap with the export rule; 6 legacy `status = archived` without an archive row (not repaired here); 7 applicants without a branch (reported, not archived, not changed); 8 already archived concluded applicants; 9 to 11 Belehrungen ledgers and counter.
+
+### 2. Production ownership (important)
+`postgres` is not a superuser in production and some public objects are owned by `supabase_admin` (the information-request functions and table; 11 objects at the PR #196 deployment). These migrations replace 8 functions, alter 3 tables and create 9 functions and 1 table; **none is supabase_admin-owned at the time of writing**, which the preflight proves per database (sections A, B, F). Do not assume it: a BLOCKER row in section A or B means the object must be changed through the ownership-preserving wrapper, never by transferring ownership.
+Application (only with approval), in ONE transaction, as the superuser with a role switch so that new objects belong to `postgres`:
+```sql
+begin;
+set local role postgres;
+-- set local lifecycle.ack_outcome_archive = 'yes';   -- only after the preview was reviewed and approved (see 3.)
+\i supabase/migrations/20261206095000_belehrung_transfer_error_resolution.sql
+\i supabase/migrations/20261206100000_operational_outcome_lifecycle.sql
+reset role;
+-- pre-commit assertions: owners (postgres) and ACLs of the 9 new and 8 replaced functions, no browser/PUBLIC execute, supabase_admin-owned objects unchanged
+commit;
+```
+Dry run: the same with `rollback` instead of `commit`. This was done on the isolated database with `applicant_information_requests` and the two information-request functions owned by `supabase_admin` (prod-like): all new objects `postgres`-owned, replaced functions still `postgres`-owned, foreign-owned objects untouched, no browser/PUBLIC execute.
+
+### 3. Acknowledgment (guard)
+The second migration refuses to apply while `auto_archive_enabled = 'true'` and applicants would be archived by the next run, unless `lifecycle.ack_outcome_archive = 'yes'` is set for the migration session. Record with the deploy:
+*"I reviewed preview sections 3 and 4 dated <date>: N applicants (A office-owned, B Lohn-owned; outcomes: X Nicht angetreten, Y Manuell erledigt, Z pre-submission) will be archived by the next auto-archive run into Archiv; none moves to a later stage; nothing is deleted."*
+No timer, no setting (`auto_archive_enabled`, `export_archive_days`, `office_inactivity_archive_days`, `retention_handoff_*`, `retention_deletion_enabled`, `lohn_archive_rule_effective_at`) changes.
 
 ## Rollback
-Functions can be restored from `20261125090000` (`internal_archive_applicant`, `internal_run_applicant_auto_archive`, `internal_archive_scope`, `office_list_archived_applicants`) and `20261120110000`
-(`office_list_applicants`); `applicant_archives_source_check` restored to `('auto_export','manual')` after `auto_outcome` rows are re-sourced or removed by hand. Archived rows are never deleted by the job.
+`docs/manual-resolution/rollback.sql` (manual, one transaction, run BEFORE any rollback of PR #196): restores the previous function bodies, owners and ACLs, drops what these migrations created, restores the previous constraints. It refuses, changing nothing, when `auto_outcome` archive rows,
+`manually_resolved` ledger rows or audit rows exist. Verified by `tests/integration/database/operational-outcome-rollback.test.ts` (migrate, roll back, re-apply: identical function bodies/owners/ACLs/constraints) and by the prod-like ownership dry run above. Archived rows are never deleted by the job.

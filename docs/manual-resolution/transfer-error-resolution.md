@@ -1,6 +1,6 @@
 # Übertragungsfehler: "Erledigt" (manual resolution)
 
-Migration `20261205120000_belehrung_transfer_error_resolution.sql`. Additive; no data is changed by applying it.
+Migration `20261206095000_belehrung_transfer_error_resolution.sql`. Additive; no data is changed by applying it.
 
 ## What it does
 An Administrator can close one transfer error in Office > Belehrungen > Übertragungsfehler with a mandatory reason
@@ -37,5 +37,4 @@ The function locks the ledger row `FOR UPDATE`. A worker claim is an UPDATE of t
 `tests/integration/database/belehrung-transfer-error-resolution.test.ts`.
 
 ## Rollback
-Statuses `manually_resolved` rows would have to be set back by hand (the audit keeps `previous_status`); drop the two
-functions, the audit table and restore the old status check constraints. Not needed for deployment.
+`docs/manual-resolution/rollback.sql` (shared with the lifecycle migration; manual, one transaction). It refuses when `manually_resolved` rows or audit rows exist: set those rows back by hand from `belehrung_transfer_resolutions.previous_status` and export the audit first. Not needed for deployment.

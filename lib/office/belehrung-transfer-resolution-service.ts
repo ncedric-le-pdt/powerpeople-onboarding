@@ -6,7 +6,7 @@ import type { BelehrungTransferKind } from "@/lib/office/belehrungen-types";
 export type ResolveTransferErrorResult = "resolved" | "not_resolvable" | "not_found" | "forbidden" | "invalid" | "error";
 
 /**
- * Closes one transfer error by hand (migration 20261205120000). The caller has already checked the role; the
+ * Closes one transfer error by hand (migration 20261206095000). The caller has already checked the role; the
  * database checks it again (Administrator, selected branch) and answers with one code for an unknown record,
  * another branch's record and an actor outside the branch. Never returns raw error text.
  */
