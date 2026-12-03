@@ -7,6 +7,8 @@ import { after } from "next/server";
 import { retryOfficeCompletionExportRow } from "@/lib/zvoove/outbound/completion-export-rpc";
 import { runCompletionExportJob } from "@/lib/zvoove/outbound/completion-export-service";
 import { resolveBelehrungenSendMode } from "@/lib/belehrungen/config";
+import { canResolveTransferErrors } from "@/lib/office/branch-context";
+import { resolveBelehrungTransferError } from "@/lib/office/belehrung-transfer-resolution-service";
 import {
   BELEHRUNGEN_BULK_MAX,
   INVITATION_OUTCOME_GROUP,
@@ -310,4 +312,53 @@ export async function retryBelehrungCompletionExportAction(applicantId: string):
     // The durable export job picks the row up.
   }
   return { success: true };
+}
+
+const ADMIN_ONLY = "Diese Aktion ist Administratoren vorbehalten.";
+const resolveInputSchema = z.object({
+  kind: z.enum(["osh", "completion"]),
+  exportId: z.uuid(),
+  reason: z.string().trim().min(1).max(500),
+});
+
+export type ResolveTransferErrorActionResult = { success: true; message: string } | { success: false; error: string };
+
+/**
+ * "Erledigt" on one Übertragungsfehler. Administrators only. Role, user and branch come ONLY from the verified
+ * session; the database re-checks the role and that the record belongs to the selected branch.
+ */
+export async function resolveBelehrungTransferErrorAction(input: {
+  kind: string;
+  exportId: string;
+  reason: string;
+}): Promise<ResolveTransferErrorActionResult> {
+  const session = await verifyOfficeSession();
+  if (!session.valid) return { success: false, error: NOT_AUTHORIZED };
+  if (!canResolveTransferErrors(session.role)) return { success: false, error: ADMIN_ONLY };
+  const parsed = resolveInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: "Bitte geben Sie einen Grund für die Erledigung an (höchstens 500 Zeichen)." };
+  }
+  const result = await resolveBelehrungTransferError({
+    ...parsed.data,
+    userId: session.userId,
+    branch: session.branch,
+  });
+  switch (result) {
+    case "resolved":
+      return { success: true, message: "Der Übertragungsfehler wurde als erledigt markiert." };
+    case "not_resolvable":
+      return {
+        success: false,
+        error: "Dieser Übertragungsfehler kann nicht mehr als erledigt markiert werden (bereits erledigt, übertragen oder in Arbeit).",
+      };
+    case "not_found":
+      return { success: false, error: "Dieser Eintrag wurde nicht gefunden." };
+    case "forbidden":
+      return { success: false, error: ADMIN_ONLY };
+    case "invalid":
+      return { success: false, error: "Bitte geben Sie einen Grund für die Erledigung an (höchstens 500 Zeichen)." };
+    default:
+      return { success: false, error: GENERIC_ERROR };
+  }
 }

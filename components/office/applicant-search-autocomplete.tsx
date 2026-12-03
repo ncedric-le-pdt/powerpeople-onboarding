@@ -202,7 +202,17 @@ export function ApplicantSearchAutocomplete({ current }: ApplicantSearchAutocomp
                     <span className="block truncate text-xs text-brand-muted">{item.email}</span>
                   </span>
                   <span className="shrink-0">
-                    <WorkflowStatusBadge status={item.workflowStatus} />
+                    {item.operationalOutcome && item.operationalOutcome !== "active" ? (
+                      <span className="rounded-full bg-brand-bg-secondary px-2 py-0.5 text-xs font-medium text-brand-muted" data-testid="suggestion-outcome">
+                        {item.operationalOutcome === "nicht_angetreten" ? "Nicht angetreten" : "Manuell erledigt"}
+                      </span>
+                    ) : item.notAttended ? (
+                      <span className="rounded-full bg-brand-bg-secondary px-2 py-0.5 text-xs font-medium text-brand-muted" data-testid="suggestion-outcome">
+                        Nicht angetreten
+                      </span>
+                    ) : (
+                      <WorkflowStatusBadge status={item.workflowStatus} />
+                    )}
                   </span>
                 </li>
               );

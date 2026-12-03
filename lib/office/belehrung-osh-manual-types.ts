@@ -12,6 +12,7 @@ export type ManualOshState =
   | "identity_unavailable"
   | "exported"
   | "in_flight"
+  | "manually_resolved"
   | "not_found";
 
 export type OshBlockReasonCode =
@@ -52,6 +53,7 @@ export const MANUAL_OSH_STATE_LABELS: Record<ManualOshState, string> = {
   identity_unavailable: "zvoove derzeit nicht erreichbar oder keine Verknüpfung",
   exported: "Bereits übertragen",
   in_flight: "Wird gerade übertragen",
+  manually_resolved: "Manuell erledigt: wird nicht übertragen",
   not_found: "Nicht gefunden",
 };
 

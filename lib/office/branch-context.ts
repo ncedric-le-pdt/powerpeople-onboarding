@@ -59,6 +59,11 @@ export function resolveOfficeBranchContext(input: {
   return selected === null ? { status: "branch_required" } : { status: "ok", branch: selected };
 }
 
+/** "Erledigt" on a Belehrungen transfer error (Übertragungsfehler). Administrators only; the database enforces it too. */
+export function canResolveTransferErrors(role: string): boolean {
+  return role === "admin";
+}
+
 /** "Erledigt" and "Nicht erforderlich" on a document requirement. The database enforces the same rule. */
 export function canResolveDocumentRequirements(role: string): boolean {
   return role === "admin";

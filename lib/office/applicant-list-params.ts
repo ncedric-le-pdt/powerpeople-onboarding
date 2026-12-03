@@ -49,9 +49,23 @@ export type ApplicantListParams = {
   page: number;
   sortBy: OfficeApplicantSortBy;
   sortDir: OfficeApplicantSortDir;
-  /** "history" lists applicants with an operational outcome (Nicht angetreten / Manuell erledigt); default "active". */
-  view?: "active" | "history";
+  /**
+   * Which applicants the list shows. Default "active" hides concluded applicants. "history" lists every applicant with
+   * an operational outcome; "nicht_angetreten" / "manuell_erledigt" are the explicit status filters (the Bewerberstatus
+   * select writes them as `?status=`). Archived applicants are never listed, whatever the view.
+   */
+  view?: ApplicantListView;
 };
+
+export type ApplicantListView = "active" | "history" | "nicht_angetreten" | "manuell_erledigt";
+
+/** The two outcome values the Bewerberstatus filter offers next to the onboarding statuses. */
+export const OUTCOME_FILTER_VALUES = ["nicht_angetreten", "manuell_erledigt"] as const;
+export type OutcomeFilterValue = (typeof OUTCOME_FILTER_VALUES)[number];
+
+export function isOutcomeView(view: ApplicantListView | undefined): view is OutcomeFilterValue {
+  return view === "nicht_angetreten" || view === "manuell_erledigt";
+}
 
 export type RawApplicantListSearchParams = Record<string, string | string[] | undefined>;
 
@@ -100,6 +114,7 @@ export function parseApplicantListParams(raw: RawApplicantListSearchParams): App
 
   const rawStatus = firstValue(raw.status);
   const status = isOneOf(rawStatus, VALID_STATUSES) ? rawStatus : null;
+  const outcomeView = isOneOf(rawStatus, OUTCOME_FILTER_VALUES) ? rawStatus : null;
 
   const rawCurrentStatus = firstValue(raw.currentStatus);
   const currentStatus = isOneOf(rawCurrentStatus, VALID_CURRENT_STATUSES) ? rawCurrentStatus : null;
@@ -117,8 +132,9 @@ export function parseApplicantListParams(raw: RawApplicantListSearchParams): App
   const sortDir = isOneOf(rawSortDir, VALID_SORT_DIR) ? rawSortDir : DEFAULT_SORT_DIR;
 
   const history = firstValue(raw.ansicht) === "verlauf";
+  const view: ApplicantListView | null = outcomeView ?? (history ? "history" : null);
 
-  return { search, status, currentStatus, workflowStatus, page, sortBy, sortDir, ...(history ? { view: "history" as const } : {}) };
+  return { search, status, currentStatus, workflowStatus, page, sortBy, sortDir, ...(view ? { view } : {}) };
 }
 
 /**
@@ -139,7 +155,8 @@ export function buildApplicantListHref(
   const params = new URLSearchParams();
 
   if (next.search) params.set("search", next.search);
-  if (next.status) params.set("status", next.status);
+  if (isOutcomeView(next.view)) params.set("status", next.view);
+  else if (next.status) params.set("status", next.status);
   if (next.currentStatus) params.set("currentStatus", next.currentStatus);
   if (next.workflowStatus && next.workflowStatus.length > 0) {
     params.set("workflowStatus", next.workflowStatus.join(","));

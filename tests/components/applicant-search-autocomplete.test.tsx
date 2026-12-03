@@ -230,4 +230,22 @@ describe("ApplicantSearchAutocomplete", () => {
     expect(screen.queryByRole("option", { name: /Anna Muster/ })).not.toBeInTheDocument();
     expect(mockedSearch).toHaveBeenCalledTimes(1);
   });
+
+  test("a concluded applicant is suggested with its outcome instead of a workflow badge, and routes to the detail page", async () => {
+    mockedSearch.mockResolvedValue({
+      success: true,
+      items: [
+        makeItem({ applicantId: "22222222-2222-2222-2222-222222222222", lastName: "Fern", operationalOutcome: "manuell_erledigt" }),
+        makeItem({ applicantId: "33333333-3333-3333-3333-333333333333", lastName: "Leer", notAttended: true }),
+      ],
+    });
+    const user = userEvent.setup();
+    render(<ApplicantSearchAutocomplete current={BASE_PARAMS} />);
+    await user.type(screen.getByLabelText("Suche"), "fern");
+    await waitPastDebounce();
+    const badges = await screen.findAllByTestId("suggestion-outcome");
+    expect(badges.map((b) => b.textContent)).toEqual(["Manuell erledigt", "Nicht angetreten"]);
+    await user.click(screen.getByText(/Fern/));
+    expect(pushMock).toHaveBeenCalledWith("/office/applicants/22222222-2222-2222-2222-222222222222");
+  });
 });

@@ -97,7 +97,7 @@ describe("mapWaitingList", () => {
 
 describe("mapOshProblemList", () => {
   const item = {
-    export_id: "e1", applicant_id: "a1", first_name: "E", last_name: "M", personalnummer: "1", training: "folgebelehrung",
+    kind: "osh", export_id: "e1", applicant_id: "a1", first_name: "E", last_name: "M", personalnummer: "1", training: "folgebelehrung",
     status: "failed", reason: "identity_changed", error_code: "post_http_404", attempts: 2, identity_mismatch: true,
     completed_at: null, valid_from: "2026-11-19", valid_to: "2027-11-19",
   };
@@ -136,5 +136,27 @@ describe("mapClassicList", () => {
     const base = { applicant_id: "a", personalnummer: "1", exported_at: "2026-11-01T00:00:00Z" };
     const result = mapClassicList([{ items: [base, { ...base, applicant_id: "b", is_historical: false }], total_count: 2 }], 1);
     expect(result.items.map((i) => i.isHistorical)).toEqual([true, false]);
+  });
+});
+
+describe("mapOshProblemList: completion-document rows", () => {
+  const completion = {
+    kind: "completion", export_id: "c1", applicant_id: "a1", first_name: "E", last_name: "M", personalnummer: "1",
+    training: null, status: "blocked_identity", reason: "blocked", error_code: null, attempts: 1, identity_mismatch: false,
+    block_reason: "identity_mismatch", completed_at: "2026-11-19T10:00:00Z", valid_from: null, valid_to: null,
+  };
+
+  test("maps a completion row: no training, no validity period, ledger status kept", () => {
+    expect(mapOshProblemList([{ items: [completion], total_count: 1 }], 1).items[0]).toMatchObject({
+      kind: "completion", exportId: "c1", training: null, validFrom: null, validTo: null, status: "blocked_identity", reason: "blocked",
+    });
+  });
+
+  test("rejects a missing or unknown kind, and an OSH status on a completion row's wrong ledger", () => {
+    expect(() => mapOshProblemList([{ items: [{ ...completion, kind: undefined }], total_count: 1 }], 1)).toThrow();
+    expect(() => mapOshProblemList([{ items: [{ ...completion, kind: "other" }], total_count: 1 }], 1)).toThrow();
+    expect(() => mapOshProblemList([{ items: [{ ...completion, status: "done" }], total_count: 1 }], 1)).toThrow();
+    // an OSH row cannot carry a completion-only status
+    expect(() => mapOshProblemList([{ items: [{ ...completion, kind: "osh", training: "sicherheit", status: "blocked_identity", valid_from: "2026-11-19", valid_to: "2027-11-19" }], total_count: 1 }], 1)).toThrow();
   });
 });

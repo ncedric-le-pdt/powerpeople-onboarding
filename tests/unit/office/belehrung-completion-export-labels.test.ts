@@ -35,5 +35,6 @@ describe("completion export labels", () => {
 
   test("an uncertain upload says nothing is re-sent", () => {
     expect(completionExportDetail({ status: "reconciliation_required", blockReason: null, lastErrorCode: "uncertain" })).toContain("nichts erneut gesendet");
+    expect(completionExportDetail({ status: "manually_resolved", blockReason: "identity_mismatch", lastErrorCode: null })).toContain("nicht an zvoove übertragen");
   });
 });

@@ -12,7 +12,8 @@ export type CompletionExportStatus =
   | "blocked_employee"
   | "blocked_identity"
   | "failed"
-  | "reconciliation_required";
+  | "reconciliation_required"
+  | "manually_resolved";
 
 export type CompletionBlockReason =
   | "employee_converted"

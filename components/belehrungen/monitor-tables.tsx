@@ -2,11 +2,14 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
 import { BelehrungenPagination } from "@/components/office/belehrungen-pagination";
+import { ResolveTransferErrorButton } from "@/components/belehrungen/resolve-transfer-error-button";
+import { completionExportDetail, type CompletionExportLedgerStatus } from "@/lib/office/belehrung-completion-export-labels";
 import { formatApplicantName, formatGermanDate, formatGermanDateTime } from "@/lib/office/applicant-labels";
 import {
   INVITATION_STATE_LABELS,
   ORIGIN_LABELS,
   OSH_PROBLEM_LABELS,
+  COMPLETION_PROBLEM_ACTIONS,
   OSH_STATUS_LABELS,
   TRAINING_LABELS,
   WAITING_REASON_LABELS,
@@ -27,8 +30,9 @@ import {
   type BelehrungWaitingRow,
 } from "@/lib/office/belehrungen-types";
 
-// Read-only tables for the three monitoring tabs, shared by Office and Lohn. No controls of any kind: no
-// retry, no mapping edit, no export trigger. `detailBasePath` makes the name a link (Office only).
+// Tables for the three monitoring tabs, shared by Office and Lohn. Read-only, with one exception: the
+// Übertragungsfehler table shows "Erledigt" when `canResolve` is set (Office Administrators only; Lohn never).
+// No retry, no mapping edit, no export trigger. `detailBasePath` makes the name a link (Office only).
 
 type Linkable = { detailBasePath?: string };
 
@@ -124,33 +128,58 @@ function WaitingTable({ items, detailBasePath }: { items: BelehrungWaitingRow[] 
   );
 }
 
-function OshProblemsTable({ items, detailBasePath }: { items: BelehrungOshProblemRow[] } & Linkable) {
+function OshProblemsTable({
+  items,
+  detailBasePath,
+  canResolve = false,
+}: { items: BelehrungOshProblemRow[]; canResolve?: boolean } & Linkable) {
   return (
     <table className="w-full text-left text-sm" data-testid="monitor-table-osh_fehler">
       <thead>
         <tr className={headRow}>
           <th scope="col" className={th}>Bewerber</th>
+          <th scope="col" className={th}>Typ</th>
           <th scope="col" className={th}>Belehrung</th>
           <th scope="col" className={th}>Problem</th>
           <th scope="col" className={th}>Was ist zu tun?</th>
+          {canResolve && <th scope="col" className={th}>Aktion</th>}
         </tr>
       </thead>
       <tbody className="divide-y divide-brand-border">
         {items.map((row) => {
           const label = OSH_PROBLEM_LABELS[row.reason];
-          const detail = describeOshErrorCode(row.errorCode);
-          const block = describeOshBlockReason(row.blockReason);
+          const isCompletion = row.kind === "completion";
+          const detail = isCompletion
+            ? completionExportDetail({
+                status: row.status as CompletionExportLedgerStatus,
+                blockReason: row.blockReason,
+                lastErrorCode: row.errorCode,
+              })
+            : describeOshErrorCode(row.errorCode);
+          const block = isCompletion ? null : describeOshBlockReason(row.blockReason);
+          const subject = formatApplicantName(row.firstName, row.lastName);
           return (
-            <tr key={row.exportId} data-testid="monitor-row" data-reason={row.reason}>
+            <tr key={`${row.kind}-${row.exportId}`} data-testid="monitor-row" data-reason={row.reason} data-kind={row.kind}>
               <td className={td}>
                 <NameCell {...row} detailBasePath={detailBasePath} />
                 <div className="text-xs text-brand-muted">{row.personalnummer}</div>
               </td>
+              <td className={`${td} text-brand-charcoal`} data-testid="transfer-kind">
+                {isCompletion ? "Belehrungsnachweis (PDF)" : "OSH-Termine"}
+              </td>
               <td className={`${td} text-brand-charcoal`}>
-                {TRAINING_LABELS[row.training]}
-                <span className="block text-xs text-brand-muted">
-                  Gültig {formatGermanDate(row.validFrom)} bis {formatGermanDate(row.validTo)}
-                </span>
+                {isCompletion || row.training === null ? (
+                  "Nachweis"
+                ) : (
+                  <>
+                    {TRAINING_LABELS[row.training]}
+                    {row.validFrom && row.validTo && (
+                      <span className="block text-xs text-brand-muted">
+                        Gültig {formatGermanDate(row.validFrom)} bis {formatGermanDate(row.validTo)}
+                      </span>
+                    )}
+                  </>
+                )}
               </td>
               <td className={td}>
                 <span className="font-medium text-amber-900">{label.title}</span>
@@ -160,12 +189,16 @@ function OshProblemsTable({ items, detailBasePath }: { items: BelehrungOshProble
                   </span>
                 )}
                 <span className="block text-xs text-brand-muted">
-                  {row.reason === "blocked" ? "Nicht übertragen" : OSH_STATUS_LABELS[row.status]}
+                  {row.reason === "blocked"
+                    ? "Nicht übertragen"
+                    : isCompletion
+                      ? "Übertragung fehlgeschlagen"
+                      : OSH_STATUS_LABELS[row.status as keyof typeof OSH_STATUS_LABELS]}
                   {row.attempts > 0 ? ` · ${row.attempts} Versuch${row.attempts === 1 ? "" : "e"}` : ""}
                 </span>
               </td>
               <td className={`${td} text-brand-muted`}>
-                {label.action}
+                {isCompletion ? (COMPLETION_PROBLEM_ACTIONS[row.reason] ?? label.action) : label.action}
                 {detail && <span className="mt-1 block">{detail}</span>}
                 {block && (
                   <span className="mt-1 block text-amber-900" data-testid="osh-block-reason" data-kind={block.kind}>
@@ -173,6 +206,11 @@ function OshProblemsTable({ items, detailBasePath }: { items: BelehrungOshProble
                   </span>
                 )}
               </td>
+              {canResolve && (
+                <td className={td}>
+                  <ResolveTransferErrorButton kind={row.kind} exportId={row.exportId} subject={subject} />
+                </td>
+              )}
             </tr>
           );
         })}
@@ -248,6 +286,11 @@ export function WaitingSection(props: SectionProps<BelehrungWaitingRow>) {
   );
 }
 
-export function OshProblemsSection(props: SectionProps<BelehrungOshProblemRow>) {
-  return <Section {...props} render={(r) => <OshProblemsTable items={r.items} detailBasePath={props.detailBasePath} />} />;
+export function OshProblemsSection(props: SectionProps<BelehrungOshProblemRow> & { canResolve?: boolean }) {
+  return (
+    <Section
+      {...props}
+      render={(r) => <OshProblemsTable items={r.items} detailBasePath={props.detailBasePath} canResolve={props.canResolve} />}
+    />
+  );
 }

@@ -48,8 +48,12 @@ export type OfficeApplicantListFilters = {
   currentStatus?: OfficeApplicantCurrentStatus | null;
   /** Multiple values are OR'd together server-side (office_list_applicants' p_workflow_status is a text[]). */
   workflowStatus?: OfficeWorkflowStatus[] | null;
-  /** "active" (default) hides applicants with an operational outcome; "history" shows only those. */
-  operationalView?: "active" | "history";
+  /**
+   * "active" (default) hides applicants with an operational outcome; "history" shows only those (both
+   * representations of "Nicht angetreten" and "Manuell erledigt"); "nicht_angetreten" / "manuell_erledigt" are the
+   * explicit status filters. Archived applicants are never returned.
+   */
+  operationalView?: "active" | "history" | "nicht_angetreten" | "manuell_erledigt";
   page?: number;
   pageSize?: number;
   sortBy?: OfficeApplicantSortBy;

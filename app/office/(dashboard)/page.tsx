@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { DashboardKpiCards } from "@/components/office/dashboard-kpi-cards";
 import { DashboardNewSection } from "@/components/office/dashboard-new-section";
 import { DashboardExportReadySection } from "@/components/office/dashboard-export-ready-section";
@@ -71,6 +72,16 @@ export default async function OfficeDashboardPage() {
       <DashboardKpiCards counts={summary.counts} aktualisierungCount={documentUpdates.length} />
       <DashboardNewSection items={newApplicants} actions={actions} />
       <DashboardExportReadySection items={summary.exportReadyApplicants} actions={actions} />
+      {/* Concluded applicants are not active work: no counters here, only a way to find them. */}
+      <nav aria-label="Abgeschlossene Bewerber:innen" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-brand-muted" data-testid="dashboard-closed-links">
+        <span>Abgeschlossen:</span>
+        <Link href="/office/applicants?status=nicht_angetreten" className="font-medium text-brand-pink hover:underline">
+          Nicht angetreten
+        </Link>
+        <Link href="/office/applicants?status=manuell_erledigt" className="font-medium text-brand-pink hover:underline">
+          Manuell erledigt
+        </Link>
+      </nav>
     </div>
   );
 }

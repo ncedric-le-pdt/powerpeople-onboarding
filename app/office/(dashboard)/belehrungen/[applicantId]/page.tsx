@@ -10,6 +10,8 @@ import { CompletionRetryButton } from "@/components/belehrungen/completion-retry
 import { getOfficeCompletionDocument } from "@/lib/belehrungen/completion/service";
 import { BelehrungenCompletionExportStatus } from "@/components/office/belehrungen-completion-export-status";
 import { getOfficeCompletionExport } from "@/lib/zvoove/outbound/completion-export-rpc";
+import { BelehrungenTransferResolutions } from "@/components/office/belehrungen-transfer-resolutions";
+import { listBelehrungTransferResolutions } from "@/lib/office/belehrung-transfer-resolution-service";
 import { BelehrungenOshStatus } from "@/components/office/belehrungen-osh-status";
 import { BelehrungenOshManualPanel } from "@/components/office/belehrungen-osh-manual-panel";
 import { BLOCK_REASON_LABELS, MANUAL_OSH_TRAINING_LABELS } from "@/lib/office/belehrung-osh-manual-types";
@@ -60,6 +62,7 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
   const completion = await getOfficeCompletionDocument(applicantId, session.branch);
   const completionExport = await getOfficeCompletionExport(applicantId, session.branch);
 
+  const transferResolutions = await listBelehrungTransferResolutions(applicantId, session.branch);
   const oshStatus = await getOfficeBelehrungOshStatus(applicantId);
   // This employee's records that still need attention (branch-scoped by the database function).
   const oshOpen = await listOfficeOshExports(session.branch);
@@ -124,6 +127,12 @@ export default async function OfficeBelehrungEmployeePage({ params }: OfficeBele
       {completionExport && (
         <Card>
           <BelehrungenCompletionExportStatus applicantId={applicantId} view={completionExport} />
+        </Card>
+      )}
+
+      {transferResolutions && transferResolutions.length > 0 && (
+        <Card>
+          <BelehrungenTransferResolutions items={transferResolutions} />
         </Card>
       )}
 

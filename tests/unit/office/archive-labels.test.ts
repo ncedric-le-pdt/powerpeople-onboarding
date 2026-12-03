@@ -5,6 +5,7 @@ describe("archive labels", () => {
   test("explains why a record is archived", () => {
     expect(describeArchiveSource("auto_export", null)).toBe("automatisch: keine Office-Aktivität");
     expect(describeArchiveSource("manual", "Doppelt")).toBe("manuell: Doppelt");
+    expect(describeArchiveSource("auto_outcome", "Automatisch archiviert: Nicht angetreten")).toBe("automatisch: Nicht angetreten / Manuell erledigt");
     expect(describeArchiveSource("manual", null)).toBe("manuell");
   });
 

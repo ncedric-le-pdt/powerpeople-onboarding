@@ -27,8 +27,9 @@ export function describeRetentionStatus(status: string): string {
 }
 
 /** Why the record is archived: automatically after Office inactivity, or manually with the reason Office gave. */
-export function describeArchiveSource(source: "auto_export" | "manual" | null, reason: string | null): string {
+export function describeArchiveSource(source: "auto_export" | "manual" | "auto_outcome" | null, reason: string | null): string {
   if (source === "auto_export") return "automatisch: keine Office-Aktivität";
+  if (source === "auto_outcome") return "automatisch: Nicht angetreten / Manuell erledigt";
   if (source === "manual") return reason ? `manuell: ${reason}` : "manuell";
   return "archiviert";
 }
@@ -93,7 +94,7 @@ export function describeArchiveDateDetails(item: {
   creditedArchiveDays: number;
   lifecycleStage: string;
   remainingArchiveDays: number;
-  archiveSource: "auto_export" | "manual" | null;
+  archiveSource: "auto_export" | "manual" | "auto_outcome" | null;
   archiveReason: string | null;
   reactivationCount: number;
 }): string[] {

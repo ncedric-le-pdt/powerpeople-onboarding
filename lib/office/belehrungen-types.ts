@@ -212,7 +212,14 @@ export type BelehrungInvitationRow = {
 };
 
 export type OshTraining = "sicherheit" | "folgebelehrung";
-export type OshLedgerStatus = "pending" | "in_flight" | "exported" | "failed" | "reconciliation_required";
+export type OshLedgerStatus =
+  | "pending"
+  | "in_flight"
+  | "exported"
+  | "failed"
+  | "reconciliation_required"
+  /** Closed by an Administrator ("Manuell erledigt"). Terminal; never counted as transferred. */
+  | "manually_resolved";
 
 export type BelehrungWaitingReason = "candidate_not_converted" | "employee_not_resolved";
 
@@ -235,15 +242,21 @@ export type BelehrungOshProblemReason =
   | "blocked"
   | "export_failed";
 
-/** One row of the OSH-Fehler tab: one OSH export record that needs attention. Read-only. */
+/** Which transfer failed: the OSH date record, or the Belehrungsnachweis PDF (PE document). */
+export type BelehrungTransferKind = "osh" | "completion";
+
+/** One row of the Übertragungsfehler tab: one transfer record (OSH or completion document) that needs attention. */
 export type BelehrungOshProblemRow = {
+  kind: BelehrungTransferKind;
   exportId: string;
   applicantId: string;
   firstName: string | null;
   lastName: string | null;
   personalnummer: string;
-  training: OshTraining;
-  status: OshLedgerStatus;
+  /** null for a completion document (it belongs to the whole submission, not one training). */
+  training: OshTraining | null;
+  /** Ledger status of the transfer (the completion ledger has more states; the table shows them by `reason`). */
+  status: string;
   reason: BelehrungOshProblemReason;
   errorCode: string | null;
   attempts: number;
@@ -255,8 +268,8 @@ export type BelehrungOshProblemRow = {
    */
   blockReason: string | null;
   completedAt: string | null;
-  validFrom: string;
-  validTo: string;
+  validFrom: string | null;
+  validTo: string | null;
 };
 
 export type BelehrungMonitorListResult<T> = {

@@ -49,7 +49,7 @@ export type ArchivedApplicantItem = {
   creditedArchiveDays: number;
   /** max(0, 35 - inactivity): days left in Archiv before Aufbewahrung or Löschprüfung. */
   remainingArchiveDays: number;
-  archiveSource: "auto_export" | "manual";
+  archiveSource: "auto_export" | "manual" | "auto_outcome";
   retentionReviewDueAt: string;
   /** archived_waiting | due | handed_off | blocked_hold | blocked_export */
   retentionStatus: string;
@@ -84,7 +84,7 @@ export type ArchiveState = {
   creditedArchiveDays: number;
   remainingArchiveDays: number;
   archivedAt: string;
-  source: "auto_export" | "manual";
+  source: "auto_export" | "manual" | "auto_outcome";
   reason: string | null;
   retentionStatus: string;
 };

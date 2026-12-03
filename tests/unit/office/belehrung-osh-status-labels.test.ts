@@ -11,6 +11,9 @@ describe("deriveOshDisplayStatus", () => {
   test("exported and reconciliation states are never hidden by the candidate deferral", () => {
     expect(deriveOshDisplayStatus("exported", "candidate")).toBe("exported");
     expect(deriveOshDisplayStatus("reconciliation_required", "candidate")).toBe("reconciliation_required");
+    // closed by an Administrator: shown as such, whatever the zvoove resource type
+    expect(deriveOshDisplayStatus("manually_resolved", "candidate")).toBe("manually_resolved");
+    expect(deriveOshDisplayStatus("manually_resolved", "employee")).toBe("manually_resolved");
   });
   test("employee states map one to one", () => {
     expect(deriveOshDisplayStatus(null, "employee")).toBe("not_started");

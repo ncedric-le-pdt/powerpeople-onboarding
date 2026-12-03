@@ -6,6 +6,7 @@ import { ApplicantBatchExportPanel } from "@/components/office/applicant-batch-e
 import { ApplicantPagination } from "@/components/office/applicant-pagination";
 import {
   buildApplicantListHref,
+  isOutcomeView,
   parseApplicantListParams,
   type RawApplicantListSearchParams,
 } from "@/lib/office/applicant-list-params";
@@ -57,7 +58,9 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
     sortDir: params.sortDir,
   });
 
+  const closedView = params.view !== undefined && params.view !== "active";
   const hasActiveFilters =
+    isOutcomeView(params.view) ||
     params.search !== null ||
     params.status !== null ||
     params.currentStatus !== null ||
@@ -71,14 +74,18 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
           <p className="mt-1 text-sm text-brand-muted">
             {params.view === "history"
               ? "Verlauf: als „Nicht angetreten“ oder „Manuell erledigt“ markierte Bewerber:innen."
-              : "Übersicht aller Bewerber:innen im Onboarding-Prozess."}
+              : params.view === "nicht_angetreten"
+                ? "Status „Nicht angetreten“: abgeschlossene Bewerber:innen, die nicht angetreten sind. Nach der Haltefrist werden sie automatisch archiviert."
+                : params.view === "manuell_erledigt"
+                  ? "Status „Manuell erledigt“: Bewerber:innen, deren Onboarding das Büro manuell abgeschlossen hat. Nach der Haltefrist werden sie automatisch archiviert."
+                  : "Übersicht aller Bewerber:innen im Onboarding-Prozess."}
           </p>
         </div>
         <Link
-          href={buildApplicantListHref(params, { view: params.view === "history" ? "active" : "history", page: 1 })}
+          href={buildApplicantListHref(params, { status: null, view: closedView ? "active" : "history", page: 1 })}
           className="shrink-0 text-sm font-medium text-brand-pink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-pink focus-visible:ring-offset-1"
         >
-          {params.view === "history" ? "Zu aktiven Bewerber:innen" : "Verlauf"}
+          {closedView ? "Zu aktiven Bewerber:innen" : "Verlauf"}
         </Link>
       </div>
 
@@ -90,7 +97,7 @@ export default async function OfficeApplicantsPage({ searchParams }: OfficeAppli
         page={params.page}
         params={{
           ...(params.search ? { search: params.search } : {}),
-          ...(params.status ? { status: params.status } : {}),
+          ...(isOutcomeView(params.view) ? { status: params.view } : params.status ? { status: params.status } : {}),
           ...(params.currentStatus ? { currentStatus: params.currentStatus } : {}),
           ...(params.workflowStatus ? { workflowStatus: params.workflowStatus.join(",") } : {}),
           ...(params.sortBy !== "last_activity" ? { sort: params.sortBy } : {}),

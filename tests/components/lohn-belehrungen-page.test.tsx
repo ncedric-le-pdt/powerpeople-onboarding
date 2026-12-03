@@ -19,6 +19,7 @@ vi.mock("@/lib/lohn/belehrungen-service", () => ({
   listLohnBelehrungWaiting: waitingMock,
   listLohnBelehrungOshProblems: oshMock,
 }));
+vi.mock("@/app/office/(dashboard)/belehrungen/actions", () => ({ resolveBelehrungTransferErrorAction: vi.fn() }));
 vi.mock("@/lib/lohn/session", () => ({ resolveLohnUser: userMock }));
 
 import LohnBelehrungenPage from "@/app/lohn/(dashboard)/belehrungen/page";
